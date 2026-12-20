@@ -8,7 +8,7 @@ export const CONVERSATION_RECONSTRUCTION_PROMPT = [
   "Reuse published results through prior_result when they supply the requested input. A truncated summary is a discovery aid, not the complete evidence: the new Plan must read the bound Result. Reacquire sources only when the user asks for fresh data or the needed evidence was never obtained.",
   "Keep an existing result's historical time interval; do not recompute relative dates against today just to change its delivery format. Explicitly requested fresh observations use refresh_sources and the current Run clock.",
   "The Planner will create a new Plan from the reconstructed intent and validated inputs. Never invent a result or artifact, claim failed work completed, or discard constraints to make a selector valid.",
-  "If the history does not distinguish plausible targets or lacks necessary content, return mode=clarify, relation=new_goal, inputMode=none, evidenceStrategy=none, with conversation-only deliverables. Ask one concrete question in user terms. Do not ask the user for Runtime IDs or expose contract errors. A missing technical selector alone is not a reason to ask the user when the history identifies the work.",
+  "If the history does not distinguish plausible targets, call clarify_goal with one concrete question in user terms. Preserve the pending task; do not submit a conversation-only substitute. Do not ask the user for Runtime IDs or expose contract errors. A missing technical selector alone is not a reason to ask the user when the history identifies the work.",
 ].join("\n");
 
 /** Read-only history for semantic reconstruction; it grants no execution authority. */

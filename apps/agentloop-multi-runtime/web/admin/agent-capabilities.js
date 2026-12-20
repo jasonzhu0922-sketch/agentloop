@@ -5,9 +5,9 @@ const conditions = { skill: "加载 Skill 时提供", uploaded_source: "绑定�
 export function capabilityMarkup(data, currentRuntimeIds) {
   const current = (data.runtimes ?? []).filter(runtime => currentRuntimeIds
     ? currentRuntimeIds.includes(runtime.runtimeId) : runtime.current === true || data.currentReleaseId !== undefined && runtime.releaseId === data.currentReleaseId);
-  if (!current.length) return empty("当前版本尚无执行实例", "完成当前版本部署后可查看能力，旧实例请在部署版本的历史部署中查看。");
+  if (!current.length) return empty("当前版本尚无执行实例", "完成当前版本部署后可查看能力。");
   const list = (title, items) => `<details class="capability-list" open><summary>${title}<span class="muted">${items.length} 项</span></summary>${items.length ? items.map(item => `<div class="capability-entry"><div><strong>${e(item.name)}</strong>${badge(origins[item.origin] || "未知来源", item.origin === "agent" ? "purple" : "blue")}${conditions[item.availability] ? badge(conditions[item.availability]) : ""}</div><p>${e(item.description)}</p></div>`).join("") : '<p class="muted small">该实例未加载此类能力。</p>'}</details>`;
-  return `<p class="muted small">仅展示当前服务版本实例加载的 Skill 和工具，实际使用仍受用户授权和任务限制。旧实例请查看“部署版本 → 历史部署”。</p>${current.map(runtime => `<section class="capability-runtime"><h4>${e(runtime.runtimeId)} <span class="muted small">${e(runtime.releaseId || "")}</span></h4>${runtime.status === "available" ? `<p class="muted small">读取时间 ${dateTime(runtime.observedAt)}</p>${list("Skills", runtime.skills)}${list("工具", runtime.tools)}` : `<p class="note">${e(runtime.message)}</p>`}</section>`).join("")}`;
+  return `<p class="muted small">仅展示当前服务版本实例加载的 Skill 和工具，实际使用仍受用户授权和任务限制。</p>${current.map(runtime => `<section class="capability-runtime"><h4>${e(runtime.runtimeId)} <span class="muted small">${e(runtime.releaseId || "")}</span></h4>${runtime.status === "available" ? `<p class="muted small">读取时间 ${dateTime(runtime.observedAt)}</p>${list("Skills", runtime.skills)}${list("工具", runtime.tools)}` : `<p class="note">${e(runtime.message)}</p>`}</section>`).join("")}`;
 }
 
 export async function loadAgentCapabilities(container, agentId, api, currentRuntimeIds) {

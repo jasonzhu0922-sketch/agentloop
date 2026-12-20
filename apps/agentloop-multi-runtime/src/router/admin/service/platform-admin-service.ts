@@ -66,7 +66,7 @@ export async function platformAdminRequest(registry: AgentRegistry, principal: P
     userAgentAccess: await registry.userAgentAccess(),
     agentSettings: await Promise.all((await registry.list<import("../../../platform/contracts.ts").AgentManifest>("manifest")).map(agent => registry.agentSettings(agent.agentId))),
     authorizationOptions: await Promise.all((await registry.list<import("../../../platform/contracts.ts").AgentManifest>("manifest")).map(agent => registry.authorizationOptions(agent.agentId))),
-    active: await registry.list("active"), grants: await registry.list("grant"), runtimeStates: await registry.list("runtime-state"),
+    active: await registry.list("active"), runtimeStates: await registry.list("runtime-state"),
     audit: (await registry.list<{ at: number }>("audit")).sort((a, b) => b.at - a.at).slice(0, 100),
     ...(operations ? await operations() : { runtimeNodes: [], observedAt: Date.now() }),
     currentUser: { userId: principal.userId, email: principal.email, displayName: principal.displayName },
@@ -82,7 +82,7 @@ export async function platformAdminRequest(registry: AgentRegistry, principal: P
     const deployments = await registry.list<import("../../../platform/contracts.ts").AgentDeployment>("deployment");
     if (!deployments.some(d => d.agentId === agentId && d.releaseId === releaseId)) throw new PlatformError("release_has_no_deployment");
     if (!canActivate || !await canActivate(agentId, releaseId)) throw new PlatformError("release_has_no_ready_deployment");
-    await registry.activate(agentId, releaseId, actor); return { activated: true };
+    await registry.activate(agentId, releaseId, actor, "enable-current"); return { activated: true };
   }
   if (method === "POST" && path === "/v1/platform/admin/disable") { only(["agentId"]); await registry.disable(text("agentId"), actor); return { disabled: true }; }
   if (method === "POST" && path === "/v1/platform/admin/user-agents") {
@@ -94,15 +94,6 @@ export async function platformAdminRequest(registry: AgentRegistry, principal: P
     only(["agentId", "storageDomainId", "skillNames", "mcpServerKeys", "expectedRevision", "catalogReleaseId"]);
     await registry.saveAgentSettings({ agentId: text("agentId"), skillNames: value.skillNames as string[], ...(value.mcpServerKeys === undefined ? {} : { mcpServerKeys: value.mcpServerKeys as string[] }), expectedRevision: value.expectedRevision as number,
       ...(value.storageDomainId === undefined ? {} : { storageDomainId: text("storageDomainId") }), ...(value.catalogReleaseId === undefined ? {} : { catalogReleaseId: text("catalogReleaseId") }) }, actor);
-    return { updated: true };
-  }
-  if (method === "POST" && path === "/v1/platform/admin/grant") {
-    only(["tenantId", "userId", "agentId", "storageDomainId", "enabled", "skillNames", "catalogReleaseId"]);
-    if (typeof value.enabled !== "boolean") throw new PlatformError("invalid_enabled", 400);
-    const grant = { tenantId: text("tenantId"), userId: text("userId"), agentId: text("agentId"), enabled: value.enabled, ...(value.skillNames === undefined ? {} : { skillNames: value.skillNames as string[] }) };
-    // Existing integrations may still supply their explicit domain; new clients leave deployment fields to the Agent.
-    if (Object.hasOwn(value, "storageDomainId")) await registry.grant({ ...grant, storageDomainId: text("storageDomainId") }, actor);
-    else await registry.grantConfigured(grant, actor, value.catalogReleaseId === undefined ? undefined : text("catalogReleaseId"));
     return { updated: true };
   }
   if (method === "POST" && path === "/v1/platform/admin/runtime-state") {

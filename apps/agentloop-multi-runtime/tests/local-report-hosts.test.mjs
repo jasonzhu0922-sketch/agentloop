@@ -22,7 +22,7 @@ async function fixture(t) {
 test('mixed source and immutable Hosts preserve deployment identity and remain launchable JSON', async t => {
   const { root, options, hosts } = await fixture(t);
   let calls = 0;
-  const result = await prepareLocalReportHosts({ ...options, packageReportAgent: async () => { calls++; return { inventorySha256: 'new-source' }; } });
+  const result = await prepareLocalReportHosts({ ...options, packageReportAgent: async () => { calls++; return { inventorySha256: 'new-source', packagedAt: 1796904000000 }; } });
   assert.equal(calls, 1);
   assert.deepEqual(result.hostPaths.filter((_, i) => i !== 1), ['host-0.json', 'host-2.json', 'host-3.json']);
   const refreshed = JSON.parse(await readFile(result.hostPaths[1], 'utf8'));
@@ -30,6 +30,8 @@ test('mixed source and immutable Hosts preserve deployment identity and remain l
   assert.equal(refreshed.deployment.runtimeId, 'source');
   const platform = JSON.parse(await readFile(result.platformConfigPath, 'utf8'));
   assert.equal(platform.releases[1].module.sha256, 'new-source');
+  assert.equal(platform.releases[1].packagedAt, 1796904000000);
+  assert.equal(refreshed.release.packagedAt, platform.releases[1].packagedAt);
   for (const i of [0, 2]) {
     assert.deepEqual(platform.releases[i], hosts[i].release);
     assert.deepEqual(JSON.parse(await readFile(join(root, `host-${i}.json`), 'utf8')), hosts[i]);

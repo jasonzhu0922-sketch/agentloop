@@ -1,0 +1,1251 @@
+{
+  "originalSourceSha256": "d1c9e20e34ade17a9487e27a6b4e90c092751a442f46d7866c973704bd9277ec",
+  "deidentification": "Employee names, IDs and team names removed; original month, score and grade category retained for local regression only.",
+  "schema": "agentloop.tableData/v1",
+  "tables": [
+    {
+      "records": [
+        {
+          "team": "G1",
+          "month": 7,
+          "score": 85.5,
+          "selfScore": 96,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 7,
+          "score": 90.75,
+          "selfScore": 100,
+          "grade": "high"
+        },
+        {
+          "team": "G1",
+          "month": 7,
+          "score": 87.25,
+          "selfScore": 100,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 7,
+          "score": 87,
+          "selfScore": 100,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 7,
+          "score": 91.75,
+          "selfScore": 92.5,
+          "grade": "high"
+        },
+        {
+          "team": "G1",
+          "month": 7,
+          "score": 87.75,
+          "selfScore": 100,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 7,
+          "score": 91.5,
+          "selfScore": 99.5,
+          "grade": "high"
+        },
+        {
+          "team": "G1",
+          "month": 7,
+          "score": 92.75,
+          "selfScore": 95,
+          "grade": "high"
+        },
+        {
+          "team": "G1",
+          "month": 7,
+          "score": 85.25,
+          "selfScore": 92.5,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 7,
+          "score": 87.75,
+          "selfScore": 98.25,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 7,
+          "score": 89,
+          "selfScore": 96.25,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 7,
+          "score": 84,
+          "selfScore": 90,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 7,
+          "score": 87,
+          "selfScore": 100,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 7,
+          "score": 85,
+          "selfScore": 97,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 7,
+          "score": 88.75,
+          "selfScore": 100,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 7,
+          "score": 83.4,
+          "selfScore": 99,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 7,
+          "score": 86,
+          "selfScore": 100,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 7,
+          "score": 85,
+          "selfScore": 85,
+          "grade": "other"
+        },
+        {
+          "team": "G2",
+          "month": 7,
+          "score": 92,
+          "selfScore": 98.6,
+          "grade": "high"
+        },
+        {
+          "team": "G2",
+          "month": 7,
+          "score": 91.5,
+          "selfScore": 100,
+          "grade": "high"
+        },
+        {
+          "team": "G2",
+          "month": 7,
+          "score": 90.25,
+          "selfScore": 100,
+          "grade": "high"
+        },
+        {
+          "team": "G2",
+          "month": 7,
+          "score": 90.5,
+          "selfScore": 91.7,
+          "grade": "high"
+        },
+        {
+          "team": "G2",
+          "month": 7,
+          "score": 93.5,
+          "selfScore": 100,
+          "grade": "high"
+        },
+        {
+          "team": "G2",
+          "month": 7,
+          "score": 91.35,
+          "selfScore": 96.35,
+          "grade": "high"
+        },
+        {
+          "team": "G2",
+          "month": 7,
+          "score": 87.4,
+          "selfScore": 97.9,
+          "grade": "other"
+        },
+        {
+          "team": "G2",
+          "month": 7,
+          "score": 90.5,
+          "selfScore": 100,
+          "grade": "high"
+        },
+        {
+          "team": "G2",
+          "month": 7,
+          "score": 92,
+          "selfScore": 99.4,
+          "grade": "high"
+        },
+        {
+          "team": "G3",
+          "month": 7,
+          "score": 88.25,
+          "selfScore": 91.5,
+          "grade": "other"
+        },
+        {
+          "team": "G3",
+          "month": 7,
+          "score": 93,
+          "selfScore": 98.5,
+          "grade": "high"
+        },
+        {
+          "team": "G3",
+          "month": 7,
+          "score": 95,
+          "selfScore": 96,
+          "grade": "high"
+        },
+        {
+          "team": "G3",
+          "month": 7,
+          "score": 86.5,
+          "selfScore": 91.2,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 8,
+          "score": 85,
+          "selfScore": 97.25,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 8,
+          "score": 85,
+          "selfScore": 80,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 8,
+          "score": 88.75,
+          "selfScore": 95.8,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 8,
+          "score": 90.75,
+          "selfScore": 99.5,
+          "grade": "high"
+        },
+        {
+          "team": "G1",
+          "month": 8,
+          "score": 87.25,
+          "selfScore": 97.65,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 8,
+          "score": 86.6,
+          "selfScore": 95,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 8,
+          "score": 87,
+          "selfScore": 96.2,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 8,
+          "score": 91.5,
+          "selfScore": 100,
+          "grade": "high"
+        },
+        {
+          "team": "G1",
+          "month": 8,
+          "score": 90,
+          "selfScore": 100,
+          "grade": "high"
+        },
+        {
+          "team": "G1",
+          "month": 8,
+          "score": 90,
+          "selfScore": 94.7,
+          "grade": "high"
+        },
+        {
+          "team": "G1",
+          "month": 8,
+          "score": 88.5,
+          "selfScore": 93.5,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 8,
+          "score": 86,
+          "selfScore": 93,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 8,
+          "score": 88,
+          "selfScore": 96.25,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 8,
+          "score": 83.5,
+          "selfScore": 93.5,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 8,
+          "score": 86.5,
+          "selfScore": 100,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 8,
+          "score": 86,
+          "selfScore": 100,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 8,
+          "score": 91.75,
+          "selfScore": 100,
+          "grade": "high"
+        },
+        {
+          "team": "G1",
+          "month": 8,
+          "score": 82,
+          "selfScore": 98.5,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 8,
+          "score": 87.75,
+          "selfScore": 95.05,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 8,
+          "score": 86,
+          "selfScore": 81,
+          "grade": "other"
+        },
+        {
+          "team": "G2",
+          "month": 8,
+          "score": 84.9,
+          "selfScore": 89.5,
+          "grade": "other"
+        },
+        {
+          "team": "G2",
+          "month": 8,
+          "score": 91.8,
+          "selfScore": 92.59,
+          "grade": "high"
+        },
+        {
+          "team": "G2",
+          "month": 8,
+          "score": 87.95,
+          "selfScore": 100,
+          "grade": "other"
+        },
+        {
+          "team": "G2",
+          "month": 8,
+          "score": 88.96,
+          "selfScore": 92,
+          "grade": "other"
+        },
+        {
+          "team": "G2",
+          "month": 8,
+          "score": 90.7,
+          "selfScore": 97.5,
+          "grade": "high"
+        },
+        {
+          "team": "G2",
+          "month": 8,
+          "score": 86.9,
+          "selfScore": 94.5,
+          "grade": "other"
+        },
+        {
+          "team": "G2",
+          "month": 8,
+          "score": 81.55,
+          "selfScore": 86.75,
+          "grade": "other"
+        },
+        {
+          "team": "G2",
+          "month": 8,
+          "score": 82.5,
+          "selfScore": 87,
+          "grade": "other"
+        },
+        {
+          "team": "G2",
+          "month": 8,
+          "score": 92.8,
+          "selfScore": 93.2,
+          "grade": "high"
+        },
+        {
+          "team": "G3",
+          "month": 8,
+          "score": 88,
+          "selfScore": 90.25,
+          "grade": "other"
+        },
+        {
+          "team": "G3",
+          "month": 8,
+          "score": 94,
+          "selfScore": 98.75,
+          "grade": "high"
+        },
+        {
+          "team": "G3",
+          "month": 8,
+          "score": 91,
+          "selfScore": 98,
+          "grade": "high"
+        },
+        {
+          "team": "G3",
+          "month": 8,
+          "score": 89.5,
+          "selfScore": 92.8,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 9,
+          "score": 85.55,
+          "selfScore": 93.25,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 9,
+          "score": 86.2,
+          "selfScore": 91,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 9,
+          "score": 89.3,
+          "selfScore": 96.15,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 9,
+          "score": 90,
+          "selfScore": 100,
+          "grade": "high"
+        },
+        {
+          "team": "G1",
+          "month": 9,
+          "score": 89.4,
+          "selfScore": 98.4,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 9,
+          "score": 89.8,
+          "selfScore": 98.75,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 9,
+          "score": 85,
+          "selfScore": 85,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 9,
+          "score": 86.6,
+          "selfScore": 86.6,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 9,
+          "score": 87.6,
+          "selfScore": 100,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 9,
+          "score": 90,
+          "selfScore": 100,
+          "grade": "high"
+        },
+        {
+          "team": "G1",
+          "month": 9,
+          "score": 86.8,
+          "selfScore": 92,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 9,
+          "score": 86.5,
+          "selfScore": 92,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 9,
+          "score": 85.75,
+          "selfScore": 98.5,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 9,
+          "score": 86.85,
+          "selfScore": 98.7,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 9,
+          "score": 85,
+          "selfScore": 90,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 9,
+          "score": 85,
+          "selfScore": 98.3,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 9,
+          "score": 85,
+          "selfScore": 100,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 9,
+          "score": 89.3,
+          "selfScore": 100,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 9,
+          "score": 81.5,
+          "selfScore": 98,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 9,
+          "score": 87.1,
+          "selfScore": 91.15,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 9,
+          "score": 85.4,
+          "selfScore": 84,
+          "grade": "other"
+        },
+        {
+          "team": "G2",
+          "month": 9,
+          "score": 88.5,
+          "selfScore": 90.75,
+          "grade": "other"
+        },
+        {
+          "team": "G2",
+          "month": 9,
+          "score": 83.6,
+          "selfScore": 96.95,
+          "grade": "other"
+        },
+        {
+          "team": "G2",
+          "month": 9,
+          "score": 83.1,
+          "selfScore": 95.6,
+          "grade": "other"
+        },
+        {
+          "team": "G2",
+          "month": 9,
+          "score": 92.65,
+          "selfScore": 88.05,
+          "grade": "high"
+        },
+        {
+          "team": "G2",
+          "month": 9,
+          "score": 91.7,
+          "selfScore": 93.5,
+          "grade": "high"
+        },
+        {
+          "team": "G2",
+          "month": 9,
+          "score": 89.05,
+          "selfScore": 96.5,
+          "grade": "other"
+        },
+        {
+          "team": "G2",
+          "month": 9,
+          "score": 90.35,
+          "selfScore": 97,
+          "grade": "high"
+        },
+        {
+          "team": "G2",
+          "month": 9,
+          "score": 89.75,
+          "selfScore": 96.5,
+          "grade": "other"
+        },
+        {
+          "team": "G3",
+          "month": 9,
+          "score": 88,
+          "selfScore": 85.5,
+          "grade": "other"
+        },
+        {
+          "team": "G3",
+          "month": 9,
+          "score": 92,
+          "selfScore": 99.5,
+          "grade": "high"
+        },
+        {
+          "team": "G3",
+          "month": 9,
+          "score": 90.5,
+          "selfScore": 96,
+          "grade": "high"
+        },
+        {
+          "team": "G3",
+          "month": 9,
+          "score": 87,
+          "selfScore": 94.4,
+          "grade": "other"
+        },
+        {
+          "team": "G4",
+          "month": 9,
+          "score": 98,
+          "selfScore": 97.05,
+          "grade": "high"
+        },
+        {
+          "team": "G4",
+          "month": 9,
+          "score": 100,
+          "selfScore": 100,
+          "grade": "high"
+        },
+        {
+          "team": "G4",
+          "month": 9,
+          "score": 97,
+          "selfScore": 94,
+          "grade": "high"
+        },
+        {
+          "team": "G1",
+          "month": 10,
+          "score": 86,
+          "selfScore": 91,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 10,
+          "score": 83.2,
+          "selfScore": 93,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 10,
+          "score": 88,
+          "selfScore": 94.15,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 10,
+          "score": 87.9,
+          "selfScore": 95,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 10,
+          "score": 89.5,
+          "selfScore": 98.8,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 10,
+          "score": 88,
+          "selfScore": 94,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 10,
+          "score": 89,
+          "selfScore": 96.8,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 10,
+          "score": 88.6,
+          "selfScore": 100,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 10,
+          "score": 91,
+          "selfScore": 100,
+          "grade": "high"
+        },
+        {
+          "team": "G1",
+          "month": 10,
+          "score": 88,
+          "selfScore": 93.4,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 10,
+          "score": 88.4,
+          "selfScore": 93,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 10,
+          "score": 86,
+          "selfScore": 93,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 10,
+          "score": 86.95,
+          "selfScore": 97.3,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 10,
+          "score": 85,
+          "selfScore": 92.1,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 10,
+          "score": 86.4,
+          "selfScore": 97.65,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 10,
+          "score": 87.3,
+          "selfScore": 100,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 10,
+          "score": 90,
+          "selfScore": 100,
+          "grade": "high"
+        },
+        {
+          "team": "G1",
+          "month": 10,
+          "score": 85.5,
+          "selfScore": 97,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 10,
+          "score": 88.75,
+          "selfScore": 91.25,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 10,
+          "score": 89.5,
+          "selfScore": 91.7,
+          "grade": "other"
+        },
+        {
+          "team": "G2",
+          "month": 10
+        },
+        {
+          "team": "G2",
+          "month": 10,
+          "score": 89.7,
+          "selfScore": 92.15,
+          "grade": "other"
+        },
+        {
+          "team": "G2",
+          "month": 10,
+          "score": 88.8,
+          "selfScore": 96.05,
+          "grade": "other"
+        },
+        {
+          "team": "G2",
+          "month": 10,
+          "score": 90.1,
+          "selfScore": 79.5,
+          "grade": "high"
+        },
+        {
+          "team": "G2",
+          "month": 10,
+          "score": 89.6,
+          "selfScore": 92,
+          "grade": "other"
+        },
+        {
+          "team": "G2",
+          "month": 10,
+          "score": 91.05,
+          "selfScore": 92.25,
+          "grade": "high"
+        },
+        {
+          "team": "G2",
+          "month": 10,
+          "score": 91.35,
+          "selfScore": 90.1,
+          "grade": "high"
+        },
+        {
+          "team": "G2",
+          "month": 10,
+          "score": 90.2,
+          "selfScore": 93.25,
+          "grade": "high"
+        },
+        {
+          "team": "G3",
+          "month": 10,
+          "score": 89.5,
+          "selfScore": 91.2,
+          "grade": "other"
+        },
+        {
+          "team": "G3",
+          "month": 10
+        },
+        {
+          "team": "G3",
+          "month": 10,
+          "score": 90.6,
+          "selfScore": 88,
+          "grade": "high"
+        },
+        {
+          "team": "G3",
+          "month": 10,
+          "score": 90,
+          "selfScore": 91.6,
+          "grade": "high"
+        },
+        {
+          "team": "G3",
+          "month": 10,
+          "score": 90.6,
+          "selfScore": 86.75,
+          "grade": "high"
+        },
+        {
+          "team": "G3",
+          "month": 10,
+          "score": 89.2,
+          "selfScore": 91.4,
+          "grade": "other"
+        },
+        {
+          "team": "G4",
+          "month": 10,
+          "score": 98.1,
+          "selfScore": 99.7,
+          "grade": "high"
+        },
+        {
+          "team": "G4",
+          "month": 10,
+          "score": 96.8,
+          "selfScore": 100,
+          "grade": "high"
+        },
+        {
+          "team": "G4",
+          "month": 10,
+          "score": 96.4,
+          "selfScore": 96.5,
+          "grade": "high"
+        },
+        {
+          "team": "G1",
+          "month": 11,
+          "score": 85.75,
+          "selfScore": 85.75,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 11,
+          "score": 83.8,
+          "selfScore": 90,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 11,
+          "score": 89.8,
+          "selfScore": 90.8,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 11,
+          "score": 89.2,
+          "selfScore": 95,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 11,
+          "score": 90.4,
+          "selfScore": 97.95,
+          "grade": "high"
+        },
+        {
+          "team": "G1",
+          "month": 11,
+          "score": 89.5,
+          "selfScore": 94,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 11,
+          "score": 88,
+          "selfScore": 90,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 11,
+          "score": 88.6,
+          "selfScore": 95,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 11,
+          "score": 90.4,
+          "selfScore": 95,
+          "grade": "high"
+        },
+        {
+          "team": "G1",
+          "month": 11,
+          "score": 85.3,
+          "selfScore": 92,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 11,
+          "score": 88.4,
+          "selfScore": 94.5,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 11,
+          "score": 89.6,
+          "selfScore": 96,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 11,
+          "score": 83,
+          "selfScore": 91.4,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 11,
+          "score": 86.75,
+          "selfScore": 97.65,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 11,
+          "score": 85.3,
+          "selfScore": 98,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 11,
+          "score": 90.2,
+          "selfScore": 95,
+          "grade": "high"
+        },
+        {
+          "team": "G1",
+          "month": 11,
+          "score": 83.75,
+          "selfScore": 96.65,
+          "grade": "other"
+        },
+        {
+          "team": "G1",
+          "month": 11,
+          "score": 90,
+          "selfScore": 91,
+          "grade": "high"
+        },
+        {
+          "team": "G1",
+          "month": 11,
+          "score": 88,
+          "selfScore": 88.5,
+          "grade": "other"
+        },
+        {
+          "team": "G2",
+          "month": 11,
+          "score": 89,
+          "selfScore": 93.85,
+          "grade": "other"
+        },
+        {
+          "team": "G2",
+          "month": 11,
+          "score": 89.2,
+          "selfScore": 93,
+          "grade": "other"
+        },
+        {
+          "team": "G2",
+          "month": 11,
+          "score": 90.4,
+          "selfScore": 82.25,
+          "grade": "high"
+        },
+        {
+          "team": "G2",
+          "month": 11,
+          "score": 89.2,
+          "selfScore": 93.1,
+          "grade": "other"
+        },
+        {
+          "team": "G2",
+          "month": 11,
+          "score": 91.1,
+          "selfScore": 93.75,
+          "grade": "high"
+        },
+        {
+          "team": "G2",
+          "month": 11,
+          "score": 85.5,
+          "selfScore": 90,
+          "grade": "other"
+        },
+        {
+          "team": "G2",
+          "month": 11,
+          "score": 87.9,
+          "selfScore": 86,
+          "grade": "other"
+        },
+        {
+          "team": "G2",
+          "month": 11,
+          "score": 89.1,
+          "selfScore": 92,
+          "grade": "other"
+        },
+        {
+          "team": "G3",
+          "month": 11,
+          "score": 89.5,
+          "selfScore": 89.4,
+          "grade": "other"
+        },
+        {
+          "team": "G3",
+          "month": 11
+        },
+        {
+          "team": "G3",
+          "month": 11,
+          "score": 90,
+          "selfScore": 85.5,
+          "grade": "high"
+        },
+        {
+          "team": "G3",
+          "month": 11,
+          "score": 89.5,
+          "selfScore": 91.05,
+          "grade": "other"
+        },
+        {
+          "team": "G3",
+          "month": 11,
+          "score": 90.25,
+          "selfScore": 88.75,
+          "grade": "high"
+        },
+        {
+          "team": "G3",
+          "month": 11,
+          "score": 89,
+          "selfScore": 90.1,
+          "grade": "other"
+        },
+        {
+          "team": "G3",
+          "month": 11,
+          "score": 88,
+          "selfScore": 80,
+          "grade": "other"
+        },
+        {
+          "team": "G4",
+          "month": 11,
+          "score": 97.35,
+          "selfScore": 97.85,
+          "grade": "high"
+        },
+        {
+          "team": "G4",
+          "month": 11,
+          "score": 96.7,
+          "selfScore": 95,
+          "grade": "high"
+        },
+        {
+          "team": "G4",
+          "month": 11,
+          "score": 96.55,
+          "selfScore": 97.85,
+          "grade": "high"
+        },
+        {
+          "team": "G4",
+          "month": 11,
+          "score": 90.6,
+          "selfScore": 82,
+          "grade": "high"
+        }
+      ]
+    }
+  ],
+  "expected": {
+    "records": 175,
+    "numericScores": 172,
+    "missingByMonth": {
+      "7": 0,
+      "8": 0,
+      "9": 0,
+      "10": 2,
+      "11": 1
+    },
+    "teamMonthlyGroups": 18,
+    "teamHighCounts": {
+      "G1": 17,
+      "G2": 20,
+      "G3": 11,
+      "G4": 10
+    },
+    "teamOtherCounts": {
+      "G1": 81,
+      "G2": 21,
+      "G3": 12,
+      "G4": 0
+    }
+  }
+}

@@ -3,6 +3,7 @@ import { encodeSelectedContext } from "./selected-context-encoding.ts";
 import { assembleStageContext, bindStageContextSection } from "./stage-context-assembly.ts";
 import { USER_AUTHORITY_COPIES } from "./stage-context-sharing.ts";
 import { renderPromptBlocks } from "./prompt-sections.ts";
+import { contextValueSource } from "./context-presentation.ts";
 import { projectUserAuthorityForPrompt } from "./user-authority.ts";
 import type { ConversationWorkingSet, ExecutionPlan, EvidenceKind, StepEvidence } from "../planning/contracts.ts";
 import { stepHasSourceKind, stepResolvedToolNames, stepUsesTool } from "../planning/step-execution-binding.ts";
@@ -10,7 +11,7 @@ import { formatAvailableSkills } from "../skills/skill-context.ts";
 import type { PrivateSkill } from "../skills/skill-service.ts";
 import { skillExecutionRootEnvName } from "../tools/skill-loader.ts";
 import type { DynamicPromptProfile, TaskProfile } from "./dynamic-prompt.ts";
-import { formatDynamicPromptContext } from "./dynamic-prompt.ts";
+import { formatDynamicPromptContext, projectTaskProfileForPrompt } from "./dynamic-prompt.ts";
 import { deriveStepSemanticFrame } from "./step-semantic-frame.ts";
 import { runtimeStepToolProgressPolicy, type RuntimeToolProgressPolicy, type RuntimeWorkflowEvidenceAction } from "./tool-progress-policy.ts";
 import type {
@@ -24,6 +25,17 @@ import type { ResolvedOperationBinding } from "./decision-binding.ts";
 import { runtimeResultBindingsForStep, type RuntimeResultBinding } from "./runtime-result.ts";
 import type { RuntimeUserAuthorityContext } from "./user-authority.ts";
 
+// These instructions describe invariant execution rules. Current grants, accepted
+// choices, Result scopes and work boundaries remain in the dynamic projection.
+const EXECUTION_GUIDANCE = [
+  "Choose actions with material expected benefit for unmet requirements. Submit a candidate when supported, preserving limitations.",
+  "Before writing a script or custom code to create, convert, inspect, or verify an artifact, check whether an exposed purpose-built Tool or loaded Skill workflow already handles that operation.",
+  "Reuse existing satisfied receipts and prepared inputs. Read only readableResultIds. Historical summaries do not establish coverage. Prefer scope-matched current-stage evidence for this stage and retain conflicting provenance.",
+  "Source observations must match the required source identity, current version and observed coverage. A kernel upload read can contribute those neutral observations across a changed execution method. Explicit Skill/workflow obligations still require their admitted producer; a similar evidence-kind label cannot replace that action.",
+  "Every exact/required decisionLedger entry is a Runtime-authoritative user choice. Preserve its selected option IDs and identity references in downstream work. A changed choice requires a new Human-in-the-Loop request; do not substitute a related entity, option, or interpretation.",
+  "If an exposed Tool declares identity or option binding fields, the Runtime rejects contradictory values before its effect and returns repair feedback. An explicit contradiction that survives in external evidence is retained as a delivery caveat, not treated as a missing HIL response.",
+].join("\n");
+
 export function buildStepRuntimeContextSnapshot(input: {
   readonly step: ExecutionPlan["steps"][number];
   readonly plan: ExecutionPlan;
@@ -35,17 +47,20 @@ export function buildStepRuntimeContextSnapshot(input: {
   readonly taskProfile: TaskProfile;
   readonly operationProfile: DynamicPromptProfile;
   readonly requiresFileOutput: boolean;
+  readonly readableResultIds?: ReadonlySet<string>;
   readonly conversationWorkingSet?: ConversationWorkingSet;
+  readonly priorArtifactInput?: import("../planning/contracts.ts").StepAssessmentInput["priorArtifactInput"];
   readonly decisionLedger?: readonly RuntimeDecisionCommit[];
   readonly userAuthority?: RuntimeUserAuthorityContext;
   readonly providedAuthorityInstruction?: string;
+  /** Only paired hosts may omit the operating principle already supplied in System. */
+  readonly systemProfileGuidanceProvided?: boolean;
   readonly contractEncoding?: "inline" | "references";
   readonly resolvedOperationBindings?: readonly ResolvedOperationBinding[];
 }): Omit<RuntimeContextSnapshot, "id" | "supersedesId"> {
   const visibleDirectories = input.visibleDirectories ?? [];
   const sources = input.sources ?? [];
   const skillExecutionRoots = input.skillExecutionRoots ?? [];
-  const resolvedToolNames = stepResolvedToolNames(input.step);
   const usesWebTools = stepHasSourceKind(input.step, "web");
   const usesVisibleDirectoryTools = stepHasSourceKind(input.step, "visible_directory");
   const usesSourceTools = stepHasSourceKind(input.step, "uploaded_source");
@@ -64,7 +79,7 @@ export function buildStepRuntimeContextSnapshot(input: {
   const resultBindings = runtimeResultBindingsForStep(input.plan, input.step);
   const hasStructuredJsonArtifactDependencies = hasStructuredJsonArtifacts(stepDependencyContexts);
   const conversationReuseContext = buildConversationReuseContext(input.conversationWorkingSet, resultBindings,
-    resolvedToolNames.includes("read_result"));
+    input.readableResultIds);
   const boundOutcomeConversion = boundOutcomeConversionDirective(input);
   const planStepHandoffFrame = buildPlanStepHandoffFrame(input.step, input.plan, stepSemanticFrame);
   const evidenceAcquisitionDiscipline = buildEvidenceAcquisitionDiscipline({
@@ -74,16 +89,15 @@ export function buildStepRuntimeContextSnapshot(input: {
     usesSourceTools,
   });
   const userAuthority = input.userAuthority === undefined ? undefined : projectUserAuthorityForPrompt(input.userAuthority, input.providedAuthorityInstruction);
-  const stageInputs = assembleStageContext({ scope: { runId: input.plan.runId, planId: input.plan.id,
+  const stageInput = { scope: { runId: input.plan.runId, planId: input.plan.id,
     planVersion: input.plan.version, stepId: input.step.id, phase: "execution" }, required: [
+    { key: "priorArtifactInput", sourceId: "execution:prior-artifact", role: "input", value: input.priorArtifactInput, optional: true },
     { key: "userAuthority", sourceId: "execution:user-authority", role: "goal", value: userAuthority, optional: true },
     { key: "currentPlanStep", sourceId: "execution:local-contract", role: "local_contract", value: {
           id: input.step.id,
           objective: input.step.objective,
           role: input.step.role,
-          requiredCapabilities: input.step.requiredCapabilities,
           executionBinding: projectExecutionContractBinding(input.step.executionBinding, input.step.successCriteria, input.contractEncoding),
-          resolvedToolNames,
           ...(input.step.evidenceContract === undefined ? {} : { evidenceContract: input.step.evidenceContract }),
           successCriteria: input.step.successCriteria,
         } },
@@ -91,43 +105,12 @@ export function buildStepRuntimeContextSnapshot(input: {
     { key: "decisionLedger", sourceId: "execution:accepted-decisions", role: "constraints", value: input.decisionLedger ?? [] },
     { key: "resolvedOperationBindings", sourceId: "execution:operation-bindings", role: "constraints", value: input.resolvedOperationBindings ?? [] },
   ], supporting: {
-        toolSelectionPolicy: {
-          executionBindingGuidesCurrentObjective: true,
-          instruction: "Use the step execution binding to understand the current objective, evidence contract, and preferred tool families. Choose among currently exposed Run-authorized tools to satisfy that contract.",
-          marginalBenefitDecision: "Before every next action, decide whether it has material expected benefit for an unmet current-step success criterion. Prefer the action with the greatest evidence or acceptance gain. Do not act merely to continue the loop: when no authorized action can materially improve the current evidence, directly submit a concise completion candidate with explicit caveats for the remaining gap.",
-          beforeWritingCustomCode: "Before writing a script or custom code to create, convert, inspect, or verify an artifact, check whether an exposed purpose-built Tool or loaded Skill workflow already handles that operation.",
-          ...(input.requiresFileOutput ? { incrementalProduction: "Use the loaded Skill's supported production path. Prove a small representative artifact through its build/check path before expanding large content; then validate meaningful batches against their current source versions. Keep verified material and repair the named issue locally. Prefer a check that resolves the present uncertainty over more unchecked authoring or rewriting a generator. Intermediate checks prove their own scope, not final usability or completion." } : {}),
-          beforeAcquiringEvidence: "Before searching, listing directories, reading source files, or re-running extraction, inspect resultBindings, stepDependencyContexts, and conversationReuseContext. Every Tool, Step, and Run result uses the same Runtime Result identity; relation=dependency and cross-Run continuation relations differ only in how the current step consumes that identity. Historical candidate summaries are discovery hints only: they are not current bound inputs, evidence, or read coverage. Use prepared bound content first. Only call read_result for an ID in readableResultIds; an unbound candidate is never a reader target. Reuse existing satisfied receipts, source summaries, and artifact references first; acquire new evidence only for missing, stale, unresolved conflicts, or explicitly refreshed requirements. A prior result's source lineage is provenance, not a reason to reacquire it. When successful scope-matched current-stage evidence conflicts with a dependency, use the current-stage evidence for this stage and preserve the dependency as provenance. When several missing facts are independent, batch the reads/searches/queries in the same turn instead of fetching one fact, waiting for assessment, and then fetching the next.",
-        },
+        ...(input.requiresFileOutput ? { artifactProductionGuidance: "Use the loaded Skill's supported production path. Prove a small representative artifact through its build/check path before expanding large content; then validate meaningful batches against their current source versions. Keep verified material and repair the named issue locally. Prefer a check that resolves the present uncertainty over more unchecked authoring or rewriting a generator. Intermediate checks prove their own scope, not final usability or completion." } : {}),
         ...(input.plan.admission === undefined ? {} : { planAdmission: input.plan.admission, roundScope: input.plan.roundScope,
           ...(input.plan.admission.mode === "provisional" ? { admissionBoundary: "Complete only the admitted local work and publish it for assessment. This Plan supports final targets without owning them. Its Result is intermediate evidence; final delivery requires a new admitted Plan. Existing grants and effect controls remain authoritative." } : {}) }),
-        evidenceProductionPolicy: {
-          instruction: "Reuse authorized Results first. Source observations must match the required source identity, current version and observed coverage. A kernel upload read can contribute those neutral observations across a changed execution method. Explicit Skill/workflow obligations still require their admitted producer; a similar evidence-kind label cannot replace that action.",
-          producers: input.step.executionBinding.evidenceProducers,
-        },
         ...(boundOutcomeConversion === undefined ? {} : { boundOutcomeConversion }),
-        decisionAuthority: {
-          instruction: "Every exact/required decisionLedger entry is a Runtime-authoritative user choice. Preserve its selected option IDs and identity references in downstream work. A changed choice requires a new Human-in-the-Loop request; do not substitute a related entity, option, or interpretation.",
-          conflicts: "If an exposed Tool declares identity or option binding fields, the Runtime rejects contradictory values before its effect and returns repair feedback. An explicit contradiction that survives in external evidence is retained as a delivery caveat, not treated as a missing HIL response.",
-        },
         stepSemanticFrame,
         planStepHandoffFrame,
-        downstreamPlanSteps: input.plan.steps
-          .filter((item) =>
-            item.id !== input.step.id
-            && item.retiredAt === undefined
-            && item.status !== "completed"
-            && item.dependencies.includes(input.step.id)
-          )
-          .map((item) => ({
-            id: item.id,
-            objective: item.objective,
-            requiredFacts: item.requiredFacts,
-            status: item.status,
-            requiredCapabilities: item.requiredCapabilities,
-            executionBinding: item.executionBinding,
-            successCriteria: item.successCriteria,
-          })),
         ...(stepDependencyContexts === undefined ? {} : { stepDependencyContexts }),
         ...(input.operationProfile.id === "data_analysis" && stepDependencyContexts !== undefined
           ? {
@@ -138,7 +121,7 @@ export function buildStepRuntimeContextSnapshot(input: {
         ...(hasStructuredJsonArtifactDependencies
           ? {
             structuredArtifactConsumptionDiscipline:
-              "Use Runtime-prepared bound evidence first; use read_result for missing windows. Read JSON files using computer_read_file select.kind=json; copy nextRead for paging. Use computer_inspect_table for structure and samples; computer_compute_table requires explicit table selections and source version, and computer_search_text when the needed location is unknown.",
+              "Use Runtime-prepared bound evidence first and read_result for missing windows. For workspace JSON use computer_read_file select.kind=json and nextRead for paging.",
           }
           : {}),
         ...(evidenceAcquisitionDiscipline === undefined ? {} : { evidenceAcquisitionDiscipline }),
@@ -164,7 +147,10 @@ export function buildStepRuntimeContextSnapshot(input: {
           ? {}
           : { conversationEvidenceLedger: input.conversationWorkingSet.evidenceLedger }),
         ...(conversationReuseContext === undefined ? {} : { conversationReuseContext }),
-        operationProfile: input.operationProfile,
+        // The paired profile below owns guidance; this view retains its identity.
+        operationProfile: input.systemProfileGuidanceProvided
+          ? { id: input.operationProfile.id, name: input.operationProfile.name, description: input.operationProfile.description }
+          : input.operationProfile,
         ...(skillExecutionRoots.length > 0 && input.requiresFileOutput
           ? { skillArtifactWorkflowDiscipline: skillArtifactWorkflowDiscipline(input.workspaceRoot, skillExecutionRoots) }
           : {}),
@@ -199,17 +185,65 @@ export function buildStepRuntimeContextSnapshot(input: {
               + "the summary and chunks actually inspected.",
           }
           : {}),
-  } });
+  } } satisfies Parameters<typeof assembleStageContext>[0];
+  const stageInputs = assembleStageContext(stageInput);
   const selected = stageInputs.view;
-  const suffix = [formatDynamicPromptContext(input.taskProfile), formatAvailableSkills(input.skills)].filter(Boolean).join("\n");
-  const render: Parameters<typeof bindStageContextSection>[2] = (view, primaryKeys, copies) => [
-    '<execution_context source="server">',
-    JSON.stringify(encodeSelectedContext(view, primaryKeys, [...USER_AUTHORITY_COPIES, ...copies]).view),
-    '</execution_context>', suffix,
-  ].filter(Boolean).join("\n");
+  const suffix = [formatDynamicPromptContext(input.taskProfile, input.systemProfileGuidanceProvided === true), formatAvailableSkills(input.skills)].filter(Boolean).join("\n");
+  const renderExecutionContext = (view: Readonly<Record<string, unknown>>, primaryKeys: readonly string[],
+    copies: readonly import("./stage-context-sharing.ts").StageContextCopy[], root = "execution_context") => {
+    const encoded: Readonly<Record<string, unknown>> = encodeSelectedContext(view, primaryKeys, [...USER_AUTHORITY_COPIES,
+      { primary: ["currentPlanStep", "evidenceContract"], duplicate: ["planStepHandoffFrame", "currentStep", "evidenceContract"] },
+      { primary: ["stepSemanticFrame", "completionBoundary"], duplicate: ["planStepHandoffFrame", "currentStep", "evidenceContract", "requiredKinds"] },
+      ...(input.step.executionBinding.evaluationContract?.requirements ?? []).flatMap((requirement, index) => {
+        const criterion = input.step.successCriteria.findIndex(item => JSON.stringify(item) === JSON.stringify(requirement.criterion));
+        return criterion < 0 ? [] : [{ primary: ["currentPlanStep", "successCriteria", String(criterion)],
+          duplicate: ["currentPlanStep", "executionBinding", "evaluationContract", "requirements", String(index), "criterion"] }];
+      }),
+      ...copies]).view;
+    // This phase owns the order of its already selected values. Protecting
+    // exact reference anchors above must not put changing decision metadata
+    // before the work contract. Reordering preserves every key and reference.
+    const decisionKeys = ["runtimeResultContext", "decisionWorkingSet", "loopStepFrame", "contextOrganization",
+      "userAuthority", "decisionLedger", "resolvedOperationBindings"];
+    const decisionSet = new Set(decisionKeys);
+    const ordered = Object.fromEntries([
+      ...Object.entries(encoded).filter(([key]) => !decisionSet.has(key)),
+      ...decisionKeys.filter(key => Object.hasOwn(encoded, key)).map(key => [key, encoded[key]]),
+    ]);
+    return [
+      `<${root} source="server">`,
+      JSON.stringify(ordered),
+      `</${root}>`,
+    ].join("\n");
+  };
+  const render: Parameters<typeof bindStageContextSection>[2] = renderExecutionContext;
+  const renderWorkSplit: NonNullable<Parameters<typeof bindStageContextSection>[3]> = (view, primaryKeys, copies) => {
+    const { currentPlanStep: _combined, ...current } = view;
+    const { executionBinding, ...work } = view.currentPlanStep as {
+      executionBinding: { evaluationContract?: unknown } & Readonly<Record<string, unknown>>;
+    } & Readonly<Record<string, unknown>>;
+    const { evaluationContract, ...currentExecutionBinding } = executionBinding;
+    // Evaluation references and criteria stay in one encoding root. The live
+    // operation/source binding remains with current permissions in the tail.
+    const admitted = { currentPlanStep: { ...work,
+      ...(evaluationContract === undefined ? {} : { executionBinding: { evaluationContract } }) } };
+    return {
+      stableContent: renderExecutionContext(admitted, ["currentPlanStep"], []),
+      dynamicContent: renderExecutionContext({ currentExecutionBinding, ...current },
+        primaryKeys.filter(key => key !== "currentPlanStep"),
+        copies.filter(copy => copy.primary[0] !== "currentPlanStep" && copy.duplicate[0] !== "currentPlanStep"), "execution_state"),
+    };
+  };
   const blocks = renderPromptBlocks([{ key: "runtime.base", contextNeeds: stageInputs.needs,
-    contextSources: stageInputs.sources, content: render(selected, stageInputs.primaryKeys, []) }]);
-  bindStageContextSection(blocks.promptSections.sections[0]!, stageInputs, render);
+    contextSources: stageInputs.sources, content: render(selected, stageInputs.primaryKeys, []),
+    historyPrefixV2: renderWorkSplit(selected, stageInputs.primaryKeys, []) },
+    { key: "runtime.execution-guidance", stability: "stable", content: EXECUTION_GUIDANCE },
+    { key: "runtime.profile", content: suffix, contextSources: [contextValueSource(
+      "execution:profile-guidance", projectTaskProfileForPrompt(input.taskProfile, input.systemProfileGuidanceProvided === true),
+      { runId: input.plan.runId, planId: input.plan.id, stepId: input.step.id, phase: "execution" }),
+    ] },
+  ]);
+  bindStageContextSection(blocks.promptSections.sections[0]!, stageInputs, render, renderWorkSplit);
   return {
     phase: "execution", resultBindings,
     ...(input.userAuthority === undefined ? {} : { userAuthority: input.userAuthority }),
@@ -272,7 +306,7 @@ function buildPlanStepHandoffFrame(
       readonly mode: "current_to_next";
       readonly currentStepId: string;
       readonly instruction: string;
-      readonly currentStep: StepHandoffStep;
+      readonly currentStep: Omit<StepHandoffStep, "objective">;
       readonly nextStage: {
         readonly kind: "direct_dependents" | "next_pending";
         readonly steps: readonly StepHandoffNextStep[];
@@ -291,7 +325,7 @@ function buildPlanStepHandoffFrame(
       readonly mode: "terminal_current_only";
       readonly currentStepId: string;
       readonly instruction: string;
-      readonly currentStep: StepHandoffStep;
+      readonly currentStep: Omit<StepHandoffStep, "objective">;
       readonly handoffContract: {
         readonly reusableEvidenceKinds: readonly EvidenceKind[];
         readonly resultPublicationPolicy: string;
@@ -299,7 +333,8 @@ function buildPlanStepHandoffFrame(
         readonly forbiddenMoves: readonly string[];
       };
     } {
-  const currentStep = compactHandoffStep(step, frame.completionBoundary);
+  // The formal current objective is already directly visible in currentPlanStep.
+  const { objective: _currentObjective, ...currentStep } = compactHandoffStep(step, frame.completionBoundary);
   const reusableEvidenceKinds = reusableEvidenceKindsForStep(step);
   const nextStage = findNextStage(step, plan);
   if (nextStage.steps.length === 0) {
@@ -526,8 +561,6 @@ export function buildStepToolProgressPolicy(input: {
     scope: stepRequiresArtifactEvidence(input.step)
       ? "artifact"
       : stepRequiresSourceEvidence(requiredKinds) ? "source" : "generic",
-    additionalExploratoryToolNames: stepResolvedToolNames(input.step),
-    additionalEvidenceProducingToolNames: stepResolvedToolNames(input.step),
   });
 }
 
@@ -747,7 +780,7 @@ function summarizeStepEvidence(evidence: StepEvidence | undefined): {
 function buildConversationReuseContext(
   workset: ConversationWorkingSet | undefined,
   resultBindings: readonly RuntimeResultBinding[],
-  canReadBoundResults: boolean,
+  readable: ReadonlySet<string> | undefined,
 ):
   | {
       readonly schema: "agentloop.conversationReuseContext/v2";
@@ -782,7 +815,7 @@ function buildConversationReuseContext(
     goal: card.goal,
     status: "candidate_only" as const,
   }]);
-  const readableResultIds = canReadBoundResults ? resultBindings.map(binding => binding.result.resultId) : [];
+  const readableResultIds = [...boundResultIds].filter(id => readable?.has(id));
   const sourceSummaries = workset.evidenceLedger?.sourceSummaries ?? [];
   const completedStepContexts = workset.completedStepContexts ?? [];
   const userDecisions = workset.userDecisions ?? [];

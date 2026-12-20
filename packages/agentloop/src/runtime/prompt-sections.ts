@@ -12,6 +12,7 @@ export interface PromptBlock {
   /** Alternative valid representations, built from the same typed source. */
   readonly stableContent?: string;
   readonly dynamicContent?: string;
+  readonly historyPrefixV2?: RuntimePromptSections["sections"][number]["historyPrefixV2"];
   /** Renderer-owned exact sources; transient, never serialized to a provider. */
   readonly contextSources?: readonly ContextProjectionNeed[];
   /** Phase-owned required input; never inferred from this block's content. */
@@ -27,7 +28,8 @@ export function renderPromptBlocks(blocks: readonly PromptBlock[], separator = "
       ...(block.stableContent === undefined ? [] : [{ key: `${block.key}.body`, stability: "stable" as const, content: block.stableContent }]),
       ...(block.dynamicContent === undefined ? [] : [{ key: `${block.key}.identity`, stability: "dynamic" as const, content: block.dynamicContent }]),
     ]
-    : [{ key: block.key, stability: block.stability ?? "dynamic", content: block.content }]));
+    : [{ key: block.key, stability: block.stability ?? "dynamic", content: block.content,
+        ...(block.historyPrefixV2 === undefined ? {} : { historyPrefixV2: block.historyPrefixV2 }) }]));
   for (const block of blocks) {
     // Alternate stable/dynamic representations need their own source mapping.
     // Do not project a legacy-only witness onto either alternate by assumption.
@@ -59,7 +61,14 @@ export function assertPromptSections(value: RuntimePromptSections, content: stri
       throw new TypeError("Invalid prompt section");
     }
     keys.add(section.key);
-    bytes += Buffer.byteLength(section.content);
+    const split = section.historyPrefixV2;
+    if (split !== undefined && (!split || section.key !== "runtime.base" || section.stability !== "dynamic"
+      || typeof split.stableContent !== "string" || split.stableContent.length === 0
+      || typeof split.dynamicContent !== "string" || split.dynamicContent.length === 0)) {
+      throw new TypeError("Invalid history-prefix-v2 work split");
+    }
+    bytes += Buffer.byteLength(section.content) + (split === undefined ? 0
+      : Buffer.byteLength(split.stableContent) + Buffer.byteLength(split.dynamicContent));
     if (bytes > 16 * 1024 * 1024) throw new TypeError("Prompt sections exceed size limit");
   }
 }
@@ -78,11 +87,17 @@ export function appendDynamicPromptSection(content: string, sections: RuntimePro
 
 export function assertModelPromptSections(invocation: import("./contracts.ts").ModelInvocation): void {
   if (invocation.promptLayout !== undefined) assertPromptLayout(invocation.promptLayout);
-  if (invocation.systemPromptSections !== undefined) assertPromptSections(invocation.systemPromptSections, invocation.systemPrompt);
+  if (invocation.systemPromptSections !== undefined) {
+    assertPromptSections(invocation.systemPromptSections, invocation.systemPrompt);
+    if (invocation.systemPromptSections.sections.some(section => section.historyPrefixV2 !== undefined)) throw new TypeError("Work split requires Runtime context");
+  }
   const context = invocation.runtimeContext;
   if (context?.promptSections !== undefined) {
     if (typeof context.content !== "string") throw new TypeError("Invalid Runtime context content");
     assertPromptSections(context.promptSections, context.content);
+    if (context.phase !== "execution" && context.promptSections.sections.some(section => section.historyPrefixV2 !== undefined)) {
+      throw new TypeError("Work split requires execution context");
+    }
     if (!context.promptSections.sections.some(section => section.key === "runtime.base")) throw new TypeError("Missing runtime base prompt section");
   }
 }

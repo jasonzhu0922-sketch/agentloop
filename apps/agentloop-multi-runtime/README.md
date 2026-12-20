@@ -15,8 +15,11 @@ Desktop → @zhujun/agentloop-local-runtime → 本机 Runtime
 
 ## 执行与升级边界
 
+HIL 补传统一覆盖规划、执行与恢复阶段，沿用同一上传和资源导入协议；旧 `file_ref` 问题保留引用输入。兼容范围与验证结果见 [HIL 上传记录](../../docs/hil-upload-unification-results-20261212.md)。
+
 - `/v1/tasks` 和 `/v2/tasks` 只接受 `cloud_pool` 与 `dataPolicy.mode=cloud`；新任务不接受本机目录 scope、设备上传源、个人 Connector 或 `local:` 模型。
 - 上传文件通过 Router 的 `attachmentIds` 管理，由获分配的 Host 受控导入；浏览器不能提供文件绝对路径或自造 `resourceRefs`。
+- 新的 v2 规划可在会话解析或规划阶段通过 `run.waiting_user` 请求必要输入、决定或授权。`source_files` 控件可在等待期间补传文件；Router 按当前 HIL 请求校验用户和会话，并以短期导入授权交给原 Host，导入完成后关闭授权，不改写原始派发。Runtime 接受实际来源身份后继续同一 Run。此功能需同时更新 Router、Host 和 Web；旧客户端的普通 HIL 控件保持原协议，新文件控件需升级客户端。新迁移 `router/0010_human_loop_resource_imports` 在 Router 启动时应用。
 - Router 不再装配设备注册、配对、反向 WebSocket、Local Agent 发布目录和管理 API。旧 Agent 客户端无法继续连接。
 - 历史数据库迁移定义及旧任务、设备记录保留，不删除运行数据、不把旧本机会话改写为云端会话。旧本机会话不可继续派发；本机文件和任务请在 Desktop 中处理。两个应用之间没有自动数据迁移。
 - 旧本机安装目录和设备数据由操作人备份后自行处置；本次源码清理不会卸载设备上的旧版本，也不会更改生产服务。
@@ -79,7 +82,7 @@ Host 装配浏览器验证器时探测实际 Chromium 启动路径。
 
 ## 完成评估模式
 
-新 Run 默认使用 `auto_approve`：Runtime 写入自动通过的 assessment，不再为终态前的语义评估额外调用模型；TerminalCommitter 的当前产物、证据、交付绑定和 evaluation contract 校验仍会执行。设置 `AGENTLOOP_STEP_ASSESSMENT_MODE=model` 可让新 Run 恢复模型评估。模式会持久化在 Canonical Run State；缺少该字段的历史 Run 继续走模型评估。
+新 Run 默认使用 `model`：模型只按用户要求评估候选结果集，不执行过程审查或 Skill QA。显式设置 `AGENTLOOP_STEP_ASSESSMENT_MODE=auto_approve` 才会跳过模型语义评估；Runtime 的产物、证据、交付绑定和 evaluation contract 校验仍会执行。模式会持久化在 Canonical Run State；缺少该字段的历史 Run 继续走模型评估。
 
 管理端 **运行设置**（`/admin/evaluation`）统一配置“答案评估”和“前缀缓存”，保存到 Router 的 SQL 管理库并记录审计。评估方式包括自动批准/模型评估，前缀布局包括兼容布局/稳定指令前缀/长历史前缀。保存后需重启 Runtime Host 才用于新任务；页面按有效心跳显示每个实例的实际配置，未上报、离线及待重启的实例不会显示为已生效。不会自动重启或切换正在运行的任务。
 
@@ -116,7 +119,13 @@ Router 使用 `PLATFORM_INTEGRATION_KEY_PATH`（默认 `./data/private/integrati
 尚未保存统一 MCP 目录时，Cloud Runtime Host 默认读取 `config/mcp-servers.json`，可通过 `MCP_SERVERS_CONFIG_PATH` 指向部署专用文件。该仓库提供的默认配置保留可直接填写的 MCP key 占位符：`query_parameter` + `value` 用于 query 参数，`api_key_header` + `value` 用于 API-Key Header。生产部署仍建议使用环境变量形式（`query` + `secretEnv` 或 `headers_env` + `headerEnvs`），避免把真实密钥写入配置文件。此部署文件模式下，每个 Cloud Host 装载自己的 MCP 配置和对应密钥；连接或发现失败会记录为该 Host 的 MCP 启动诊断，其他已装载工具仍可运行。
 
 
-部署文件模式下，在同一个 `servers` 数组中注册多个服务即可。每项的 `key` 必须唯一：它决定工具名的 `mcp_<key>_<tool>` 命名空间和 ToolSource 身份。当前支持 HTTP MCP；每个服务可独立设置认证、信任级别、允许/阻止工具、别名和能力。Cloud Host 由内核 MCP loader 解析认证配置。示例：
+部署文件模式下，在同一个 `servers` 数组中注册多个服务即可。每项的 `key` 必须唯一，它决定工具名的 `mcp_<key>_<tool>` 命名空间和 ToolSource 身份。当前支持 HTTP MCP。每个服务可独立设置认证、信任级别、允许或阻止的工具以及别名。使用 `operationCapabilities` 为实际发现的每个操作声明可独立选择的业务能力。Cloud Host 由内核 MCP loader 解析认证配置。
+
+[高德能力示例](config/mcp-servers.example.json)使用单个连接，在同一来源下分别声明测距、各出行方式的路线、地址与坐标转换、IP 定位、地点查询、行程地图、导航和打车链接及天气。仅计算两点之间的距离时，选择 `spatial_planning.distance`。从地名规划驾车路线时，可组合 `spatial_planning.geocode` 与 `spatial_planning.route.driving`。当输入已经给出坐标时，可直接选驾车路线。
+
+本地 PostgreSQL 统一目录里已有高德注册时，可在本目录运行 `node scripts/update-amap-capabilities.mjs <server-key>` 预览更新。服务空闲时加上 `--apply` 保存，随后重启使用该高德服务的 Host。脚本保留服务标识、凭据和授权，并且只替换原有粗粒度能力。
+
+下面的示例展示多服务注册与认证。
 
 ```json
 {
@@ -360,6 +369,10 @@ Router 与 Runtime Host 启动时会各自执行其版本化 TiDB 迁移；`rebu
 用户只拥有一个 Agent 时无需选择；获得多个 Agent 授权后，侧栏工作区入口提供搜索选择面板，手机提供顶栏入口。每个 Agent 保留自己的会话与草稿；切换不会更改已有 Run 的执行绑定。当前本机仅启动 general 兼容实例，Report/HR 需按受信任模块部署与授权后才会出现。
 
 ## Report Agent 无头模块
+
+基于 Report 接入方式编写的通用开发文档见[子 Agent 开发与接入指引](../../docs/sub-agent-development-and-integration-guide.md)，职责划分和待讨论问题见[边界与优化讨论](../../docs/sub-agent-boundary-discussion-20261212.md)。
+
+D1–D5 的源码改造与验证见[实施记录](../../docs/sub-agent-boundaries-d1-d5-results-20261213.md)。新模块使用 skillSelection、planningKnowledge 和标准 tools 贡献；平台配置使用 agentloop.platformConfig/v2，旧 grants 初始化与管理接口已移除。
 
 源码位于 [`agents/report-agent/`](agents/report-agent/README.md)，模块入口为 `module.mjs`。业务 Skill、Python 运行库、规划上下文和系统规则均在本仓库维护，打包、测试和 Runtime 不读取旧 Report 应用仓库。平台继续统一提供账号、模型、会话和执行宿主。
 

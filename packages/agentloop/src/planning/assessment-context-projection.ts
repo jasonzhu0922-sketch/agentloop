@@ -11,7 +11,7 @@ export function projectAssessmentContext(input: Readonly<Record<string, unknown>
   const primaryView = Object.keys(input).indexOf("canonicalIntent") >= 0
     && Object.keys(input).indexOf("canonicalIntent") < Object.keys(input).indexOf("canonicalRunState");
   const project = (view: Readonly<Record<string, unknown>>) => projectEvidenceContext(view, { primaryKeys: primaryView ? [
-    "contextOrganization", "canonicalIntent", "userAuthority", "step", "assessmentGaps", "boundResultEvidence", "currentDecisionView",
+    "contextOrganization", "canonicalIntent", "userAuthority", "resultContext", "step", "assessmentGaps", "boundResultEvidence", "currentDecisionView",
   ] : undefined });
   const originalCharacters = JSON.stringify(input).length;
   // These copies are declared by the assessment producer. Keep the current

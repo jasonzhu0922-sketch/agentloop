@@ -38,6 +38,18 @@ test("classifies execution failures without treating prepare rejection or cancel
   assert.equal(classifyExecutionFailure({ operationStatus: "unknown", failurePhase: "execute", recoverableRead: true }), "execution_error");
 });
 
+test("an execution error follows the ordinary bounded correction budget", () => {
+  const guard = new ExecutionFailureGuard();
+  const blocked = guard.observe({
+    ...failed({ toolCallId: "blocked-replay", failurePhase: "execute", operationStatus: "unknown", invocationStatus: "failed" }),
+  });
+  assert.equal(blocked.decision, "continue");
+  assert.equal(blocked.shouldReview, false);
+  assert.equal(blocked.shouldRecover, false);
+  assert.equal(blocked.summary.totalFailures, 1);
+  assert.match(blocked.reason, /bounded repair/u);
+});
+
 test("a structured read_result correction gets a bounded repair opportunity and participates in failure accounting", () => {
   const guard = new ExecutionFailureGuard();
   const result = guard.observe({

@@ -25,14 +25,16 @@ interface ReadResultInput {
 export function createResultTool(repository: RuntimeResultRepository, options?: { readonly resolveEventData: (data: Readonly<Record<string, unknown>>, context: import("./tool-registry.ts").ToolExecutionContext) => Promise<Readonly<Record<string, unknown>>> }): RuntimeTool<ReadResultInput> {
   const tool: RuntimeTool<ReadResultInput> = {
     name: RESULT_READER_NAME,
+    scopeRole: "base",
+    assessmentResult: { kind: "context" },
     effect: "read",
-    description: "Read authorized committed Runtime evidence by opaque resultId, never a path. Omit selectors for a bounded text window; pointer selects JSON values (/stdout or /stderr for commands), offset/limit page arrays in the persisted Result window, characterOffset/characterLimit page strings (max 12000). Copy nextRead to continue. JSON file-read receipts expose resultPointer for this stored envelope; sourcePointer addresses the original file. view=step_history with pointer=/entries locates current-Step calls; view=producer_exchange plus toolCallId reads their exact exchange. History views do not consume dependency results.",
+    description: "Read bounded exact windows of authorized committed Runtime evidence without replaying producers or restoring revoked access. Copy nextRead to continue; history views do not consume dependency Results.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       required: ["resultId"],
       properties: {
-        view: { type: "string", enum: ["result", "step_history", "producer_exchange"] },
+        view: { type: "string", enum: ["result", "step_history", "producer_exchange"], description: "Defaults to result. step_history with /entries locates current-Step calls; producer_exchange requires toolCallId for an exact exchange." },
         toolCallId: { type: "string", minLength: 1, maxLength: 200 },
         assistantEventSeq: { type: "integer", minimum: 1, description: "Exact history index event sequence to disambiguate a reused ToolCall id" },
         resultId: {
@@ -42,9 +44,9 @@ export function createResultTool(repository: RuntimeResultRepository, options?: 
           pattern: RUNTIME_RESULT_ID_PATTERN,
           description: "Complete opaque resultId copied exactly from agentloop.resultRef/v1; abbreviated prefixes are invalid.",
         },
-        pointer: { type: "string", minLength: 1, maxLength: 2_000 },
-        offset: { type: "integer", minimum: 0 },
-        limit: { type: "integer", minimum: 1, maximum: MAX_RESULT_ARRAY_ITEMS },
+        pointer: { type: "string", minLength: 1, maxLength: 2_000, description: "JSON Pointer into the persisted Result (for commands /stdout or /stderr). Copy resultPointer from file-read receipts; sourcePointer belongs to the original file." },
+        offset: { type: "integer", minimum: 0, description: "Array offset in the persisted Result window, not the original source offset; defaults to 0." },
+        limit: { type: "integer", minimum: 1, maximum: MAX_RESULT_ARRAY_ITEMS, description: "Maximum array items per window. Defaults to 50. Follow nextRead when the character budget fits fewer items." },
         characterOffset: { type: "integer", minimum: 0 },
         characterLimit: { type: "integer", minimum: 1, maximum: MAX_RESULT_WINDOW_CHARACTERS },
       },
@@ -80,6 +82,9 @@ export function createResultTool(repository: RuntimeResultRepository, options?: 
       if (input === null || typeof input !== "object" || Array.isArray(input)) throw badRequest("arguments must be an object");
       const value = input as Record<string, unknown>;
       const unknown = Object.keys(value).find(key => !["resultId", "view", "toolCallId", "assistantEventSeq", "pointer", "offset", "limit", "characterOffset", "characterLimit"].includes(key));
+      if (unknown === "itemOffset" || unknown === "itemCount") {
+        throw badRequest(`read_result.${unknown} is not allowed. For an array in the committed Result, use its resultId, pointer, offset and limit. For a saved file, copy its computer_read_file continuation with select.queries.`);
+      }
       if (unknown !== undefined) throw badRequest(`read_result.${unknown} is not allowed; file paths and selectors belong to computer_read_file`);
       const resultId = typeof value.resultId === "string" ? value.resultId.trim() : "";
       if (!isRuntimeResultId(resultId)) {
@@ -191,15 +196,22 @@ export function createResultTool(repository: RuntimeResultRepository, options?: 
       let value = selectedArray === undefined
         ? selected
         : selectedArray.slice(input.offset, input.offset + input.limit);
-      if (selectedArray && context.readAdmission && !context.readAdmission.fits) {
-        const window: unknown[] = [];
+      if (selectedArray) {
+        // limit is an upper bound. Preserve item boundaries and keep an
+        // oversized next item at its original offset for child navigation.
+        let size = 2, count = 0;
         for (const item of value as unknown[]) {
-          if (JSON.stringify([...window, item]).length > valueCapacity) break;
-          window.push(item);
+          size += JSON.stringify(item).length + (count ? 1 : 0);
+          if (size > valueCapacity) break;
+          count++;
         }
-        value = window;
-        if (!window.length && selectedArray.length > input.offset) throw badRequest("One required Result item exceeds context read capacity; select child pointers or use a larger window", {
-          reason: "necessary_item_exceeds_capacity", resultId: input.resultId, pointer: input.pointer, valueCapacity });
+        if (!count && selectedArray.length > input.offset) {
+          if (valueCapacity < MAX_RESULT_WINDOW_CHARACTERS) throw badRequest("One required Result item exceeds context read capacity; select child pointers or use a larger window", {
+            reason: "necessary_item_exceeds_capacity", resultId: input.resultId, pointer: input.pointer, valueCapacity });
+          const item = [selectedArray[input.offset]];
+          throw oversizedJsonSelection(input, item, JSON.stringify(item).length, valueCapacity, resultVersion);
+        }
+        value = (value as unknown[]).slice(0, count);
       }
       const serialized = JSON.stringify(value);
       if (serialized.length > valueCapacity) {
@@ -273,27 +285,14 @@ export function createResultTool(repository: RuntimeResultRepository, options?: 
 function oversizedJsonSelection(input: ReadResultInput, value: unknown, characters: number, maximum: number, version: string) {
   const pointer = input.pointer!;
   const array = Array.isArray(value);
-  const blockingIndex = array ? value.findIndex(item => JSON.stringify([item]).length > maximum) : -1;
-  const reason = array ? blockingIndex >= 0 ? "array_item_too_large" : "array_window_too_large" : "object_too_large";
-  const repair = reason === "array_item_too_large"
+  const reason = array ? "array_item_too_large" : "object_too_large";
+  const repair = array
     ? "An individual array item exceeds the window; reducing limit cannot split that item. Select its children or page a string child."
-    : array ? "Multiple items exceed the window together. Reduce limit using the supplied bounded array window."
-      : "Select children of this object; each listed read is a partial selection, not completion of the requested content.";
+    : "Select children of this object; each listed read is a partial selection, not completion of the requested content.";
   const children = childStructure(value, pointer, array ? input.offset : 0);
-  let suggestedRead: Record<string, unknown> | undefined;
-  if (array && blockingIndex < 0) {
-    let count = 0, size = 2;
-    for (const item of value) {
-      const next = JSON.stringify(item).length + (count ? 1 : 0);
-      if (size + next > maximum) break;
-      size += next; count++;
-    }
-    if (count) suggestedRead = resultReadCall(input, pointer, { offset: input.offset, limit: count });
-  } else {
-    suggestedRead = array
-      ? boundedResultReadCall(value[blockingIndex], `${pointer}/${input.offset + blockingIndex}`, input, maximum)
-      : boundedResultReadCall(value, pointer, input, maximum);
-  }
+  const suggestedRead = array
+    ? boundedResultReadCall(value[0], `${pointer}/${input.offset}`, input, maximum)
+    : boundedResultReadCall(value, pointer, input, maximum);
   return badRequest(
     `Selected Runtime result ${pointer} is a ${jsonType(value)} whose serialized value is ${characters} characters, above the ${maximum}-character model window. ${repair} characterLimit applies only when the selected value is a string.`,
     { schema: "agentloop.resultReadDiagnostic/v1", namespace: "runtime_result_envelope",
@@ -302,7 +301,7 @@ function oversizedJsonSelection(input: ReadResultInput, value: unknown, characte
       ...(input.assistantEventSeq === undefined ? {} : { assistantEventSeq: input.assistantEventSeq }),
       selectedType: jsonType(value), selectedCharacters: characters, maximumCharacters: maximum,
       ...(array ? { offset: input.offset, selectedItems: value.length,
-        ...(blockingIndex < 0 ? {} : { blockingPointer: `${pointer}/${input.offset + blockingIndex}` }) } : {}),
+        blockingPointer: `${pointer}/${input.offset}` } : {}),
       childPointers: children.map(child => child.pointer), children,
       omittedChildPointers: Math.max(0, (array ? value.length : isRecord(value) ? Object.keys(value).length : 0) - children.length),
       repair: repair + " characterLimit applies only when the selected value is a string.",
@@ -369,7 +368,7 @@ function readTextWindow(
   };
 }
 
-function resolveJsonPointer(document: unknown, pointer: string): unknown {
+export function resolveJsonPointer(document: unknown, pointer: string): unknown {
   if (pointer === "") return document;
   if (!pointer.startsWith("/")) throw badRequest("pointer must be a JSON Pointer beginning with /");
   let current = document;

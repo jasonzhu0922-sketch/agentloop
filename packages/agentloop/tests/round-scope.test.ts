@@ -1,3 +1,5 @@
+import { registeredTestTools } from "./registered-runtime-tools.ts";
+import { planningCapabilitiesFromTools } from "../src/planning/step-execution-binding.ts";
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { AppDatabase } from '../src/storage/database.ts';
@@ -8,18 +10,17 @@ import { ModelPlanner } from '../src/planning/planner.ts';
 import { admitPlan } from '../src/planning/admission.ts';
 import { createCanonicalRunState } from '../src/runtime/canonical-run-state.ts';
 import { understandTask } from '../src/runtime/task-intent.ts';
-import { planningCapabilitiesFromToolNames } from '../src/planning/step-execution-binding.ts';
 import type { PlanProposal, RoundScope } from '../src/planning/contracts.ts';
 import { TEST_MODEL_LIMITS, approvingTestAssessor } from './runtime-test-helpers.ts';
 
 const goal = 'Research the supplied records, then decide how to explain the main problem and deliver an action plan.';
-const scope: RoundScope = { kind: 'prerequisite', targetIds: ['report'], purpose: 'Identify the material problems before choosing a solution',
+const scope: RoundScope = { kind: 'prerequisite', targetIds: ['answer'], purpose: 'Identify the material problems before choosing a solution',
   completionBoundary: 'Record evidence-backed findings and remaining uncertainties', continuation: 'Plan actions based on the findings' };
 
 function state() {
   return createCanonicalRunState({ runId: 'research-run', userInput: goal, understanding: understandTask({ objective: goal, evidenceDemand: 'source_grounded', resolvedTaskIntent: {
     schema: 'agentloop.conversationTaskIntent/v1', operation: 'analysis', requiresExecution: true,
-    deliverables: [{ targetId: 'report', purpose: goal, expectedArtifactCount: 1, action: 'none', kind: 'none', surface: 'conversation' }],
+    deliverables: [{ targetId: 'answer', purpose: goal, expectedArtifactCount: 1, action: 'none', kind: 'none', surface: 'conversation' }],
   } }) });
 }
 
@@ -30,21 +31,21 @@ function proposal(): PlanProposal {
 }
 
 const toolNames = ['websearch', 'webfetch'];
-const capabilities = planningCapabilitiesFromToolNames(toolNames);
+const capabilities = planningCapabilitiesFromTools(registeredTestTools(toolNames));
 
 test('an explicit prerequisite Round can advance one final target without owning or accepting it', () => {
   const canonicalState = state();
-  const plan = admitPlan({ runId: canonicalState.runId, canonicalState, proposal: proposal(), availableSkills: [], availableToolNames: new Set(toolNames), availableCapabilities: capabilities });
+  const plan = admitPlan({ runId: canonicalState.runId, canonicalState, proposal: proposal(), availableSkills: [], availableToolNames: new Set(toolNames), availableTools: registeredTestTools(new Set(toolNames)), availableCapabilities: capabilities });
   assert.equal(plan.roundScope?.kind, 'prerequisite');
   assert.deepEqual(plan.steps[0]!.executionBinding.targetIds, []);
-  assert.equal(canonicalState.targets.report?.status, 'open');
+  assert.equal(canonicalState.targets.answer?.status, 'open');
   assert.ok(plan.steps[0]!.successCriteria.some((criterion) => criterion.id === 'round_completion'));
   for (const invalid of [
     { ...proposal(), roundScope: { ...scope, targetIds: ['invented'] } },
-    { ...proposal(), steps: proposal().steps.map(step => ({ ...step, targetIds: ['report'] })) },
+    { ...proposal(), steps: proposal().steps.map(step => ({ ...step, targetIds: ['answer'] })) },
     { ...proposal(), steps: proposal().steps.map(step => ({ ...step, evidenceContract: undefined })) },
     { ...proposal(), roundScope: undefined },
-  ]) assert.throws(() => admitPlan({ runId: canonicalState.runId, canonicalState, proposal: invalid, availableSkills: [], availableToolNames: new Set(toolNames), availableCapabilities: capabilities }));
+  ]) assert.throws(() => admitPlan({ runId: canonicalState.runId, canonicalState, proposal: invalid, availableSkills: [], availableToolNames: new Set(toolNames), availableTools: registeredTestTools(new Set(toolNames)), availableCapabilities: capabilities }));
 });
 
 test('ModelPlanner can submit a research-only Round and its scope survives Plan persistence', async () => {
@@ -52,12 +53,12 @@ test('ModelPlanner can submit a research-only Round and its scope survives Plan 
   const database = new AppDatabase(':memory:');
   try {
     const planner = new ModelPlanner({ limits: TEST_MODEL_LIMITS, complete: async () => ({ content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'research-plan', name: 'submit_outcome_plan', arguments: {
-      schema: 'agentloop.outcomePlan/v2', goal, shape: 'single_leaf', roundScope: scope, selectedSkillRoles: [],
-      leaves: [{ id: 'research', objective: scope.purpose, requiredFacts: [], dependsOn: [], role: 'fact_acquisition', skillIds: [], requiredCapabilities: ['web_research'],
-        sourceConstraint: null, targetIds: [], evidenceContract: { requiredKinds: ['source_summary'], caveatPolicy: 'mark_unverified_facts' } }],
+      schema: 'agentloop.planDraft/v2', roundScope: scope,
+      leaves: [{ key: 'research', objective: scope.purpose, role: 'fact_acquisition', targetIds: [],
+        execution: { kind: 'capabilities', capabilityIds: ['web_research'] }, receipts: ['source_summary'] } ],
     } }] }) });
-    const planned = await planner.plan({ runId: canonicalState.runId, canonicalState, availableSkills: [], availableToolNames: toolNames, availableCapabilities: capabilities });
-    const plan = admitPlan({ runId: canonicalState.runId, canonicalState, proposal: planned, availableSkills: [], availableToolNames: new Set(toolNames), availableCapabilities: capabilities });
+    const planned = await planner.plan({ runId: canonicalState.runId, canonicalState, availableSkills: [], availableToolNames: toolNames, availableTools: registeredTestTools(toolNames), availableCapabilities: capabilities });
+    const plan = admitPlan({ runId: canonicalState.runId, canonicalState, proposal: planned, availableSkills: [], availableToolNames: new Set(toolNames), availableTools: registeredTestTools(new Set(toolNames)), availableCapabilities: capabilities });
     await database.prepare("INSERT INTO runs(id, owner_user_id, depth, allow_dangerous_tools, status, input, created_at) VALUES (?, 'owner', 0, 0, 'running', ?, 1)").run(canonicalState.runId, goal);
     const stored = await new PlanRepository(database).create(plan);
     assert.deepEqual(stored.roundScope, scope);
@@ -71,8 +72,8 @@ test('ModelPlanner admits Steer planning when the existing Plan and conversation
   const canonicalState = { ...original, intent: { ...original.intent, turnResolution: {
     schema: 'agentloop.conversationTurnResolution/v1' as const, mode: 'execute' as const, relation: 'refine_prior' as const,
     inputMode: 'prior_result' as const, targetResult: result, effectiveGoal: goal,
-    taskIntent: { schema: 'agentloop.conversationTaskIntent/v1' as const, operation: 'analysis' as const, requiresExecution: true,
-      deliverables: [{ targetId: 'report', purpose: goal, expectedArtifactCount: 1, action: 'none' as const, kind: 'none' as const, surface: 'conversation' as const }] },
+    taskIntent: { schema: 'agentloop.conversationTaskIntent/v1', operation: 'analysis', requiresExecution: true,
+      deliverables: [{ targetId: 'answer', purpose: goal, expectedArtifactCount: 1, action: 'none', kind: 'none', surface: 'conversation' }] } as const,
     evidenceStrategy: 'source_grounded' as const, evidenceDemand: 'source_grounded' as const,
     sourceBinding: { mode: 'none' as const, visibleDirectoryIds: [] }, userConstraints: [], memoryAction: 'none' as const, memoryIntents: [], source: 'model' as const,
   } } };
@@ -80,12 +81,12 @@ test('ModelPlanner admits Steer planning when the existing Plan and conversation
   const planner = new ModelPlanner({ limits: TEST_MODEL_LIMITS, complete: async () => {
     calls++;
     return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'research-plan', name: 'submit_outcome_plan', arguments: {
-      schema: 'agentloop.outcomePlan/v2', goal, shape: 'single_leaf', roundScope: scope, selectedSkillRoles: [],
-      leaves: [{ id: 'research', objective: scope.purpose, requiredFacts: [], dependsOn: [], role: 'fact_acquisition', skillIds: [], requiredCapabilities: ['web_research'],
-        sourceConstraint: null, targetIds: [], evidenceContract: { requiredKinds: ['source_summary'], caveatPolicy: 'mark_unverified_facts' } }],
+      schema: 'agentloop.planDraft/v2', roundScope: scope,
+      leaves: [{ key: 'research', objective: scope.purpose, role: 'fact_acquisition', targetIds: [],
+        execution: { kind: 'capabilities', capabilityIds: ['web_research'] }, receipts: ['source_summary'] } ],
     } }] };
   } });
-  const planned = await planner.plan({ runId: canonicalState.runId, canonicalState, availableSkills: [], availableToolNames: toolNames,
+  const planned = await planner.plan({ runId: canonicalState.runId, canonicalState, availableSkills: [], availableToolNames: toolNames, availableTools: registeredTestTools(toolNames),
     availableCapabilities: capabilities, roundResultBindings: [{ schema: 'agentloop.resultBinding/v1', result, relation: 'refine_prior' }] });
   assert.equal(planned.steps.length, 1);
   assert.equal(calls, 1, 'the Runtime must not ask the model to repair its own duplicate binding');
@@ -98,23 +99,22 @@ test('a single-target Run researches in Round one and reads its committed result
   try {
     const runs = new RunService({ database, skills: new SkillService(database), assessorFactory: () => approvingTestAssessor(),
       tools: [{ name: 'read_records', description: 'Read input records', inputSchema: { type: 'object' }, executionMode: 'parallel', replaySafe: true,
-        source: { id: 'records', transport: 'api', capabilities: [{ id: 'records.lookup', category: 'source_acquisition', sourceKinds: ['api'], producesEvidenceKinds: ['source_summary'] }] },
+        capabilities: [{ id: 'records.lookup', category: 'source_acquisition', sourceKinds: ['api'], producesEvidenceKinds: ['source_summary'] }], source: { id: 'records', transport: 'api',  },
         parse: value => value, execute: async () => { reads++; return { value: { problem: 'Duplicate processing', total: 42 }, evidenceReceipt: {
           schema: 'agentloop.toolEvidenceReceipt/v1', sourceType: 'api', evidenceKinds: { satisfied: ['source_summary'], caveated: [], failed: [] } } }; } }],
       plannerFactory: () => ({ plan: async task => {
         planningCalls++;
         if (planningCalls === 1) return { ...proposal(), steps: proposal().steps.map(step => ({ ...step, requiredCapabilities: ['records.lookup'] })) };
         assert.equal(task.priorRoundResult?.roundNumber, 1);
-        assert.deepEqual(task.targetScopeIds, ['report']);
+        assert.deepEqual(task.targetScopeIds, ['answer']);
         priorId = task.roundResultBindings![0]!.result.resultId;
         return { goal, selectedSkillIds: [], steps: [{ id: 'deliver', objective: 'Deliver actions based on the research result', dependencies: [], role: 'deliver',
-          skillIds: [], requiredCapabilities: ['conversation_delivery'], targetIds: ['report'], successCriteria: [{ id: 'actions', description: 'Explain the problem and actions', source: 'task' }] }] };
+          skillIds: [], requiredCapabilities: ['conversation_delivery'], targetIds: ['answer'], successCriteria: [{ id: 'actions', description: 'Explain the problem and actions', source: 'task' }] }] };
       } }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith('conversation-turn:')) return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'intent', name: 'resolve_conversation_turn', arguments: {
           mode: 'execute', relation: 'new_goal', inputMode: 'none', effectiveGoal: goal,
-          taskIntent: { schema: 'agentloop.conversationTaskIntent/v1', operation: 'analysis', requiresExecution: true,
-            deliverables: [{ targetId: 'report', purpose: goal, expectedArtifactCount: 1, action: 'none', kind: 'none', surface: 'conversation' }] },
+          taskIntent: { operation: 'analysis' },
           evidenceStrategy: 'none', sourceBinding: { mode: 'none', visibleDirectoryIds: [] }, userConstraints: [], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
         } }] };
         if (planningCalls === 1 && reads === 0) return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'source', name: 'read_records', arguments: {} }] };

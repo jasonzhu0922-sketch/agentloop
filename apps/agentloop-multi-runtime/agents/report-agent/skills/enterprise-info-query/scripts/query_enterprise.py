@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Query enterprise information via enterprise-info connector."""
+"""Query enterprise information via enterprise-info client."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import json
 import sys
 from typing import Any
 
-from connectors import call_connector
+from mcp_client import call_mcp
 from enterprise_credit import query_credit as query_credit_module
 from enterprise_financial import fetch_financial, write_financial_report_html
 from enterprise_investments import fetch_investments, write_investments_report_html
@@ -16,16 +16,16 @@ from enterprise_runtime import resolve_output_path
 from enterprise_report import write_enterprise_report_html
 from upstream_equity_graph import write_upstream_stock_report_html
 
-CONNECTOR_ID = "enterprise-info"
+MCP_SOURCE = "enterprise-info"
 
 
-def unwrap_connector_response(result: Any) -> Any:
+def unwrap_mcp_client_response(result: Any) -> Any:
     return result.get("data", result) if isinstance(result, dict) else result
 
 
 def call_enterprise_info(operation: str, arguments: dict[str, Any]) -> dict[str, Any]:
-    return call_connector(
-        connector_id=CONNECTOR_ID,
+    return call_mcp(
+        source=MCP_SOURCE,
         operation=operation,
         arguments=arguments,
         timeout=30,
@@ -55,7 +55,7 @@ def query_detail(name: str, match_type: str = "", region: str = "", offset: int 
 
 
 def query_credit(name: str) -> dict[str, Any]:
-    return query_credit_module(name, call_enterprise_info, unwrap_connector_response)
+    return query_credit_module(name, call_enterprise_info, unwrap_mcp_client_response)
 
 
 def stock_report_payload(value: Any) -> dict[str, Any]:
@@ -66,7 +66,7 @@ def stock_report_payload(value: Any) -> dict[str, Any]:
 
 def query_equity_graph(name: str, output: str | None = None) -> dict[str, Any]:
     stock_result = call_enterprise_info("stockReport", {"busiName": name, "offset": 0})
-    stock_report = stock_report_payload(unwrap_connector_response(stock_result))
+    stock_report = stock_report_payload(unwrap_mcp_client_response(stock_result))
     html_path = write_upstream_stock_report_html(name=name, stock_report=stock_report, output=output)
     return {
         "query_name": name,
@@ -85,7 +85,7 @@ def query_equity_graph(name: str, output: str | None = None) -> dict[str, Any]:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Query enterprise information via enterprise-info connector.")
+    parser = argparse.ArgumentParser(description="Query enterprise information via enterprise-info client.")
     parser.add_argument(
         "--mode",
         choices=["search", "detail", "credit", "equity-graph", "investments", "financial", "annual-report", "balance-sheet"],
@@ -103,7 +103,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def run(args: argparse.Namespace) -> Any:
     if args.mode == "search":
-        payload = unwrap_connector_response(query_search(args.busi_name, args.match_type, args.region, args.offset))
+        payload = unwrap_mcp_client_response(query_search(args.busi_name, args.match_type, args.region, args.offset))
         if isinstance(payload, dict) and isinstance(payload.get("advSearchNew"), dict):
             return payload["advSearchNew"]
         return payload
@@ -120,18 +120,18 @@ def run(args: argparse.Namespace) -> Any:
     if args.mode == "equity-graph":
         return query_equity_graph(args.busi_name, args.graph_output)
     if args.mode == "investments":
-        data = fetch_investments(args.busi_name, call_enterprise_info, unwrap_connector_response)
+        data = fetch_investments(args.busi_name, call_enterprise_info, unwrap_mcp_client_response)
         report_path = write_investments_report_html(name=args.busi_name, data=data)
         return {**data, "html_report_output": str(report_path.resolve())}
     if args.mode in {"financial", "annual-report", "balance-sheet"}:
         include_annual = args.mode in {"annual-report"}
         include_balance = args.mode in {"financial", "balance-sheet"}
         include_ycw = args.mode == "financial"
-        data = fetch_financial(args.busi_name, call_enterprise_info, unwrap_connector_response, include_annual=include_annual, include_balance=include_balance, include_ycw=include_ycw)
+        data = fetch_financial(args.busi_name, call_enterprise_info, unwrap_mcp_client_response, include_annual=include_annual, include_balance=include_balance, include_ycw=include_ycw)
         report_path = write_financial_report_html(name=args.busi_name, data=data, include_annual=include_annual, include_balance=include_balance)
         return {**data, "html_report_output": str(report_path.resolve())}
 
-    detail_data = unwrap_connector_response(query_detail(args.busi_name, args.match_type, args.region, args.offset))
+    detail_data = unwrap_mcp_client_response(query_detail(args.busi_name, args.match_type, args.region, args.offset))
     credit_data = query_credit(args.busi_name)
     report_path = write_enterprise_report_html(
         name=args.busi_name,

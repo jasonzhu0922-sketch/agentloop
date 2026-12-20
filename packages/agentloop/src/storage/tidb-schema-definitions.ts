@@ -140,7 +140,6 @@ CREATE TABLE IF NOT EXISTS runtime_actions (
         state VARCHAR(64) NOT NULL CHECK(state IN ('dispatched', 'succeeded', 'failed', 'recovery_required')),
         attempt BIGINT NOT NULL,
         max_attempts BIGINT NOT NULL,
-        replay_policy LONGTEXT NOT NULL CHECK(replay_policy IN ('safe', 'idempotent', 'unsafe')),
         deadline_at BIGINT,
         lease_until BIGINT,
         fence BIGINT NOT NULL,
@@ -148,7 +147,6 @@ CREATE TABLE IF NOT EXISTS runtime_actions (
         metadata_json LONGTEXT NOT NULL,
         result_ref VARCHAR(191),
         error_code LONGTEXT,
-        effect_state LONGTEXT NOT NULL CHECK(effect_state IN ('not_started', 'unknown', 'applied')),
         created_at BIGINT NOT NULL,
         updated_at BIGINT NOT NULL,
         closed_at BIGINT

@@ -17,6 +17,22 @@ const { renderUser, renderAssistant } = await import(`data:text/javascript;base6
 const run = (status = 'running', output?: string) => ({ id: 'run-a', input: '提问', modelKey: 'local:test', status, output, createdAt: 1000, ...(status !== 'running' ? { finishedAt: 2300 } : {}) });
 const event = (seq: number, type: string, data = {}) => ({ seq, type, data, createdAt: 1000 + seq });
 
+test('decision input shadow events preserve the active HIL card without adding assistant prose', () => {
+  const turn = createTurn(run());
+  updateTurn(turn, run(), [event(1, 'run.waiting_user', { request: { id: 'request', status: 'open' } })]);
+  const before = { text: turn.text, partialText: turn.partialText, progress: turn.progress };
+  updateTurn(turn, run(), [
+    event(2, 'context.decision_inputs.observed', { schema: 'agentloop.decisionInputObservation/v1', mode: 'shadow',
+      boundary: 'prepared', counts: { openRequests: 1, readyMetadata: 1 } }),
+    event(3, 'context.decision_inputs.unavailable', { mode: 'shadow', boundary: 'prepared' }),
+  ]);
+  assert.equal(turn.humanLoop.id, 'request');
+  assert.deepEqual({ text: turn.text, partialText: turn.partialText, progress: turn.progress }, before);
+  assert.match(renderAssistant(turn), /等待你的输入/);
+  assert.doesNotMatch(renderAssistant(turn), /agentloop.decisionInputObservation|readyMetadata|openRequests/);
+  assert.equal(turn.lastSeq, 3);
+});
+
 test('cumulative public streaming replaces rather than duplicates text; replay is per Run and idempotent', () => {
   const turn = createTurn(run());
   updateTurn(turn, run(), [event(2, 'assistant.streaming', { content: '你好' }), event(1, 'assistant.streaming', { content: '你' })]);
@@ -69,7 +85,7 @@ test('process prose trims boundary blank lines without changing paragraphs or pe
     const turn = createTurn(run());
     const content = '\n\n先检查资料\n\n保留正文分段\r\n\r\n';
     updateTurn(turn, run(), [event(1, type, { content }), event(2, 'tool.dispatched', { toolCallId: 'a', toolName: 'read_file' })]);
-    assert.match(renderAssistant(turn), /<div class="process-text">先检查资料<br><br>保留正文分段<\/div><details class="process-tool-group"/);
+    assert.match(renderAssistant(turn), /<div class="process-text md"><p>先检查资料<\/p>\s*<p>保留正文分段<\/p>\s*<\/div><details class="process-tool-group"/);
     assert.equal(turn.events[0].data.content, content);
   }
 });
@@ -288,24 +304,29 @@ test('protocol-shaped model text remains inspectable as model output rather than
   assert.doesNotMatch(html, /class="process-tool-group"/);
   assert.match(renderAssistant(turn, { protocol: { 1: true } }), /data-protocol-seq="1" open/);
   const normal = createTurn(run()); updateTurn(normal, run(), [event(1, 'assistant.streaming', { content: '工具协议可以用于调用。' })]);
-  assert.match(renderAssistant(normal), /class="process-text">工具协议可以用于调用/);
+  assert.match(renderAssistant(normal), /class="process-text md"><p>工具协议可以用于调用/);
 });
 
-test('assistant cards identify the Runtime that handled the Run', () => {
-  const turn = createTurn({ ...run(), runtimeId: 'runtime-a', runtimeName: '写作 Runtime' });
-  assert.match(renderAssistant(turn), /execution-provenance-chip runtime">写作 Runtime<\/span>/);
+test('live and historical headers show the configured model name and omit internal labels', () => {
+  for (const status of ['running', 'completed']) {
+    const turn = createTurn({ ...run(status), modelKey: 'local:bao-ds-flash', runtimeName: '本机 Runtime' });
+    const html = renderAssistant(turn, { modelDisplayName: 'D-deepseek <flash>' });
+    assert.match(html, /execution-provenance-chip model">D-deepseek &lt;flash&gt;<\/span>/);
+    assert.doesNotMatch(html, /execution-provenance-chip runtime|local:bao-ds-flash/);
+    assert.doesNotMatch(renderAssistant(turn), /execution-provenance-chip|local:bao-ds-flash/);
+  }
 });
 
-test('plan steps appear beside goal rounds and remain available without round history', () => {
+test('plan steps remain visible while goal round history stays out of the conversation', () => {
   const turn = createTurn(run());
   turn.plan = [{ id: 'step', objective: '分析', status: 'running' }];
   turn.rounds = [{ roundNumber: 1 }];
   const html = renderAssistant(turn, { plan: true, roundHistory: true });
   assert.doesNotMatch(html.split('<div class="execution-process"')[0], /data-toggle="plan"/);
-  assert.match(html, /class="planning-overview-head"><details class="round-history" open>[\s\S]*?<\/details><button class="live-step-toggle"/);
-  assert.match(html, /class="inline-plan-steps"/);
+  assert.doesNotMatch(html, /round-history|目标循环/);
+  assert.match(html, /class="process-text md" data-process-plan><p>分析<\/p>/);
   turn.rounds = [];
-  assert.match(renderAssistant(turn), /class="planning-overview-head"><button class="live-step-toggle"/);
+  assert.match(renderAssistant(turn), /data-process-plan/);
 });
 
 test('complete event replay retains early Plan state beyond the diagnostic display limit', () => {
@@ -314,7 +335,7 @@ test('complete event replay retains early Plan state beyond the diagnostic displ
   updateTurn(turn, run('completed', '**完成**'), [event(243, 'plan.step.completed', { stepId: 'step' }), event(244, 'run.completed', { output: '**完成**' })]);
   assert.equal(turn.plan[0].status, 'completed'); assert.equal(turn.events.length, 244); assert.ok(hasTerminalEvent(turn));
   assert.equal(turn.text, '**完成**'); assert.equal(turn.reasoning, '');
-  const html = renderAssistant(turn, { plan: true }); assert.match(html, /步骤 1\/1/); assert.match(html, /<strong>完成<\/strong>/); assert.doesNotMatch(html, /class="thinking"/);
+  const html = renderAssistant(turn, { plan: true }); assert.match(html, /data-process-plan(?: hidden)?><p>检查<\/p>/); assert.match(html, /<strong>完成<\/strong>/); assert.doesNotMatch(html, /class="thinking"/);
 });
 
 test('durable terminal output is authoritative and a failed report is never rendered as success', () => {
@@ -366,7 +387,7 @@ test('cancelled and interrupted Runs cannot leave active tool/Plan or successful
   const turn = createTurn(run()); updateTurn(turn, run('cancelled'), [event(1, 'plan.admitted', { steps: [{ id: 'step', status: 'running' }] }), event(2, 'tool.dispatched', { toolCallId: 'call', toolName: 'read_file' }), event(3, 'run.cancelled')]);
   turn.artifacts = [{ id: 'file', name: 'partial.txt', role: 'final', bytes: 12 }];
   assert.equal(visibleToolCalls(turn.events, turn.status)[0].status, 'cancelled');
-  const html = renderAssistant(turn, { plan: true }); assert.match(html, /已取消/); assert.match(html, /尚非成功交付/); assert.doesNotMatch(html, /step-dot running|任务已完成|class="thinking"/);
+  const html = renderAssistant(turn, { plan: true }); assert.match(html, /已取消/); assert.match(html, /data-artifact-id="file"/); assert.doesNotMatch(html, /step-dot running|任务已完成|class="thinking"/);
 });
 
 test('tool calls retain arguments, real result/error and sequence without manufacturing success', () => {
@@ -401,40 +422,44 @@ test('one collapsed row per call retains complete arguments and escaped output a
   assert.equal(turn.events.length, 3, 'durable lifecycle events are retained');
 });
 
-test('terminal reconciliation clears stale waiting state and keeps every artifact visible', () => {
+test('terminal reconciliation clears stale waiting state and hides stage files', () => {
   const turn = createTurn(run()); updateTurn(turn, run(), [event(1, 'run.waiting_user', { request: { id: 'request', status: 'open' } })]);
   assert.match(renderAssistant(turn), /等待你的输入/);
   updateTurn(turn, run('completed', '完成')); assert.equal(turn.humanLoop, undefined);
   turn.artifacts = [{ id: 'final', name: 'final.txt', role: 'final', bytes: 1 }, { id: 'process', name: 'process.txt', role: 'process', bytes: 1 }];
-  assert.match(renderAssistant(turn), /final.txt/); assert.match(renderAssistant(turn), /process.txt/);
+  assert.match(renderAssistant(turn), /final.txt/); assert.doesNotMatch(renderAssistant(turn), /process.txt|阶段产物/);
   assert.doesNotMatch(renderAssistant(turn), /data-toggle="artifacts"/);
 });
 
 test('artifact list shows three files by default and expands the remaining files', () => {
   const turn = createTurn(run('completed'));
-  turn.artifacts = Array.from({ length: 20 }, (_, index) => ({ id: `file-${index}`, name: `file-${index}.txt`, role: 'process', bytes: 1 }));
+  turn.artifacts = Array.from({ length: 20 }, (_, index) => ({ id: `file-${index}`, name: `file-${index}.txt`, role: 'final', bytes: 1 }));
+  turn.artifacts.unshift({ id: 'stage', name: 'route.json', role: 'process', bytes: 1 });
   const html = renderAssistant(turn);
-  assert.match(html, /class="desktop-artifact-list stage-artifact-list" role="region" aria-label="阶段产物列表" tabindex="0"/);
+  assert.doesNotMatch(html, /route.json/);
   assert.equal((html.match(/class="desktop-artifact-row"/g) || []).length, 3);
   assert.match(html, /20 个文件/);
   assert.match(html, /data-toggle="artifactsExpanded" aria-expanded="false" aria-controls="artifacts-run-a">展开其余 17 个文件/);
   const expanded = renderAssistant(turn, { artifactsExpanded: true });
   assert.equal((expanded.match(/class="desktop-artifact-row"/g) || []).length, 20);
   assert.match(expanded, /data-toggle="artifactsExpanded" aria-expanded="true"[^>]*>收起/);
+  assert.doesNotMatch(expanded, /route.json/);
   assert.match(expanded, /data-artifact-id="file-19"/);
   assert.equal((renderAssistant(turn).match(/class="desktop-artifact-row"/g) || []).length, 3);
 });
 
-test('three-file limit spans final and stage groups, with final files first', () => {
+test('only registered and final files count toward the inline limit', () => {
   const turn = createTurn(run('completed'));
-  turn.artifacts = Array.from({ length: 6 }, (_, index) => ({ id: `file-${index}`, name: `file-${index}.txt`, role: index % 3 === 0 ? 'final' : 'process', bytes: 1 }));
+  turn.artifacts = [
+    { id: 'stage', name: 'route.json', role: 'process', bytes: 1 },
+    { id: 'map', name: 'map.svg', role: 'process', registration: { status: 'registered' }, bytes: 1 },
+    { id: 'draft', name: 'draft.svg', role: 'final', verification: { delivery: 'uncommitted' }, bytes: 1 },
+    { id: 'result', name: 'result.txt', role: 'final', bytes: 1 },
+  ];
   const html = renderAssistant(turn);
-  assert.deepEqual([...html.matchAll(/data-artifact-id="([^"]+)"/g)].map(match => match[1]), ['file-0', 'file-3', 'file-1']);
-  assert.match(html, /最终产物/);
-  assert.match(html, /阶段产物 · 尚非成功交付/);
-  assert.match(html, /展开其余 3 个文件/);
-  turn.artifacts = turn.artifacts.slice(0, 3);
-  assert.doesNotMatch(renderAssistant(turn), /data-toggle="artifactsExpanded"/);
+  assert.deepEqual([...html.matchAll(/data-artifact-id="([^"]+)"/g)].map(match => match[1]), ['map', 'result']);
+  assert.match(html, /本轮产物<\/strong><small>2 个文件/);
+  assert.doesNotMatch(html, /阶段产物|route.json|draft.svg|artifactsExpanded/);
 });
 
 test('polling retains artifacts during execution and shows them on completion', async () => {
@@ -464,19 +489,18 @@ test('polling retains artifacts during execution and shows them on completion', 
   currentRun = run('completed'); events = [event(2, 'run.completed')];
   artifacts = [{ ...file, role: 'final' }, { ...file, id: 'draft', name: 'draft.html' }]; await poll();
   const html = renderAssistant(turn);
-  assert.match(html, /最终产物/); assert.match(html, /draft.html/);
+  assert.doesNotMatch(html, /inline-artifacts-head|draft.html/);
   assert.equal((html.match(/data-artifact-id="report"/g) || []).length, 1);
   assert.equal(requests.filter(path => path.endsWith('/artifacts')).length, 5);
 });
 
-test('failed and cancelled runs expose retained artifacts without claiming delivery', () => {
-  for (const state of ['failed', 'cancelled']) {
+test('stage-only runs retain files without showing an inline section', () => {
+  for (const state of ['completed', 'failed', 'cancelled']) {
     const turn = createTurn(run(state));
     turn.artifacts = [{ id: 'partial', name: 'partial.txt', role: 'process', bytes: 5 }];
     const html = renderAssistant(turn);
-    assert.match(html, /partial.txt/);
-    assert.match(html, /尚非成功交付/);
-    assert.doesNotMatch(html, /最终产物/);
+    assert.doesNotMatch(html, /partial.txt|本轮产物|inline-artifacts/);
+    assert.equal(turn.artifacts.length, 1);
   }
 });
 
@@ -494,13 +518,45 @@ test('polling drains a racing terminal commit and does not mutate a turn before 
   assert.equal(paths.length, 6);
   updateTurn(turn, update.run, update.events, update.artifacts);
   assert.ok(hasTerminalEvent(turn)); assert.equal(turn.lastSeq, 2);
-  assert.match(renderAssistant(turn), /partial.txt/); assert.doesNotMatch(renderAssistant(turn), /最终产物/);
+  assert.equal(turn.artifacts[0].name, 'partial.txt');
+  assert.doesNotMatch(renderAssistant(turn), /partial.txt|本轮产物/);
+});
+
+test('streaming and replay render headings, emphasis, and tables between tool calls', () => {
+  const turn = createTurn(run());
+  const before = '先查询。';
+  const prefix = '## 路线规划\n\n**起点：** 上海\n**终点：** 乌鲁木齐\n\n| 项目 | 数据 |';
+  const complete = prefix + '\n| --- | --- |\n| 距离 | **3957 公里** |\n\n[危险链接](javascript:alert(1))';
+  const events = [
+    event(1, 'assistant.committed', { content: before }),
+    event(2, 'tool.dispatched', { toolCallId: 'route', toolName: 'map_route' }),
+    event(3, 'assistant.streaming', { content: prefix }),
+  ];
+  updateTurn(turn, run(), events);
+  const partial = renderAssistant(turn);
+  assert.match(partial, /<h2>路线规划<\/h2>/);
+  assert.match(partial, /<strong>起点：<\/strong> 上海<br>\s*<strong>终点：<\/strong>/);
+  assert.doesNotMatch(partial, /<table>/);
+  const finalEvents = [event(4, 'assistant.streaming', { content: complete }), event(5, 'assistant.committed', { content: complete })];
+  updateTurn(turn, run(), [finalEvents[0]]);
+  const live = renderAssistant(turn);
+  assert.match(live, /先查询。[\s\S]*data-tool-call="route"[\s\S]*<h2>路线规划<\/h2>[\s\S]*<table>[\s\S]*<strong>3957 公里<\/strong>/);
+  assert.equal(live.match(/<table>/g)?.length, 1);
+  assert.doesNotMatch(live, /href="javascript:/);
+  const completed = run('completed', '正式交付。');
+  const restored = createTurn(completed);
+  updateTurn(restored, completed, [...events, ...finalEvents]);
+  assert.match(renderAssistant(restored, { process: true }), /<table>[\s\S]*正式交付。/);
+  assert.equal(restored.events[2].data.content, prefix);
 });
 
 test('templates escape untrusted labels, streaming HTML and Markdown while preserving rich final output', () => {
   const dangerous = '<img src=x onerror=alert(1)>';
   const turn = createTurn({ ...run(), input: dangerous, modelKey: dangerous, sources: [{ originalName: dangerous }] });
-  turn.text = dangerous; assert.doesNotMatch(renderUser(turn.run), /<img/); assert.doesNotMatch(renderAssistant(turn), /<img src=x/);
+  turn.text = dangerous; assert.doesNotMatch(renderUser(turn.run), /<img/);
+  const streaming = renderAssistant(turn);
+  assert.match(streaming, /&lt;img src=x onerror=alert\(1\)&gt;/);
+  assert.doesNotMatch(streaming, /<img src=x/);
   updateTurn(turn, { ...turn.run, status: 'completed', output: '# 标题\n\n| A | B |\n| - | - |\n| 1 | 2 |\n\n```js\nconst x = 1;\n```\n\n<script>alert(1)</script>\n\n[bad](javascript:alert(1))' });
   const html = renderAssistant(turn); assert.match(html, /<h1>标题<\/h1>/); assert.match(html, /<table>/); assert.match(html, /language-js/); assert.doesNotMatch(html, /<script>|href="javascript:/);
 });
@@ -577,12 +633,31 @@ test('only artifact buttons bind the conversation preview action', async () => {
   assert.doesNotMatch(source, /card\.(?:onclick|onkeydown)\s*=/);
 });
 
-for (const status of ['running', 'failed', 'cancelled']) test(`registered file card remains available during ${status} without claiming task success`, () => {
+for (const status of ['running', 'completed', 'failed', 'cancelled']) test(`registered file card remains available during ${status} without claiming task success`, () => {
   const turn = createTurn(run(status));
   turn.artifacts = [{ id: 'registered', name: 'result.xlsx', title: '各组织人数', bytes: 123, role: 'process', registration: { status: 'registered' } }];
   const markup = renderAssistant(turn);
-  assert.match(markup, /已登记文件/);
+  assert.doesNotMatch(markup, /已登记文件|inline-artifacts-head/);
+  assert.equal(markup.match(/1 个文件/g)?.length, 1);
+  assert.ok(markup.includes('1 个文件</small></span></div><div class="desktop-artifact-list"'));
   assert.match(markup, /各组织人数/);
   assert.match(markup, /artifacts\/registered\/download/);
   assert.doesNotMatch(markup, /最终产物/);
+});
+
+
+test('current steps render as ordinary process prose before tools without step controls', () => {
+  const turn = createTurn(run());
+  const events = [event(1, 'planning.started'), event(2, 'plan.admitted', { steps: [{ id: 'report', objective: '生成 <HTML> 周报并保存', status: 'pending' }] }), event(3, 'plan.step.started', { stepId: 'report' }), event(4, 'tool.dispatched', { toolCallId: 'write', toolName: 'write_file' })];
+  updateTurn(turn, run(), events);
+  const html = renderAssistant(turn);
+  assert.equal((html.match(/data-process-plan/g) || []).length, 1);
+  assert.match(html, /生成 &lt;HTML&gt; 周报并保存/);
+  assert.match(html, /class="process-text md" data-process-plan><p>生成 &lt;HTML&gt; 周报并保存<\/p><\/div>/);
+  assert.doesNotMatch(html, /inline-plan-steps|step-dot|live-step-toggle|<b>01/);
+  assert.ok(html.indexOf('data-process-plan') < html.indexOf('data-tool-group='));
+  assert.doesNotMatch(html, /执行计划已确认，准备开始处理/);
+  assert.match(renderAssistant(turn, { plan: false }), /data-process-plan/);
+  turn.events = events.slice(2);
+  assert.match(renderAssistant(turn), /生成 &lt;HTML&gt; 周报并保存/);
 });

@@ -1,3 +1,4 @@
+import type { RuntimeHumanLoopSubmission } from "../../shared/contracts.ts";
 import { legacyModelInvocation, assertModelPromptSections } from "@zhujun/agentloop";
 import type { RuntimeRunInputMessage } from "../../shared/contracts.ts";
 import type { RuntimeArtifact, RuntimeArtifactPreview, RuntimeCommandOutput, RuntimeControlPort, RuntimeDispatchEnvelope, RuntimeHumanLoopRequest, RuntimeHumanLoopResponse, RuntimeModelSummary, RuntimeRecoveryDetail, RuntimeRoundHistoryEntry, RuntimeRunEvent, RuntimeRunStatus, RuntimeToolArguments } from "../../shared/contracts.ts";
@@ -140,7 +141,7 @@ export class HttpRuntimeControl implements RuntimeControlPort {
     const hasSections = invocation.systemPromptSections !== undefined || invocation.runtimeContext?.promptSections !== undefined;
     const catalog = hasSections ? await this.promptLayoutCapabilities() : [];
     const capability = catalog.find(model => model.key === modelKey);
-    const supported = capability?.supportedPromptLayouts?.some(layout => layout === "stable-prefix-v1" || layout === "history-prefix-v1") === true
+    const supported = capability?.supportedPromptLayouts?.some(layout => layout === "stable-prefix-v1" || layout === "history-prefix-v1" || layout === "history-prefix-v2") === true
       && (invocation.promptLayout === undefined || capability.supportsRuntimePromptLayout === true
         && capability.supportedPromptLayouts.includes(invocation.promptLayout));
     let selected = supported ? invocation : legacyModelInvocation(invocation);
@@ -252,7 +253,7 @@ export class HttpRuntimeControl implements RuntimeControlPort {
     return body.request;
   }
 
-  async respondHumanLoop(remoteRunId: string, requestId: string, input: { readonly value: unknown; readonly expectedRevision: number }) {
+  async respondHumanLoop(remoteRunId: string, requestId: string, input: RuntimeHumanLoopSubmission) {
     const response = await fetch(new URL(`/v1/runtime-runs/${encodeURIComponent(remoteRunId)}/human-loop/${encodeURIComponent(requestId)}/respond`, `${this.endpoint.replace(/\/$/, "")}/`), {
       method: "POST", headers: { "content-type": "application/json", ...(this.headers()) }, body: JSON.stringify(input),
     });

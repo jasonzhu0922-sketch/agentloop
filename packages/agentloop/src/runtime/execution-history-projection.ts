@@ -9,7 +9,7 @@ export const EXECUTION_HISTORY_POLICY = "agentloop.executionHistory/v2";
 export interface ExecutionHistoryBasis {
   readonly identity: CurrentDecisionView["identity"];
   readonly contextArgumentTools?: readonly string[];
-  /** New decisions offer task progress together with an ordinary action. */
+  /** Historical request requirement; current ordinary actions need no progress declaration. */
   readonly contextDecisionRequired?: boolean;
   /** Optimistic update versions actually presented in this model request. */
   /** Cited evidence actually available before this request (not early results from its own stream). */

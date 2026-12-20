@@ -102,9 +102,9 @@ test("local Report restart replaces a stale inventory through Host HTTP registra
   const release = { schema: "agentloop.agentRelease/v1" as const, agentId: binding.agentId, releaseId: binding.releaseId,
     module: { specifier: "workspace:agents/report-agent", sha256: "2".repeat(64) }, kernel: "local", skills: "2".repeat(64), python: "local", executionConfig: "local", modelKeys: ["fixture"] };
   const deployment = { ...binding, endpoint: "http://fixture", serviceTokenEnv: "HOST_TOKEN", modelKeys: ["fixture"], capabilities: [], maxConcurrentRuns: 1 };
-  const config = { schema: "agentloop.platformConfig/v1" as const, legacyGeneral: false,
+  const config = { schema: "agentloop.platformConfig/v2" as const, legacyGeneral: false,
     agents: [{ schema: "agentloop.agentManifest/v1" as const, agentId: binding.agentId, displayName: "Report", description: "Local", capabilities: [] }],
-    releases: [release], deployments: [deployment], grants: [], initialActive: [{ agentId: binding.agentId, releaseId: binding.releaseId }] };
+    releases: [release], deployments: [deployment], initialActive: [{ agentId: binding.agentId, releaseId: binding.releaseId }] };
   await registerPlatformConfig(registry, config);
   const oldSkills = [{ name: "prepay-overdue-report", description: "Old directory workflow" }];
   const skills = [{ name: "prepay-overdue-report", description: "Current MCP directory workflow" }];

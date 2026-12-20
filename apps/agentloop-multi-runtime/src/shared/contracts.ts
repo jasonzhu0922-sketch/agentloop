@@ -136,6 +136,17 @@ export interface RuntimeToolArguments {
 }
 
 /** Router may address an open HIL request but never evaluates its Runtime-owned response schema. */
+export interface RuntimeHumanLoopSubmission {
+  readonly value: unknown;
+  readonly expectedRevision: number;
+  /** Router-resolved, immutable resources; never accepted directly from browser JSON. */
+  readonly supplementalResources?: {
+    readonly subject: { readonly tenantId: string; readonly userId: string };
+    readonly conversationId: string;
+    readonly refs: readonly PortableResourceRef[];
+  };
+}
+
 export interface RuntimeHumanLoopRequest {
   readonly schema: "agentloop.humanLoopRequest/v1";
   readonly id: string;
@@ -190,6 +201,10 @@ export interface RuntimeRunUsage {
   readonly totalTokens?: number;
   readonly cacheReadInputTokens?: number;
   readonly cacheWriteInputTokens?: number;
+  /** Same completed requests with valid, explicitly reported cache reads and input totals. */
+  readonly cacheReadCoveredRequests?: number;
+  readonly cacheReadCoveredInputTokens?: number;
+  readonly cacheReadCoveredTokens?: number;
 }
 
 export interface RuntimeRunStatus {
@@ -269,7 +284,7 @@ export interface RuntimeModelSummary {
   /** Optional catalog default; older Hosts retain first-model selection compatibility. */
   readonly isDefault?: boolean;
   readonly supportsRuntimePromptLayout?: boolean;
-  readonly supportedPromptLayouts?: readonly ("legacy" | "stable-prefix-v1" | "history-prefix-v1")[];
+  readonly supportedPromptLayouts?: readonly ("legacy" | "stable-prefix-v1" | "history-prefix-v1" | "history-prefix-v2")[];
 }
 
 /** Router's transport-neutral control port for any Runtime execution target. */
@@ -295,7 +310,7 @@ export interface RuntimeControlPort {
   /** Starts a new child Run from the failed Run's persisted checkpoint. */
   startFromCheckpoint?(remoteRunId: string): Promise<RuntimeRunStatus>;
   currentHumanLoop?(remoteRunId: string): Promise<RuntimeHumanLoopRequest | undefined>;
-  respondHumanLoop?(remoteRunId: string, requestId: string, input: { readonly value: unknown; readonly expectedRevision: number }): Promise<RuntimeHumanLoopResponse>;
+  respondHumanLoop?(remoteRunId: string, requestId: string, input: RuntimeHumanLoopSubmission): Promise<RuntimeHumanLoopResponse>;
 }
 
 

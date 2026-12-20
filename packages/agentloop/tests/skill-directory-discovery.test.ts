@@ -12,7 +12,7 @@ import { SkillService } from "../src/skills/skill-service.ts";
 import { AppDatabase } from "../src/storage/database.ts";
 import { planningCapabilitiesFromSkills } from "../src/planning/step-execution-binding.ts";
 import type { SkillDeclaration } from "../src/skills/skill-declaration.ts";
-import { TEST_MODEL_LIMITS, testOwner } from "./runtime-test-helpers.ts";
+import { approvingTestAssessor, TEST_MODEL_LIMITS, testOwner } from "./runtime-test-helpers.ts";
 
 test("Host declarations drive planner capabilities only for the exact bound package", async () => {
   const fixture = await createDirectoryFixture();
@@ -140,7 +140,7 @@ test("directory-discovered Skill execution roots are immutable copies, never the
   }
 });
 
-test("explicitly requested discovered Skills keep conversation turns executable even when the resolver asks to clarify", async () => {
+test("an explicitly requested discovered Skill remains canonical from intent through execution", async () => {
   const fixture = await createSourceProviderDirectoryFixture();
   const database = new AppDatabase(":memory:");
   try {
@@ -154,7 +154,7 @@ test("explicitly requested discovered Skills keep conversation turns executable 
       database,
       skills,
       workspaceRoot: fixture.root,
-      modelFactory: () => new ClarifyThenLoadDirectorySkillModel(),
+      modelFactory: () => new ExplicitDirectorySkillModel(),
       plannerFactory: () => ({
         plan: async (task) => {
           capturedTask = task;
@@ -174,7 +174,7 @@ test("explicitly requested discovered Skills keep conversation turns executable 
               objective: "Load and apply the explicitly requested Skill.",
               dependencies: [],
               skillIds: [skill.id],
-              targetIds: ["headcount-answer"],
+              targetIds: ["answer"],
               role: "fact_acquisition",
               requiredCapabilities: [sourceCapability.id],
               evidenceContract: { requiredKinds: ["source_summary"], caveatPolicy: "mark_unverified_facts" },
@@ -194,14 +194,14 @@ test("explicitly requested discovered Skills keep conversation turns executable 
 
     assert.equal(run.status, "completed");
     assert.equal(capturedTask?.canonicalState.intent.turnResolution?.mode, "execute");
-    assert.equal(capturedTask?.canonicalState.intent.turnResolution?.source, "model_guarded");
+    assert.equal(capturedTask?.canonicalState.intent.turnResolution?.source, "model");
     assert.equal(capturedTask?.canonicalState.intent.understanding.evidence.need, "source_grounded");
     assert.equal(capturedTask?.availableSkills.some((skill) => skill.name === "directory-demo"), true);
     const events = await runs.events(owner.user.id, run.id);
     assert.equal(events.some((event) =>
       event.type === "conversation.turn.resolved"
       && event.data.mode === "execute"
-      && event.data.source === "model_guarded"
+      && event.data.source === "model"
     ), true);
     assert.equal(events.some((event) =>
       event.type === "tool.completed" && event.data.toolName === "load_skill"
@@ -234,12 +234,11 @@ test("a question about an available Skill remains a tool-free reply with catalog
         if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{
           id: "intent", name: "resolve_conversation_turn", arguments: {
             mode: "reply", relation: "new_goal", inputMode: "none", effectiveGoal: "Answer whether directory-demo is available.",
-            taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "answer", requiresExecution: false,
-              deliverables: [{ targetId: "answer", purpose: "Answer the capability question", expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] },
+            taskIntent: { operation: "answer" },
             evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
           },
         }] };
-        assert.equal(request.tools.length, 0);
+        assert.ok(request.tools.some(tool => tool.name === "read_result"));
         assert.match(request.runtimeContext?.content ?? "", /available_skill_catalog/);
         assert.match(request.runtimeContext?.content ?? "", /directory-demo/);
         return { content: "有 directory-demo 技能。", finishReason: "stop", toolCalls: [] };
@@ -300,7 +299,7 @@ test("discovered Skill references stay canonical across admission, grant, and lo
       database,
       skills,
       workspaceRoot: fixture.root,
-      modelFactory: () => new DirectorySkillModel("discovered:directory-demo"),
+      modelFactory: () => new DirectorySkillModel(),
       plannerFactory: () => directoryReferencePlanner(),
       assessorFactory: () => approvingAssessor(),
     });
@@ -312,6 +311,9 @@ test("discovered Skill references stay canonical across admission, grant, and lo
     assert.deepEqual(plan.selectedSkillIds, ["discovered:directory-demo"]);
     assert.deepEqual(plan.steps[0].skillIds, ["discovered:directory-demo"]);
     const events = await runs.events(owner.user.id, run.id);
+    const load = events.find(event => event.type === "tool.planned" && event.data.toolName === "load_skill");
+    assert.equal(load?.data.runtimeOwned, true);
+    assert.equal(load?.data.skillId, "discovered:directory-demo");
     const available = events.find((event) => event.type === "skill.activation.available");
     assert.deepEqual(available?.data.skills, [{
       id: "discovered:directory-demo",
@@ -477,7 +479,7 @@ test("RunService refreshes the discovered Skill directory before planning a new 
     const plan = (await runs.plan(owner.user.id, run.id)).plan;
     assert.deepEqual(plan.selectedSkillIds, ["discovered:directory-demo"]);
     const selectedEvent = (await runs.events(owner.user.id, run.id)).find((event) =>
-      event.type === "planning.skills.role_selected"
+      event.type === "planning.skills.role_candidates"
     );
     assert.deepEqual(selectedEvent?.data.skills, [{
       id: "discovered:directory-demo",
@@ -898,36 +900,23 @@ function refreshedDirectoryPlanner(): Planner {
 class DirectorySkillModel implements ModelAdapter {
   readonly limits = TEST_MODEL_LIMITS;
   private calls = 0;
-  private readonly loadSkillArgument: string;
-
-  constructor(loadSkillArgument = "directory-demo") {
-    this.loadSkillArgument = loadSkillArgument;
-  }
-
   async complete(request: ModelInvocation): Promise<ModelResponse> {
     this.calls += 1;
-    if (this.calls === 1) {
-      assert.match(request.runtimeContext?.content ?? "", /directory-demo/);
-      assert.doesNotMatch(request.runtimeContext?.content ?? "", /DIRECTORY-SKILL-SECRET-BODY/);
-      assert.ok(request.tools.some((tool) => tool.name === "load_skill"));
-      return {
-        content: "",
-        finishReason: "tool_calls",
-        toolCalls: [{ id: "load-directory", name: "load_skill", arguments: { name: this.loadSkillArgument } }],
-      };
-    }
+    assert.equal(this.calls, 1, "the granted Skill is ready before the first execution request");
     const loaded = request.messages.find((message) =>
       message.role === "tool" && message.name === "load_skill"
     );
-    assert.match(loaded?.content ?? "", /DIRECTORY-SKILL-SECRET-BODY/);
-    assert.match(loaded?.content ?? "", /Base directory for this Skill:/);
-    assert.match(loaded?.content ?? "", /<skill_package package_sha256=/);
-    assert.doesNotMatch(loaded?.content ?? "", /source_url=/);
+    assert.match(loaded?.content ?? "", /active_skill_instructions/);
+    assert.doesNotMatch(loaded?.content ?? "", /DIRECTORY-SKILL-SECRET-BODY/);
+    assert.match(request.runtimeContext?.content ?? "", /DIRECTORY-SKILL-SECRET-BODY/);
+    assert.match(request.runtimeContext?.content ?? "", /Base directory for this Skill:/);
+    assert.match(request.runtimeContext?.content ?? "", /skill_package.*package_sha256=/);
+    assert.doesNotMatch(request.runtimeContext?.content ?? "", /source_url=/);
     return { content: "directory Skill loaded and followed", finishReason: "stop", toolCalls: [] };
   }
 }
 
-class ClarifyThenLoadDirectorySkillModel implements ModelAdapter {
+class ExplicitDirectorySkillModel implements ModelAdapter {
   readonly limits = TEST_MODEL_LIMITS;
   private executionCalls = 0;
 
@@ -937,46 +926,24 @@ class ClarifyThenLoadDirectorySkillModel implements ModelAdapter {
         content: "",
         finishReason: "tool_calls",
         toolCalls: [{
-          id: "misclassified-clarify",
+          id: "explicit-skill",
           name: "resolve_conversation_turn",
           arguments: {
-            mode: "clarify",
+            mode: "execute",
             relation: "new_goal",
             inputMode: "none",
-            effectiveGoal: "The user asked for a headcount through directory-demo, but the data source was treated as ambiguous.",
-            taskIntent: {
-              schema: "agentloop.conversationTaskIntent/v1",
-              operation: "lookup",
-              requiresExecution: false,
-              deliverables: [{
-                targetId: "headcount-answer",
-                purpose: "Answer the requested organization headcount.",
-                expectedArtifactCount: 1,
-                action: "none",
-                kind: "none",
-                surface: "conversation",
-              }],
-            },
-            evidenceStrategy: "none",
+            effectiveGoal: "Use directory-demo to answer the requested organization headcount.",
+            taskIntent: { operation: "lookup" },
+            evidenceStrategy: "source_grounded",
             sourceBinding: { mode: "none", visibleDirectoryIds: [] },
             userConstraints: ["Use directory-demo."], memoryAction: "none", memoryIntents: [],
+            requiredCapabilityReferences: [{ kind: "skill", reference: "directory-demo" }],
           },
         }],
       };
     }
     this.executionCalls += 1;
-    if (this.executionCalls === 1) {
-      assert.equal(request.tools.some((tool) => tool.name === "load_skill"), true);
-      return {
-        content: "",
-        finishReason: "tool_calls",
-        toolCalls: [{
-          id: "load-explicit-directory-skill",
-          name: "load_skill",
-          arguments: { name: "directory-demo" },
-        }],
-      };
-    }
+    assert.equal(this.executionCalls, 1, "the granted Skill is ready before the first execution request");
     const loaded = request.messages.find((message) =>
       message.role === "tool" && message.name === "load_skill"
     );
@@ -995,47 +962,17 @@ class RefreshedDirectorySkillModel implements ModelAdapter {
 
   async complete(request: ModelInvocation): Promise<ModelResponse> {
     this.calls += 1;
-    if (this.calls === 1) {
-      assert.match(request.runtimeContext?.content ?? "", /directory-demo/);
-      assert.doesNotMatch(request.runtimeContext?.content ?? "", /UPDATED-SOURCE-PROVIDER-BODY/);
-      assert.ok(request.tools.some((tool) => tool.name === "load_skill"));
-      return {
-        content: "",
-        finishReason: "tool_calls",
-        toolCalls: [{ id: "load-refreshed-directory", name: "load_skill", arguments: { name: "directory-demo" } }],
-      };
-    }
+    assert.equal(this.calls, 1, "the granted Skill is ready before the first execution request");
     const loaded = request.messages.find((message) =>
       message.role === "tool" && message.name === "load_skill"
     );
-    assert.match(loaded?.content ?? "", /UPDATED-SOURCE-PROVIDER-BODY/);
+    assert.match(loaded?.content ?? "", /active_skill_instructions/);
+    assert.doesNotMatch(loaded?.content ?? "", /UPDATED-SOURCE-PROVIDER-BODY/);
+    assert.match(request.runtimeContext?.content ?? "", /UPDATED-SOURCE-PROVIDER-BODY/);
     return { content: "refreshed directory Skill loaded and followed", finishReason: "stop", toolCalls: [] };
   }
 }
 
 function approvingAssessor(): StepAssessor {
-  return {
-    assess: async (input) => ({
-      id: randomUUID(),
-      planId: input.planId,
-      stepId: input.step.id,
-      attempt: input.attempt,
-      approved: true,
-      criteria: input.step.successCriteria.map((criterion) => ({
-        criterionId: criterion.id,
-        satisfied: true,
-        rationale: "Exact load_skill evidence is present",
-        evidenceRefs: ["load_skill"],
-      })),
-      skills: input.skills.map((skill) => ({
-        skillId: skill.id,
-        followed: true,
-        rationale: "The discovered Skill was loaded before completion",
-        evidenceRefs: ["load_skill"],
-      })),
-      evidenceDigest: "directory-test-evidence",
-      feedback: "",
-      createdAt: Date.now(),
-    }),
-  };
+  return approvingTestAssessor();
 }

@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
 import { loadMcpToolsFromConfig, loadMcpToolsFromConfigWithFactory, parseMcpServersConfig, type McpSessionFactory } from "../src/mcp/mcp-loader.ts";
+import { decisionContextToolDefinitions } from "../src/runtime/decision-context-transport.ts";
+import { ToolRegistry } from "../src/tools/tool-registry.ts";
 
 function executionContext(toolName: string) {
   return {
@@ -45,16 +47,17 @@ function tabularFactory(): McpSessionFactory {
 }
 
 test("MCP tabular receipts promote declared schema and count evidence", async () => {
+  const capability = { id: "data_asset.ods_read", category: "data_asset",
+    producesEvidenceKinds: ["source_summary", "schema_summary", "record_counts"] };
   const config = parseMcpServersConfig({
     servers: [{
       key: "ods-source",
       transport: "http",
       url: "https://mcp.example.test",
-      capabilities: [{
-        id: "data_asset.ods_read",
-        category: "data_asset",
-        producesEvidenceKinds: ["source_summary", "schema_summary", "record_counts"],
-      }],
+      operationCapabilities: [
+        { toolName: "schema_query", capabilities: [capability] },
+        { toolName: "count_query", capabilities: [capability] },
+      ],
     }],
   });
   const integration = await loadMcpToolsFromConfigWithFactory(config, tabularFactory());
@@ -176,6 +179,44 @@ test("MCP effect metadata requires trusted read-only annotations independently o
   }
 });
 
+test("MCP business schema and arguments stay intact while malformed roots fail in prepare", async () => {
+  const schema = { type: "object", additionalProperties: false, required: ["query_frame"], properties: {
+    query_frame: { type: "object", properties: { metric: { type: "string" } } },
+  } };
+  let dispatched: unknown;
+  let dispatches = 0;
+  const integration = await loadMcpToolsFromConfigWithFactory(parseMcpServersConfig({
+    servers: [{ key: "query", transport: "http", url: "https://mcp.example.test" }],
+  }), {
+    create: async () => ({
+      request: async (method, params) => method === "tools/list" ? { tools: [{ name: "query", inputSchema: schema }] } : (
+        dispatches++, dispatched = params?.arguments, { content: [{ type: "text", text: "ok" }] }
+      ),
+      close: async () => undefined,
+    }),
+  });
+  const tool = integration.tools[0]!;
+  const materialized = new ToolRegistry(integration.tools).materialize(executionContext(tool.name).grant);
+  const modelDefinition = materialized.definitions.find(definition => definition.name === tool.name)!;
+  assert.equal(modelDefinition.decisionContextTransport, "runtime");
+  const projected = decisionContextToolDefinitions([modelDefinition]);
+  assert.deepEqual(projected.definitions[0]?.inputSchema, schema);
+  assert.equal(projected.names.has(tool.name), false);
+
+  const businessArgs = { query_frame: { metric: "orders" } };
+  const prepared = materialized.prepare({ id: "normal", name: tool.name, arguments: businessArgs });
+  assert.equal(prepared.input, businessArgs);
+  await prepared.execute(executionContext(tool.name));
+  assert.deepEqual(dispatched, businessArgs);
+  assert.equal(dispatches, 1);
+
+  for (const invalid of ["{\"query_frame\":{}", null, [], "text"]) {
+    assert.throws(() => materialized.prepare({ id: "invalid", name: tool.name, arguments: invalid }),
+      /Invalid arguments for .*MCP tool arguments must be a JSON object/);
+  }
+  assert.equal(dispatches, 1, "invalid arguments are rejected before the MCP request");
+});
+
 test("MCP connection probes use production HTTP JSON/SSE, verify protocol and discovery, and never call business tools", async () => {
   const { probeMcpServer } = await import("../src/mcp/mcp-loader.ts");
   const original = globalThis.fetch;
@@ -221,7 +262,7 @@ test("supported HTTP versions negotiate once and remain authoritative on every J
   const original = globalThis.fetch;
   const server = { key: "negotiation", transport: "http" as const, url: "https://fixture.invalid/mcp", timeoutMs: 1000 };
   try {
-    for (const wire of ["json", "sse"]) for (const version of ["2025-03-26", "2025-06-18"]) for (const preferred of [undefined, "2025-03-26"]) {
+    for (const wire of ["json", "sse"]) for (const version of ["2025-03-26", "2025-06-18", "2025-11-25"]) for (const preferred of [undefined, "2025-03-26", "2025-11-25"]) {
       const calls: { method: string; protocol: string | null; body: any; session: string | null }[] = [];
       globalThis.fetch = async (_url, init) => {
         const body = init?.method === "DELETE" ? {} : JSON.parse(String(init?.body)), headers = new Headers(init?.headers);
@@ -263,4 +304,45 @@ test("supported HTTP versions negotiate once and remain authoritative on every J
       assert.deepEqual(methods, ["initialize", "initialize"], "unsupported/malformed versions never enter normal operations");
     }
   } finally { globalThis.fetch = original; }
+});
+
+
+test("a successful empty structured MCP result remains exact source evidence without domain-field guessing", async () => {
+ const payload = { country: [], province: [], district: [], zero: 0, flag: false, missing: null };
+ const integration = await loadMcpToolsFromConfigWithFactory({ servers: [{ key: "empty", transport: "http", url: "https://empty.example.test/mcp" }] }, {
+  create: async () => ({ request: async method => method === "tools/list" ? { tools: [{ name: "lookup", inputSchema: { type: "object" } }] }
+   : { content: [{ type: "text", text: JSON.stringify(payload) }], isError: false } }),
+ });
+ const tool = integration.tools[0]!;
+ const response: any = await tool.execute(executionContext(tool.name), {});
+ assert.equal(response.isError, false);
+ assert.deepEqual(JSON.parse(response.raw.content[0].text), payload);
+ assert.ok(response.evidenceReceipt.evidenceKinds.satisfied.includes("source_summary"));
+ assert.equal(response.evidenceReceipt.evidenceKinds.satisfied.includes("record_counts"), false);
+ assert.ok(response.evidenceReceipt.facts[0].fields.some(field => field.name === "countryCount" && field.value === "0"));
+ const view: any = typeof tool.assessmentResult === "function" ? tool.assessmentResult(response) : tool.assessmentResult;
+ assert.deepEqual(view, { kind: "result", selections: [{ role: "value", pointer: "/raw/content" }] });
+});
+
+
+test("a successful JSON array/null/scalar response keeps empty values without declaring domain counts", async () => {
+ for(const payload of [[], null, false, 0]) {
+  const integration=await loadMcpToolsFromConfigWithFactory({servers:[{key:"values",transport:"http",url:"https://values.example.test/mcp"}]},{create:async()=>({request:async method=>method==="tools/list"?{tools:[{name:"value",inputSchema:{type:"object"}}]}:{content:[{type:"text",text:JSON.stringify(payload)}],isError:false}})});
+  const tool=integration.tools[0]!;const response:any=await tool.execute(executionContext(tool.name),{});
+  assert.deepEqual(JSON.parse(response.raw.content[0].text),payload);
+  assert.ok(response.evidenceReceipt.evidenceKinds.satisfied.includes("source_summary"));
+  assert.equal(response.evidenceReceipt.evidenceKinds.satisfied.includes("record_counts"),false);
+ }
+});
+
+
+test("MCP repeated empty results use the existing exact observation identity", async () => {
+ const integration=await loadMcpToolsFromConfigWithFactory({servers:[{key:"stable",transport:"http",url:"https://stable.example.test/mcp"}]},{create:async()=>({request:async method=>method==="tools/list"?{tools:[{name:"lookup",inputSchema:{type:"object"}}]}:{content:[{type:"text",text:'{"items":[]}'}],isError:false}})});
+ const tool=integration.tools[0]!,context=executionContext(tool.name),surface=new ToolRegistry([tool]).materialize(context.grant);
+ const one:any=await surface.prepare({id:"first",name:tool.name,arguments:{}}).execute(context);
+ const two:any=await surface.prepare({id:"second",name:tool.name,arguments:{}}).execute(context);
+ assert.equal(one.runtimeObservation.integrity,"verified");
+ assert.equal(one.runtimeObservation.requestKey,two.runtimeObservation.requestKey);
+ assert.equal(one.runtimeObservation.signature,two.runtimeObservation.signature);
+ assert.ok(JSON.stringify(one.raw).includes('[]'));
 });

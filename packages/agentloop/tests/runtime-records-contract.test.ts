@@ -1,3 +1,5 @@
+import { createRunPlanningState } from "../src/planning/progressive-plan.ts";
+import { executionPlanningOptions } from "../src/planning/goal-execution.ts";
 import { promisify } from "node:util";
 import { RuntimeStateConnection } from "../src/storage/runtime-state-connection.ts";
 import { RedisRuntimeStateStore } from "../src/storage/redis-runtime-state-store.ts";
@@ -13,7 +15,7 @@ import { createServer } from "node:net";
 import { mkdtemp, mkdir, rm, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { RunService } from "../src/runtime/run-service.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
 import { singleStepTestPlanner, approvingTestAssessor, TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
@@ -80,8 +82,8 @@ for (const backend of ["sqlite", "redis"] as const) {
           execution_binding_json: JSON.stringify({ schema: "agentloop.stepExecutionBinding/v1", inputResultRefs: binding, requiredCapabilities: [], targetIds: [], evidenceProducers: [] }), success_criteria_json: "[]", status: step === "old" ? "failed" : "pending" });
       const generated = createRuntimeResult({ kind: "tool", producer: { runId: "handoff", planId: "handoff-plan", stepId: "old", actionId: "handoff-action" }, value: { retained: 42 }, publication: { status: "committed" } });
       const result = { ...generated, ref: resultRef };
-      await db.records.insert("runtime_actions", { id: "handoff-action", run_id: "handoff", plan_id: "handoff-plan", step_id: "old", kind: "tool_call", state: "succeeded", attempt: 1, max_attempts: 1, replay_policy: "safe", fence: 1, revision: 1, metadata_json: JSON.stringify({ runtimeResult: result }), result_ref: result.ref.resultId, effect_state: "applied", created_at: now, updated_at: now, closed_at: now });
-      await db.records.insert("runtime_actions", { id: "handoff-recovery", run_id: "handoff", plan_id: "handoff-plan", step_id: "old", kind: "planning", state: "succeeded", attempt: 1, max_attempts: 1, replay_policy: "safe", fence: 1, revision: 1, metadata_json: "{}", effect_state: "applied", created_at: now, updated_at: now, closed_at: now });
+      await db.records.insert("runtime_actions", { id: "handoff-action", run_id: "handoff", plan_id: "handoff-plan", step_id: "old", kind: "tool_call", state: "succeeded", attempt: 1, max_attempts: 1,  fence: 1, revision: 1, metadata_json: JSON.stringify({ runtimeResult: result }), result_ref: result.ref.resultId,  created_at: now, updated_at: now, closed_at: now });
+      await db.records.insert("runtime_actions", { id: "handoff-recovery", run_id: "handoff", plan_id: "handoff-plan", step_id: "old", kind: "planning", state: "succeeded", attempt: 1, max_attempts: 1,  fence: 1, revision: 1, metadata_json: "{}",  created_at: now, updated_at: now, closed_at: now });
       const results = new RuntimeResultRepository(db);
       await results.authorizeRecoveryHandoffs({ runId: "handoff", planId: "handoff-plan", planVersion: 2, ownerUserId: "owner", recoveryActionId: "handoff-recovery", bindings: [{ stepId: "repair", resultId: result.ref.resultId }] });
       await db.close(); db = await open(backend, id);
@@ -90,16 +92,15 @@ for (const backend of ["sqlite", "redis"] as const) {
       assert.equal(await reopened.readAuthorized({ runId: "handoff", planId: "handoff-plan", stepId: "sibling", actorUserId: "owner", resultId: result.ref.resultId }), undefined);
     } finally { await db.close(); }
   });
-  test(`${backend}: early tool dispatch overlaps its streaming model and commits each effect once`, async () => {
+  test(`${backend}: control-capable streaming commits each effect once after the complete batch`, async () => {
     const id = randomUUID(), db = await open(backend, id);
     const catalogue = new AppDatabase(join(directory, `${id}-catalogue.sqlite`));
     await mkdir(join(directory, id));
-    let effects = 0, turns = 0, effectStarted!: () => void;
-    const ready = new Promise<void>(resolve => { effectStarted = resolve; });
+    let effects = 0, turns = 0, batchComplete = false;
     const service = new RunService({ database: db, skills: new SkillService(catalogue), workspaceRoot: join(directory, id),
       plannerFactory: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
       tools: [{ name: "echo", description: "Read a fixture value", inputSchema: { type: "object" }, executionMode: "parallel", replaySafe: true,
-        parse: value => value, execute: async () => { effects++; effectStarted(); return { value: 42 }; } }],
+        parse: value => value, execute: async () => { assert.equal(batchComplete, true); effects++; return { value: 42 }; } }],
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS,
         complete: async () => ({ content: "The value is 42.", finishReason: "stop", toolCalls: [] }),
         streamComplete: async (_request, sink) => {
@@ -107,7 +108,8 @@ for (const backend of ["sqlite", "redis"] as const) {
           const call = { id: "early-echo", name: "echo", arguments: {} };
           await sink({ type: "tool_call_ready", index: 0, ...call });
           await Promise.all(Array.from({ length: 16 }, () => sink({ type: "text_delta", text: " " })));
-          await Promise.race([ready, new Promise((_, reject) => setTimeout(() => reject(new Error("Tool was not dispatched before model completion")), 3000))]);
+          assert.equal(effects, 0, "partial control-capable responses cannot execute effects");
+          batchComplete = true;
           return { content: "", finishReason: "tool_calls", toolCalls: [call] };
         } }),
     });
@@ -130,7 +132,7 @@ for (const backend of ["sqlite", "redis"] as const) {
       const observing = (async () => {
         for (let i = 0; i < 40; i++) await appendRunEvent(db, "run", { type: "assistant.streaming", data: { i }, createdAt: i });
       })();
-      await Promise.all([observing, ...Array.from({ length: 4 }, () => actions.execute({ runId: "run", kind: "tool_call", replayPolicy: "unsafe", deadlineMs: 10000 }, async () => {
+      await Promise.all([observing, ...Array.from({ length: 4 }, () => actions.execute({ runId: "run", kind: "tool_call",  deadlineMs: 10000 }, async () => {
         effects++; await new Promise(resolve => setTimeout(resolve, 1)); return "tool receipt";
       }))]);
       assert.equal(effects, 4);
@@ -191,6 +193,10 @@ for (const backend of ["sqlite", "redis"] as const) {
       await repository.insertConversation({ id: "done", ownerUserId: "owner", title: "done", createdAt: 1 });
       await run(db, "terminal"); await db.records.update("runs", { id: "terminal" }, () => ({ conversation_id: "done", status: "completed" }));
       await run(db, "remote");
+      await new CanonicalRunStateRepository(db).create(createCanonicalRunState({ runId: "remote", userInput: "test",
+        planningState: createRunPlanningState(executionPlanningOptions({ maxRounds: 8, maxPlanningCalls: 32, maxStepExecutions: 64 })),
+        executionProtocol: { planningDraft: "v2", stepCandidateControl: false, orchestration: "goal-execution-v1", workTransitions: "v1", planAdmission: "progressive-v1" },
+        understanding: understandTask({ objective: "test" }) }));
       await db.records.insert("runtime_executors", { remote_run_id: "remote", runtime_id: "host-a", dispatch_key: "remote", owner_user_id: "owner", accepted_at: 1 });
       await service.deleteConversation("owner", "done");
       assert.equal((await repository.get("remote"))?.status, "running");
@@ -340,7 +346,7 @@ for (const backend of ["sqlite", "redis"] as const) {
       let entered!: () => void, release!: () => void;
       const ready = new Promise<void>(resolve => { entered = resolve; }), gate = new Promise<void>(resolve => { release = resolve; });
       const actions = new RuntimeActionRepository(db);
-      const executing = actions.execute({ runId: "run", kind: "tool_call", replayPolicy: "unsafe", deadlineMs: 1000 }, async () => { entered(); await gate; return "late"; });
+      const executing = actions.execute({ runId: "run", kind: "tool_call",  deadlineMs: 1000 }, async () => { entered(); await gate; return "late"; });
       await ready;
       await db.transaction(async () => { await actions.cancelDispatchedForRun("run"); await new RunOutcomeRepository(db).commitStopped({ runId: "run", status: "cancelled", reasonCode: "CANCELLED" }); });
       release(); await assert.rejects(executing, /lease was lost/);
@@ -416,7 +422,7 @@ for (const backend of ["sqlite", "redis"] as const) {
       await db.transaction(async () => {
         await run(db);
         await db.records.insert("plans", { id: "plan", run_id: "run", version: 1, goal: "test", selected_skill_ids_json: "[]", status: "admitted", created_at: 1, updated_at: 1 });
-        await db.records.insert("runtime_actions", { id: "action", run_id: "run", kind: "model_turn", state: "dispatched", attempt: 1, max_attempts: 1, fence: 1, revision: 1, replay_policy: "safe", metadata_json: "{}", created_at: 1, updated_at: 1 });
+        await db.records.insert("runtime_actions", { id: "action", run_id: "run", kind: "model_turn", state: "dispatched", attempt: 1, max_attempts: 1, fence: 1, revision: 1,  metadata_json: "{}", created_at: 1, updated_at: 1 });
         await db.records.insert("run_events", { run_id: "run", seq: 1, type: "action.dispatched", payload_json: "{}", created_at: 1 });
       });
       await db.transaction(async () => {
@@ -521,7 +527,7 @@ for (const stage of ["dispatch", "commit", "failure"] as const) test(`Redis: ${s
     await run(db); await appendRunEvent(observer, "run", { type: "seed", data: {}, createdAt: 1 });
     let effects = 0;
     const actions = new RuntimeActionRepository(db);
-    const executing = actions.execute({ runId: "run", kind: "tool_call", replayPolicy: "unsafe", deadlineMs: 10000 }, async () => {
+    const executing = actions.execute({ runId: "run", kind: "tool_call",  deadlineMs: 10000 }, async () => {
       effects++; if (stage !== "dispatch") armed = true;
       if (stage === "failure") throw new Error("fixture operation failed");
       return "committed receipt";
@@ -688,7 +694,7 @@ test("Redis: AOF process restart restores current state without replaying change
   const client = new RuntimeRedisClient(url), commands: string[] = [];
   db = await RedisRuntimeRecords.open({ sendCommand: async args => { commands.push(args[0]); return await client.sendCommand(args); }, close: () => client.close() }, { prefix: `contract:{${id}}` });
   try {
-    assert.deepEqual(commands, ["INFO", "CONFIG", "GET", "GET", "GET", "SET"]);
+    assert.deepEqual(commands, ["INFO", "CONFIG", "GET", "GET", "GET", "SET", "GET"]);
     assert.equal((await db.records.find("runs", { id: "run" }))[0].status, "running");
     assert.equal(await new RunRepository(db).appendEvent("run", { type: "after-restart", data: {}, createdAt: 2 }), 2);
     assert.deepEqual((await new RunRepository(db).eventsByRunAfter("run", 1)).map(event => event.type), ["after-restart"]);
@@ -810,4 +816,31 @@ test("Redis: explicit empty initialization starts without legacy history and pre
     assert.equal(Number(await client.sendCommand(["XLEN", `${prefix}:commits`])), version);
     await assert.rejects(execute(globalThis.process.execPath, [cli, "initialize-empty", config, audit, "--writers-stopped"]), /EEXIST/);
   } finally { await client.close(); }
+});
+
+
+test("Redis Action migration preserves errors and results across concurrent Host reopen", async () => {
+  const id = randomUUID(), prefix = `contract:{${id}}`;
+  let state = await open("redis", id); await run(state);
+  const actions = new RuntimeActionRepository(state);
+  await assert.rejects(actions.execute({ runId: "run", kind: "tool_call", deadlineMs: 1000, metadata: { toolName: "query" } }, async () => { throw Error("original failure"); }));
+  const [original] = await actions.list("run");
+  const client = new RuntimeRedisClient(url);
+  const key = `${prefix}:native-v2:r:runtime_actions:${createHash("sha256").update(JSON.stringify([original.id])).digest("hex")}`;
+  const raw = JSON.parse(String(await client.sendCommand(["HGET", key, "data"])));
+  await client.sendCommand(["HSET", key, "data", JSON.stringify({ ...raw, replay_policy: "unsafe", effect_state: "unknown" })]);
+  await client.sendCommand(["DEL", `${prefix}:native-v2:schema:action-records-without-policy`]);
+  await state.close();
+  const reopened = await Promise.all([open("redis", id), open("redis", id)]);
+  try {
+    state = reopened[0];
+    const restored = new RuntimeActionRepository(state);
+    const [action] = await restored.list("run");
+    assert.equal(action.id, original.id); assert.equal(action.errorCode, original.errorCode);
+    assert.deepEqual(action.metadata.retiredActionPolicy, { replay_policy: "unsafe", effect_state: "unknown" });
+    const migrated = JSON.parse(String(await client.sendCommand(["HGET", key, "data"])));
+    assert.equal(Object.hasOwn(migrated, "replay_policy"), false);
+    assert.equal(Object.hasOwn(migrated, "effect_state"), false);
+    assert.equal(await restored.execute({ runId: "run", kind: "tool_call", deadlineMs: 1000, metadata: { toolName: "query" } }, async () => 42), 42);
+  } finally { await Promise.all(reopened.map(db => db.close())); await client.close(); }
 });

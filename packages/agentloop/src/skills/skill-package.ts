@@ -431,6 +431,17 @@ function parseAgentLoopFrontmatter(lines: readonly string[], closing: number): S
     .map((value) => parseAgentLoopProducedEvidenceKind(value));
   const requiredSkillNames = (fields.get("requiredSkillNames") ?? [])
     .map((value) => normalizeAgentLoopSkillName(value));
+  const requiredToolCapabilities = fields.get("requiredToolCapabilities") ?? [];
+  const optionalToolCapabilities = fields.get("optionalToolCapabilities") ?? [];
+  if (optionalToolCapabilities.some(id => id === "authorized_tool_use" || requiredToolCapabilities.includes(id))) {
+    throw invalidPackage("Optional capabilities must be distinct specific methods");
+  }
+  for (const capabilities of [requiredToolCapabilities, optionalToolCapabilities]) {
+    if (capabilities.length > 32 || capabilities.some(value =>
+      value.length > 200 || !/^[A-Za-z0-9][A-Za-z0-9_.:-]*$/.test(value))) {
+      throw invalidPackage("Skill method lists must contain at most 32 capability identifiers");
+    }
+  }
   if (roles.length === 0) throw invalidPackage("agentloop.roles must declare at least one role");
   if (roles.includes("source_provider") && producesEvidenceKinds.length === 0) {
     throw invalidPackage("agentloop.source_provider must declare at least one producesEvidenceKinds value");
@@ -451,6 +462,8 @@ function parseAgentLoopFrontmatter(lines: readonly string[], closing: number): S
     ...(intentExamples.length === 0 ? {} : { intentExamples: unique(intentExamples) }),
     ...(producesEvidenceKinds.length === 0 ? {} : { producesEvidenceKinds: unique(producesEvidenceKinds) }),
     ...(requiredSkillNames.length === 0 ? {} : { requiredSkillNames: unique(requiredSkillNames) }),
+    ...(optionalToolCapabilities.length === 0 ? {} : { optionalToolCapabilities: unique(optionalToolCapabilities) }),
+    ...(requiredToolCapabilities.length === 0 ? {} : { requiredToolCapabilities: unique(requiredToolCapabilities) }),
   };
 }
 

@@ -1,3 +1,4 @@
+import { createCanonicalRunState, understandTask, createRunPlanningState } from "@zhujun/agentloop";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
@@ -210,6 +211,11 @@ test("restored running admissions retain capacity regardless of age and never re
       .run("persisted-conversation", owner.ownerUserId, input.input, createdAt, createdAt);
     db.prepare("INSERT INTO runs(id, owner_user_id, conversation_id, depth, status, input, model_key, created_at) VALUES (?, ?, ?, 0, 'running', ?, ?, ?)")
       .run(runId, owner.ownerUserId, "persisted-conversation", input.input, input.modelKey, createdAt);
+    const state = createCanonicalRunState({ runId, userInput: input.input, understanding: understandTask({ objective: input.input }),
+      planningState: createRunPlanningState({ policy: "progressive-v1", executionIsolation: "exclusive-storage-v1", maxRounds: 8, maxPlanningCalls: 32, maxStepExecutions: 64 }),
+      executionProtocol: { orchestration: "goal-execution-v1", planningDraft: "v2", planAdmission: "progressive-v1", stepCandidateControl: false, workTransitions: "v1" } });
+    db.prepare("INSERT INTO canonical_run_states(run_id, state_id, intent_id, revision, state_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .run(runId, state.stateId, state.intent.id, state.revision, JSON.stringify(state), state.createdAt, state.updatedAt);
     db.prepare("INSERT INTO local_run_admissions(owner_user_id, request_id, fingerprint, reservation_id, run_id, created_at) VALUES (?, ?, ?, ?, ?, ?)")
       .run(owner.ownerUserId, input.requestId, fingerprint, "committed-reservation", runId, createdAt);
     db.exec("COMMIT");
@@ -237,8 +243,8 @@ test("a durable recovery pause releases capacity and permits close without chang
       .run("paused-run", owner.ownerUserId, "paused-conversation", "paused", now);
     db.prepare("INSERT INTO local_run_admissions(owner_user_id, request_id, fingerprint, reservation_id, run_id, created_at) VALUES (?, ?, ?, ?, ?, ?)")
       .run(owner.ownerUserId, "paused-request", "fingerprint", "reservation", "paused-run", now);
-    db.prepare(`INSERT INTO runtime_actions(id, run_id, kind, state, attempt, max_attempts, replay_policy, fence, revision, metadata_json, created_at, updated_at)
-      VALUES (?, ?, 'recovery_review', 'recovery_required', 1, 1, 'safe', 0, 0, '{}', ?, ?)`)
+    db.prepare(`INSERT INTO runtime_actions(id, run_id, kind, state, attempt, max_attempts, fence, revision, metadata_json, created_at, updated_at)
+      VALUES (?, ?, 'recovery_review', 'recovery_required', 1, 1, 0, 0, '{}', ?, ?)`)
       .run("paused-action", "paused-run", now, now);
     db.prepare("INSERT INTO run_recovery_states(run_id, state, action_id, updated_at) VALUES (?, 'waiting_recovery', ?, ?)")
       .run("paused-run", "paused-action", now);

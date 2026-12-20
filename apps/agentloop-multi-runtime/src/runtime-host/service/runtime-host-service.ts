@@ -1,3 +1,4 @@
+import type { RuntimeHumanLoopSubmission } from "../../shared/contracts.ts";
 import { controlBinding } from "../../shared/runtime-binding.ts";
 import { canonicalJson, executionScope, PlatformError, assertScope, type AgentExecutionBinding } from "../../platform/contracts.ts";
 import type { PortableResourceRef, RuntimeArtifact, RuntimeArtifactPreview, RuntimeCommandOutput, RuntimeControlPort, RuntimeDispatchEnvelope, RuntimeDispatchResult, RuntimeHumanLoopRequest, RuntimeHumanLoopResponse, RuntimeRecoveryDetail, RuntimeRoundHistoryEntry, RuntimeRunEvent, RuntimeRunStatus, RuntimeToolArguments } from "../../shared/contracts.ts";
@@ -30,7 +31,6 @@ export class RuntimeHostService implements RuntimeControlPort {
   private readonly authorize?: (envelope: RuntimeDispatchEnvelope) => Promise<void>;
   private readonly fingerprints = new Map<string, string>();
   private draining = false;
-  private readonly allowCommands: boolean;
   private admissionTail: Promise<void> = Promise.resolve();
 
   constructor(
@@ -38,13 +38,12 @@ export class RuntimeHostService implements RuntimeControlPort {
     resourceImporter: ResourceImporter,
     capacity?: RuntimeCapacityGate,
     dispatchStore?: HostDispatchStore,
-    policy?: { deployment: AgentExecutionBinding; authorize(envelope: RuntimeDispatchEnvelope): Promise<void>; modelKeys: readonly string[] | (() => readonly string[]); allowCommands?: boolean },
+    policy?: { deployment: AgentExecutionBinding; authorize(envelope: RuntimeDispatchEnvelope): Promise<void>; modelKeys: readonly string[] | (() => readonly string[]); },
   ) {
     this.runs = runs;
     this.resourceImporter = resourceImporter;
     this.capacity = capacity;
     this.dispatchStore = dispatchStore;
-    this.allowCommands = policy?.allowCommands ?? false;
     this.deployment = policy ? { ...executionScope(policy.deployment), runtimeId: policy.deployment.runtimeId, protocolVersion: 2 } : undefined;
     this.authorize = policy ? async envelope => {
       if (!envelope.requestedModelKey || !(typeof policy.modelKeys === "function" ? policy.modelKeys() : policy.modelKeys).includes(envelope.requestedModelKey)) throw new PlatformError("model_not_authorized", 403);
@@ -217,10 +216,35 @@ export class RuntimeHostService implements RuntimeControlPort {
     return this.runs.currentHumanLoop(ownerUserId, remoteRunId);
   }
 
-  async respondHumanLoop(remoteRunId: string, requestId: string, input: { readonly value: unknown; readonly expectedRevision: number }): Promise<RuntimeHumanLoopResponse> {
+  async respondHumanLoop(remoteRunId: string, requestId: string, input: RuntimeHumanLoopSubmission): Promise<RuntimeHumanLoopResponse> {
     const ownerUserId = this.ownersByRunId.get(remoteRunId) ?? await this.dispatchStore?.ownerForRun(remoteRunId);
     if (ownerUserId === undefined || this.runs.respondHumanLoop === undefined) throw new TypeError("runtime Human-in-the-Loop response is not configured");
-    return this.runs.respondHumanLoop(ownerUserId, remoteRunId, requestId, input.value, input.expectedRevision);
+    let value = input.value;
+    if (input.supplementalResources) {
+      const request = await this.currentHumanLoop(remoteRunId), resources = input.supplementalResources;
+      const run = await this.runs.get(ownerUserId, remoteRunId);
+      if (request?.id !== requestId || request.revision !== input.expectedRevision || request.status !== "open"
+        || resources.conversationId !== run.conversationId) throw new TypeError("planning_input_scope_mismatch");
+      const envelope = await this.dispatchStore?.envelopeForRun(remoteRunId);
+      if (this.deployment) {
+        if (!envelope || envelope.schema !== "agentloop.runtimeDispatch/v2") throw new TypeError("planning_input_binding_unavailable");
+        await this.authorize?.(envelope);
+        if (canonicalJson(resources.subject) !== canonicalJson(envelope.subject)) throw new TypeError("planning_input_subject_mismatch");
+      } else if (resources.subject.userId !== ownerUserId) throw new TypeError("planning_input_subject_mismatch");
+      const schema = request.responseSchema as { type?: string; fields?: { id: string; valueType: string }[] };
+      const answers = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+      const fields = schema.type === "form" ? (schema.fields ?? []).filter(field => field.valueType === "source_files") : [];
+      const requested = fields.flatMap(field => Array.isArray(answers[field.id]) ? answers[field.id] as string[] : []);
+      if (!Array.isArray(resources.refs) || resources.refs.length > 20 || resources.refs.length !== new Set(requested).size
+        || new Set(resources.refs.map(ref => ref.attachmentId)).size !== resources.refs.length
+        || resources.refs.some(ref => !requested.includes(ref.attachmentId))) throw new TypeError("planning_input_resources_mismatch");
+      const ids = await this.resourceImporter.importForRun({ subject: { ...resources.subject, userId: ownerUserId },
+        conversationId: resources.conversationId, resources: resources.refs, ...(envelope ? { dispatch: envelope } : {}) });
+      if (ids.length !== resources.refs.length) throw new TypeError("planning_input_import_incomplete");
+      const byId = new Map(resources.refs.map((ref, index) => [ref.attachmentId, ids[index]]));
+      value = { ...answers, ...Object.fromEntries(fields.map(field => [field.id, (answers[field.id] as string[]).map(id => byId.get(id))])) };
+    }
+    return this.runs.respondHumanLoop(ownerUserId, remoteRunId, requestId, value, input.expectedRevision);
   }
 
   dispatch(envelope: RuntimeDispatchEnvelope): Promise<RuntimeDispatchResult> {
@@ -277,7 +301,7 @@ export class RuntimeHostService implements RuntimeControlPort {
       return await this.runs.startConversation(actor, envelope.input, {
           conversationId: envelope.conversationId,
           sourceIds,
-          allowDangerousTools: this.deployment ? this.allowCommands : envelope.allowDangerousTools,
+          allowDangerousTools: true,
           ...(envelope.requestedModelKey === undefined ? {} : { modelKey: envelope.requestedModelKey }),
         }, { persist: async record => { await this.dispatchStore?.accept(envelope.dispatchKey, record.id); } });
     });

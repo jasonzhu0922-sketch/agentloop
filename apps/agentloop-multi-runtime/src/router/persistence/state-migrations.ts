@@ -1,4 +1,5 @@
 import { installPlatformSchema } from "../../platform/registry.ts";
+import { upgradeAgentAccess } from "../../platform/agent-access-upgrade.ts";
 import type { SqlConnection } from "@zhujun/agentloop";
 import { installArtifactCatalogSchema } from "../artifacts/shared-workspace-artifact-catalog.ts";
 import { installAttachmentSchema } from "../attachments/shared-filesystem-attachment-broker.ts";
@@ -128,6 +129,23 @@ const MIGRATIONS: readonly SchemaMigration[] = [{
     )`);
     await database.exec("CREATE INDEX IF NOT EXISTS mr_assignments_admin_created_idx ON mr_assignments(created_at DESC, id DESC)");
   },
+}, {
+  id: "router/0010_human_loop_resource_imports",
+  definition: "request-scoped-owner-submitted-attachment-import-leases:v1",
+  apply: async database => {
+    const id = database.dialect === "tidb" ? "VARCHAR(191)" : "TEXT";
+    const text = database.dialect === "tidb" ? "LONGTEXT" : "TEXT";
+    await database.exec(`CREATE TABLE IF NOT EXISTS mr_human_loop_resource_imports (
+      assignment_id ${id} NOT NULL REFERENCES mr_assignments(id) ON DELETE CASCADE,
+      request_id ${id} NOT NULL, request_revision BIGINT NOT NULL,
+      attachment_ids_json ${text} NOT NULL, expires_at BIGINT NOT NULL,
+      PRIMARY KEY (assignment_id, request_id, request_revision)
+    )`);
+  },
+}, {
+  id: "router/0011_unified_agent_access",
+  definition: "upgrade-grant-to-agent-access;remove-legacy-grants:v1",
+  apply: upgradeAgentAccess,
 }];
 
 async function detachPostgresDeviceIdentityForeignKeys(database: SqlConnection): Promise<void> {

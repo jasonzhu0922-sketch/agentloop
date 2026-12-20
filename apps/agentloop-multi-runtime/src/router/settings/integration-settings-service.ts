@@ -1,9 +1,10 @@
 import type { IntegrationProbePayload } from "../../shared/integration-probe-contracts.ts";
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto";
-import { MCP_HTTP_PROTOCOL_VERSIONS, parseMcpServersConfig, type SqlConnection, type McpServerRegistration } from "@zhujun/agentloop";
+import { MCP_HTTP_PROTOCOL_VERSIONS, parseMcpServersConfig, migrateOperationCapabilities as migrateCapabilityDocument, type SqlConnection, type McpServerRegistration } from "@zhujun/agentloop";
 import type { AgentRegistry } from "../../platform/registry.ts";
 import { canonicalJson, PlatformError } from "../../platform/contracts.ts";
 import type { IntegrationConfiguration, PlatformMcpServer, PlatformWebSearch, HostIntegrationConfiguration } from "../../shared/integration-contracts.ts";
+import { parseMcpRequestHeaders, validHeaderValue } from "../../shared/mcp-request-headers.ts";
 
 type Stored = { revision: number; updatedAt: number; iv: string; tag: string; ciphertext: string };
 const kind = "platform-integrations", id = "current";
@@ -33,7 +34,7 @@ export class IntegrationSettingsService {
     this.database = database; this.registry = registry; this.key = key;
     if (key.length !== 32) throw new Error("integration_key_invalid");
   }
-  private async read(): Promise<{ stored?: Stored; configuration: IntegrationConfiguration }> {
+  private async decodeStored(): Promise<{ stored?: Stored; configuration: IntegrationConfiguration }> {
     const stored = await this.registry.get<Stored>(kind, id);
     if (!stored) return { configuration: {} };
     try {
@@ -41,6 +42,39 @@ export class IntegrationSettingsService {
       cipher.setAAD(Buffer.from(kind)); cipher.setAuthTag(Buffer.from(stored.tag, "base64"));
       return { stored, configuration: JSON.parse(Buffer.concat([cipher.update(Buffer.from(stored.ciphertext, "base64")), cipher.final()]).toString("utf8")) };
     } catch { throw new PlatformError("integration_credentials_unavailable", 503); }
+  }
+  private async read() {
+    const current = await this.decodeStored();
+    if (current.configuration.mcpServers?.some(server => Object.hasOwn(server, "capabilities"))) throw new PlatformError("mcp_operation_capability_migration_required", 409);
+    return current;
+  }
+  /** Explicit administrative conversion, never an execution-time fallback. */
+  async migrateOperationCapabilities(bindings: Readonly<Record<string, Parameters<typeof migrateCapabilityDocument>[1]>>, actor: string) {
+    let changed = false;
+    await this.database.transaction(async () => {
+      if (this.database.dialect === "postgres") await this.database.prepare("SELECT pg_advisory_xact_lock(hashtext(?))").get(kind);
+      const { stored, configuration } = await this.decodeStored();
+      const servers = configuration.mcpServers?.map(server => normalizeMcpServer(migrateCapabilityDocument(server, bindings[server.key]), server));
+      const next = { ...configuration, ...(servers === undefined ? {} : { mcpServers: servers }) };
+      if (canonicalJson(next) === canonicalJson(configuration)) return;
+      await this.persistConfiguration(next, stored, actor, "integrations.operation_capability_migration");
+      changed = true;
+    });
+    return { changed, ...(await this.adminSnapshot()) };
+  }
+  private async persistConfiguration(next: IntegrationConfiguration, stored: Stored | undefined, actor: string, auditEvent = "integrations.update") {
+    const iv = randomBytes(12), cipher = createCipheriv("aes-256-gcm", this.key, iv); cipher.setAAD(Buffer.from(kind));
+    const ciphertext = Buffer.concat([cipher.update(canonicalJson(next), "utf8"), cipher.final()]);
+    const saved: Stored = { revision: (stored?.revision ?? 0) + 1, updatedAt: Date.now(), iv: iv.toString("base64"), tag: cipher.getAuthTag().toString("base64"), ciphertext: ciphertext.toString("base64") };
+    if (stored) {
+      const result = await this.database.prepare("UPDATE mr_platform_records SET payload = ? WHERE kind = ? AND id = ? AND payload = ?").run(canonicalJson(saved), kind, id, canonicalJson(stored));
+      if (Number(result.changes) !== 1) throw new PlatformError("integration_settings_revision_conflict", 409);
+    } else {
+      try { await this.database.prepare("INSERT INTO mr_platform_records(kind,id,payload) VALUES (?,?,?)").run(kind, id, canonicalJson(saved)); }
+      catch (error) { if (["23505", "ER_DUP_ENTRY", "ERR_SQLITE_ERROR"].includes(String((error as { code?: string }).code))) throw new PlatformError("integration_settings_revision_conflict", 409); throw error; }
+    }
+    await this.registry.put("integration-index", id, { mcpServers: (next.mcpServers ?? []).map(({ key, displayName, enabled }) => ({ key, displayName, enabled })) });
+    await this.registry.audit(actor, auditEvent, "integrations", { revision: saved.revision, mcpCount: next.mcpServers?.length, webSearchEnabled: next.webSearch?.enabled });
   }
   async adminSnapshot() {
     const { stored, configuration } = await this.read();
@@ -71,18 +105,7 @@ export class IntegrationSettingsService {
         });
       }
       if (input.webSearch !== undefined) next.webSearch = normalizeWebSearch(input.webSearch, prior.webSearch);
-      const iv = randomBytes(12), cipher = createCipheriv("aes-256-gcm", this.key, iv); cipher.setAAD(Buffer.from(kind));
-      const ciphertext = Buffer.concat([cipher.update(canonicalJson(next), "utf8"), cipher.final()]);
-      const saved: Stored = { revision: (stored?.revision ?? 0) + 1, updatedAt: Date.now(), iv: iv.toString("base64"), tag: cipher.getAuthTag().toString("base64"), ciphertext: ciphertext.toString("base64") };
-      if (stored) {
-        const result = await this.database.prepare("UPDATE mr_platform_records SET payload = ? WHERE kind = ? AND id = ? AND payload = ?").run(canonicalJson(saved), kind, id, canonicalJson(stored));
-        if (Number(result.changes) !== 1) throw new PlatformError("integration_settings_revision_conflict", 409);
-      } else {
-        try { await this.database.prepare("INSERT INTO mr_platform_records(kind,id,payload) VALUES (?,?,?)").run(kind, id, canonicalJson(saved)); }
-        catch (error) { if (["23505", "ER_DUP_ENTRY", "ERR_SQLITE_ERROR"].includes(String((error as { code?: string }).code))) throw new PlatformError("integration_settings_revision_conflict", 409); throw error; }
-      }
-      await this.registry.put("integration-index", id, { mcpServers: (next.mcpServers ?? []).map(({ key, displayName, enabled }) => ({ key, displayName, enabled })) });
-      await this.registry.audit(actor, "integrations.update", "integrations", { revision: saved.revision, mcpCount: next.mcpServers?.length, webSearchEnabled: next.webSearch?.enabled });
+      await this.persistConfiguration(next, stored, actor);
     });
     return this.adminSnapshot();
   }
@@ -103,17 +126,32 @@ export class IntegrationSettingsService {
     if (!search || typeof (input.query ?? "AgentLoop") !== "string" || !(input.query ?? "AgentLoop").trim() || (input.query ?? "AgentLoop").length > 512) throw invalid();
     return { kind: "search", search: normalizeWebSearch({ ...search, enabled: true }, configuration.webSearch), query: (input.query ?? "AgentLoop").trim() };
   }
-  async forHost(agentId: string, accessOnly = false): Promise<HostIntegrationConfiguration> {
+  async forHost(agentId: string, accessOnly = false, headerBindingsSupported = false): Promise<HostIntegrationConfiguration> {
     const { stored, configuration } = await this.read();
     const selected = new Set((await this.registry.agentSettings(agentId)).mcpServerKeys ?? []);
     const servers = configuration.mcpServers?.filter(server => server.enabled && selected.has(server.key));
+    const dynamic = servers?.filter(server => server.requestHeaders?.some(header => header.source === "userAttribute")) ?? [];
+    if (!accessOnly && dynamic.length && !headerBindingsSupported) throw new PlatformError("mcp_header_bindings_host_upgrade_required", 409);
     const stamp = (value: unknown) => createHmac("sha256", this.key).update(canonicalJson(value)).digest("hex");
     const stamps: Record<string, string> = {};
     for (const server of servers ?? []) stamps[`mcp:${server.key}`] = stamp(server);
     if (configuration.webSearch?.enabled) stamps.web_search = stamp(configuration.webSearch);
     return { schema: "agentloop.hostIntegrations/v1", revision: stored?.revision ?? 0, stamps,
       ...(!accessOnly && servers ? { mcpServers: servers.map(materializeServer) } : {}),
+      ...(!accessOnly && dynamic.length ? { mcpRequestHeaders: Object.fromEntries(dynamic.map(server => [server.key, server.requestHeaders!])) } : {}),
       ...(!accessOnly && configuration.webSearch ? { webSearch: configuration.webSearch } : {}) };
+  }
+  async executionHeaders(agentId: string, serverKey: string, expectedStamp: string, attributes: { userId: string; email?: string; userNumber?: string }) {
+    const current = await this.forHost(agentId, false, true);
+    if (current.stamps[`mcp:${serverKey}`] !== expectedStamp) throw new PlatformError("integration_changed_or_revoked_restart_host", 403);
+    const headers: Record<string, string> = {};
+    for (const binding of current.mcpRequestHeaders?.[serverKey] ?? []) {
+      if (binding.source === "static") continue;
+      const value = attributes[binding.attribute];
+      if (!validHeaderValue(value)) throw new PlatformError(`mcp_user_attribute_missing:${binding.attribute}`, 422);
+      headers[binding.name] = value;
+    }
+    return headers;
   }
 }
 function materializeServer(server: PlatformMcpServer): McpServerRegistration {
@@ -121,18 +159,19 @@ function materializeServer(server: PlatformMcpServer): McpServerRegistration {
     : server.authKind === "api_key_header" ? { kind: "api_key_header" as const, headerName: server.authName!, value: server.secret! }
     : { kind: "query_parameter" as const, parameterName: server.authName!, value: server.secret! };
   return { key: server.key, displayName: server.displayName, transport: "http", url: server.url, auth, trust: server.trust,
+    ...(server.requestHeaders?.some(header => header.source === "static") ? { headers: Object.fromEntries(server.requestHeaders.filter(header => header.source === "static").map(header => [header.name, header.source === "static" ? header.value : ""])) } : {}),
     ...(server.protocolVersion === undefined ? {} : { protocolVersion: server.protocolVersion }),
     ...(server.timeoutMs === undefined ? {} : { timeoutMs: server.timeoutMs }),
     ...(server.aliases === undefined ? {} : { aliases: server.aliases }),
-    ...(server.capabilities === undefined ? {} : { capabilities: server.capabilities }) };
+    ...(server.operationCapabilities === undefined ? {} : { operationCapabilities: server.operationCapabilities }) };
 }
 
 /** Validate using the loader's public contract, before encryption can hide a malformed declaration. */
-function parseMcpMetadata(server: Record<string, any>, previous?: PlatformMcpServer): Pick<PlatformMcpServer, "transport" | "protocolVersion" | "timeoutMs" | "aliases" | "capabilities"> {
+function parseMcpMetadata(server: Record<string, any>, previous?: PlatformMcpServer): Pick<PlatformMcpServer, "transport" | "protocolVersion" | "timeoutMs" | "aliases" | "operationCapabilities"> {
   const protocolVersion = server.protocolVersion === null || server.protocolVersion === "" ? undefined : server.protocolVersion ?? previous?.protocolVersion;
   const timeoutMs = server.timeoutMs === null ? undefined : server.timeoutMs ?? previous?.timeoutMs;
   const aliases = server.aliases === undefined ? previous?.aliases : server.aliases;
-  const capabilities = server.capabilities === undefined ? previous?.capabilities : server.capabilities;
+  const operationCapabilities = server.operationCapabilities === undefined ? previous?.operationCapabilities : server.operationCapabilities;
   try {
     if (protocolVersion !== undefined && !MCP_HTTP_PROTOCOL_VERSIONS.includes(protocolVersion)) throw invalid();
     if (server.transport !== undefined && server.transport !== "http") throw invalid();
@@ -141,37 +180,34 @@ function parseMcpMetadata(server: Record<string, any>, previous?: PlatformMcpSer
       if (!Array.isArray(value) || value.length > 128 || value.some(item => typeof item !== "string" || !item.trim() || item.length > 160)) throw invalid();
     };
     if (aliases !== undefined) strings(aliases);
-    if (capabilities !== undefined) {
-      if (!Array.isArray(capabilities) || capabilities.length > 128) throw invalid();
-      for (const raw of capabilities) {
-        const capability = object(raw);
-        only(capability, ["id", "category", "label", "description", "producesEvidenceKinds", "sourceKinds"]);
-        if (capability.producesEvidenceKinds !== undefined) strings(capability.producesEvidenceKinds);
-        if (capability.sourceKinds !== undefined) strings(capability.sourceKinds);
-      }
-    }
+
     const parsed = parseMcpServersConfig({ servers: [{ key: server.key, transport: "http", url: server.url,
-      ...(protocolVersion === undefined ? {} : { protocolVersion }), ...(timeoutMs === undefined ? {} : { timeoutMs }), ...(aliases === undefined ? {} : { aliases }), ...(capabilities === undefined ? {} : { capabilities }) }] }).servers[0]!;
+      ...(protocolVersion === undefined ? {} : { protocolVersion }), ...(timeoutMs === undefined ? {} : { timeoutMs }), ...(aliases === undefined ? {} : { aliases }), ...(operationCapabilities === undefined ? {} : { operationCapabilities }) }] }).servers[0]!;
     return { ...(server.transport === undefined && previous?.transport === undefined ? {} : { transport: "http" }),
       ...(parsed.protocolVersion === undefined ? {} : { protocolVersion: parsed.protocolVersion }),
       ...(parsed.timeoutMs === undefined ? {} : { timeoutMs: parsed.timeoutMs }),
       ...(parsed.aliases === undefined ? {} : { aliases: parsed.aliases }),
-      ...(parsed.capabilities === undefined ? {} : { capabilities: parsed.capabilities }) };
+      ...(parsed.operationCapabilities === undefined ? {} : { operationCapabilities: parsed.operationCapabilities }) };
   } catch { throw new PlatformError("invalid_mcp_metadata", 400); }
 }
 
 function normalizeMcpServer(raw: unknown, previous?: PlatformMcpServer): PlatformMcpServer {
-  const server = object(raw); only(server, ["key", "displayName", "url", "enabled", "authKind", "authName", "secret", "trust", "transport", "protocolVersion", "timeoutMs", "aliases", "capabilities"]);
+  const server = object(raw); only(server, ["key", "displayName", "url", "enabled", "authKind", "authName", "secret", "trust", "transport", "protocolVersion", "timeoutMs", "aliases", "operationCapabilities", "requestHeaders"]);
   if (typeof server.key !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/.test(server.key)
     || typeof server.displayName !== "string" || !server.displayName.trim() || server.displayName.length > 160 || typeof server.enabled !== "boolean"
     || !["none", "bearer", "api_key_header", "query_parameter"].includes(server.authKind) || !["trusted", "untrusted"].includes(server.trust)) throw invalid();
   const url = endpoint(server.url), named = ["api_key_header", "query_parameter"].includes(server.authKind);
   if (named && (typeof server.authName !== "string" || !/^[a-zA-Z0-9_-]{1,100}$/.test(server.authName))) throw invalid();
   const metadata = parseMcpMetadata(server, previous);
+  let requestHeaders;
+  try { requestHeaders = server.requestHeaders === undefined ? previous?.requestHeaders : parseMcpRequestHeaders(server.requestHeaders); }
+  catch { throw new PlatformError("invalid_mcp_request_headers", 400); }
+  if (requestHeaders?.some(header => server.authKind === "api_key_header" && header.name.toLowerCase() === server.authName.toLowerCase())) throw new PlatformError("invalid_mcp_request_headers", 400);
   const sameTarget = previous?.url === url && previous.authKind === server.authKind && previous.authName === (named ? server.authName : undefined);
   const value = server.authKind === "none" ? undefined : secret(server.secret) ?? (sameTarget ? previous?.secret : undefined);
   if (server.authKind !== "none" && !value) throw new PlatformError("integration_credential_required", 400);
   return { key: server.key, displayName: server.displayName.trim(), url, ...metadata, enabled: server.enabled, authKind: server.authKind, trust: server.trust,
+    ...(requestHeaders === undefined ? {} : { requestHeaders }),
     ...(named ? { authName: server.authName } : {}), ...(value ? { secret: value } : {}) };
 }
 function normalizeWebSearch(raw: unknown, previous?: PlatformWebSearch): PlatformWebSearch {

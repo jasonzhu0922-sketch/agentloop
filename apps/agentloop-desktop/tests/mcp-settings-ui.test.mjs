@@ -63,9 +63,9 @@ const ontology = {
   id: 'ontology-1', displayName: 'ontoflow-jtbc', key: 'ontoflow-jtbc', transport: 'http', url: 'http://10.82.75.22:8082/mcp',
   protocolVersion: '2024-11-05', timeoutMs: 30000, auth: { kind: 'custom_headers', headerNames: ['X-API-Key'], credentialConfigured: true },
   toolAllowlist: ['call_rdb_sql_api_query'], trust: 'untrusted', aliases: ['数智域数据资产', 'ODS 建模', 'ontoflow-jtbc'],
-  capabilities: [{ id: 'data_asset.ods_read', category: 'data_asset', label: 'ODS metadata and sample reads', description: 'Read approved DB2 ODS metadata and samples through the OntoFlow JTBC source.', producesEvidenceKinds: ['source_summary', 'schema_summary', 'record_counts', 'explicit_caveats'], sourceKinds: ['database'] }],
+  operationCapabilities: [{ toolName: 'call_rdb_sql_api_query', capabilities: [{ id: 'data_asset.ods_read', category: 'data_asset', label: 'ODS metadata and sample reads', description: 'Read approved DB2 ODS metadata and samples through the OntoFlow JTBC source.', producesEvidenceKinds: ['source_summary', 'schema_summary', 'record_counts', 'explicit_caveats'], sourceKinds: ['database'] }] }],
 };
-const amap = { ...saved, timeoutMs: 15000, trust: 'trusted', aliases: ['高德', '高德MCP', 'amap', '高德地图', '高德地图 MCP'], capabilities: [{ id: 'spatial_planning.route', category: 'spatial_planning', label: 'Route planning', description: 'Plan routes and travel options using this map source.' }] };
+const amap = { ...saved, timeoutMs: 15000, trust: 'trusted', aliases: ['高德', '高德MCP', 'amap', '高德地图', '高德地图 MCP'], operationCapabilities: [{ toolName: 'maps', capabilities: [{ id: 'spatial_planning.route', category: 'spatial_planning', label: 'Route planning', description: 'Plan routes and travel options using this map source.' }] }] };
 
 test('OntoFlow fields round trip without losing tool policy, capability evidence, identity or saved credentials', async () => {
   const ui = await fixture([ontology]);

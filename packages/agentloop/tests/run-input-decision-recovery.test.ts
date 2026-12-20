@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { resolve } from "node:path";
 import { RunService } from "../src/runtime/run-service.ts";
 import { AppDatabase } from "../src/storage/database.ts";
+import { RuntimeActionRepository } from "../src/runtime/runtime-action-repository.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
 import { createRuntimeCapabilitySnapshotFromSources } from "../src/runtime/capability-snapshot.ts";
 import { approvingTestAssessor, singleStepTestPlanner, TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
@@ -10,38 +10,26 @@ import { approvingTestAssessor, singleStepTestPlanner, TEST_MODEL_LIMITS } from 
 for (const scenario of ["preserve", "repair", "exhausted"] as const) test(`Steer delivery decision ${scenario} preserves the goal and is recoverable`, async () => {
   const db = new AppDatabase(":memory:");
   const intent = { schema: "agentloop.conversationTaskIntent/v1", operation: "analysis", requiresExecution: true,
-    deliverables: [{ targetId: "a_share_market_today_analysis_answer", purpose: "分析今天 A 股情况", expectedArtifactCount: 1,
+    deliverables: [{ targetId: "answer", purpose: "分析提供的观察值：金额 42。", expectedArtifactCount: 1,
       action: "none", kind: "none", surface: "conversation" }] };
   let runs: RunService, injected = false, decisions = 0, allowResume = false, plans = 0;
   try {
     const base = singleStepTestPlanner();
-    const skills = new SkillService(db, { skillPackageRoots: [
-      resolve(import.meta.dirname, "../../../apps/agentloop-multi-runtime/custom-skills/data-analysis"),
-      resolve(import.meta.dirname, "../../agentloop-skills/skills/research"),
-    ] });
-    await skills.refreshSkillDirectory();
+    const skills = new SkillService(db);
     runs = new RunService({ database: db, skills, assessorFactory: approvingTestAssessor,
       runtimeCapabilitySnapshotProvider: () => [createRuntimeCapabilitySnapshotFromSources({ scope: "runtime_configured", capturedAt: 1,
         sources: [{ label: "Web search", state: "load_failed", unavailableReason: "web_search_credentials_missing", operations: [] }] })],
       plannerFactory: () => ({ plan: async task => {
         plans++;
         assert.match(JSON.stringify(task.planningExtensionContexts), /web_search_credentials_missing/);
-        assert.ok(!task.availableSkills.some(skill => skill.name === "data-analysis"), "initial and Steer planning preserve source relevance");
-        assert.ok(!task.capabilityRecovery?.availableSkills.some(skill => skill.name === "data-analysis"), "evidence-gap recovery cannot recall an unrelated database");
-        assert.ok(!task.capabilityRecovery?.availableCapabilities.some(capability => capability.id.includes("discovered:data-analysis")));
         if (plans > 1) assert.deepEqual(task.canonicalState.intent.understanding.deliverables, intent.deliverables);
-        const proposal = await base.plan({ ...task, availableSkills: [] });
-        return { ...proposal, steps: proposal.steps.map(step => ({ ...step,
-          requiredCapabilities: ["authorized_tool_use", "conversation_delivery"],
-          evidenceContract: { requiredKinds: ["source_summary" as const], caveatPolicy: "mark_unverified_facts" as const },
-        })) };
+        return base.plan(task);
       } }),
-      planRevisionAssessorFactory: () => ({ assess: async () => ({ approved: true, feedback: "Aligned with the amended source constraint", evidenceRefs: [] }) }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.tools.some(tool => tool.name === "resolve_conversation_turn")) return {
           content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
-            mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: "分析今天 A 股情况", taskIntent: intent,
-            evidenceStrategy: "source_grounded", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+            mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: "分析提供的观察值：金额 42。", taskIntent: { operation: "analysis" },
+            evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
           } }],
         };
         if (request.tools.some(tool => tool.name === "submit_run_input_decision")) {
@@ -53,21 +41,22 @@ for (const scenario of ["preserve", "repair", "exhausted"] as const) test(`Steer
             assert.equal(context.validationFeedback.at(-1).decision.taskIntent.deliverables[0].targetId, "中文标识");
           }
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "decision", name: "submit_run_input_decision", arguments: {
-            kind: "amend", explanation: "保留分析目标，改用联网信息", effectiveGoal: "联网获取今天 A 股信息并分析", userConstraints: ["数据库没有行情，不再探查业务库"],
-            taskIntent: malformed ? { ...intent, deliverables: [{ ...intent.deliverables[0], targetId: "中文标识" }] } : null,
+            kind: "amend", explanation: "保留分析目标，使用已提供的观察值", effectiveGoal: "使用已提供金额 42 完成分析", userConstraints: ["不再获取外部数据"],
+            taskIntent: malformed ? { deliverables: [{ purpose: "报告", kind: "document", targetId: "中文标识" }] } : null,
           } }] };
         }
         if (!injected) {
           injected = true;
-          await runs.submitInput("owner", request.runId, { requestId: "steer-source", text: "大哥，这个还是要联网找今天的A股信息，数据库里没有信息的。" });
+          await runs.submitInput("owner", request.runId, { requestId: "steer-source", text: "只使用提供的金额 42，不再获取外部数据。" });
         }
         assert.match(request.runtimeContext!.content, /web_search_credentials_missing/);
-        return { content: "后续执行已采用补充要求。", finishReason: "stop", toolCalls: [] };
+        return { content: "金额为 42，按补充要求仅使用已提供的观察值。", finishReason: "stop", toolCalls: [] };
       } }),
     });
-    const run = await runs.executeConversation("owner", "帮我分析一下今天 A 股的情况");
+    const run = await runs.executeConversation("owner", "分析提供的观察值：金额 42。");
     const events = await runs.events("owner", run.id);
     assert.equal(events.some(event => event.type === "run.failed"), false);
+    assert.equal(events.some(event => event.type === "tool.dispatched"), false, "No source acquisition was requested or executed");
     assert.equal(events.filter(event => event.type === "run.input.decision_attempt_failed").length, scenario === "preserve" ? 0 : scenario === "repair" ? 1 : 3);
     assert.equal(run.status, scenario === "exhausted" ? "running" : "completed");
     assert.equal((await runs.inputMessages("owner", run.id))[0]?.status, scenario === "exhausted" ? "needs_clarification" : "applied");
@@ -76,7 +65,7 @@ for (const scenario of ["preserve", "repair", "exhausted"] as const) test(`Steer
       const request = await runs.currentHumanLoop("owner", run.id);
       assert.equal(request?.resume.mode, "run_input");
       allowResume = true;
-      await runs.respondHumanLoop("owner", run.id, request!.id, { clarification: "保留分析目标，按刚才的联网要求重试" }, request!.revision);
+      await runs.respondHumanLoop("owner", run.id, request!.id, { clarification: "保留原分析目标，只使用提供的金额重试" }, request!.revision);
       await runs.whenRunIdle(run.id);
       for (let i = 0; i < 100 && (await runs.get("owner", run.id)).status === "running"; i++) await new Promise(resolve => setTimeout(resolve, 5));
       assert.equal((await runs.get("owner", run.id)).status, "completed");
@@ -93,7 +82,7 @@ test("Steer interrupts an outstanding provider wait before its normal timeout", 
     const runs = new RunService({ database: db, skills: new SkillService(db), plannerFactory: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request, signal) => {
         if (request.tools.some(tool => tool.name === "submit_run_input_decision")) return {
-          content: "", finishReason: "tool_calls", toolCalls: [{ id: "decision", name: "submit_run_input_decision", arguments: { kind: "answer", explanation: "正在按原目标执行。" } }],
+          content: "", finishReason: "tool_calls", toolCalls: [{ id: "decision", name: "submit_run_input_decision", arguments: { kind: "progress_question", explanation: "正在按原目标执行。" } }],
         };
         if (first) {
           first = false; entered(request.runId);
@@ -130,12 +119,13 @@ test("Steer interruption drains an already dispatched unsafe Tool and preserves 
           return { receipt: "confirmed-external-effect" };
         } }],
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS,
-        complete: async () => ({ content: "", finishReason: "tool_calls", toolCalls: [{ id: "input", name: "submit_run_input_decision", arguments: { kind: "answer", explanation: "动作已经确认完成。" } }] }),
+        complete: async () => ({ content: "", finishReason: "tool_calls", toolCalls: [{ id: "input", name: "submit_run_input_decision", arguments: { kind: "progress_question", explanation: "动作已经确认完成。" } }] }),
         streamComplete: async (request, sink, signal) => {
           if (first) {
             first = false;
+            assert.ok(request.tools.some(tool => tool.name === "record_effect"), "the unsafe operation must be authorized before dispatch");
             await sink({ type: "tool_call_ready", index: 0, id: "effect", name: "record_effect", arguments: {} });
-            await new Promise((_, reject) => signal!.addEventListener("abort", () => reject(signal!.reason), { once: true }));
+            return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "effect", name: "record_effect", arguments: {} }] };
           }
           assert.ok(request.messages.some(message => message.role === "tool" && message.content.includes("confirmed-external-effect")));
           return { content: "动作已完成，回执已保留。", finishReason: "stop", toolCalls: [] };
@@ -143,7 +133,7 @@ test("Steer interruption drains an already dispatched unsafe Tool and preserves 
       }),
     });
     const completion = runs.execute("owner", "Perform the requested action and report the result.");
-    const runId = await toolStarted;
+    const runId = await Promise.race([toolStarted, completion.then(() => { throw Error("Run finished before unsafe Tool dispatch"); })]);
     await runs.submitInput("owner", runId, { requestId: "during-effect", text: "进展如何？" });
     finish();
     const run = await completion;
@@ -154,4 +144,41 @@ test("Steer interruption drains an already dispatched unsafe Tool and preserves 
     assert.equal(events.filter(event => event.type === "tool.completed" && event.data.toolName === "record_effect").length, 1);
     assert.equal((await runs.inputMessages("owner", runId))[0]?.status, "answered");
   } finally { finish(); await db.close(); }
+});
+
+test("Steer aborts a partial control-capable response before any uncommitted effect", { timeout: 5000 }, async () => {
+  const db = new AppDatabase(":memory:");
+  let entered!: (runId: string) => void;
+  const ready = new Promise<string>(resolve => { entered = resolve; });
+  let first = true, effects = 0, interrupted = false;
+  try {
+    const runs = new RunService({ database: db, skills: new SkillService(db),
+      plannerFactory: singleStepTestPlanner,
+      assessorFactory: approvingTestAssessor,
+      tools: [{ name: "record_effect", description: "Record an external effect once", inputSchema: { type: "object" }, replaySafe: false,
+        executionMode: "exclusive", parse: value => value, execute: async () => { effects++; return { receipt: "unexpected" }; } }],
+      modelFactory: () => ({ limits: TEST_MODEL_LIMITS,
+        complete: async () => ({ content: "", finishReason: "tool_calls", toolCalls: [{ id: "input", name: "submit_run_input_decision",
+          arguments: { kind: "progress_question", explanation: "The incomplete action has not executed." } }] }),
+        streamComplete: async (request, sink, signal) => {
+          if (first) {
+            first = false;
+            assert.ok(request.tools.some(tool => tool.name === "request_work_transition"));
+            await sink({ type: "tool_call_ready", index: 0, id: "partial-effect", name: "record_effect", arguments: {} });
+            entered(request.runId);
+            await new Promise((_, reject) => signal!.addEventListener("abort", () => { interrupted = true; reject(signal!.reason); }, { once: true }));
+          }
+          return { content: "The interrupted partial action did not execute.", finishReason: "stop", toolCalls: [] };
+        },
+      }),
+    });
+    const completion = runs.execute("owner", "Perform the requested action and report the result.");
+    const runId = await Promise.race([ready, completion.then(() => { throw Error("Run finished before the partial response"); })]);
+    await runs.submitInput("owner", runId, { requestId: "partial-stream", text: "What is the progress?" });
+    const run = await completion;
+    assert.equal(run.status, "completed"); assert.equal(interrupted, true); assert.equal(effects, 0);
+    const actions = await new RuntimeActionRepository(db).list(runId);
+    assert.equal(actions.some(action => action.kind === "tool_call"), false);
+    assert.equal((await runs.inputMessages("owner", runId))[0]?.status, "answered");
+  } finally { await db.close(); }
 });

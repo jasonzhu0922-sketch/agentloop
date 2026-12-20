@@ -1,3 +1,4 @@
+import { registeredTestTools } from "./registered-runtime-tools.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ModelPlanner } from "../src/planning/planner.ts";
@@ -26,15 +27,15 @@ function fixture(ids: readonly StructuredTaskOperationProfile[], withPractice: b
     deliverables: [{ targetId: "answer", purpose: objective, expectedArtifactCount: 1,
       action: "none", kind: "none", surface: "conversation" }],
   } }), operationProfiles: ids, ...(withPractice ? { practiceProfiles: [practice] } : {}) };
-  return { runId, availableSkills: [], availableToolNames: [],
+  return { runId, availableSkills: [], availableToolNames: [], availableTools: registeredTestTools([]),
     canonicalState: createCanonicalRunState({ runId, userInput: objective, understanding, now: 1 }) };
 }
 
 function response(task: TaskSpec): ModelResponse {
   return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "plan", name: "submit_outcome_plan", arguments: {
-    schema: "agentloop.outcomePlan/v2", goal: task.canonicalState.intent.userInput, shape: "single_leaf", selectedSkillRoles: [],
-    leaves: [{ id: "answer", objective: task.canonicalState.intent.userInput, dependsOn: [], role: "deliver",
-      skillIds: [], targetIds: ["answer"], requiredCapabilities: ["conversation_delivery"] }],
+    schema: "agentloop.planDraft/v2", shape: "single_leaf",
+    leaves: [{ key: "answer", objective: task.canonicalState.intent.userInput, dependsOn: [], role: "deliver",
+      targetIds: ["answer"], execution: { kind: "conversation" } }],
   } }] };
 }
 
@@ -107,7 +108,7 @@ test("planning contract retry and restored input preserve authority, exact histo
       async complete(request) {
         calls++;
         const c = context(request);
-        const { instruction, ...authority } = task.userAuthority!;
+        const { instruction, currentUserInput, ...authority } = task.userAuthority!;
         assert.deepEqual(c.userAuthority, authority);
         assert.match(request.systemPrompt, /The original user request, accepted amendments/);
         assert.equal(c.canonicalRunState.intent.id, task.canonicalState.intent.id);
@@ -122,7 +123,7 @@ test("planning contract retry and restored input preserve authority, exact histo
         if (calls === 1) return { content: "I will explain the supplied material.", finishReason: "stop", toolCalls: [] };
         assert.match(request.runtimeContext!.content, /<runtime_directive>/);
         assert.match(request.runtimeContext!.content, /submit_outcome_plan/);
-        assert.deepEqual(request.tools.map(tool => tool.name), ["submit_outcome_plan"]);
+        assert.deepEqual(request.tools.map(tool => tool.name), ["submit_outcome_plan", "request_planning_input"]);
         return response(input);
       },
     }, { maxPlanningTurns: 2 }).plan(input);

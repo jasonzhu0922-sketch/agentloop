@@ -21,9 +21,3 @@ export async function discoverReportSkillNames(skillRoot: string): Promise<reado
   }
   return names;
 }
-
-/** Only app-directory extensions are assignable; Kernel/private Skills never enter this catalog. */
-export function localExtensionSkills<T extends { id: string; name: string; sourceKind: string }>(localNames: readonly string[], candidates: readonly T[]): T[] {
-  const names = new Set(localNames);
-  return candidates.filter(skill => names.has(skill.name) && skill.id === 'discovered:' + skill.name && skill.sourceKind === 'package');
-}

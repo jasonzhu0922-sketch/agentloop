@@ -135,8 +135,7 @@ test("126 count exposes verifiable source counts through normal discovery and po
   const policy: RuntimeToolProgressPolicy = {
     schema: "agentloop.runtimeToolProgressPolicy/v1", requiredEvidenceKinds: ["record_counts", "schema_summary"], targetIds: [],
     evidenceProducers: ["record_counts", "schema_summary"].map((evidenceKind) => ({ evidenceKind: evidenceKind as "record_counts" | "schema_summary", capabilityId: capability.id, resolvedToolNames: [tool.name] })),
-    workflowEvidenceActions: [], maxExploratoryPrimarySteps: 1, maxExploratoryGraceSteps: 1,
-    exploratoryToolNames: [], setupToolNames: [], evidenceProducingToolNames: [tool.name], repairDirective: "", diagnosticRepairDirective: "",
+    workflowEvidenceActions: [], evidenceProducingToolNames: [tool.name],
   };
   const admitted = admittedEvidenceKindsForCommittedResult({
     evidence: { toolCallId: "source-call", toolName: tool.name, isError: false, result: JSON.stringify(result) }, policy,

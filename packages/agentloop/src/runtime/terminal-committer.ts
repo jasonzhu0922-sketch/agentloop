@@ -8,6 +8,7 @@ import { activeLeafSteps } from "../planning/plan-utils.ts";
 import { RunOutcomeRepository } from "../storage/repositories/outcome-repository.ts";
 import type { HumanLoopRepository } from "./human-loop.ts";
 import { createRuntimeResult, type RuntimeResultRecord } from "./runtime-result.ts";
+import { effectiveTemporalContext, type EffectiveTemporalContext } from "./runtime-clock.ts";
 import { isCaveatedStepResult } from "./step-result-committer.ts";
 import { commitCanonicalTerminal, markCanonicalReadyForTerminal } from "./canonical-run-state.ts";
 import type { CanonicalRunStateRepository } from "./canonical-run-state-repository.ts";
@@ -67,7 +68,7 @@ export class TerminalCommitter {
         );
       }
     }
-    const result = runResult(plan, output, await new RunRoundRepository(this.connection).priorResultRefs(runId, planId));
+    const result = runResult(plan, output, await new RunRoundRepository(this.connection).priorResultRefs(runId, planId), effectiveTemporalContext(await this.canonicalStates.get(runId)));
     await this.connection.transaction(async () => {
       await new RunInputRepository(this.connection).assertDrained(runId);
       const state = await this.commitRoundResult(plan, assessments, output, "plan_assessed_and_completed");
@@ -168,7 +169,7 @@ export class TerminalCommitter {
     if (!hasCaveat) {
       throw new AppError("ASSESSMENT_ERROR", "Caveated completion commit requires at least one caveated assessment", 409);
     }
-    const result = runResult(plan, output, await new RunRoundRepository(this.connection).priorResultRefs(runId, planId));
+    const result = runResult(plan, output, await new RunRoundRepository(this.connection).priorResultRefs(runId, planId), effectiveTemporalContext(await this.canonicalStates.get(runId)));
     await this.connection.transaction(async () => {
       await new RunInputRepository(this.connection).assertDrained(runId);
       const state = await this.commitRoundResult(plan, assessments, output, reasonCode);
@@ -186,8 +187,10 @@ export class TerminalCommitter {
     reasonCode: string;
     /** User-facing partial report; never an accepted completion or receipt. */
     output?: string;
-  }): Promise<void> {
+  }, beforeStop?: () => Promise<void>): Promise<void> {
     await this.connection.transaction(async () => {
+      // Consume a stopping input before stop() marks the remaining queue unprocessed.
+      await beforeStop?.();
       await new RunInputRepository(this.connection).stop(input.runId, input.reasonCode);
       const state = await this.canonicalStates.getOptional(input.runId);
       if (state !== undefined && state.terminal === undefined) {
@@ -316,7 +319,7 @@ export class TerminalCommitter {
   }
 }
 
-function runResult(plan: Awaited<ReturnType<PlanRepository["get"]>>, output: string, priorInputs: readonly import("./runtime-result.ts").RuntimeResultRef[] = []): RuntimeResultRecord {
+function runResult(plan: Awaited<ReturnType<PlanRepository["get"]>>, output: string, priorInputs: readonly import("./runtime-result.ts").RuntimeResultRef[] = [], temporalContext?: EffectiveTemporalContext): RuntimeResultRecord {
   const leaves = activeLeafSteps(plan);
   const inputs = leaves.map((step) => {
     const result = step.evidence?.publishedResult;
@@ -326,6 +329,7 @@ function runResult(plan: Awaited<ReturnType<PlanRepository["get"]>>, output: str
     return result.ref;
   });
   return createRuntimeResult({
+    ...(temporalContext === undefined ? {} : { temporalContext }),
     kind: "run",
     producer: { runId: plan.runId, planId: plan.id },
     value: output,

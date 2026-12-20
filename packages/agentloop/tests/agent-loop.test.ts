@@ -1,3 +1,6 @@
+import { requiresArtifactCheck } from "../src/runtime/tool-progress-policy.ts";
+import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
+import { registeredTestTools } from "./registered-runtime-tools.ts";
 import { readLoopStepFrame } from "./fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -42,7 +45,7 @@ test("authoring a helper does not declare a computation or discharge missing sou
   const evidence = [source, unrelated];
   const pending = deriveRuntimeStepEvidenceState({ policy, evidence });
   assert.equal(pending?.pendingComputation, undefined);
-  assert.equal(pending?.nextAction, "acquire_source_evidence");
+  assert.equal(Object.hasOwn(pending!, "nextAction"), false);
   assert.ok(pending?.missingToolEvidenceKinds.includes("source_summary"));
   assert.equal(pending?.workProduct.status, "none", "Auxiliary code is not a deliverable");
   const completed = deriveRuntimeStepEvidenceState({ policy, evidence: [...evidence, {
@@ -58,7 +61,7 @@ test("execution failure guard stops repeated command failures before a third sid
   let executions = 0;
   let turns = 0;
   const events: RuntimeEvent[] = [];
-  const tools: RuntimeTool<unknown>[] = [{
+  const tools: RuntimeTool<unknown>[] = [{ capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"), 
     name: "computer_run_command",
     description: "Run a command",
     inputSchema: { type: "object" },
@@ -100,19 +103,129 @@ test("execution failure guard stops repeated command failures before a third sid
   assert.equal(Object.values(reconstructed.scopes).some(scope => scope.quarantinedOperationFingerprints.length === 1), true);
 });
 
-test("strategy-change advice lets a repaired operation complete after four same-family failures", async () => {
+test("focused domain context is refreshed for a model decision and carried in a typed dynamic section", async () => {
+  const grant = makeGrant([]);
+  let projections = 0;
+  const source = { id: "domain:metric", sourceId: "catalog:7", version: "7", scope: "run-1", precision: "exact" as const,
+    kind: "selected_context" as const, selection: "metric.amount" };
+  const result = await runAgentLoop({
+    runId: grant.runId, grant, systemPrompt: "Answer from current evidence.", input: "What is the amount?", maxSteps: 2,
+    domainContextMode: "focused",
+    domainContextProvider: {
+      extensionId: "data-agent",
+      project: async input => {
+        projections += 1;
+        assert.equal(input.phase, "execution");
+        assert.equal(input.scope.runId, grant.runId);
+        return { schema: "agentloop.domainContextProjection/v1", extensionId: "data-agent", scope: input.scope, revision: `r${projections}`,
+          content: JSON.stringify({ schema: "data-agent.domainContext/v1", adoptedSemantics: [{ metric: "amount" }], currentNeeds: [] }),
+          sources: [source], needs: [source] };
+      },
+    },
+    tools: new ToolRegistry([]),
+    model: { limits: TEST_MODEL_LIMITS, complete: async request => {
+      const section = request.runtimeContext?.promptSections?.sections.find(item => item.key === "runtime.domain-context");
+      assert.ok(section);
+      assert.match(section.content, /data-agent\.domainContext\/v1/);
+      assert.match(section.content, /revision="r1"/);
+      assert.equal(request.runtimeContext?.content.includes(section.content), true);
+      return { content: "The recorded amount is 42.", finishReason: "stop", toolCalls: [] };
+    } },
+  });
+  assert.equal(result.output, "The recorded amount is 42.");
+  assert.equal(projections, 1);
+});
+
+test("a failed domain state write preserves the committed Tool result and continues with stale status", async () => {
+  const grant = makeGrant(["read_amount"]);
+  let modelCalls = 0;
+  let updateStatus = "current";
+  const result = await runAgentLoop({
+    runId: grant.runId, grant, systemPrompt: "Use current domain state.", input: "Read the amount.", maxSteps: 3,
+    domainContextMode: "focused",
+    domainContextProvider: {
+      extensionId: "data-agent",
+      project: async input => {
+        updateStatus = input.updateStatus;
+        return { schema: "agentloop.domainContextProjection/v1", extensionId: "data-agent", scope: input.scope,
+          revision: "r1", content: JSON.stringify({ schema: "data-agent.domainContext/v1", status: input.updateStatus }),
+          sources: [], needs: [] };
+      },
+      updateAfterToolCommit: async () => { throw new Error("extension storage unavailable"); },
+    },
+    tools: new ToolRegistry([{
+      name: "read_amount", description: "Read amount", inputSchema: { type: "object" }, parse: value => value,
+      execute: async () => ({ amount: 42 }),
+    }]),
+    model: { limits: TEST_MODEL_LIMITS, complete: async request => {
+      modelCalls += 1;
+      if (modelCalls === 1) return { content: "", finishReason: "tool_calls",
+        toolCalls: [{ id: "read-amount", name: "read_amount", arguments: {} }] };
+      assert.match(request.runtimeContext?.content ?? "", /status="stale"/);
+      return { content: "The amount is 42.", finishReason: "stop", toolCalls: [] };
+    } },
+  });
+  assert.equal(result.output, "The amount is 42.");
+  assert.equal(result.toolEvidence.some(evidence => evidence.toolCallId === "read-amount" && !evidence.isError), true);
+  assert.equal(modelCalls, 2);
+  assert.equal(updateStatus, "stale");
+});
+
+test("committed domain context writes are scoped, bounded references visible to the next decision", async () => {
+  const grant = makeGrant(["read_amount"]);
+  const events: RuntimeEvent[] = [];
+  let modelCalls = 0;
+  let sawUpdate = false;
+  const result = await runAgentLoop({
+    runId: grant.runId, grant, systemPrompt: "Use current domain state.", input: "Read the amount.", maxSteps: 3,
+    domainContextMode: "focused",
+    domainContextProvider: {
+      extensionId: "data-agent",
+      project: async input => {
+        if (input.updates.length > 0) {
+          sawUpdate = true;
+          assert.equal(input.updates[0]?.recordRef, "data-agent:state:r1");
+          assert.equal(input.updateStatus, "current");
+        }
+        return { schema: "agentloop.domainContextProjection/v1", extensionId: "data-agent", scope: input.scope,
+          revision: input.updates.at(-1)?.revision ?? "r0", content: JSON.stringify({ updateCount: input.updates.length }),
+          sources: [], needs: [] };
+      },
+      updateAfterToolCommit: async ({ scope }) => ({ schema: "agentloop.domainContextUpdate/v1", extensionId: "data-agent",
+        runId: grant.runId, updateId: "update-1", revision: "r1", scope, sourceIds: ["query:amount"],
+        recordRef: "data-agent:state:r1", recordDigest: "a".repeat(64) }),
+    },
+    tools: new ToolRegistry([{
+      name: "read_amount", description: "Read amount", inputSchema: { type: "object" }, parse: value => value,
+      execute: async () => ({ amount: 42 }),
+    }]),
+    model: { limits: TEST_MODEL_LIMITS, complete: async request => {
+      modelCalls += 1;
+      if (modelCalls === 1) return { content: "", finishReason: "tool_calls",
+        toolCalls: [{ id: "read-amount", name: "read_amount", arguments: {} }] };
+      assert.match(request.runtimeContext?.content ?? "", /updateCount":1/);
+      return { content: "The amount is 42.", finishReason: "stop", toolCalls: [] };
+    } },
+    emit: event => { events.push(event); },
+  });
+  assert.equal(result.output, "The amount is 42.");
+  assert.equal(sawUpdate, true);
+  assert.equal(events.filter(event => event.type === "domain_context.updated").length, 1);
+});
+
+test("strategy-change permits completion without inventing verified material progress from a command receipt", async () => {
   let turns = 0;
   let executions = 0;
   const events: RuntimeEvent[] = [];
   const grant = makeGrant(["computer_run_command"]);
   const result = await runAgentLoop({
     runId: grant.runId, grant, systemPrompt: "Run the build.", input: "Build the output.", maxSteps: 12,
-    tools: new ToolRegistry([{
+    tools: new ToolRegistry([{ capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"), 
       name: "computer_run_command", description: "Build", inputSchema: { type: "object" }, parse: value => value,
       execute: async () => {
         executions += 1;
         return executions <= 4 ? { exitCode: 1, stderr: "build failed" }
-          : { exitCode: 0, fileChanges: [{ path: "dist/output.txt", changeType: "created" }] };
+          : { exitCode: 0, fileChanges: [{ path: "dist/output.txt", changeType: "created", bytes: 1, sha256: "a".repeat(64) }] };
       },
     }]),
     model: { limits: TEST_MODEL_LIMITS, complete: async request => {
@@ -132,7 +245,7 @@ test("strategy-change advice lets a repaired operation complete after four same-
   assert.equal(executions, 5);
   assert.equal(events.filter(event => event.type === "execution.failure_observed").length, 4);
   assert.equal(events.some(event => event.type === "execution.failure_circuit_opened"), false);
-  assert.equal(events.some(event => event.type === "execution.failure_circuit_recovered" && event.data.materialProgress === true), true);
+  assert.equal(events.some(event => event.type === "execution.failure_circuit_recovered" && event.data.materialProgress === true), false);
 });
 
 test("cancelling during failure repair stops model and Tool dispatch without a failure report", async () => {
@@ -143,7 +256,7 @@ test("cancelling during failure repair stops model and Tool dispatch without a f
   const grant = makeGrant(["computer_run_command"]);
   await assert.rejects(runAgentLoop({
     runId: grant.runId, grant, systemPrompt: "Build", input: "Build", maxSteps: 20, signal: controller.signal,
-    tools: new ToolRegistry([{
+    tools: new ToolRegistry([{ capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"), 
       name: "computer_run_command", description: "Build", inputSchema: { type: "object" }, parse: value => value,
       execute: async () => { executions += 1; return { exitCode: 1, stderr: "build failed" }; },
     }]),
@@ -167,7 +280,7 @@ test("a successful unrelated command does not reset the Gap failure budget", asy
   let executions = 0;
   let turns = 0;
   const commands: string[] = [];
-  const tools: RuntimeTool<unknown>[] = [{
+  const tools: RuntimeTool<unknown>[] = [{ capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"), 
     name: "computer_run_command",
     description: "Run a command",
     inputSchema: { type: "object" },
@@ -228,9 +341,9 @@ test("source-only step still needs source evidence after writing a helper", asyn
   let turns = 0;
   let executions = 0;
   const tools: RuntimeTool<unknown>[] = [
-    { name: "computer_write_file", description: "Author auxiliary source", inputSchema: { type: "object" }, parse: value => value,
+    { capabilities: builtinToolCapabilities("workspace_artifact_write"),  name: "computer_write_file", description: "Author auxiliary source", inputSchema: { type: "object" }, parse: value => value,
       execute: async () => ({ path: "compute.py", bytes: 100, sha256: "a".repeat(64) }) },
-    { name: "computer_run_command", description: "Compute", inputSchema: { type: "object" }, parse: value => value,
+    { capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"),  name: "computer_run_command", description: "Compute", inputSchema: { type: "object" }, parse: value => value,
       execute: async () => { executions += 1; return { exitCode: 0, computationReceipt: { schema: "agentloop.commandComputationReceipt/v1", facts: { total: 140 } },
         evidenceReceipt: { evidenceKinds: { satisfied: ["source_summary"] } } }; } },
   ];
@@ -244,7 +357,7 @@ test("source-only step still needs source evidence after writing a helper", asyn
       if (turns === 1) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "author", name: "computer_write_file", arguments: { path: "compute.py", content: "compute source" } }] };
       if (turns === 2) {
         assert.doesNotMatch(request.runtimeContext!.content, /execute_authored_computation/);
-        assert.match(request.runtimeContext!.content, /acquire_source_evidence/);
+        assert.match(request.runtimeContext!.content, /missingToolEvidenceKinds/);
         assert.equal(request.tools.length, tools.length);
         return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "compute", name: "computer_run_command", arguments: { command: "python3", args: ["compute.py"], computationInputs: [{ path: "records.json" }] } }] };
       }
@@ -270,7 +383,7 @@ test("a failed computation is executed after its repair instead of converging on
   let turns = 0;
   const events: RuntimeEvent[] = [];
   const tools: RuntimeTool<unknown>[] = [
-    { name: "computer_run_command", description: "Compute from the existing records", inputSchema: { type: "object" },
+    { capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"),  name: "computer_run_command", description: "Compute from the existing records", inputSchema: { type: "object" },
       parse: value => value, execute: async () => {
         executions += 1;
         return executions === 1
@@ -278,7 +391,7 @@ test("a failed computation is executed after its repair instead of converging on
           : { exitCode: 0, stdout: "{\"total\":140}", stderr: "",
             computationReceipt: { schema: "agentloop.commandComputationReceipt/v1", facts: { total: 140 } } };
       } },
-    { name: "computer_write_file", description: "Repair the computation", inputSchema: { type: "object" },
+    { capabilities: builtinToolCapabilities("workspace_artifact_write"),  name: "computer_write_file", description: "Repair the computation", inputSchema: { type: "object" },
       parse: value => value, execute: async () => { writes += 1; return { path: "compute.py" }; } },
   ];
   const grant = makeGrant(tools.map(tool => tool.name));
@@ -289,7 +402,7 @@ test("a failed computation is executed after its repair instead of converging on
       turns += 1;
       if (turns === 3) {
         const frame = runtimeStepSemanticState(request.runtimeContext!.content);
-        assert.equal(frame.nextAction, "execute_repaired_computation");
+        assert.equal(Object.hasOwn(frame, "nextAction"), false);
         assert.deepEqual(frame.pendingComputation, { toolCallId: "compute-1", sourceMutationCount: 1 });
         assert.ok(request.tools.some(tool => tool.name === "computer_run_command"));
         assert.ok(request.tools.some(tool => tool.name === "computer_write_file"), "The complete grant stays available");
@@ -312,11 +425,11 @@ test("chunked repair authoring retains the pending computation without spending 
   let turns = 0;
   const events: RuntimeEvent[] = [];
   const tools: RuntimeTool<unknown>[] = [
-    { name: "computer_run_command", description: "Compute", inputSchema: { type: "object" }, parse: value => value,
+    { capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"),  name: "computer_run_command", description: "Compute", inputSchema: { type: "object" }, parse: value => value,
       execute: async () => turns === 1
         ? { exitCode: 1, computationEvidenceError: "Command did not succeed." }
         : { exitCode: 0, computationReceipt: { schema: "agentloop.commandComputationReceipt/v1", facts: { total: 140 } } } },
-    { name: "computer_write_file", description: "Append repair", inputSchema: { type: "object" }, parse: value => value,
+    { capabilities: builtinToolCapabilities("workspace_artifact_write"),  name: "computer_write_file", description: "Append repair", inputSchema: { type: "object" }, parse: value => value,
       execute: async () => ({ path: "compute.py" }) },
   ];
   const grant = makeGrant(tools.map(tool => tool.name));
@@ -326,7 +439,7 @@ test("chunked repair authoring retains the pending computation without spending 
     model: { limits: TEST_MODEL_LIMITS, complete: async request => {
       turns += 1;
       if (turns >= 3 && turns <= 6) {
-        assert.equal(runtimeStepSemanticState(request.runtimeContext!.content).nextAction, "execute_repaired_computation");
+        assert.ok(runtimeStepSemanticState(request.runtimeContext!.content).pendingComputation);
         assert.equal(request.tools.length, tools.length);
       }
       if (turns === 1 || turns === 6) return { content: "", finishReason: "tool_calls", toolCalls: [{
@@ -347,9 +460,9 @@ test("repeated computation rewrites stop without consuming the entire execution 
   let turns = 0;
   const events: RuntimeEvent[] = [];
   const tools: RuntimeTool<unknown>[] = [
-    { name: "computer_run_command", description: "Run computation", inputSchema: { type: "object" }, parse: value => value,
+    { capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"),  name: "computer_run_command", description: "Run computation", inputSchema: { type: "object" }, parse: value => value,
       execute: async () => ({ exitCode: 1, stdout: "", stderr: "KeyError: 0", computationEvidenceError: "Command did not succeed." }) },
-    { name: "computer_write_file", description: "Write source", inputSchema: { type: "object" }, parse: value => value,
+    { capabilities: builtinToolCapabilities("workspace_artifact_write"),  name: "computer_write_file", description: "Write source", inputSchema: { type: "object" }, parse: value => value,
       execute: async () => { writes += 1; return { path: `variant-${writes}.py` }; } },
   ];
   const grant = makeGrant(tools.map(tool => tool.name));
@@ -424,7 +537,7 @@ test("parallel tools settle into model source order while completion events stay
   assert.deepEqual(completionNames, ["fast_square", "slow_double"]);
 });
 
-test("ModelPlanner emits a strict Responses schema with every leaf property required", async () => {
+test("ModelPlanner exposes only v2 decisions while Runtime derivations remain optional", async () => {
   let capturedSchema: Record<string, unknown> | undefined;
   const model: ModelAdapter = {
     limits: TEST_MODEL_LIMITS,
@@ -437,21 +550,8 @@ test("ModelPlanner emits a strict Responses schema with every leaf property requ
           id: "strict-schema-plan",
           name: "submit_outcome_plan",
           arguments: {
-            schema: "agentloop.outcomePlan/v2",
-            goal: "Answer the question.",
-            shape: "single_leaf",
-            selectedSkillRoles: [],
-            leaves: [{
-              id: "answer",
-              objective: "Answer the question.",
-              dependsOn: [],
-              role: "deliver",
-              skillIds: [],
-              requiredCapabilities: [],
-              sourceConstraint: null,
-              evidenceContract: null,
-              targetIds: [],
-            }],
+            schema: "agentloop.planDraft/v2",
+            leaves: [{ key: "answer", objective: "Answer the question.", targetIds: [], execution: { kind: "conversation" } }],
           },
         }],
       };
@@ -474,11 +574,11 @@ test("ModelPlanner emits a strict Responses schema with every leaf property requ
   const leafSchema = ((capturedSchema?.properties as Record<string, unknown>).leaves as Record<string, unknown>)
     .items as Record<string, unknown>;
   assert.equal(leafSchema.additionalProperties, false);
-  assert.deepEqual(leafSchema.required, Object.keys(leafSchema.properties as Record<string, unknown>));
+  assert.deepEqual(new Set(leafSchema.required as string[]), new Set(["key", "objective", "targetIds", "execution"]));
   const leafProperties = leafSchema.properties as Record<string, unknown>;
-  assert.deepEqual(leafProperties.targetIds, {
-    type: "array", maxItems: 0, items: { type: "string" },
-  });
+  assert.equal(leafProperties.requiredCapabilities, undefined);
+  assert.equal(leafProperties.skillIds, undefined);
+  assert.equal((leafProperties.targetIds as any).maxItems, 8);
 });
 
 test("execution turns use the model-declared output budget", async () => {
@@ -518,7 +618,7 @@ test("single leaf execution carries loop step handoff across model steps", async
         assert.match(request.runtimeContext?.content ?? "", /agentloop\.loopStepFrame\/v2/);
         assert.match(request.runtimeContext?.content ?? "", /"mode":"current_to_next"/);
         assert.match(request.runtimeContext?.content ?? "", /"toolCallCount":0/);
-        assert.match(request.runtimeContext?.content ?? "", /first bounded evidence\/tool batch/);
+        assert.ok(request.tools.some(tool => tool.name === "lookup_route"));
         return {
           content: "",
           finishReason: "tool_calls",
@@ -533,7 +633,8 @@ test("single leaf execution carries loop step handoff across model steps", async
       assert.match(request.runtimeContext?.content ?? "", /"mode":"current_to_next"/);
       assert.match(request.runtimeContext?.content ?? "", /"toolCallCount":1/);
       assert.match(request.runtimeContext?.content ?? "", /"recentToolNames":\["lookup_route"\]/);
-      assert.match(request.runtimeContext?.content ?? "", /do not repeat a successful prior tool call/);
+      assert.ok(request.tools.some(tool => tool.name === "lookup_route"));
+      assert.match(JSON.stringify([request.runtimeContext, request.messages]), /route-receipt/);
       return { content: "route summary delivered", finishReason: "stop", toolCalls: [] };
     },
   };
@@ -646,12 +747,12 @@ test("evidence demand does not imply web research when the source channel is dom
   }).id, "source_acquisition");
 
   const explicitWebTask = understandTask({ objective: "从网上查询某公司的员工人数并列出网页来源" });
-  assert.ok(explicitWebTask.operationProfiles.includes("web_research"));
+  assert.ok(!explicitWebTask.operationProfiles.includes("web_research"), "only a selected source establishes a method");
   assert.equal(inferOperationProfile({
     objective: "从网上查询某公司的员工人数并列出网页来源",
     successCriteria: [],
     toolNames: [],
-  }).id, "web_research");
+  }).id, "source_acquisition");
   assert.equal(inferOperationProfile({
     objective: "查询某公司的员工人数并说明统计口径",
     successCriteria: [],
@@ -775,6 +876,7 @@ test("initial Runtime prompt augmentations reach the first model request", async
 test("custom step execution strategy keeps deprioritized Run-authorized tools callable", async () => {
   const events: RuntimeEvent[] = [];
   const observedTools: string[][] = [];
+  const observedToolDefinitions: unknown[][] = [];
   const observedContexts: string[] = [];
   const strategy: StepExecutionStrategy = {
     id: "test.customStepExecutionStrategy/v1",
@@ -830,7 +932,7 @@ test("custom step execution strategy keeps deprioritized Run-authorized tools ca
         schema: "agentloop.toolCatalogDecision/v2",
         policyId: "test.customToolExposurePolicy/v1",
         mode: "full",
-        availableToolNames: ["allowed_tool", "hidden_tool"],
+        availableToolNames: ["allowed_tool", "hidden_tool"], availableTools: [allowedTool, deprioritizedTool],
         preferredToolNames: ["allowed_tool"],
         deprioritizedToolGroups: [{
           group: "deprioritized-test-tools",
@@ -862,6 +964,7 @@ test("custom step execution strategy keeps deprioritized Run-authorized tools ca
     complete: async (request) => {
       calls += 1;
       observedTools.push(request.tools.map((tool) => tool.name));
+      observedToolDefinitions.push(JSON.parse(JSON.stringify(request.tools)) as unknown[]);
       observedContexts.push(request.runtimeContext?.content ?? "");
       if (calls === 1) {
         assert.deepEqual(request.tools.map((tool) => tool.name), ["allowed_tool", "hidden_tool"]);
@@ -916,6 +1019,18 @@ test("custom step execution strategy keeps deprioritized Run-authorized tools ca
   assert.equal(policyEvent?.data.availableToolCount, 2);
   assert.equal(policyEvent?.data.preferredToolCount, 1);
   assert.equal(policyEvent?.data.deprioritizedToolGroupCount, 1);
+  assert.deepEqual(policyEvent?.data.modelToolSurfaceShadow, {
+    applied: false,
+    basis: "preferredToolNames_only; measures a hypothetical subset and does not establish that omitted tools are unnecessary",
+    modelVisibleToolCount: 2,
+    modelVisibleDefinitionCharacters: JSON.stringify(observedToolDefinitions[0]).length,
+    preferredSubsetToolCount: 1,
+    preferredSubsetDefinitionCharacters: JSON.stringify(observedToolDefinitions[0].filter((tool) =>
+      (tool as { name: string }).name === "allowed_tool")).length,
+    deprioritizedAvailableToolCount: 1,
+    deprioritizedAvailableDefinitionCharacters: JSON.stringify(observedToolDefinitions[0].filter((tool) =>
+      (tool as { name: string }).name === "hidden_tool")).length,
+  });
 });
 
 test("batch source reads are observed as one tool action with many source receipts", async () => {
@@ -942,7 +1057,7 @@ test("batch source reads are observed as one tool action with many source receip
       return { content: "source summary ready", finishReason: "stop", toolCalls: [] };
     },
   };
-  const registry = new ToolRegistry([{
+  const registry = new ToolRegistry([{ capabilities: builtinToolCapabilities("visible_directory_read"), 
     name: "visible_read_files",
     description: "read many files",
     inputSchema: {
@@ -1131,7 +1246,7 @@ test("receipt readiness leaves complementary acquisition to the Agent before can
         }
         assert.ok(request.tools.length > 0);
         assert.doesNotMatch(request.runtimeContext?.content ?? "", /<runtime_convergence/);
-        assert.match(request.runtimeContext?.content ?? "", /permits candidate assessment, not semantic completion/);
+        assert.match(request.runtimeContext?.content ?? "", /candidateReadiness/);
         if (modelCalls === 2) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "source-detail", name: "collect_source", arguments: {} }] };
         return { content: "current source step complete", finishReason: "stop", toolCalls: [] };
       },
@@ -1380,7 +1495,8 @@ test("Assessment rejection retains the full Run-authorized catalog for repair", 
   assert.equal(result.output, "repaired candidate");
   assert.equal(modelCalls, 4);
   assert.equal(assessments, 2);
-  assert.equal(events.some((event) => event.type === "loop.provisional_output_observed" && event.data.provisional === true), true);
+  assert.equal(events.some((event) => event.type === "loop.provisional_output_observed"), false,
+    "a final evidence gap does not invalidate a newly committed supporting Result");
   assert.equal(result.toolEvidence.some((item) => item.toolName === "future_step_work" && !item.isError && item.result.includes("downstream.xlsx")), true);
 });
 
@@ -1399,7 +1515,7 @@ test("the final budgeted turn can execute missing required evidence before conve
       return { path: "poster.png", bytes: 12 };
     },
   };
-  const acceptTool: RuntimeTool<unknown> = {
+  const acceptTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("artifact_acceptance"), 
     name: "verify_artifact_acceptance",
     description: "Verify artifact acceptance",
     inputSchema: { type: "object" },
@@ -1454,7 +1570,7 @@ test("accepted artifact receipts allow a final semantic completion candidate", a
   let writeExecutions = 0;
   let verifyExecutions = 0;
   let readExecutions = 0;
-  const writeTool: RuntimeTool<unknown> = {
+  const writeTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_artifact_write"), 
     name: "computer_write_file",
     description: "Write artifact",
     inputSchema: { type: "object" },
@@ -1479,7 +1595,7 @@ test("accepted artifact receipts allow a final semantic completion candidate", a
       };
     },
   };
-  const verifyTool: RuntimeTool<unknown> = {
+  const verifyTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("artifact_acceptance"), 
     name: "verify_artifact_acceptance",
     description: "Verify artifact acceptance",
     inputSchema: { type: "object" },
@@ -1500,7 +1616,7 @@ test("accepted artifact receipts allow a final semantic completion candidate", a
       };
     },
   };
-  const readTool: RuntimeTool<unknown> = {
+  const readTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_file_read", "workspace_structured_artifact_read"), 
     name: "computer_read_file",
     description: "Inspect the current artifact",
     inputSchema: { type: "object" },
@@ -1576,7 +1692,7 @@ test("repeating the same accepted artifact check after candidate rejection stops
   let assessments = 0;
   const events: RuntimeEvent[] = [];
   const tools = new ToolRegistry([
-    {
+    { capabilities: builtinToolCapabilities("workspace_artifact_write"), 
       name: "computer_write_file", description: "Write artifact", effect: "write", inputSchema: { type: "object" },
       executionMode: "exclusive", replaySafe: false, parse: value => value,
       execute: async () => ({ path: "report.html", bytes: 24, sha256: "a".repeat(64), artifactReceipt: {
@@ -1584,7 +1700,7 @@ test("repeating the same accepted artifact check after candidate rejection stops
         evidenceKinds: { satisfied: ["artifact_path", "artifact_non_empty"], caveated: [], failed: [] },
       } }),
     },
-    {
+    { capabilities: builtinToolCapabilities("artifact_acceptance"), 
       name: "verify_artifact_acceptance", description: "Verify artifact", inputSchema: { type: "object" },
       executionMode: "parallel", replaySafe: true, parse: value => value,
       execute: async () => {
@@ -1645,7 +1761,7 @@ test("repeating the same accepted artifact check after candidate rejection stops
 
 test("automatic artifact acceptance derives a Word profile from the final path instead of forwarding document semantics", async () => {
   let verifyInput: unknown;
-  const writeTool: RuntimeTool<unknown> = {
+  const writeTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_artifact_write"), 
     name: "computer_write_file",
     description: "Write the report",
     inputSchema: { type: "object" },
@@ -1663,7 +1779,7 @@ test("automatic artifact acceptance derives a Word profile from the final path i
       },
     }),
   };
-  const verifyTool: RuntimeTool<unknown> = {
+  const verifyTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("artifact_acceptance"), 
     name: "verify_artifact_acceptance",
     description: "Verify the report",
     inputSchema: { type: "object" },
@@ -1732,7 +1848,7 @@ test("post-commit explicit delivery selection registers the receipt before candi
   const sha256 = "f".repeat(64);
   const observedBindings: readonly { readonly targetId: string; readonly path: string; readonly sha256: string; readonly bindingAuthority: string }[][] = [];
   let verifyExecutions = 0;
-  const writeTool: RuntimeTool<unknown> = {
+  const writeTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_artifact_write"), 
     name: "computer_write_file",
     description: "Write the report",
     inputSchema: { type: "object" },
@@ -1752,7 +1868,7 @@ test("post-commit explicit delivery selection registers the receipt before candi
       },
     }),
   };
-  const verifyTool: RuntimeTool<unknown> = {
+  const verifyTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("artifact_acceptance"), 
     name: "verify_artifact_acceptance",
     description: "Verify the report",
     inputSchema: { type: "object" },
@@ -1839,7 +1955,7 @@ test("post-commit explicit delivery selection registers the receipt before candi
 
 test("automatic artifact acceptance skips command stdout when the admitted target is PDF", async () => {
   let verifyInput: unknown;
-  const commandTool: RuntimeTool<unknown> = {
+  const commandTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"), 
     name: "computer_run_command",
     description: "Merge source PDFs",
     inputSchema: { type: "object" },
@@ -1853,7 +1969,7 @@ test("automatic artifact acceptance skips command stdout when the admitted targe
       artifactKind: "generic_file",
     }),
   };
-  const writeTool: RuntimeTool<unknown> = {
+  const writeTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_artifact_write"), 
     name: "computer_write_file",
     description: "Write merged PDF",
     inputSchema: { type: "object" },
@@ -1872,7 +1988,7 @@ test("automatic artifact acceptance skips command stdout when the admitted targe
       },
     }),
   };
-  const verifyTool: RuntimeTool<unknown> = {
+  const verifyTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("artifact_acceptance"), 
     name: "verify_artifact_acceptance",
     description: "Verify merged PDF",
     inputSchema: { type: "object" },
@@ -1936,7 +2052,7 @@ test("automatic artifact acceptance skips command stdout when the admitted targe
 
 test("automatic artifact acceptance visits every distinct path required by a target family", async () => {
   const verifiedPaths: string[] = [];
-  const writeTool: RuntimeTool<unknown> = {
+  const writeTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_artifact_write"), 
     name: "computer_write_file",
     description: "Write one PDF part",
     inputSchema: { type: "object" },
@@ -1957,7 +2073,7 @@ test("automatic artifact acceptance visits every distinct path required by a tar
       };
     },
   };
-  const verifyTool: RuntimeTool<unknown> = {
+  const verifyTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("artifact_acceptance"), 
     name: "verify_artifact_acceptance",
     description: "Verify one PDF part",
     inputSchema: { type: "object" },
@@ -2078,7 +2194,7 @@ test("Runtime returns control for a concrete acceptance diagnostic so the model 
   let modelCalls = 0;
   let writeExecutions = 0;
   let verifyExecutions = 0;
-  const write: RuntimeTool<unknown> = {
+  const write: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_artifact_write"), 
     name: "computer_write_file",
     description: "Write the HTML artifact",
     inputSchema: { type: "object" },
@@ -2099,7 +2215,7 @@ test("Runtime returns control for a concrete acceptance diagnostic so the model 
       };
     },
   };
-  const verify: RuntimeTool<unknown> = {
+  const verify: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("artifact_acceptance"), 
     name: "verify_artifact_acceptance",
     description: "Verify the HTML artifact",
     inputSchema: { type: "object" },
@@ -2134,7 +2250,7 @@ test("Runtime returns control for a concrete acceptance diagnostic so the model 
         return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "write-1", name: "computer_write_file", arguments: { path: "report.html" } }] };
       }
       if (modelCalls === 3) {
-        assert.equal(runtimeStepSemanticState(request.runtimeContext?.content ?? "").nextAction, "repair_artifact_source");
+        assert.equal(Object.hasOwn(runtimeStepSemanticState(request.runtimeContext?.content ?? "")!, "nextAction"), false);
         assert.match(request.runtimeContext?.content ?? "", /html_parse/);
         assert.match(request.runtimeContext?.content ?? "", /close the missing body tag/);
         return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "write-2", name: "computer_write_file", arguments: { path: "report.html", mode: "overwrite" } }] };
@@ -2170,7 +2286,7 @@ test("Runtime returns control for a concrete acceptance diagnostic so the model 
 test("source-only evidence receipts do not replace a produce step delivery candidate", async () => {
   let readExecutions = 0;
   let modelCalls = 0;
-  const readSourceTool: RuntimeTool<unknown> = {
+  const readSourceTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("uploaded_source_read"), 
     name: "read_source",
     description: "Read uploaded source",
     inputSchema: { type: "object" },
@@ -2289,7 +2405,7 @@ test("a caveat completion requirement does not fabricate limitations or evidence
 test("conversation delivery does not turn a helper script into an artifact-acceptance loop", async () => {
   let helperWrites = 0;
   let modelCalls = 0;
-  const helperTool: RuntimeTool<unknown> = {
+  const helperTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_artifact_write"), 
     name: "computer_write_file",
     description: "Write a temporary analysis helper",
     inputSchema: { type: "object" },
@@ -2317,7 +2433,7 @@ test("conversation delivery does not turn a helper script into an artifact-accep
     async complete(request): Promise<ModelResponse> {
       modelCalls += 1;
       const semanticState = runtimeStepSemanticState(request.runtimeContext?.content ?? "");
-      assert.equal(semanticState.nextAction, "submit_completion_candidate");
+      assert.equal(Object.hasOwn(semanticState!, "nextAction"), false);
       assert.deepEqual(semanticState.missingRequiredEvidenceKinds, ["delivery_receipt"]);
       assert.deepEqual(semanticState.pendingCandidateEvidenceKinds, ["delivery_receipt"]);
       assert.deepEqual(semanticState.missingToolEvidenceKinds, []);
@@ -2436,7 +2552,7 @@ test("structured tool candidates go directly to assessment without a final model
       const projected = candidate.projectedToolEvidence.find((item) => item.toolCallId === "lookup-1");
       assert.match(projected?.result ?? "", /api_catalog_result\/v1/);
       assert.match(projected?.result ?? "", /primary_api_id/);
-      assert.doesNotMatch(projected?.result ?? "", /xxxxxxxxxxxxxxxxxxxxxxxx/);
+      assert.match(projected?.result ?? "", /xxxxxxxxxxxxxxxxxxxxxxxx/, "the Runtime candidate hook preserves neutral raw evidence; the model Assessor receives its separately selected result set");
       return { approved: true, feedback: "" };
     },
   });
@@ -2594,7 +2710,7 @@ test("structured source candidates wait for required artifact acceptance evidenc
       },
     }),
   };
-  const write: RuntimeTool<unknown> = {
+  const write: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_artifact_write"), 
     name: "computer_write_file",
     description: "Write the requested report",
     inputSchema: { type: "object" },
@@ -2610,7 +2726,7 @@ test("structured source candidates wait for required artifact acceptance evidenc
       },
     }),
   };
-  const verify: RuntimeTool<unknown> = {
+  const verify: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("artifact_acceptance"), 
     name: "verify_artifact_acceptance",
     description: "Verify the report",
     inputSchema: { type: "object" },
@@ -2636,7 +2752,7 @@ test("structured source candidates wait for required artifact acceptance evidenc
         return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "lookup", name: "lookup_api", arguments: {} }] };
       }
       if (modelCalls === 2) {
-        assert.equal(runtimeStepSemanticState(request.runtimeContext?.content ?? "").nextAction, "produce_artifact");
+        assert.equal(Object.hasOwn(runtimeStepSemanticState(request.runtimeContext?.content ?? "")!, "nextAction"), false);
         return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "write", name: "computer_write_file", arguments: { path: "employee-profile-api.html", content: "<html></html>" } }] };
       }
       assert.ok(request.tools.length > 0);
@@ -2675,7 +2791,7 @@ test("a declared Skill workflow fact must precede the accepted artifact that con
   let modelCalls = 0;
   let artifactWrites = 0;
   const raw = receiptTool("acquire_raw", ["source_summary", "record_counts"]);
-  const analyze: RuntimeTool<unknown> = {
+  const analyze: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"), 
     name: "computer_run_command",
     description: "Run the declared Skill analysis workflow",
     inputSchema: { type: "object" },
@@ -2690,7 +2806,7 @@ test("a declared Skill workflow fact must precede the accepted artifact that con
       },
     }),
   };
-  const report: RuntimeTool<unknown> = {
+  const report: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_artifact_write"), 
     name: "computer_write_file",
     description: "Write report",
     inputSchema: { type: "object" },
@@ -2709,7 +2825,7 @@ test("a declared Skill workflow fact must precede the accepted artifact that con
       };
     },
   };
-  const verify: RuntimeTool<unknown> = {
+  const verify: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("artifact_acceptance"), 
     name: "verify_artifact_acceptance",
     description: "Verify report",
     inputSchema: { type: "object" },
@@ -2748,7 +2864,7 @@ test("a declared Skill workflow fact must precede the accepted artifact that con
       if (modelCalls === 1) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "raw", name: "acquire_raw", arguments: {} }] };
       if (modelCalls === 2) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "draft", name: "computer_write_file", arguments: {} }] };
       if (modelCalls === 3) {
-        assert.equal(state.nextAction, "produce_required_evidence");
+        assert.equal(Object.hasOwn(state!, "nextAction"), false);
         assert.equal(state.requiredWorkflowAction?.actionId, "analyze-series");
         return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "analyze", name: "computer_run_command", arguments: {} }] };
       }
@@ -3069,7 +3185,7 @@ test("oversized structured stdout candidates from command projections go directl
       const projected = candidate.projectedToolEvidence.find((item) => item.toolCallId === "lookup-1");
       assert.match(projected?.result ?? "", /api_catalog_result\/v1/);
       assert.match(projected?.result ?? "", /primary_api_id/);
-      assert.match(projected?.result ?? "", /"deliveryCandidate"/);
+      assert.equal(JSON.parse(JSON.parse(projected!.result).stdout).deliveryCandidate.output, delivery);
       return { approved: true, feedback: "" };
     },
   });
@@ -3122,7 +3238,7 @@ test("an empty completion candidate is repaired within the same budgeted step", 
   assert.equal(events.some((event) => event.type === "loop.limit_exceeded"), false);
 });
 
-test("two empty completion candidates compact context before one bounded delivery retry", async () => {
+test("two empty candidates cannot discard an unrecoverable exact source body for a delivery retry", async () => {
   const events: RuntimeEvent[] = [];
   let executionCalls = 0;
   let compactionCalls = 0;
@@ -3158,7 +3274,7 @@ test("two empty completion candidates compact context before one bounded deliver
     },
   };
 
-  const result = await runAgentLoop({
+  await assert.rejects(runAgentLoop({
     runId: "empty-completion-compaction-retry",
     systemPrompt: "Collect evidence and provide a user-visible conclusion.",
     input: "Summarize the evidence.",
@@ -3166,19 +3282,18 @@ test("two empty completion candidates compact context before one bounded deliver
     tools: new ToolRegistry([collectEvidence]),
     grant: makeGrant(["collect_evidence"]),
     maxSteps: 4,
-    candidateRepairGraceSteps: 1,
+    candidateRepairGraceSteps: 1, deferFailureReport: true,
     emit: (event) => { events.push(event); },
     evaluateCandidate: async (candidate) => {
       assert.notEqual(candidate.output.trim(), "");
       return { approved: true, feedback: "" };
     },
-  });
+  }), (error: any) => error.code === "STEP_NOT_COMPLETED" && error.details?.emptyCompletionResponses === 2);
 
-  assert.equal(result.output, "已基于已收集的证据完成用户可读结论。");
-  assert.equal(compactionCalls, 1);
-  assert.equal(executionCalls, 4);
+  assert.equal(compactionCalls, 1, "a proposed summary is not a committed replacement for the exact source");
+  assert.equal(executionCalls, 3);
   assert.equal(events.filter((event) => event.type === "candidate.rejected").length, 2);
-  assert.equal(events.some((event) => event.type === "context.compacted"), true);
+  assert.equal(events.some((event) => event.type === "context.compacted"), false);
   assert.equal(events.some((event) => event.type === "candidate.approved" && event.data.output === ""), false);
 });
 
@@ -3425,7 +3540,7 @@ test("a truncated unexecuted Tool call receives the same bounded-action repair i
 test("repeated output-truncated Tool calls stop instead of consuming the whole Run budget", async () => {
   const events: RuntimeEvent[] = [];
   const grant = makeGrant(["computer_write_file"]);
-  const registry = new ToolRegistry([{
+  const registry = new ToolRegistry([{ capabilities: builtinToolCapabilities("workspace_artifact_write"), 
     name: "computer_write_file",
     description: "Write a file in bounded chunks.",
     inputSchema: {
@@ -3485,7 +3600,7 @@ test("modify-artifact writes overwrite a same-Run read target without another mo
   const writeModes: string[] = [];
   const events: RuntimeEvent[] = [];
   let calls = 0;
-  const read: RuntimeTool<unknown> = {
+  const read: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_file_read", "workspace_structured_artifact_read"), 
     name: "computer_read_file",
     description: "Read a workspace file",
     inputSchema: { type: "object" },
@@ -3494,7 +3609,7 @@ test("modify-artifact writes overwrite a same-Run read target without another mo
     parse: (value) => value,
     execute: async () => ({ path: "report.html", content: "old report" }),
   };
-  const write: RuntimeTool<unknown> = {
+  const write: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_artifact_write"), 
     name: "computer_write_file",
     description: "Write a workspace file",
     inputSchema: { type: "object" },
@@ -3595,7 +3710,7 @@ test("computer_search_text prepare rejection preserves structured argument diagn
 test("prepare-stage argument rejection receives a schema repair directive", async () => {
   let calls = 0;
   let executions = 0;
-  const tool: RuntimeTool<unknown> = {
+  const tool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_artifact_write"), 
     name: "computer_write_file",
     description: "Write a file",
     inputSchema: { type: "object" },
@@ -3630,7 +3745,8 @@ test("prepare-stage argument rejection receives a schema repair directive", asyn
       }
       if (calls === 2) {
         assert.match(request.runtimeContext?.content ?? "", /runtime_tool_argument_repair/);
-        assert.match(request.runtimeContext?.content ?? "", /prefer `mode` and remove the legacy `overwrite` field/);
+        assert.match(request.runtimeContext?.content ?? "", /mode and overwrite cannot both be set/);
+        assert.equal(executions, 0);
         return {
           content: "",
           finishReason: "tool_calls",
@@ -3665,7 +3781,7 @@ test("prepare-stage argument rejection receives a schema repair directive", asyn
 test("missing command is rejected before execution and the corrected structured call runs once", async () => {
   let calls = 0;
   let executions = 0;
-  const tool: RuntimeTool<unknown> = {
+  const tool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"), 
     name: "computer_run_command",
     description: "Run a command",
     inputSchema: { type: "object" },
@@ -3692,7 +3808,8 @@ test("missing command is rejected before execution and the corrected structured 
       }
       if (calls === 2) {
         assert.match(request.runtimeContext?.content ?? "", /runtime_tool_argument_repair/);
-        assert.match(request.runtimeContext?.content ?? "", /failed validation before any Tool executed/);
+        assert.match(request.runtimeContext?.content ?? "", /command is required/);
+        assert.equal(executions, 0);
         return { content: "", finishReason: "tool_calls", toolCalls: [{
           id: "command-corrected", name: "computer_run_command", arguments: {
             command: "python3", args: ["scripts/query.py"],
@@ -3725,7 +3842,7 @@ test("missing command is rejected before execution and the corrected structured 
 test("repeated prepare-stage argument rejection produces a recoverable Step boundary", async () => {
   let calls = 0;
   let executions = 0;
-  const tool: RuntimeTool<unknown> = {
+  const tool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_artifact_write"), 
     name: "computer_write_file",
     description: "Write a file",
     inputSchema: { type: "object" },
@@ -3885,6 +4002,7 @@ test("a rejected assessed candidate grants bounded tool repair grace", async () 
 test("paraphrasing an evidence-dependent gap reaches Recovery without another assessment", async () => {
   let calls = 0;
   let assessments = 0;
+  let decisionBasisDigest: string | undefined, observationBasisDigest: string | undefined;
   let repairRuntimeContext = "";
   const events: RuntimeEvent[] = [];
   const grant = makeGrant(["read_evidence"]);
@@ -3918,7 +4036,7 @@ test("paraphrasing an evidence-dependent gap reaches Recovery without another as
       maxSteps: 3,
       deferFailureReport: true,
       emit: (event) => { events.push(event); },
-      evaluateCandidate: async () => { assessments += 1; return ({
+      evaluateCandidate: async candidate => { assessments += 1; decisionBasisDigest = candidate.decisionBasisDigest; observationBasisDigest = candidate.observationBasisDigest; return ({
         approved: false,
         feedback: "The catalog detail needed for the requested parameters is still missing.",
         requiresEvidenceProgress: true,
@@ -3942,7 +4060,8 @@ test("paraphrasing an evidence-dependent gap reaches Recovery without another as
   assert.match(repairRuntimeContext, /emit the Tool call structurally/u);
   assert.match(repairRuntimeContext, /Naming the Tool, path, or ResultRef in prose does not execute it/u);
   assert.equal(events.filter((event) => event.type === "candidate.rejected").length, 2);
-  assert.match(String(events.find(event => event.type === "candidate.rejected")?.data.decisionBasisDigest), /^[a-f0-9]{64}$/u);
+  assert.match(decisionBasisDigest!, /^[a-f0-9]{64}$/u);
+  assert.match(observationBasisDigest!, /^[a-f0-9]{64}$/u);
   const blocked = events.find((event) =>
     event.type === "candidate.repair_limit_blocked"
     && (event.data as { reason?: string }).reason === "assessment_requires_decision_basis_transition"
@@ -3953,7 +4072,7 @@ test("paraphrasing an evidence-dependent gap reaches Recovery without another as
     "The catalog detail needed for the requested parameters is still missing.",
   );
   const checkpoint = events.filter(event => event.type === "candidate.rejected").map(event => ({
-    output: String(event.data.output), feedback: String(event.data.feedback), decisionBasisDigest: String(event.data.decisionBasisDigest),
+    output: String(event.data.output), feedback: String(event.data.feedback), decisionBasisDigest, observationBasisDigest,
   }));
   await assert.rejects(() => runAgentLoop({ runId: grant.runId, grant, systemPrompt: "Answer from the catalog evidence.",
     input: "query catalog", tools: new ToolRegistry([]), maxSteps: 4, deferFailureReport: true,
@@ -4184,10 +4303,10 @@ test("distinct tool calls keep extending grace while the model makes progress", 
   assert.equal(events.some((event) => event.type === "loop.limit_exceeded"), false);
 });
 
-test("artifact grace records excessive read-only exploration as advice without vetoing tools", async () => {
+test("artifact grace preserves authorized alternatives through distinct reads", async () => {
   const executions: string[] = [];
   let calls = 0;
-  const readTool: RuntimeTool<unknown> = {
+  const readTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_file_read", "workspace_structured_artifact_read"), 
     name: "computer_read_file",
     description: "Read a file",
     inputSchema: { type: "object" },
@@ -4199,7 +4318,7 @@ test("artifact grace records excessive read-only exploration as advice without v
       return "read";
     },
   };
-  const searchTool: RuntimeTool<unknown> = {
+  const searchTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_file_read"), 
     name: "computer_search_text",
     description: "Search text",
     inputSchema: { type: "object" },
@@ -4211,7 +4330,7 @@ test("artifact grace records excessive read-only exploration as advice without v
       return "matches";
     },
   };
-  const writeTool: RuntimeTool<unknown> = {
+  const writeTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_artifact_write"), 
     name: "computer_write_file",
     description: "Write artifact source",
     inputSchema: { type: "object" },
@@ -4235,8 +4354,8 @@ test("artifact grace records excessive read-only exploration as advice without v
         };
       }
       if (calls === 2) {
-        assert.match(request.runtimeContext?.content ?? "", /Normally avoid rereading just-written artifact content/);
-        assert.match(request.runtimeContext?.content ?? "", /complete but lacks required acceptance evidence/);
+        assert.ok(request.tools.some(tool => tool.name === "computer_write_file"));
+        assert.ok(runtimeStepSemanticState(request.runtimeContext!.content).missingRequiredEvidenceKinds.includes("artifact_acceptance"));
         return {
           content: "",
           finishReason: "tool_calls",
@@ -4258,8 +4377,8 @@ test("artifact grace records excessive read-only exploration as advice without v
         };
       }
       if (calls === 5) {
-        assert.match(request.runtimeContext?.content ?? "", /runtime_tool_progress_repair/);
-        assert.match(request.runtimeContext?.content ?? "", /Required observable evidence kinds: artifact_path, artifact_acceptance/);
+        assert.doesNotMatch(request.runtimeContext?.content ?? "", /runtime_tool_progress_repair/);
+        assert.ok(request.tools.some(tool => tool.name === "computer_write_file"));
         return {
           content: "",
           finishReason: "tool_calls",
@@ -4292,10 +4411,10 @@ test("artifact grace records excessive read-only exploration as advice without v
   assert.equal(events.filter((event) => event.type === "loop.limit_exceeded").length, 0);
 });
 
-test("artifact progress policy advises after excessive read-only exploration before grace", async () => {
+test("reading multiple distinct inputs does not force an artifact production phase", async () => {
   const executions: string[] = [];
   let calls = 0;
-  const readTool: RuntimeTool<unknown> = {
+  const readTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_file_read", "workspace_structured_artifact_read"), 
     name: "computer_read_file",
     description: "Read a file",
     inputSchema: { type: "object" },
@@ -4307,7 +4426,7 @@ test("artifact progress policy advises after excessive read-only exploration bef
       return JSON.stringify({ path: "reference.md", content: "reference" });
     },
   };
-  const writeTool: RuntimeTool<unknown> = {
+  const writeTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_artifact_write"), 
     name: "computer_write_file",
     description: "Write the artifact",
     inputSchema: { type: "object" },
@@ -4319,7 +4438,7 @@ test("artifact progress policy advises after excessive read-only exploration bef
       return JSON.stringify({ path: "outline.json", bytes: 2, fileChanges: [{ path: "outline.json", changeType: "created", bytes: 2 }] });
     },
   };
-  const verifyTool: RuntimeTool<unknown> = {
+  const verifyTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("artifact_acceptance"), 
     name: "verify_artifact_acceptance",
     description: "Verify artifact acceptance",
     inputSchema: { type: "object" },
@@ -4356,8 +4475,8 @@ test("artifact progress policy advises after excessive read-only exploration bef
         };
       }
       if (calls === 5) {
-        assert.match(request.runtimeContext?.content ?? "", /runtime_tool_progress_repair/);
-        assert.match(request.runtimeContext?.content ?? "", /bounded exploration budget/);
+        assert.doesNotMatch(request.runtimeContext?.content ?? "", /runtime_tool_progress_repair/);
+        assert.ok(request.tools.some(tool => tool.name === "computer_write_file"));
         return {
           content: "",
           finishReason: "tool_calls",
@@ -4367,7 +4486,7 @@ test("artifact progress policy advises after excessive read-only exploration bef
       if (calls === 6) {
         const semanticState = runtimeStepSemanticState(request.runtimeContext?.content ?? "");
         assert.equal(semanticState.workProduct.status, "deliverable_available");
-        assert.equal(semanticState.nextAction, "verify_existing_artifact");
+        assert.equal(semanticState.workProduct.status, "deliverable_available");
         assert.equal(request.tools.some((tool) => tool.name === "computer_write_file"), true);
         return { content: "Done and verified for the current step.\nArtifact: outline.json.", finishReason: "stop", toolCalls: [] };
       }
@@ -4410,7 +4529,7 @@ test("artifact progress policy advises after excessive read-only exploration bef
 test("artifact progress policy advises verification after artifact evidence without vetoing a read", async () => {
   const executions: string[] = [];
   let calls = 0;
-  const writeTool: RuntimeTool<unknown> = {
+  const writeTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_artifact_write"), 
     name: "computer_write_file",
     description: "Write the artifact",
     inputSchema: { type: "object" },
@@ -4433,7 +4552,7 @@ test("artifact progress policy advises verification after artifact evidence with
       });
     },
   };
-  const readTool: RuntimeTool<unknown> = {
+  const readTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_file_read", "workspace_structured_artifact_read"), 
     name: "computer_read_file",
     description: "Read artifact",
     inputSchema: { type: "object" },
@@ -4445,7 +4564,7 @@ test("artifact progress policy advises verification after artifact evidence with
       return "artifact contents";
     },
   };
-  const verifyTool: RuntimeTool<unknown> = {
+  const verifyTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("artifact_acceptance"), 
     name: "verify_artifact_acceptance",
     description: "Verify artifact acceptance",
     inputSchema: { type: "object" },
@@ -4516,7 +4635,7 @@ test("artifact progress policy advises verification after artifact evidence with
 test("artifact execution keeps multi-tool provider choice auto while Runtime evidence is missing", async () => {
   const executions: string[] = [];
   let calls = 0;
-  const writeTool: RuntimeTool<unknown> = {
+  const writeTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_artifact_write"), 
     name: "computer_write_file",
     description: "Write the artifact",
     inputSchema: { type: "object" },
@@ -4534,7 +4653,7 @@ test("artifact execution keeps multi-tool provider choice auto while Runtime evi
       });
     },
   };
-  const verifyTool: RuntimeTool<unknown> = {
+  const verifyTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("artifact_acceptance"), 
     name: "verify_artifact_acceptance",
     description: "Verify artifact acceptance",
     inputSchema: { type: "object" },
@@ -4599,7 +4718,7 @@ test("artifact execution keeps multi-tool provider choice auto while Runtime evi
 test("artifact progress policy treats generated build scripts as source until a deliverable exists", async () => {
   const executions: string[] = [];
   let calls = 0;
-  const writeTool: RuntimeTool<unknown> = {
+  const writeTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_artifact_write"), 
     name: "computer_write_file",
     description: "Write generated files",
     inputSchema: { type: "object" },
@@ -4622,7 +4741,7 @@ test("artifact progress policy treats generated build scripts as source until a 
       });
     },
   };
-  const readTool: RuntimeTool<unknown> = {
+  const readTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_file_read", "workspace_structured_artifact_read"), 
     name: "computer_read_file",
     description: "Read generated source",
     inputSchema: { type: "object" },
@@ -4634,7 +4753,7 @@ test("artifact progress policy treats generated build scripts as source until a 
       return "source";
     },
   };
-  const runTool: RuntimeTool<unknown> = {
+  const runTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"), 
     name: "computer_run_command",
     description: "Run build command",
     inputSchema: { type: "object" },
@@ -4658,7 +4777,7 @@ test("artifact progress policy treats generated build scripts as source until a 
       });
     },
   };
-  const verifyTool: RuntimeTool<unknown> = {
+  const verifyTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("artifact_acceptance"), 
     name: "verify_artifact_acceptance",
     description: "Verify the final artifact",
     inputSchema: { type: "object" },
@@ -4695,11 +4814,11 @@ test("artifact progress policy treats generated build scripts as source until a 
       }
       if (calls === 2) {
         const semanticState = runtimeStepSemanticState(request.runtimeContext?.content ?? "");
-        assert.equal(semanticState.nextAction, "produce_artifact");
+        assert.equal(Object.hasOwn(semanticState!, "nextAction"), false);
         assert.deepEqual(semanticState.knownArtifacts, []);
         assert.deepEqual(semanticState.processArtifacts.map((artifact) => artifact.path), ["build_html_from_markdown.py"]);
-        assert.ok(semanticState.evidenceProducingToolNames.includes("computer_run_command"));
-        assert.match(request.runtimeContext?.content ?? "", /Process artifacts already exist/);
+        assert.ok(request.tools.some(tool => tool.name === "computer_run_command"));
+        assert.doesNotMatch(request.runtimeContext?.content ?? "", /Process artifacts already exist/);
         return {
           content: "",
           finishReason: "tool_calls",
@@ -4711,7 +4830,7 @@ test("artifact progress policy treats generated build scripts as source until a 
         };
       }
       if (calls === 3) {
-        assert.match(request.runtimeContext?.content ?? "", /runtime_artifact_source_production_hint/);
+        assert.doesNotMatch(request.runtimeContext?.content ?? "", /runtime_artifact_source_production_hint/);
         return {
           content: "",
           finishReason: "tool_calls",
@@ -4724,7 +4843,7 @@ test("artifact progress policy treats generated build scripts as source until a 
       }
       if (calls === 4) {
         const semanticState = runtimeStepSemanticState(request.runtimeContext?.content ?? "");
-        assert.equal(semanticState.nextAction, "verify_existing_artifact");
+        assert.equal(semanticState.workProduct.status, "deliverable_available");
         assert.deepEqual(semanticState.knownArtifacts.map((artifact) => artifact.path), ["report.html"]);
         return { content: "report.html accepted", finishReason: "stop", toolCalls: [] };
       }
@@ -4761,7 +4880,7 @@ test("artifact progress policy treats generated build scripts as source until a 
 test("artifact progress policy treats mismatched typed intermediates as source until the requested artifact kind exists", async () => {
   const executions: string[] = [];
   let calls = 0;
-  const writeTool: RuntimeTool<unknown> = {
+  const writeTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_artifact_write"), 
     name: "computer_write_file",
     description: "Write generated files",
     inputSchema: { type: "object" },
@@ -4797,7 +4916,7 @@ test("artifact progress policy treats mismatched typed intermediates as source u
       return JSON.stringify({ ok: true });
     },
   };
-  const runTool: RuntimeTool<unknown> = {
+  const runTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"), 
     name: "computer_run_command",
     description: "Render requested image",
     inputSchema: { type: "object" },
@@ -4821,7 +4940,7 @@ test("artifact progress policy treats mismatched typed intermediates as source u
       });
     },
   };
-  const verifyTool: RuntimeTool<unknown> = {
+  const verifyTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("artifact_acceptance"), 
     name: "verify_artifact_acceptance",
     description: "Verify the requested image",
     inputSchema: { type: "object" },
@@ -4865,14 +4984,14 @@ test("artifact progress policy treats mismatched typed intermediates as source u
       }
       if (calls === 2) {
         const semanticState = runtimeStepSemanticState(request.runtimeContext?.content ?? "");
-        assert.equal(semanticState.nextAction, "produce_artifact");
+        assert.equal(Object.hasOwn(semanticState!, "nextAction"), false);
         assert.deepEqual(semanticState.knownArtifacts, []);
         assert.deepEqual(semanticState.processArtifacts.map((artifact) => artifact.path), [
           "design-philosophy.md",
           "poster-spec.json",
         ]);
-        assert.ok(semanticState.evidenceProducingToolNames.includes("computer_run_command"));
-        assert.match(request.runtimeContext?.content ?? "", /Process artifacts already exist/);
+        assert.ok(request.tools.some(tool => tool.name === "computer_run_command"));
+        assert.doesNotMatch(request.runtimeContext?.content ?? "", /Process artifacts already exist/);
         return {
           content: "",
           finishReason: "tool_calls",
@@ -4880,7 +4999,7 @@ test("artifact progress policy treats mismatched typed intermediates as source u
         };
       }
       if (calls === 3) {
-        assert.match(request.runtimeContext?.content ?? "", /runtime_artifact_source_production_hint/);
+        assert.doesNotMatch(request.runtimeContext?.content ?? "", /runtime_artifact_source_production_hint/);
         return {
           content: "",
           finishReason: "tool_calls",
@@ -4900,7 +5019,7 @@ test("artifact progress policy treats mismatched typed intermediates as source u
       }
       if (calls === 4) {
         const semanticState = runtimeStepSemanticState(request.runtimeContext?.content ?? "");
-        assert.equal(semanticState.nextAction, "produce_artifact");
+        assert.equal(Object.hasOwn(semanticState!, "nextAction"), false);
         return {
           content: "",
           finishReason: "tool_calls",
@@ -4909,7 +5028,7 @@ test("artifact progress policy treats mismatched typed intermediates as source u
       }
       if (calls === 5) {
         const semanticState = runtimeStepSemanticState(request.runtimeContext?.content ?? "");
-        assert.equal(semanticState.nextAction, "verify_existing_artifact");
+        assert.equal(semanticState.workProduct.status, "deliverable_available");
         assert.deepEqual(semanticState.knownArtifacts.map((artifact) => artifact.path), ["poster.png"]);
         return { content: "poster.png accepted", finishReason: "stop", toolCalls: [] };
       }
@@ -4984,7 +5103,7 @@ test("artifact progress policy treats DOC and DOCX receipts as the same Word del
 
   for (const state of [legacyAsWord, modernAsWord, legacyAsDocument, modernAsDocument]) {
     assert.equal(state?.workProduct.status, "deliverable_available");
-    assert.equal(state?.nextAction, "verify_existing_artifact");
+    assert.equal(requiresArtifactCheck(state!), true);
     assert.equal(state?.workProduct.deliverableArtifacts.length, 1);
     assert.equal(state?.workProduct.processArtifacts.length, 0);
   }
@@ -5019,7 +5138,7 @@ test("artifact progress policy keeps a converted mismatched format out of automa
   assert.equal(state?.workProduct.status, "process_artifact_available");
   assert.deepEqual(state?.workProduct.deliverableArtifacts, []);
   assert.deepEqual(state?.workProduct.processArtifacts.map((artifact) => artifact.path), ["risk-report/report-source.md"]);
-  assert.notEqual(state?.nextAction, "verify_existing_artifact");
+  assert.equal(requiresArtifactCheck(state!), false);
 });
 
 test("artifact progress policy treats requested source code as the deliverable instead of an intermediate", () => {
@@ -5047,7 +5166,7 @@ test("artifact progress policy treats requested source code as the deliverable i
   assert.equal(state?.workProduct.status, "deliverable_available");
   assert.deepEqual(state?.workProduct.deliverableArtifacts.map((artifact) => artifact.path), ["play_wanfeng.py"]);
   assert.deepEqual(state?.workProduct.processArtifacts, []);
-  assert.equal(state?.nextAction, "verify_existing_artifact");
+  assert.equal(requiresArtifactCheck(state!), true);
 });
 
 test("artifact progress policy never accepts a generator script for a requested audio deliverable", () => {
@@ -5075,7 +5194,7 @@ test("artifact progress policy never accepts a generator script for a requested 
   assert.equal(state?.workProduct.status, "process_artifact_available");
   assert.deepEqual(state?.workProduct.deliverableArtifacts, []);
   assert.deepEqual(state?.workProduct.processArtifacts.map((artifact) => artifact.path), ["southern_station_player.py"]);
-  assert.notEqual(state?.nextAction, "verify_existing_artifact");
+  assert.equal(requiresArtifactCheck(state!), false);
 });
 
 test("artifact progress policy does not bind a mismatched acceptance receipt to requested code", () => {
@@ -5118,13 +5237,13 @@ test("artifact progress policy does not bind a mismatched acceptance receipt to 
   assert.equal(state?.workProduct.status, "deliverable_available");
   assert.deepEqual(state?.workProduct.deliverableArtifacts.map((artifact) => artifact.path), ["play_wanfeng.py"]);
   assert.deepEqual(state?.missingRequiredEvidenceKinds, ["artifact_acceptance", "artifact_openable", "format_matches_request"]);
-  assert.equal(state?.nextAction, "verify_existing_artifact");
+  assert.equal(requiresArtifactCheck(state!), true);
 });
 
 test("failed setup does not divert requested code from automatic acceptance", async () => {
   let modelCalls = 0;
   let verifyInput: unknown;
-  const runTool: RuntimeTool<unknown> = {
+  const runTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"), 
     name: "computer_run_command",
     description: "Run package setup",
     inputSchema: { type: "object" },
@@ -5133,7 +5252,7 @@ test("failed setup does not divert requested code from automatic acceptance", as
     parse: (value) => value,
     execute: async () => ({ exitCode: 1, stderr: "EACCES: read-only skill package", fileChanges: [] }),
   };
-  const writeTool: RuntimeTool<unknown> = {
+  const writeTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_artifact_write"), 
     name: "computer_write_file",
     description: "Write requested program",
     inputSchema: { type: "object" },
@@ -5151,7 +5270,7 @@ test("failed setup does not divert requested code from automatic acceptance", as
       },
     }),
   };
-  const verifyTool: RuntimeTool<unknown> = {
+  const verifyTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("artifact_acceptance"), 
     name: "verify_artifact_acceptance",
     description: "Verify requested program",
     inputSchema: { type: "object" },
@@ -5249,7 +5368,7 @@ test("artifact progress policy treats a successful PPTX acceptance receipt as th
   assert.deepEqual(state?.missingToolEvidenceKinds, []);
   assert.deepEqual(state?.workProduct.deliverableArtifacts.map((artifact) => artifact.path), ["山猪祭墟_游戏介绍.pptx"]);
   assert.deepEqual(state?.workProduct.processArtifacts, []);
-  assert.equal(state?.nextAction, "submit_completion_candidate");
+  assert.equal(Object.hasOwn(state!, "nextAction"), false);
 });
 
 test("a later hashless artifact write invalidates an earlier acceptance receipt", () => {
@@ -5342,7 +5461,7 @@ test("agent loop rejects an HTML acceptance profile before it can self-validate 
       return { content: "The requested PPTX still needs to be produced.", finishReason: "stop", toolCalls: [] };
     },
   };
-  const verifyTool: RuntimeTool<unknown> = {
+  const verifyTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("artifact_acceptance"), 
     name: "verify_artifact_acceptance",
     description: "Verify artifact acceptance",
     inputSchema: { type: "object" },
@@ -5388,7 +5507,7 @@ test("agent loop permits Markdown verification for its structured target alongsi
         : { content: "QC verification attempted.", finishReason: "stop", toolCalls: [] };
     },
   };
-  const verifyTool: RuntimeTool<unknown> = {
+  const verifyTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("artifact_acceptance"), 
     name: "verify_artifact_acceptance",
     description: "Verify artifact acceptance",
     inputSchema: { type: "object" },
@@ -5426,7 +5545,7 @@ test("artifact progress policy allows diagnostic-driven intermediate source repa
   const executions: string[] = [];
   let renderAttempts = 0;
   let calls = 0;
-  const writeTool: RuntimeTool<unknown> = {
+  const writeTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_artifact_write"), 
     name: "computer_write_file",
     description: "Write generated files",
     inputSchema: { type: "object" },
@@ -5449,7 +5568,7 @@ test("artifact progress policy allows diagnostic-driven intermediate source repa
       });
     },
   };
-  const runTool: RuntimeTool<unknown> = {
+  const runTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"), 
     name: "computer_run_command",
     description: "Render requested image",
     inputSchema: { type: "object" },
@@ -5482,7 +5601,7 @@ test("artifact progress policy allows diagnostic-driven intermediate source repa
       });
     },
   };
-  const verifyTool: RuntimeTool<unknown> = {
+  const verifyTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("artifact_acceptance"), 
     name: "verify_artifact_acceptance",
     description: "Verify the requested image",
     inputSchema: { type: "object" },
@@ -5580,7 +5699,7 @@ test("artifact progress policy allows diagnostic-driven intermediate source repa
 test("artifact progress policy does not require a semantic source receipt after process artifacts exist", async () => {
   const executions: string[] = [];
   let calls = 0;
-  const writeTool: RuntimeTool<unknown> = {
+  const writeTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_artifact_write"), 
     name: "computer_write_file",
     description: "Write generated files",
     inputSchema: { type: "object" },
@@ -5603,7 +5722,7 @@ test("artifact progress policy does not require a semantic source receipt after 
       });
     },
   };
-  const readSourceTool: RuntimeTool<unknown> = {
+  const readSourceTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("uploaded_source_read"), 
     name: "read_source",
     description: "Read required source evidence",
     inputSchema: { type: "object" },
@@ -5628,7 +5747,7 @@ test("artifact progress policy does not require a semantic source receipt after 
       });
     },
   };
-  const runTool: RuntimeTool<unknown> = {
+  const runTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"), 
     name: "computer_run_command",
     description: "Build requested artifact",
     inputSchema: { type: "object" },
@@ -5652,7 +5771,7 @@ test("artifact progress policy does not require a semantic source receipt after 
       });
     },
   };
-  const verifyTool: RuntimeTool<unknown> = {
+  const verifyTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("artifact_acceptance"), 
     name: "verify_artifact_acceptance",
     description: "Verify the requested artifact",
     inputSchema: { type: "object" },
@@ -5685,7 +5804,7 @@ test("artifact progress policy does not require a semantic source receipt after 
       }
       if (calls === 2) {
         const semanticState = runtimeStepSemanticState(request.runtimeContext?.content ?? "");
-        assert.equal(semanticState.nextAction, "produce_artifact");
+        assert.equal(Object.hasOwn(semanticState!, "nextAction"), false);
         assert.deepEqual(semanticState.processArtifacts.map((artifact) => artifact.path), ["build-report.py"]);
         return {
           content: "",
@@ -5730,7 +5849,7 @@ test("artifact progress policy does not require a semantic source receipt after 
 test("artifact progress policy allows a targeted rebase read after patch precondition failure", async () => {
   const executions: string[] = [];
   let calls = 0;
-  const writeTool: RuntimeTool<unknown> = {
+  const writeTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_artifact_write"), 
     name: "computer_write_file",
     description: "Write generated files",
     inputSchema: { type: "object" },
@@ -5754,7 +5873,7 @@ test("artifact progress policy allows a targeted rebase read after patch precond
       });
     },
   };
-  const patchTool: RuntimeTool<unknown> = {
+  const patchTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_artifact_write"), 
     name: "computer_patch_file",
     description: "Patch generated source",
     inputSchema: { type: "object" },
@@ -5770,7 +5889,7 @@ test("artifact progress policy allows a targeted rebase read after patch precond
       );
     },
   };
-  const readTool: RuntimeTool<unknown> = {
+  const readTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_file_read", "workspace_structured_artifact_read"), 
     name: "computer_read_file",
     description: "Read generated source",
     inputSchema: { type: "object" },
@@ -5782,7 +5901,7 @@ test("artifact progress policy allows a targeted rebase read after patch precond
       return JSON.stringify({ path: "poster-spec.json", content: "{\"texture\":0.18}", sha256: "current" });
     },
   };
-  const runTool: RuntimeTool<unknown> = {
+  const runTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"), 
     name: "computer_run_command",
     description: "Render requested image",
     inputSchema: { type: "object" },
@@ -5806,7 +5925,7 @@ test("artifact progress policy allows a targeted rebase read after patch precond
       });
     },
   };
-  const verifyTool: RuntimeTool<unknown> = {
+  const verifyTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("artifact_acceptance"), 
     name: "verify_artifact_acceptance",
     description: "Verify the requested image",
     inputSchema: { type: "object" },
@@ -5912,7 +6031,7 @@ test("artifact progress policy allows a targeted rebase read after patch precond
 test("artifact diagnostics advise source repair without vetoing a targeted reread", async () => {
   const executions: string[] = [];
   let calls = 0;
-  const runTool: RuntimeTool<unknown> = {
+  const runTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"), 
     name: "computer_run_command",
     description: "Run validator",
     inputSchema: { type: "object" },
@@ -5929,7 +6048,7 @@ test("artifact diagnostics advise source repair without vetoing a targeted rerea
       });
     },
   };
-  const readTool: RuntimeTool<unknown> = {
+  const readTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_file_read", "workspace_structured_artifact_read"), 
     name: "computer_read_file",
     description: "Read source",
     inputSchema: { type: "object" },
@@ -5941,7 +6060,7 @@ test("artifact diagnostics advise source repair without vetoing a targeted rerea
       return "line 324: \"避免\"度量为了度量\"";
     },
   };
-  const writeTool: RuntimeTool<unknown> = {
+  const writeTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_artifact_write"), 
     name: "computer_write_file",
     description: "Write repaired source",
     inputSchema: { type: "object" },
@@ -5966,7 +6085,7 @@ test("artifact diagnostics advise source repair without vetoing a targeted rerea
       }
       if (calls === 2) {
         assert.match(request.runtimeContext?.content ?? "", /runtime_execution_feedback/);
-        assert.match(request.runtimeContext?.content ?? "", /Prefer patching, running, or verifying next; read only when it is needed to resolve that diagnostic\./);
+        assert.match(request.runtimeContext?.content ?? "", /"recentActionableDiagnostic":true/);
         return {
           content: "",
           finishReason: "tool_calls",
@@ -5974,7 +6093,7 @@ test("artifact diagnostics advise source repair without vetoing a targeted rerea
         };
       }
       if (calls === 3) {
-        assert.match(request.runtimeContext?.content ?? "", /runtime_validation_diagnostic_repair/);
+        assert.ok(request.tools.some(tool => tool.name === "computer_write_file"));
         return {
           content: "",
           finishReason: "tool_calls",
@@ -6010,7 +6129,7 @@ test("artifact diagnostics advise source repair without vetoing a targeted rerea
 test("artifact diagnostics retain a read-only grace turn as advice after a concrete diagnostic", async () => {
   const executions: string[] = [];
   let calls = 0;
-  const runTool: RuntimeTool<unknown> = {
+  const runTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"), 
     name: "computer_run_command",
     description: "Run validator",
     inputSchema: { type: "object" },
@@ -6039,7 +6158,7 @@ test("artifact diagnostics retain a read-only grace turn as advice after a concr
       return JSON.stringify({ path: "outline.json", data: [] });
     },
   };
-  const writeTool: RuntimeTool<unknown> = {
+  const writeTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_artifact_write"), 
     name: "computer_write_file",
     description: "Write repaired source",
     inputSchema: { type: "object" },
@@ -6065,7 +6184,7 @@ test("artifact diagnostics retain a read-only grace turn as advice after a concr
       if (calls === 2) {
         const runtimeContext = request.runtimeContext?.content ?? "";
         assert.match(runtimeContext, /runtime_execution_feedback/);
-        assert.match(runtimeContext, /Prefer patching, running, or verifying next; read only when it is needed to resolve that diagnostic\./);
+        assert.match(runtimeContext, /"recentActionableDiagnostic":true/);
         return {
           content: "",
           finishReason: "tool_calls",
@@ -6073,7 +6192,7 @@ test("artifact diagnostics retain a read-only grace turn as advice after a concr
         };
       }
       if (calls === 3) {
-        assert.match(request.runtimeContext?.content ?? "", /runtime_validation_diagnostic_repair/);
+        assert.ok(request.tools.some(tool => tool.name === "computer_write_file"));
         return {
           content: "",
           finishReason: "tool_calls",
@@ -6880,7 +6999,7 @@ test("a reused rejected assessment stops instead of resubmitting the same candid
 test("per-tool search quota rejects excess searches and converges from the bounded evidence", async () => {
   let executions = 0;
   let modelCalls = 0;
-  const tool: RuntimeTool<unknown> = {
+  const tool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("web_research"), 
     name: "websearch",
     description: "Search public sources",
     inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
@@ -7234,7 +7353,7 @@ test("progress policy advises after an intermediate artifact read without vetoin
   const events: RuntimeEvent[] = [];
   const executions: string[] = [];
   let calls = 0;
-  const writeTool: RuntimeTool<unknown> = {
+  const writeTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_artifact_write"), 
     name: "computer_write_file",
     description: "Write intermediate source",
     inputSchema: { type: "object" },
@@ -7265,7 +7384,7 @@ test("progress policy advises after an intermediate artifact read without vetoin
       return JSON.stringify({ path: "poster-spec.json", data: {} });
     },
   };
-  const runTool: RuntimeTool<unknown> = {
+  const runTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"), 
     name: "computer_run_command",
     description: "Render final image",
     inputSchema: { type: "object" },
@@ -7283,7 +7402,7 @@ test("progress policy advises after an intermediate artifact read without vetoin
       });
     },
   };
-  const verifyTool: RuntimeTool<unknown> = {
+  const verifyTool: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("artifact_acceptance"), 
     name: "verify_artifact_acceptance",
     description: "Verify final image",
     inputSchema: { type: "object" },
@@ -7326,8 +7445,8 @@ test("progress policy advises after an intermediate artifact read without vetoin
         return { content: "", finishReason: "tool_calls", toolCalls: [call] };
       }
       if (calls === 3) {
-        assert.match(request.runtimeContext?.content ?? "", /runtime_progress_hint/);
-        assert.match(request.runtimeContext?.content ?? "", /runtime_artifact_source_production_hint/);
+        assert.match(request.runtimeContext?.content ?? "", /process_artifact_available/);
+        assert.doesNotMatch(request.runtimeContext?.content ?? "", /runtime_artifact_source_production_hint/);
         const call = {
           id: "render-poster",
           name: "computer_run_command",
@@ -7921,9 +8040,7 @@ function runtimeStepSemanticState(content: string): {
   readonly workProduct: { readonly status: string };
   readonly knownArtifacts: readonly Array<{ readonly path: string }>;
   readonly processArtifacts: readonly Array<{ readonly path: string }>;
-  readonly nextAction: string;
   readonly evidenceProducingToolNames: readonly string[];
-  readonly exploratoryToolNames: readonly string[];
   readonly requiredWorkflowAction?: { readonly actionId: string };
 } {
   const match = content.match(/<runtime_step_semantic_state>\n(.*?)\n<\/runtime_step_semantic_state>/s);
@@ -7934,9 +8051,7 @@ function runtimeStepSemanticState(content: string): {
       readonly workProduct: { readonly status: string };
       readonly knownArtifacts: readonly Array<{ readonly path: string }>;
       readonly processArtifacts: readonly Array<{ readonly path: string }>;
-      readonly nextAction: string;
       readonly evidenceProducingToolNames: readonly string[];
-      readonly exploratoryToolNames: readonly string[];
       readonly requiredWorkflowAction?: { readonly actionId: string };
     };
   }
@@ -7953,9 +8068,7 @@ function runtimeStepSemanticState(content: string): {
           readonly deliverableArtifacts: readonly Array<{ readonly path: string }>;
           readonly processArtifacts: readonly Array<{ readonly path: string }>;
         };
-        readonly receiptNextAction: string;
         readonly evidenceProducingToolNames?: readonly string[];
-        readonly exploratoryToolNames?: readonly string[];
         readonly requiredWorkflowAction?: { readonly actionId: string };
       };
     };
@@ -7968,9 +8081,7 @@ function runtimeStepSemanticState(content: string): {
         readonly deliverableArtifacts?: readonly Array<{ readonly path: string }>;
         readonly processArtifacts?: readonly Array<{ readonly path: string }>;
       };
-      readonly nextAction: string;
       readonly evidenceProducingToolNames: readonly string[];
-      readonly exploratoryToolNames: readonly string[];
     };
   };
   const decisionEvidence = frame.currentDecisionView?.evidence;
@@ -7983,9 +8094,8 @@ function runtimeStepSemanticState(content: string): {
       workProduct: { status: decisionEvidence.workProduct.status },
       knownArtifacts: decisionEvidence.workProduct.deliverableArtifacts,
       processArtifacts: decisionEvidence.workProduct.processArtifacts,
-      nextAction: decisionEvidence.receiptNextAction,
+      pendingComputation: decisionEvidence.pendingComputation,
       evidenceProducingToolNames: decisionEvidence.evidenceProducingToolNames ?? [],
-      exploratoryToolNames: decisionEvidence.exploratoryToolNames ?? [],
       ...(decisionEvidence.requiredWorkflowAction === undefined
         ? {}
         : { requiredWorkflowAction: decisionEvidence.requiredWorkflowAction }),
@@ -8002,9 +8112,8 @@ function runtimeStepSemanticState(content: string): {
       ?? frame.currentEvidenceState.workProduct.deliverableArtifactPaths.map((path) => ({ path })),
     processArtifacts: frame.currentEvidenceState.workProduct.processArtifacts
       ?? frame.currentEvidenceState.workProduct.processArtifactPaths.map((path) => ({ path })),
-    nextAction: frame.currentEvidenceState.nextAction,
+    pendingComputation: frame.currentEvidenceState.pendingComputation,
     evidenceProducingToolNames: frame.currentEvidenceState.evidenceProducingToolNames,
-    exploratoryToolNames: frame.currentEvidenceState.exploratoryToolNames,
     ...(frame.currentEvidenceState.requiredWorkflowAction === undefined
       ? {}
       : { requiredWorkflowAction: frame.currentEvidenceState.requiredWorkflowAction }),
@@ -8014,9 +8123,7 @@ function runtimeStepSemanticState(content: string): {
     readonly workProduct: { readonly status: string };
     readonly knownArtifacts: readonly Array<{ readonly path: string }>;
     readonly processArtifacts: readonly Array<{ readonly path: string }>;
-    readonly nextAction: string;
     readonly evidenceProducingToolNames: readonly string[];
-    readonly exploratoryToolNames: readonly string[];
     readonly requiredWorkflowAction?: { readonly actionId: string };
   };
 }
@@ -8028,9 +8135,12 @@ for (const recovered of [false, true]) {
     const events: RuntimeEvent[] = [];
     const operation = () => runAgentLoop({ runId: grant.runId, grant, systemPrompt: "Read the source.", input: "Report the total.",
       maxSteps: 8, deferFailureReport: true, emit: event => { events.push(event); },
-      tools: new ToolRegistry([{
+      tools: new ToolRegistry([{ capabilities: builtinToolCapabilities("uploaded_source_read"), 
         name: "read_source", description: "Read a source", inputSchema: { type: "object" }, executionMode: "parallel",
-        replaySafe: true, parse: value => value, execute: async () => {
+        replaySafe: true, parse: value => value,
+        observation: { capture: async (_context, input) => ({ capability: "fixture.source", recipeVersion: "1", implementationVersion: "1", arguments: input, dependencies: [], sourceScope: { fixtureSource: "source" } }),
+          selections: [{ role: "value", pointer: "/stdout" }] },
+        execute: async () => {
           reads += 1;
           return recovered && reads === 2 ? { exitCode: 0, stdout: '{"total":42}', stderr: "" }
             : { exitCode: 1, stdout: '{"status":"unavailable"}', stderr: "" };

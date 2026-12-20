@@ -55,7 +55,9 @@ export class RuntimeConversationWorkingSetQueryService {
     readonly outcome: (runId: string) => Promise<ConversationWorkingSetOutcome | undefined>;
     readonly plan: (runId: string) => Promise<ExecutionPlan | undefined>;
     readonly reusableArtifacts: (run: ConversationWorkingSetRun, events: readonly ConversationWorkingSetEvent[], plan: ExecutionPlan | undefined) => Promise<readonly ConversationReusableArtifact[]>;
+    readonly artifactDirectories?: (run: ConversationWorkingSetRun) => Promise<NonNullable<ConversationWorkingSet["artifactDirectories"]>>;
     readonly turnResolution: (events: readonly ConversationWorkingSetEvent[]) => ConversationTurnResolution | undefined;
+    readonly canonicalTurnResolution?: (runId: string) => Promise<ConversationTurnResolution | undefined>;
     readonly failedBoundary: (run: ConversationWorkingSetRun, outcome: ConversationWorkingSetOutcome | undefined, events: readonly ConversationWorkingSetEvent[]) => ConversationFailedBoundary | undefined;
     readonly sourceSummary: (runId: string, planId: string, step: ExecutionPlan["steps"][number]) => ConversationSourceSummary | undefined;
     readonly stepContext: (runId: string, planId: string, step: ExecutionPlan["steps"][number]) => ConversationStepContext | undefined;
@@ -66,12 +68,18 @@ export class RuntimeConversationWorkingSetQueryService {
     this.input = input;
   }
 
-  async build(conversationId: string): Promise<ConversationWorkingSet | undefined> {
+  async build(conversationId: string, selection?: {
+    readonly runIds: readonly string[];
+    /** The caller pages the returned cards; default working sets remain bounded. */
+    readonly allResultCards?: boolean;
+  }): Promise<ConversationWorkingSet | undefined> {
     const allRuns = await this.input.runs(conversationId);
     if (allRuns.length === 0) return undefined;
-    const recentRuns = allRuns.slice(-RUN_LIMIT);
+    const recentRuns = selection ? allRuns.filter(run => selection.runIds.includes(run.id)) : allRuns.slice(-RUN_LIMIT);
+    if (!recentRuns.length) return undefined;
     const planCursors: Array<ConversationWorkingSet["planCursors"][number]> = [];
     const reusableArtifacts: ConversationReusableArtifact[] = [];
+    const directories: import("../planning/contracts.ts").ConversationArtifactDirectory[] = [];
     const resultCards: RuntimeResultCard[] = [];
     const completedStepContexts: ConversationStepContext[] = [];
     const failedBoundaries: ConversationFailedBoundary[] = [];
@@ -95,8 +103,12 @@ export class RuntimeConversationWorkingSetQueryService {
           })) } : { confirmed: answer.value as boolean }),
         });
       }
-      const resolution = this.input.turnResolution(events);
-      if (resolution !== undefined) resolvedIntents.push({ runId: run.id, resolution });
+      const initialResolution = this.input.turnResolution(events);
+      const resolution = await this.input.canonicalTurnResolution?.(run.id) ?? initialResolution;
+      if (resolution !== undefined) resolvedIntents.push({ runId: run.id, resolution, initialTemporalInterpretation: {
+        temporalRoles: initialResolution?.temporalRoles, temporalScope: initialResolution?.temporalScope, recurringTime: initialResolution?.recurringTime,
+        pendingTemporalRequirements: initialResolution?.pendingTemporalRequirements,
+      } });
       for (const event of events) {
         if (event.type !== "conversation.outcome.disputed" && event.type !== "conversation.outcome.superseded") continue;
         const targetRunId = stringField(event.data, "targetRunId");
@@ -140,12 +152,13 @@ export class RuntimeConversationWorkingSetQueryService {
       }
 
       const artifacts = await this.input.reusableArtifacts(run, events, plan);
+      if (this.input.artifactDirectories) directories.push(...await this.input.artifactDirectories(run));
       reusableArtifacts.push(...artifacts);
       const publishedRunResult = outcome?.status === "completed" ? outcome.result : undefined;
-      if (publishedRunResult === undefined && plan !== undefined) {
+      if ((publishedRunResult === undefined || selection?.allResultCards) && plan !== undefined) {
         for (const step of plan.steps) {
           const result = step.status === "completed" ? step.evidence?.publishedResult : undefined;
-          if (result === undefined) continue;
+          if (result === undefined || (selection?.allResultCards && result.publication.status !== "published")) continue;
           const content = result.payload.content;
           const summary = truncate(content, 1_200);
           resultCards.push(createRuntimeResultCard({
@@ -170,7 +183,7 @@ export class RuntimeConversationWorkingSetQueryService {
     }
 
     const boundedArtifacts = reusableArtifacts.slice(-ARTIFACT_LIMIT);
-    const boundedResultCards = resultCards.slice(-RESULT_LIMIT);
+    const boundedResultCards = selection?.allResultCards ? resultCards : resultCards.slice(-RESULT_LIMIT);
     const boundedSourceSummaries = sourceSummaries.slice(-SOURCE_SUMMARY_LIMIT);
     const boundedStepContexts = completedStepContexts.slice(-STEP_CONTEXT_LIMIT);
     for (const stepContext of boundedStepContexts) {
@@ -190,6 +203,7 @@ export class RuntimeConversationWorkingSetQueryService {
       ...(userDecisions.length === 0 ? {} : { userDecisions: userDecisions
         .filter(decision => !outcomeRelations.some(relation => relation.targetRunId === decision.runId)).slice(-8) }),
       reusableArtifacts: boundedArtifacts, failedBoundaries,
+      ...(directories.length ? { artifactDirectories: directories.slice(-ARTIFACT_LIMIT) } : {}),
       ...(outcomeRelations.length === 0 ? {} : { outcomeRelations }),
       recommendedCapabilities: { skillIds: [...requiredSkillIds], capabilityIds: [...recommendedCapabilityIds] },
       ...(boundedSourceSummaries.length === 0 ? {} : { evidenceLedger: { schema: "conversation.evidenceLedger/v1", sourceSummaries: boundedSourceSummaries } }),

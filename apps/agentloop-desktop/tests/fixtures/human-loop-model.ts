@@ -17,13 +17,12 @@ export function humanLoopModel(requirement = selectionRequirement, onResume: (co
       const response = await base.complete(input, signal);
       return { ...response, toolCalls: response.toolCalls.map(tool => ({ ...tool, arguments: {
         ...(tool.arguments as Record<string, unknown>), mode: 'execute', effectiveGoal: '请根据用户选择回答',
-        taskIntent: { schema: 'agentloop.conversationTaskIntent/v1', operation: 'answer', requiresExecution: true,
-          deliverables: [{ targetId: 'answer', purpose: '根据用户选择回答', expectedArtifactCount: 1, action: 'none', kind: 'none', surface: 'conversation' }] },
+        taskIntent: { operation: 'answer' },
       } })) };
     }
     if (input.tools.some(tool => tool.name === 'submit_outcome_plan')) return call('submit_outcome_plan', {
-      schema: 'agentloop.outcomePlan/v2', goal: '请根据用户选择回答', shape: 'single_leaf', selectedSkillRoles: [],
-      leaves: [{ id: 'answer', objective: '根据用户选择回答', requiredFacts: [], dependsOn: [], role: 'deliver', skillIds: [], requiredCapabilities: [], sourceConstraint: null, evidenceContract: null, targetIds: ['answer'] }],
+      schema: 'agentloop.planDraft/v2', shape: 'single_leaf',
+      leaves: [{ key: 'answer', objective: '根据用户选择回答', role: 'deliver', targetIds: ['answer'], execution: { kind: 'conversation' } }],
     });
     if (input.tools.some(tool => tool.name === 'submit_assessment')) return base.complete(input, signal);
     if (!asked) { asked = true; assert.ok(input.tools.some(tool => tool.name === 'request_human_loop')); return call('request_human_loop', requirement); }

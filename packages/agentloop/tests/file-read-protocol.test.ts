@@ -1,3 +1,4 @@
+import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
 import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
@@ -132,7 +133,7 @@ test("large JSON reads retain executable Result and source continuations across 
     runId: "large-json-projection", input: "Read the retained JSON evidence", systemPrompt: "Use exact protocol pointers.",
     grant: createCapabilityGrant({ actorUserId: "owner", runId: "large-json-projection", planId: "plan", stepId: "step", depth: 0,
       allowedToolNames: ["computer_read_file"], allowedSkillIds: [] }),
-    tools: new ToolRegistry([{
+    tools: new ToolRegistry([{ capabilities: builtinToolCapabilities("workspace_file_read", "workspace_structured_artifact_read"), 
       name: "computer_read_file", effect: "read", description: "fixture", inputSchema: { type: "object" }, executionMode: "parallel", replaySafe: true,
       maxResultCharacters: 20_000, parse: value => value,
       execute: async () => ({
@@ -165,9 +166,9 @@ test("large JSON reads retain executable Result and source continuations across 
       assert.equal(receipt.queries[1].valueOmitted, undefined);
       const resultCall = receipt.queries[0].continuation.result.calls.find((call: any) => call.arguments.pointer.endsWith("/payload"));
       assert.deepEqual(resultCall, { name: "read_result", arguments: { resultId, pointer: "/queries/0/value/0/payload", characterOffset: 0, characterLimit: 12_000 } });
-      const sourceCall = receipt.queries[0].continuation.source.calls.find((call: any) => call.arguments.select.queries[0].pointer.endsWith("/id"));
+      const sourceCall = receipt.queries[0].continuation.source.calls.find((call: any) => call.arguments.select.queries[0].pointer.endsWith("/0"));
       assert.deepEqual(sourceCall, { name: "computer_read_file", arguments: { path: "context.json", expectedSha256: sha256,
-        select: { kind: "json", queries: [{ pointer: "/query_contexts/0/id" }] } } });
+        select: { kind: "json", queries: [{ pointer: "/query_contexts/0", propertyOffset: 0, propertyCount: 16 }], resume: [{ pointer: "/query_contexts", itemOffset: 1, itemCount: 5 }] } } });
       assert.match(receipt.projection.instruction, /resultPointer.*source pointer/i);
       return { content: "Projected continuations are usable.", finishReason: "stop", toolCalls: [] };
     } },

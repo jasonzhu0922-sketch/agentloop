@@ -1,3 +1,4 @@
+import { registeredTestTools } from "./registered-runtime-tools.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
@@ -6,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AppDatabase } from "../src/storage/database.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
-import { RunService, repairLeafForFailedBoundary } from "../src/runtime/run-service.ts";
+import { RunService } from "../src/runtime/run-service.ts";
 import { PlanRepository } from "../src/planning/plan-repository.ts";
 import { CanonicalRunStateRepository } from "../src/runtime/canonical-run-state-repository.ts";
 import { deriveRuntimeStepEvidenceState, runtimeStepToolProgressPolicy } from "../src/runtime/tool-progress-policy.ts";
@@ -17,7 +18,9 @@ import { AssessmentEvidenceReferences } from "../src/planning/assessment-evidenc
 import { admitPlan } from "../src/planning/admission.ts";
 import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
 import { understandTask } from "../src/runtime/task-intent.ts";
-import { approvingTestAssessor, TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
+import { approvingTestAssessor, TEST_MODEL_LIMITS, replanTestRecovery } from "./runtime-test-helpers.ts";
+
+import { currentUploadObservation, uploadTextCoverage } from "../src/runtime/source-evidence.ts";
 
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 const source = { id: "src_11111111111111111111111111111111", originalName: "facts.txt", mimeType: "text/plain",
@@ -29,6 +32,23 @@ const uploadResult = (id = source.id, version = source.sha256, content = "observ
     sourceRefs: [{ sourceId: id, chunkIndex: 0, sha256: hash(content) }],
     evidenceKinds: { satisfied: ["source_summary"], caveated: [], failed: [] },
   },
+});
+
+test("extracted-text coverage unions exact windows of a single upload version", () => {
+  const file = { ...source, chunkCount: 2 };
+  const window = (index: number, content = "facts") => currentUploadObservation("read_source",
+    uploadResult(file.id, file.sha256, content).replaceAll('"chunkIndex":0', '"chunkIndex":' + index), [file]);
+  const first = window(0)!;
+  const last = window(1)!;
+  assert.equal(window(2), undefined);
+  assert.equal(window(0, " "), undefined);
+  const partial = uploadTextCoverage(file, [first, first, { ...last, sourceSha256: hash("older") },
+    { ...last, sourceId: "other" }, { ...last, chunkIndexes: [] }]);
+  assert.equal(partial.readChunks, 1);
+  assert.equal(partial.completeExtractedText, false);
+  assert.deepEqual(uploadTextCoverage(file, [last, first, first]), {
+    totalChunks: 2, readChunks: 2, truncated: false, completeExtractedText: true,
+  });
 });
 
 test("neutral upload evidence survives a changed method, while identity/version and explicit workflow remain authoritative", () => {
@@ -62,7 +82,7 @@ test("an unrelated bound Result cannot substitute for a required upload's acquis
     understanding: understandTask({ objective: "Read the uploaded facts" }) });
   const ref = { schema: "agentloop.resultRef/v1" as const, resultId: "rr_00000000-0000-4000-8000-000000000001" };
   assert.throws(() => admitPlan({ runId: canonicalState.runId, canonicalState, availableSkills: [],
-    availableToolNames: new Set(["computer_read_file"]), availableUploadedSourceIds: [source.id], availableResultRefs: [ref],
+    availableToolNames: new Set(["computer_read_file"]), availableTools: registeredTestTools(new Set(["computer_read_file"])), availableUploadedSourceIds: [source.id], availableResultRefs: [ref],
     proposal: { goal: "Read the uploaded facts", selectedSkillIds: [], steps: [{ id: "facts", objective: "Read facts",
       dependencies: [], skillIds: [], requiredCapabilities: ["workspace_file_read"], inputResultRefs: [ref],
       sourceConstraint: { requiredUploadedSourceIds: [source.id] },
@@ -86,8 +106,7 @@ for (const outcome of ["approve", "reject", "mutate", "unavailable"] as const) t
       if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
         mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal, evidenceStrategy: "none",
         sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-        taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "create_artifact", requiresExecution: true,
-          deliverables: [{ targetId: "report", purpose: goal, expectedArtifactCount: 1, action: "create", kind: "html", format: "html", surface: "workspace_artifact" }] },
+        taskIntent: { operation: "create_artifact", deliverables: [{ targetId: "report", purpose: goal, kind: "html", format: "html" }] },
       } }] };
       if ((request.runtimeContext?.content ?? "").includes("<runtime_failure_report>")) return { content: "The requested content could not be accepted.", finishReason: "stop", toolCalls: [] };
       turns++;
@@ -99,7 +118,7 @@ for (const outcome of ["approve", "reject", "mutate", "unavailable"] as const) t
     assessorFactory: () => ({ assess: async input => {
       reviews++;
       assert.equal(input.reviewSnapshot?.purpose, "delivery_review");
-      assert.match(input.reviewContents?.[0]?.content ?? "", /Amount 42/);
+      assert.match(input.resultContents?.[0]?.content ?? "", /Amount 42/);
       assert.ok(new AssessmentEvidenceReferences(input).contract().contextReferences.includes("reviewContents"));
       const base = await approvingTestAssessor().assess(input);
       if (outcome === "mutate") {
@@ -212,12 +231,11 @@ test("a repair changes construction capabilities and consumes the original commi
       if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
         mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal, evidenceStrategy: "source_grounded",
         sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-        taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "create_artifact", requiresExecution: true,
-          deliverables: [{ targetId: "report", purpose: goal, expectedArtifactCount: 1, action: "create", kind: "html", format: "html", surface: "workspace_artifact" }] },
+        taskIntent: { operation: "create_artifact", deliverables: [{ targetId: "report", purpose: goal, kind: "html", format: "html" }] },
       } }] };
       if (recoveries === 0) {
         initialTurns++;
-        if (initialTurns === 1) { reads++; return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "source-read", name: "read_source", arguments: { sourceId } }] }; }
+        if (initialTurns === 1) { reads++; return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "source-read", name: "read_source", arguments: {} }] }; }
         return { content: "Construction did not produce a file.", finishReason: "stop", toolCalls: [] };
       }
       repairTurns++;
@@ -226,14 +244,15 @@ test("a repair changes construction capabilities and consumes the original commi
         return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "repair-write", name: "computer_write_file",
           arguments: { path: "report.html", deliveryTargetId: "report", content: "<!doctype html><html><body>Amount: 42</body></html>" } }] };
       }
-      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `repair-verify-${repairTurns}`, name: "verify_artifact_acceptance", arguments: { artifactPath: "report.html" } }] };
+      if (repairTurns === 2) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "register", name: "register_artifacts", arguments: { files: [{ path: "report.html" }] } }] };
+      return { content: "The HTML report preserves Amount: 42.", finishReason: "stop", toolCalls: [] };
     } }),
     assessorFactory: () => ({ assess: async input => {
       assessments++;
       const base = await approvingTestAssessor().assess(input);
-      if (input.step.role === "repair") {
-        assert.ok(input.evidence.toolCalls.some(call => call.toolCallId === "source-read" && call.resultRef));
-        assert.match(input.reviewContents?.[0]?.content ?? "", /42/);
+      if (input.step.id !== "report") {
+        assert.ok(input.resultSet!.entries.some(entry => entry.values.some(value => value.content.includes("42"))));
+        assert.match(input.resultContents?.[0]?.content ?? "", /42/);
         return base;
       }
       return { ...base, approved: false, feedback: "No report exists; change construction method.",
@@ -244,12 +263,12 @@ test("a repair changes construction capabilities and consumes the original commi
     } }),
     recoveryPlannerFactory: () => ({ decide: async input => {
       recoveries++;
-      const repair = repairLeafForFailedBoundary(input.plan!.steps.find(s => s.id === input.failedBoundary!.stepId)!, input.failedBoundary!, input.plan!.version);
-      return { actionId: input.action.id, expectedActionRevision: input.action.revision, decision: "revise_plan", rationale: "Use workspace construction and retain the acquired upload.", evidenceRefs: [],
-        planRevision: { schema: "agentloop.outcomePlan/v2", shape: "recovery_patch", goal, selectedSkillIds: [],
-          steps: [{ ...repair, requiredCapabilities: ["workspace_artifact_write", "artifact_acceptance", "workspace_file_read"] }] } };
+      const selected = input.availableResults!.filter(result => result.producer.toolName === "read_source").map(result => result.result.resultId);
+      assert.equal(selected.length, 1);
+      return replanTestRecovery(input, { schema: "agentloop.planDraft/v2", leaves: [{ key: "remaining", role: "produce", objective: goal,
+        targetIds: ["report"], execution: { kind: "capabilities", capabilityIds: ["workspace_artifact_write", "workspace_file_read"] },
+        inputs: selected.map(id => ({ kind: "result", id })) }] }, selected);
     } }),
-    planRevisionAssessorFactory: () => ({ assess: async () => ({ approved: true, feedback: "", evidenceRefs: [] }) }),
   });
   const uploaded = await runs.uploadSource("owner", { originalName: "facts.txt", content: Buffer.from("Amount: 42\n") });
   sourceId = uploaded.id;
@@ -260,9 +279,10 @@ test("a repair changes construction capabilities and consumes the original commi
   assert.equal(recoveries, 1);
   assert.equal(assessments, 2);
   const plan = await new PlanRepository(db).getByRun(run.id);
-  const repair = plan.steps.find(s => s.role === "repair")!;
-  assert.ok(repair.executionBinding.requiredCapabilities.includes("uploaded_source_read"));
+  const repair = plan.steps.find(s => s.id !== "report" && s.retiredAt === undefined)!;
+  assert.ok(!repair.executionBinding.requiredCapabilities.includes("uploaded_source_read"), "The selected committed Result replaces reacquisition");
   assert.ok(repair.executionBinding.inputResultRefs?.length);
   const restored = await new PlanRepository(db).assessments(plan.id);
-  assert.ok(restored.at(-1)?.reviewBinding?.snapshot.id);
+  assert.ok(restored.at(-1)?.approved);
+  assert.ok(restored.at(-1)?.publicationIdentityDigest);
 });

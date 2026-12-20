@@ -1,3 +1,4 @@
+import { readLoopStepFrame } from "../../../packages/agentloop/tests/fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
 import { fork } from "node:child_process";
 import { createServer, request } from "node:http";
@@ -7,7 +8,7 @@ import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout } from "node:timers/promises";
 import test from "node:test";
-import { AppError, RuntimeWorkspaceService } from "@zhujun/agentloop";
+import { AppError, RuntimeWorkspaceService, type ModelResponse } from "@zhujun/agentloop";
 import type { LocalModelProviderPort } from "@zhujun/agentloop-local-runtime";
 import { loadConnectorModules } from "@zhujun/agentloop-local-runtime/connectors";
 import { startDesktop, type DesktopApplication } from "../src/application.ts";
@@ -164,8 +165,8 @@ test("Desktop admits write and command tools into the Kernel and logs failed Run
   const call = client(app.origin, await session(app.origin));
   const { run } = await jsonCall(call, "/api/runs", { requestId: "html-execution", input: "创建 HTML 项目周报", modelKey: "local:test" });
   assert.equal((await settled(call, run.id)).status, "failed");
-  assert.match(toolContext, /computer_write_file/);
-  assert.match(toolContext, /computer_run_command/);
+  assert.match(toolContext, /Write UTF-8 workspace files/);
+  assert.match(toolContext, /Run an executable without a shell/);
   const database = new DatabaseSync(join(accountDataDirectory(join(root, "desktop-data"), TEST_OWNER), "runtime.db"), { readOnly: true });
   try {
     assert.equal(database.prepare("SELECT allow_dangerous_tools FROM runs WHERE id = ?").get(run.id)?.allow_dangerous_tools, 1);
@@ -262,6 +263,7 @@ test("Desktop serves its own Multi Runtime presentation without importing the cl
   const page = await (await fetch(app.origin)).text();
   for (const className of ["app-shell", "sidebar", "conversation-scroll", "composer-box", "artifact-workspace"]) assert.ok(page.includes(className));
   assert.match(page, /account-identity/);
+  assert.doesNotMatch(page, /details-toggle|产物与事件|持久化事件/);
   for (const className of ["agent-settings-card", "agent-settings-layout", "agent-settings-nav", "agent-settings-content"]) assert.ok(page.includes(className), `settings shell missing ${className}`);
   for (const label of ["常规", "模型配置", "Skill 管理", "MCP 配置", "Runtime 管理", "Connector 配置", "完成"]) assert.ok(page.includes(label), `settings navigation missing ${label}`);
   for (const path of ["/app.js", "/composer-preferences.js", "/artifact-workspace.js", "/model-settings.js", "/conversation.js", "/turn-projection.js", "/run-polling.js", "/conversation.css", "/markdown.js", "/markdown.css", "/reference/ui/scroll-follow.js", "/reference/ui/composer-input.js", "/reference/ui/message-selection.js", "/reference/presentation/assistant-message-presentation.js", "/reference/projections/assistant-event-projection.js", "/reference/projections/execution-detail-projection.js", "/styles.css", "/multi-runtime.css", "/assets/xuanwu-mascot-icon.png"]) {
@@ -299,8 +301,18 @@ test("Desktop serves its own Multi Runtime presentation without importing the cl
   for (const path of ["/runtime-config.js", "/client/app.js", "/styles/runtime-overrides.css", "/assets/unknown.png"]) assert.equal((await fetch(`${app.origin}${path}`)).status, 401);
 });
 
-test("local model settings require Session/CSRF and a saved configuration drives a real HTTP adapter Run", async t => {
-  const provider = await fixtureProvider(); t.after(() => provider.close());
+for (const protocol of ["chat-completions", "responses"] as const) test(`saved Desktop model settings run ordinary work without a graph over ${protocol}`, async t => {
+  const base = greetingModel();
+  const provider = await fixtureProvider(undefined, { ...base, async complete(request, signal) {
+    const reply = await base.complete(request, signal);
+    return { ...reply, toolCalls: reply.toolCalls.map(tool => {
+      if (tool.name !== "resolve_conversation_turn") return tool;
+      const resolution = tool.arguments as { taskIntent: Record<string, unknown> };
+      return { ...tool, arguments: { ...resolution, mode: "execute",
+        taskIntent: { ...resolution.taskIntent, requiresExecution: true } } };
+    }) };
+  } });
+  t.after(() => provider.close());
   const { app, reopen } = await fixture(t, null); const origin = app.origin;
   assert.equal((await fetch(`${origin}/api/model-configuration`)).status, 401);
   const auth = await session(origin); const call = client(origin, auth);
@@ -309,7 +321,7 @@ test("local model settings require Session/CSRF and a saved configuration drives
   assert.equal((await call("/api/memory-configuration", { enabled: true, settlementModelKey: "local:missing" })).status, 409, "Memory must not accept a model absent from the local catalog");
   const credential = "desktop-http-fixture-not-a-real-key";
   const input = { revision: initial.revision, configuration: { reuseCloudModels: false, providers: [{ key: "fixture", displayName: "本机测试服务", baseUrl: provider.baseUrl, apiKey: credential,
-    models: [{ key: "fixture", displayName: "Fixture", providerModel: "test-upstream", protocol: "responses", contextWindowTokens: 128000, maxOutputTokens: 8192, maxAttempts: 1 }] }] } };
+    models: [{ key: "fixture", displayName: "Fixture", providerModel: "test-upstream", protocol, contextWindowTokens: 128000, maxOutputTokens: 8192, maxAttempts: 1 }] }] } };
   assert.equal((await fetch(`${origin}/api/model-configuration`, { method: "POST", headers: { Cookie: auth.cookie, Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify(input) })).status, 403);
   const stored = await jsonCall(call, "/api/model-configuration", input);
   assert.equal(JSON.stringify(stored).includes(credential), false); assert.equal(stored.configuration.providers[0].credentialConfigured, true);
@@ -319,6 +331,9 @@ test("local model settings require Session/CSRF and a saved configuration drives
   assert.deepEqual((await jsonCall(call, "/api/memory-configuration", { enabled: false })).memory, { enabled: false });
   const { run } = await jsonCall(call, "/api/runs", { requestId: "saved-config", input: "你好", modelKey: "local:fixture" });
   assert.equal((await settled(call, run.id)).status, "completed"); assert.equal(provider.calls[0]?.authorization, `Bearer ${credential}`);
+  assert.ok(provider.calls.every(({ body }) => !(JSON.stringify(body.tools) ?? "").includes("submit_outcome_plan")));
+  assert.ok(provider.calls.some(({ body }) => (JSON.stringify(body.tools) ?? "").includes("resolve_conversation_turn")));
+  assert.ok(provider.calls.every(request => request.path === (protocol === "responses" ? "/v1/responses" : "/v1/chat/completions")));
   assert.equal((await call("/api/model-configuration", input)).status, 409);
   const restored = await reopen(); const after = client(restored.origin, await session(restored.origin));
   assert.deepEqual((await jsonCall(after, "/api/models")).models, ["local:fixture"]);
@@ -354,6 +369,7 @@ test("non-loopback HTTP model settings persist through the public API and reopen
   }
   assert.deepEqual((await jsonCall(call, "/api/models")).models, ["local:http-chat", "local:http-responses"]);
   const restored = await reopen(); const after = client(restored.origin, await session(restored.origin));
+  assert.deepEqual((await jsonCall(after, "/api/models")).displayNames, { "local:http-chat": "Chat", "local:http-responses": "Responses" });
   const saved = await jsonCall(after, "/api/model-configuration");
   assert.equal(saved.configuration.providers[0].baseUrl, "http://aigw.baocloud.cn/v1");
   assert.equal(saved.revision, settings.revision); assert.equal(remoteRequests, 0);
@@ -472,6 +488,103 @@ test("a new Desktop conversation accepts a local upload before its first Run", a
   try {
     assert.equal((db.prepare("SELECT COUNT(*) AS count FROM run_sources WHERE run_id = ? AND source_id = ?").get(run.id, source.id) as { count: number }).count, 1);
   } finally { db.close(); }
+});
+
+test("Desktop v2 admits the first draft and reads the exact source before answering", async t => {
+  const goal = "请根据上传的设计稿说明游戏的核心循环。";
+  const content = "核心循环是探索 → 收集 → 建造。";
+  let sourceId: string;
+  let reads = 0;
+  const base = greetingModel();
+  const toolCall = (name: string, args: unknown): ModelResponse => ({
+    content: "", finishReason: "tool_calls", toolCalls: [{ id: name, name, arguments: args }],
+  });
+  const { app } = await fixture(t, modelPort({ ...base, async complete(request, signal) {
+    const tool = request.tools[0]?.name;
+    if (tool === "resolve_conversation_turn") return toolCall(tool, {
+      mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
+      taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "analysis", requiresExecution: true,
+        deliverables: [{ targetId: "answer", purpose: goal, expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] },
+      evidenceStrategy: "source_grounded", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
+      userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+    });
+    if (tool === "submit_outcome_plan") return toolCall(tool, {
+      schema: "agentloop.planDraft/v2",
+      leaves: [{ key: "answer", objective: goal, targetIds: ["answer"], role: "deliver",
+        inputs: [{ kind: "uploaded_source", id: sourceId }],
+        execution: { kind: "capabilities", capabilityIds: ["uploaded_source_read"] } }],
+    });
+    assert.notEqual(tool, "submit_plan_field_correction");
+    if (tool === "submit_assessment") return base.complete(request, signal);
+    if (reads === 0) {
+      assert.ok(request.tools.some(item => item.name === "read_source"));
+      reads++;
+      return toolCall("read_source", {});
+    }
+    assert.match(JSON.stringify(request.messages), /探索 → 收集 → 建造/u);
+    return { content, finishReason: "stop", toolCalls: [] };
+  } }));
+  const call = client(app.origin, await session(app.origin));
+  const conversationId = "game-upload";
+  const { source } = await jsonCall(call, "/api/sources", {
+    conversationId, originalName: "design.md", contentBase64: Buffer.from(content).toString("base64"),
+  });
+  sourceId = source.id;
+  const { run } = await jsonCall(call, "/api/runs", {
+    requestId: "read-game-design", input: goal, modelKey: "local:test", conversationId, uploadedSourceIds: [sourceId],
+  });
+  const published = await settled(call, run.id);
+  assert.equal(published.status, "completed", JSON.stringify(await jsonCall(call, `/api/runs/${run.id}/events`)).slice(-1500));
+  assert.equal(published.output, content);
+  assert.equal(reads, 1);
+});
+
+test("Desktop v2 exposes the write mode and carries the committed file into a full revision", async t => {
+  const goal = "用 computer_write_file 在工作区的 chart.html 草稿中把外链图表改为内联 SVG，然后在对话中确认。";
+  const base = greetingModel();
+  let writes = 0;
+  const draft = '<script src="https://example.test/chart.js"></script>';
+  const revised = '<svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>';
+  const callTool = (name: string, args: unknown): ModelResponse => ({
+    content: "", finishReason: "tool_calls", toolCalls: [{ id: name + writes, name, arguments: args }],
+  });
+  const { app } = await fixture(t, modelPort({ ...base, async complete(request, signal) {
+    const tool = request.tools[0]?.name;
+    if (tool === "resolve_conversation_turn") return callTool(tool, {
+      mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
+      taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "analysis", requiresExecution: true,
+        deliverables: [{ targetId: "answer", purpose: goal, expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] },
+      evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
+      userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [{ kind: "tool", reference: "computer_write_file" }],
+    });
+    if (tool === "submit_outcome_plan") return callTool(tool, {
+      schema: "agentloop.planDraft/v2", leaves: [{ key: "revise", objective: goal, targetIds: ["answer"], role: "deliver",
+        inputs: [], execution: { kind: "capabilities", capabilityIds: ["workspace_artifact_write"] } }],
+    });
+    if (tool === "submit_assessment") return base.complete(request, signal);
+    const writer = request.tools.find(item => item.name === "computer_write_file");
+    assert.ok(writer, JSON.stringify(request.tools.map(tool => tool.name)));
+    assert.ok((writer.inputSchema.required as string[]).includes("mode"));
+    if (writes === 2) return { content: "已改为内联 SVG。", finishReason: "stop", toolCalls: [] };
+    if (writes === 1) {
+      const context = request.runtimeContext!.content;
+      assert.match(context, /"target":"chart\.html"/);
+      assert.match(JSON.stringify(writer.inputSchema), /overwrite/);
+    }
+    const mode = writes++ === 0 ? "create" : "overwrite";
+    return callTool("computer_write_file", { path: "chart.html", mode, content: mode === "create" ? draft : revised });
+  } }));
+  const call = client(app.origin, await session(app.origin));
+  const { run } = await jsonCall(call, "/api/runs", { requestId: "revise-chart", input: goal, modelKey: "local:test" });
+  const result = await settled(call, run.id);
+  const { events } = await jsonCall(call, `/api/runs/${run.id}/events`);
+  assert.equal(result.status, "completed", events.find((event: any) => event.type === "model.request.failed")?.data.message ?? result.errorCode);
+  const writeEvents = events.filter((event: { data: { toolName?: string } }) => event.data.toolName === "computer_write_file");
+  assert.equal(writeEvents.some((event: { type: string }) => event.type === "tool.failed"), false);
+  const receipts = writeEvents.filter((event: { type: string }) => event.type === "tool.completed")
+    .map((event: { data: { result: string } }) => JSON.parse(event.data.result));
+  assert.deepEqual(receipts.map((receipt: { mode: string }) => receipt.mode), ["create", "overwrite"]);
+  assert.equal(receipts[1].inspection.tail.content, revised);
 });
 
 test("repeated launch reuses the ready instance without initializing a second Runtime", async t => {
@@ -667,6 +780,44 @@ test("Desktop Human Loop validates, persists and resumes the same real Run throu
   } finally { database.close(); }
 });
 
+test("Desktop execution HIL uploads become readable sources in the same Run", async t => {
+  const requirement = { kind: 'input' as const, title: '补充资料', prompt: '上传资料后继续', rationale: '需要原始资料', evidenceRefs: [],
+    responseSchema: { type: 'form' as const, fields: [{ id: 'files', label: '附件', valueType: 'source_files' as const, required: true }] },
+    resume: { mode: 'continue_step' as const } };
+  const base = humanLoopModel(requirement);
+  let sourceId = '', read = false, observed = false;
+  const model: typeof base = { limits: base.limits, async complete(input, signal) {
+    const response = await base.complete(input, signal);
+    if (response.content === '已收到用户回答并完成原任务。') {
+      if (!read) {
+        assert.match(input.runtimeContext?.content ?? '', new RegExp(sourceId));
+        read = true;
+        return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'read-upload', name: 'read_source', arguments: { chunkIndex: 0 } }] };
+      }
+      assert.match(JSON.stringify(input.messages), /desktop uploaded value 83/); observed = true;
+    }
+    return response;
+  } };
+  const { app } = await fixture(t, modelPort(model));
+  const call = client(app.origin, await session(app.origin));
+  const { run } = await jsonCall(call, '/api/runs', { requestId: 'hil-upload', input: '请让我补充资料后继续回答', modelKey: 'local:test' });
+  let request;
+  for (let attempt = 0; attempt < 200; attempt++) {
+    request = (await jsonCall(call, `/api/runs/${run.id}/human-loop/current`)).request;
+    if (request) break;
+    await setTimeout(10);
+  }
+  assert.ok(request);
+  const { source } = await jsonCall(call, '/api/sources', { conversationId: run.conversationId, originalName: 'source.txt',
+    contentBase64: Buffer.from('desktop uploaded value 83').toString('base64') });
+  sourceId = source.id;
+  await jsonCall(call, `/api/runs/${run.id}/human-loop/${request.id}/respond`, { expectedRevision: request.revision, value: { files: [sourceId] } });
+  assert.equal((await settled(call, run.id)).status, 'completed');
+  assert.equal(observed, true);
+  const { events } = await jsonCall(call, `/api/runs/${run.id}/events`);
+  assert.ok(events.some((event: { type: string; data: { toolName?: string } }) => event.type === 'tool.completed' && event.data.toolName === 'read_source'));
+});
+
 test("a cancelled Desktop Run cannot accept an old Human Loop answer", async t => {
   const { app } = await fixture(t, modelPort(humanLoopModel()));
   const call = client(app.origin, await session(app.origin));
@@ -704,4 +855,62 @@ test("model editor schema and draft probe use account auth, CSRF and the persist
   const stored = await jsonCall(call, "/api/model-configuration", { revision: initial.revision, configuration });
   assert.equal((await call("/api/model-configuration/test", input)).status, 409);
   assert.equal((await jsonCall(call, "/api/model-configuration")).revision, stored.revision);
+});
+
+test("Desktop admits ordinary delivery once and serves the authored file with an unrelated attachment present", async t => {
+  const goal = "写一份 HTML 项目周报案例。";
+  const html = "<!doctype html><html lang='zh'><title>周报案例</title><h1>项目周报</h1><p>本周完成数据目录上线。</p></html>";
+  let resolverSawAttachment = false;
+  let executionTurns = 0;
+  const toolCall = (name: string, args: unknown): ModelResponse => ({
+    content: "", finishReason: "tool_calls", toolCalls: [{ id: name, name, arguments: args }],
+  });
+  const base = greetingModel();
+  const { app } = await fixture(t, modelPort({ ...base, async complete(request, signal) {
+    const tool = request.tools[0]?.name;
+    if (tool === "resolve_conversation_turn") {
+      resolverSawAttachment = request.messages.some(message => message.role === "user"
+        && message.content.includes("unrelated.md") && message.content.includes(goal));
+      return toolCall(tool, {
+        mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
+        taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "create_artifact", requiresExecution: true,
+          deliverables: [{ targetId: "report", purpose: goal, expectedArtifactCount: 1, action: "create", kind: "html", format: "html", surface: "workspace_artifact" }] },
+        evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
+        userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+      });
+    }
+    assert.notEqual(tool, "submit_outcome_plan");
+    assert.notEqual(tool, "submit_plan_field_correction");
+    if (tool === "submit_assessment") return base.complete(request, signal);
+    executionTurns++;
+    if (executionTurns === 1) return toolCall("computer_write_file", { path: "weekly.html", mode: "create", content: html, deliveryTargetId: "report" });
+    if (executionTurns === 2) {
+      const objects = readLoopStepFrame(request.runtimeContext?.content)!.currentDecisionView.workProducts.currentObjects;
+      const file = objects.find((item: { path: string }) => item.path === "weekly.html");
+      return toolCall("bind_delivery_target", { targetId: "report", artifacts: [{ path: file.path, versionId: file.currentVersionId }] });
+    }
+    return { content: "周报案例已写入 weekly.html。", finishReason: "stop", toolCalls: [] };
+  } }));
+  const call = client(app.origin, await session(app.origin));
+  const conversationId = "direct-delivery";
+  const { source } = await jsonCall(call, "/api/sources", { conversationId, originalName: "unrelated.md",
+    contentBase64: Buffer.from("An unrelated attachment").toString("base64") });
+  const { run } = await jsonCall(call, "/api/runs", { requestId: "weekly", input: goal,
+    modelKey: "local:test", conversationId, uploadedSourceIds: [source.id] });
+  const result = await settled(call, run.id);
+  const { events } = await jsonCall(call, `/api/runs/${run.id}/events`);
+  assert.equal(result.status, "completed", JSON.stringify(events.filter((e: { type: string }) => /failed|rejected/.test(e.type))).slice(-1500));
+  assert.ok(resolverSawAttachment);
+  assert.equal(events.filter((e: { type: string }) => e.type === "plan.admitted").length, 1);
+  const resolution = events.find((e: { type: string }) => e.type === "conversation.turn.resolved").data;
+  assert.equal(resolution.evidenceStrategy, "none");
+  assert.deepEqual(resolution.requiredUploadedSourceIds, []);
+  assert.equal(resolution.taskIntent.deliverables[0].targetId, "report");
+  assert.ok(!events.some((e: { data: { toolName?: string } }) => e.data.toolName === "read_source"));
+  const { artifacts } = await jsonCall(call, `/api/runs/${run.id}/artifacts`);
+  const delivered = artifacts.find((item: { name: string; role: string }) => item.name === "weekly.html" && item.role === "final");
+  assert.ok(delivered, JSON.stringify(artifacts));
+  const download = await call(`/api/runs/${run.id}/artifacts/${delivered.id}/download`);
+  assert.equal(download.status, 200);
+  assert.equal(await download.text(), html);
 });

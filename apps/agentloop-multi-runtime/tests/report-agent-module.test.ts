@@ -12,20 +12,23 @@ import { sandboxCommand } from '../../../packages/agentloop/dist/computer/comman
 import { OpenAICompatibleModel, ResponsesModel } from '../../../packages/agentloop/dist/runtime/models.js';
 import { renderPromptBlocks } from '../../../packages/agentloop/dist/runtime/prompt-sections.js';
 import { createAgentRuntime } from '../src/platform/runtime-factory.ts';
-import { buildReportPlanSeed, preservePlanningCandidateScope, reportPlanningExtensionContext } from '../agents/report-agent/src/report-planning-context.ts';
+import { agentKnowledgeInvocation, withAgentPlanningKnowledge } from '../src/platform/module-contributions.ts';
+import { bundledSkillDirectories } from '@zhujun/agentloop-skills';
+import { buildReportPlanSeed, preservePlanningCandidateScope, reportPlanningExtensionContext, REPORT_RESOLVER_PLANNING_GUIDANCE } from '../agents/report-agent/src/report-planning-context.ts';
 const exec = promisify(execFile);
 const source = reportAgentSourceRoot;
+const knowledge = { name: 'report-agent', forSkills: reportPlanningExtensionContext, resolverGuidance: REPORT_RESOLVER_PLANNING_GUIDANCE };
 
-test('Report planning requires Runtime MCP directory evidence for unresolved company scope', () => {
+
+test('Report planning selects Skills without copying their internal acquisition workflow', () => {
   const context: any = reportPlanningExtensionContext([
-    { id: 'discovered:prepay-overdue-report', name: 'prepay-overdue-report', description: 'Build prepay reports.', instructions: '',
+    { id: 'discovered:prepay-overdue-report', name: 'prepay-overdue-report', description: 'Build prepay reports.', instructions: '<!-- report-agent:planning-contract:start -->INTERNAL-WORKFLOW-ONLY<!-- report-agent:planning-contract:end -->',
       agentLoop: { roles: ['primary_builder'], sourceKinds: ['api'], artifactKinds: ['document'] } },
   ] as any);
   assert.equal(context.content.directorySkillIds, undefined);
-  assert.ok(context.content.sharedRules.some((rule: string) => rule.includes('Runtime-configured MCP tool')));
-  assert.ok(context.content.sharedRules.some((rule: string) => rule.includes('call the exact tool')));
-  assert.ok(context.content.sharedRules.some((rule: string) => rule.includes('source-only prerequisite step')));
-  assert.ok(context.content.sharedRules.some((rule: string) => rule.includes('complete actual Result to the report step')));
+  assert.equal(context.content.workflows[0].planningContract, undefined);
+  assert.ok(!JSON.stringify(context).includes('INTERNAL-WORKFLOW-ONLY'));
+  assert.ok(context.content.sharedRules.some((rule: string) => rule.includes('workflow at execution time')));
   assert.ok(context.content.sharedRules.every((rule: string) => !rule.includes('skillIds')));
 
   const current = [
@@ -42,8 +45,8 @@ test('Report planning requires Runtime MCP directory evidence for unresolved com
       operation: 'create_artifact', constraints: [], evidence: { need: 'source_grounded' }, deliverables: [],
     } },
   } } as any);
-  assert.ok(seed.workflow.requiredBoundary.some((rule: string) => rule.includes('MCP directory capability')));
-  assert.ok(seed.selectionPolicy.some((rule: string) => rule.includes('not a complete directory period')));
+  assert.equal(seed.workflow.prerequisite, 'skill_owned_execution_workflow');
+  assert.ok(seed.workflow.requiredBoundary.some((rule: string) => rule.includes('internal acquisition workflow')));
 });
 
 test('finance report Skill declarations use MCP for unresolved company identity', async () => {
@@ -56,6 +59,14 @@ test('finance report Skill declarations use MCP for unresolved company identity'
   }
 });
 
+test('Report Skills declare no platform Connectors or upstream credential configuration', async () => {
+  for (const name of ['prepay-overdue-report', 'banned-supplier-report', 'enterprise-info-query', 'hr-report']) {
+    const root = join(source, 'skills', name);
+    assert.doesNotMatch(await readFile(join(root, 'skill.yaml'), 'utf8'), /^connectors:|connector_id:|HR_REPORT_ENV_FILE|EPLAT_CLIENT_SECRET/mu);
+    assert.doesNotMatch(await readFile(join(root, 'SKILL.md'), 'utf8'), /connector\.invoke|REPORT_AGENT_ENTERPRISE_CLIENT_SECRET|声明的固定 Connector/u);
+  }
+});
+
 test('report-agent package no longer includes the legacy ledger-directory Skill or executor', async t => {
   const root = await mkdtemp(resolve('.private-agent-modules/report-mcp-directory-test-'));
   t.after(async () => { await exec('/bin/chmod', ['-R', 'u+w', root]); await rm(root, { recursive: true, force: true }); });
@@ -65,6 +76,10 @@ test('report-agent package no longer includes the legacy ledger-directory Skill 
   assert.equal(packaged.skills.includes('ledger-directory'), false);
   assert.equal(files.some((file: string) => file.startsWith('skills/ledger-directory/')), false);
   assert.equal(files.includes('python/report_agent_runtime/directory.py'), false);
+  assert.equal(files.includes('python/report_agent_runtime/connectors.py'), false);
+  assert.equal(files.includes('python/report_agent_runtime/mcp_client.py'), true);
+  assert.equal(files.includes('python/report_agent_runtime/source_inputs.py'), true);
+  assert.equal(files.includes('skills/hr-report/references/org-hierarchy.json'), false);
   for (const file of files) {
     const contents = await readFile(join(root, 'package', file), 'utf8').catch(() => '');
     assert.doesNotMatch(contents, /ledger-directory|directory\/catalog|company-catalog/u, file);
@@ -82,19 +97,19 @@ test('real Report domain package uses platform Runtime, current grants and paire
   const entry = await verifyExternalModule(packaged.inventoryPath, packaged.inventorySha256);
   const inventory = JSON.parse(await readFile(packaged.inventoryPath, 'utf8'));
   for (const file of inventory.files) assert.deepEqual(await readFile(join(root, 'package', file.path)), await readFile(join(source, file.path)), 'release must come from the repository-owned source');
-  assert.ok(inventory.files.every((f: any) => /^(skills\/|python\/|src\/(report-planning-context.ts|skill-catalog.ts|report-system-prompt.mjs)$|module.mjs$|requirements.txt$)/.test(f.path)));
+  assert.ok(inventory.files.every((f: any) => /^(skills\/|python\/|src\/(report-planning-context.ts|skill-catalog.ts|report-system-prompt.mjs|report-continuation.mjs)$|module.mjs$|requirements.txt$)/.test(f.path)));
   assert.equal(inventory.files.some((f: any) => /auth.ts|server.ts|agent.ts|node_modules|\.env/.test(f.path)), false);
   const module = await import(pathToFileURL(entry).href);
   const invocation: any = { phase: 'planning', systemPrompt: 'fixed', systemPromptSections: {
     schema: 'agentloop.runtimePromptSections/v1', legacyContentSha256: (await import('node:crypto')).createHash('sha256').update('fixed').digest('hex'),
     sections: [{ key: 'system.fixed', stability: 'stable', content: 'fixed' }] } };
-  const next = module.reportPlanningInvocation(invocation); assertModelPromptSections(next);
-  assert.equal(next.systemPromptSections.sections[0].content, 'fixed');
-  assert.equal(next.systemPromptSections.sections.at(-1).key, 'report-agent.planning-guidance');
-  assert.equal(module.reportPlanningInvocation({ ...invocation, plannerRequest: true }).systemPrompt, 'fixed');
-  const calls: any[] = []; const wrapped = module.wrapReportModel({ complete: async (i: any) => { calls.push(i); return {}; }, estimateInputTokens: (i: any) => { calls.push(i); return 1; } });
-  wrapped.estimateInputTokens(invocation); await wrapped.complete(invocation); assert.deepEqual(calls[0], calls[1]);
-  assert.equal(module.reportPlanningInvocation({ ...invocation, phase: 'execution' }).systemPrompt, 'fixed');
+  const next = agentKnowledgeInvocation(invocation, knowledge); assertModelPromptSections(next);
+  assert.equal(next.systemPromptSections!.sections[0].content, 'fixed');
+  assert.equal(next.systemPromptSections!.sections.at(-1)!.key, 'report-agent.planning-guidance');
+  assert.equal(agentKnowledgeInvocation({ ...invocation, plannerRequest: true }, knowledge).systemPrompt, 'fixed');
+  const calls: any[] = []; const wrapped = withAgentPlanningKnowledge({ complete: async (i: any) => { calls.push(i); return {}; }, estimateInputTokens: (i: any) => { calls.push(i); return 1; } } as any, knowledge);
+  wrapped.estimateInputTokens!(invocation); await wrapped.complete(invocation); assert.deepEqual(calls[0], calls[1]);
+  assert.equal(agentKnowledgeInvocation({ ...invocation, phase: 'execution' }, knowledge).systemPrompt, 'fixed');
   const python = process.env.REPORT_MODULE_PYTHON ?? resolve(reportAgentSourceRoot, '../../data/report-runtime-python/bin/python');
   const db = new AppDatabase(':memory:');
   let runtime: Awaited<ReturnType<typeof createAgentRuntime>> | undefined;
@@ -102,43 +117,28 @@ test('real Report domain package uses platform Runtime, current grants and paire
   let skillNames = ['prepay-overdue-report'];
   const release: any = { schema: 'agentloop.agentRelease/v1', agentId: 'report-agent', releaseId: 'test', module: { specifier: 'private', sha256: packaged.inventorySha256 }, kernel: 'platform', skills: packaged.inventorySha256, python: 'test', executionConfig: 'test', modelKeys: ['fixture'] };
   const deployment: any = { agentId: 'report-agent', releaseId: 'test', storageDomainId: 'report', runtimeId: 'report-test', protocolVersion: 2, endpoint: 'http://localhost', serviceTokenEnv: 'TEST_TOKEN', modelKeys: ['fixture'], capabilities: ['document', 'python'] };
-  // Probe domain hooks separately using a trusted platform actor accessor.
-  const domain = await module.default.prepare({ deployment, release, state: db, workspaceRoot: join(root, 'workspace'),
-    moduleConfig: { python, connectorConfig: join(root, 'connectors.json') },
-    accessForActor: async () => ({ subject: { tenantId: 't', userId: 'u' }, skillNames }) });
+  // The module receives deployment/configuration only; authorization stays in the Host.
+  const domain = await module.default.prepare({ deployment, release, workspaceRoot: join(root, 'workspace'),
+    moduleConfig: { python, kernelSkillNames: ['docx'] } });
   runtime = await createAgentRuntime({ runtimeId: deployment.runtimeId, state: db as any, catalogue: db, namespace: 'report-test', workspaceRoot: join(root, 'workspace'), archiveRoot: join(root, 'archive'),
-    skillOptions: { packageStoreRoot: join(root, 'store') }, runOptions: { modelFactory: () => { throw Error('no_model_expected'); }, modelKeys: ['fixture'] }, maxConcurrentRuns: 1, attachmentToken: 'synthetic',
-    module: module.default, deployment, release, moduleConfig: { python, connectorConfig: join(root, 'connectors.json') }, moduleAccess: async () => ({ skillNames }), authorize: async () => {} });
-  await domain.startup!({ skills: runtime.skills, runs: runtime.runs });
-  const visible = await domain.selectSkills!({ tenantId: 't', userId: 'u' }, runtime.skills.discovered().map((skill: any) => ({ ...skill, id: 'discovered:' + skill.name, sourceKind: 'package' })), 'actor');
-  assert.deepEqual(visible.map((s: any) => s.name).sort(), ['prepay-overdue-report']);
-  const planningContext: any = reportPlanningExtensionContext(visible.map((skill: any) => ({ ...skill, instructions: '' })) as any);
-  assert.equal(planningContext.content.directorySkillIds, undefined);
-  assert.ok(planningContext.content.sharedRules.some((rule: string) => rule.includes('concrete leaf')));
-  assert.ok(planningContext.content.sharedRules.some((rule: string) => rule.includes('PlanDraft version offered')));
-  const deniedLoad = await domain.authorizeTool!({ tool: { name: 'load_skill' }, input: { name: 'enterprise-info-query' }, context: { grant: { actorUserId: 'actor', skillExecutionRoots: [] } } } as any);
-  assert.equal(deniedLoad.decision, 'deny');
-  const active = visible.find((skill: any) => skill.name === 'prepay-overdue-report')!;
-  const identity = { skillId: active.id, packageHash: active.packageHash, executorId: 'report', actionId: 'generate' };
-  const granted = await domain.authorizeTool!({ tool: { name: 'computer_run_command' }, input: { skillActionBinding: identity }, context: { grant: {
-    actorUserId: 'actor', skillExecutionRoots: [{ name: active.name }], workflowEvidenceBindings: [{ ...identity, skillName: active.name }] } } } as any);
-  assert.equal(granted.decision, 'allow');
-  const helperCall: any = { tool: { name: 'computer_run_command' }, input: {
-    command: 'python3', args: ['@workspace/report-work/docx_to_md.py'], cwd: '@workspace',
-  }, context: { grant: { actorUserId: 'actor', skillExecutionRoots: [{ name: active.name }] } } };
-  assert.equal((await domain.authorizeTool!(helperCall)).decision, 'allow', 'workspace scripts need no declared action binding');
-  assert.equal((await domain.authorizeTool!({ ...helperCall,
-    context: { grant: { actorUserId: 'actor', skillExecutionRoots: [] } },
-  })).decision, 'allow', 'helper-only steps need no active report Skill');
-  assert.equal((await domain.authorizeTool!({ ...helperCall,
-    context: { grant: { actorUserId: 'actor', skillExecutionRoots: [{ name: 'enterprise-info-query' }] } },
-  })).decision, 'deny', 'ungranted Skill roots stay denied');
+    skillOptions: { skillDirectories: bundledSkillDirectories(), packageStoreRoot: join(root, 'store') }, runOptions: { modelFactory: () => { throw Error('no_model_expected'); }, modelKeys: ['fixture'] }, maxConcurrentRuns: 1, attachmentToken: 'synthetic',
+    module: module.default, deployment, release, moduleConfig: { python, kernelSkillNames: ['docx'] }, moduleAccess: async () => ({ skillNames }), authorize: async () => {} });
+  assert.equal(domain.runOptions.plannerFactory, undefined);
+  assert.equal(domain.runOptions.modelFactory, undefined);
+  assert.equal(domain.wrapModel, undefined);
+  assert.equal(domain.authorizeTool, undefined);
+  assert.equal(domain.startup, undefined);
+  assert.equal(domain.planningKnowledge.name, 'report-agent');
+  const actor = await runtime.ledger.actorFor({ schema: 'agentloop.runtimeDispatch/v2', subject: { tenantId: 't', userId: 'u' }, binding: deployment } as any);
+  const visible = await runtime.skills.resolveForConversation(actor);
+  assert.deepEqual(visible.map(skill => skill.name), ['prepay-overdue-report']);
+  skillNames = ['prepay-overdue-report', 'docx'];
+  assert.deepEqual((await runtime.skills.resolveForConversation(actor)).map(skill => skill.name).sort(), ['docx', 'prepay-overdue-report']);
+  const planningContext: any = domain.planningKnowledge.forSkills(visible);
+  assert.deepEqual(planningContext.content.workflows.map((workflow: any) => workflow.skillId), visible.map(skill => skill.id));
   skillNames = [];
-  assert.deepEqual(await domain.selectSkills!({}, runtime.skills.discovered().map((skill: any) => ({ ...skill, id: 'discovered:' + skill.name, sourceKind: 'package' })), 'actor'), []);
-  const deniedAction = await domain.authorizeTool!({ tool: { name: 'computer_run_command' }, input: {}, context: { grant: { actorUserId: 'actor', skillExecutionRoots: [] } } } as any);
-  assert.equal(deniedAction.decision, 'deny');
-  assert.equal((await domain.authorizeTool!(helperCall)).decision, 'deny', 'revocation also denies workspace helper commands');
-  const connector = join(root, 'connectors.json'); await (await import('node:fs/promises')).writeFile(connector, JSON.stringify({ mode: 'mock' }));
+  assert.deepEqual(await runtime.skills.resolveForConversation(actor), []);
+  const mockConfig = join(root, 'mock.json'); await (await import('node:fs/promises')).writeFile(mockConfig, JSON.stringify({ mode: 'mock' }));
   const args = [join(root, 'package/skills/prepay-overdue-report/scripts/run_report.py'), 'generate', '--request-json', JSON.stringify({ companies: ['DEMO001'], periodStart: '202609', periodEnd: '202609', kind: 'report' }), '--output', join(root, 'prepay.docx')];
   const canonicalPython = await (await import('node:fs/promises')).realpath(python);
   const helperScript = join(root, 'helper.py');
@@ -154,12 +154,12 @@ test('real Report domain package uses platform Runtime, current grants and paire
   const command = await sandboxCommand({ command: canonicalPython, args, workspaceRoot: root,
     readOnlyRoots: [join(root, 'package'), resolve(python, '../..')], policy: domain.runOptions!.computerCommandSandbox! });
   const result = await exec(command.command, [...command.args],
-    { env: { ...process.env, ...command.environment, ...domain.runOptions!.computerCommandEnvironment, REPORT_AGENT_CONNECTOR_CONFIG: connector } });
+    { env: { ...process.env, ...command.environment, ...domain.runOptions!.computerCommandEnvironment, REPORT_AGENT_MOCK_CONFIG: mockConfig } });
   const receipt = JSON.parse(result.stdout); assert.equal(receipt.status, 'success'); assert.equal(receipt.dataMode, 'mock');
 });
 
 // Exercise the module wrapper at the actual SDK send boundary, using local synthetic responses only.
-test('Report planning wrapper preserves provider prefix and native authority for both protocols', async t => {
+test('Host knowledge injection preserves provider prefix and native authority for both protocols', async t => {
   await mkdir(resolve('.private-agent-modules'), { recursive: true });
   const root = await mkdtemp(resolve('.private-agent-modules/report-wire-test-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -173,7 +173,7 @@ test('Report planning wrapper preserves provider prefix and native authority for
       return new Response(JSON.stringify(responses ? { status: 'completed', output_text: 'OK' } : { choices: [{ finish_reason: 'stop', message: { content: 'OK' } }] }), { headers: { 'content-type': 'application/json' } });
     });
     try {
-      const adapter = module.wrapReportModel(new Model({ baseUrl: 'https://fixture.example/v1', apiKey: 'fixture-key', model: 'custom-model', contextWindowTokens: 128000, maxOutputTokens: 4096, promptLayout: 'history-prefix-v1', maxAttempts: 1 }));
+      const adapter = withAgentPlanningKnowledge(new Model({ baseUrl: 'https://fixture.example/v1', apiKey: 'fixture-key', model: 'custom-model', contextWindowTokens: 128000, maxOutputTokens: 4096, promptLayout: 'history-prefix-v1', maxAttempts: 1 }), knowledge);
       const system = renderPromptBlocks([{ key: 'system.fixed', content: 'Fixed platform report rules', stability: 'stable' }]);
       for (const revision of [1, 2]) await adapter.complete({ runId: 'report-wire', phase: 'planning', systemPrompt: system.content, systemPromptSections: system.promptSections,
         messages: [{ role: 'user', content: 'Describe supported reports' }], tools: [], runtimeContext: { id: 'report:' + revision, phase: 'planning',

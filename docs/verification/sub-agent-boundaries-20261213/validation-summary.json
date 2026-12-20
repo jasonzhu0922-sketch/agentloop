@@ -1,0 +1,31 @@
+{
+  "application": {
+    "tests": 74,
+    "passed": 73,
+    "failed": 0,
+    "skipped": 1,
+    "durationMs": 10223.361875
+  },
+  "kernelContextAndPrefix": {
+    "tests": 64,
+    "passed": 64,
+    "failed": 0
+  },
+  "targetedRechecks": {
+    "agent-module-contract": {
+      "passed": 6,
+      "failed": 0
+    },
+    "agent-authorization": {
+      "passed": 9,
+      "failed": 0
+    }
+  },
+  "typecheck": {
+    "scopedConsumer": "passed",
+    "wholeWorkspace": "failed",
+    "diagnostics": 31
+  },
+  "installedOrRestarted": false,
+  "realBusinessDataQueried": false
+}

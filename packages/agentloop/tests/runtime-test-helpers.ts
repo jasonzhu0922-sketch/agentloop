@@ -1,9 +1,21 @@
+import { planningCapabilitiesFromTools } from "../src/planning/step-execution-binding.ts";
 import { createRuntimeObservation, type ObservationDependency } from "../src/runtime/observation-identity.ts";
 import { randomUUID } from "node:crypto";
-import type { ArtifactTarget, Planner, StepAssessor } from "../src/planning/contracts.ts";
-import { planningCapabilitiesFromToolNames } from "../src/planning/step-execution-binding.ts";
+import type { ArtifactTarget, Planner, StepAssessor, StepAssessmentInput } from "../src/planning/contracts.ts";
+import { bindCanonicalPlan, startCanonicalStep } from "../src/runtime/canonical-run-state.ts";
 import type { ModelMessage, RuntimeEvent } from "../src/runtime/contracts.ts";
 import { runtimeStepToolProgressPolicy } from "../src/runtime/tool-progress-policy.ts";
+import { ModelRecoveryPlanner, type RecoveryPlannerInput } from "../src/runtime/recovery-planning.ts";
+import type { PlanDraftV2Input } from "../src/planning/plan-draft.ts";
+
+/** Exercise the same model replan parser/compiler boundary as production. */
+export async function replanTestRecovery(input: RecoveryPlannerInput, plan: PlanDraftV2Input, evidenceRefs: string[] = []) {
+  return new ModelRecoveryPlanner({ limits: TEST_MODEL_LIMITS, complete: async () => ({
+    content: "", finishReason: "tool_calls", toolCalls: [{ id: "reconstruct", name: "submit_recovery_replan", arguments: {
+      rationale: "Reconstruct the remaining work from the current goal and selected existing Results.", evidenceRefs, plan,
+    } }],
+  }) }).decide(input);
+}
 
 /** Low-level loop fixtures declare the same structured targets as an admitted Step.
  * No default kind/format inference or target-free artifact compatibility path.
@@ -21,8 +33,9 @@ export function committedEventsForMessages(messages: readonly ModelMessage[]): R
       return [{ type: "assistant.committed", data: { ...message, finishReason: "tool_calls" } }];
     }
     if (message.role !== "tool") return [];
-    const eventType = message.executionOutcome?.invocationStatus === "rejected" ? "tool.rejected"
-      : message.executionOutcome?.invocationStatus === "failed" || message.isError ? "tool.failed"
+    const invocationStatus = message.executionOutcome?.invocationStatus;
+    const eventType = invocationStatus === "rejected" ? "tool.rejected"
+      : invocationStatus === "failed" || invocationStatus === undefined && message.isError ? "tool.failed"
       : "tool.completed";
     return [
       ...(message.resultRef === undefined ? [] : [{ type: "tool.result_committed", data: {
@@ -42,6 +55,14 @@ export const TEST_MODEL_LIMITS = {
   contextWindowTokens: 1_000_000,
   maxOutputTokens: 8_192,
 } as const;
+
+/** Low-level assessor fixtures already supply a frozen Step contract. Bind that
+ * exact contract through the canonical lifecycle; do not bypass its basis guard.
+ * Runtime integration tests must obtain their state through RunService instead. */
+export function activeTestAssessmentInput(input: StepAssessmentInput): StepAssessmentInput {
+  const plan = { id: input.planId, runId: input.runId, version: input.canonicalState.plan?.version ?? 1, steps: [input.step] };
+  return { ...input, canonicalState: startCanonicalStep(bindCanonicalPlan(input.canonicalState, plan), input.step.id) };
+}
 
 /**
  * Opaque owner identity for kernel tests. The kernel treats userId as an
@@ -70,7 +91,7 @@ export function singleStepTestPlanner(): Planner {
         dependencies: [],
         role: "deliver",
         skillIds: task.availableSkills.map((skill) => skill.id),
-        requiredCapabilities: planningCapabilitiesFromToolNames(task.availableToolNames).map((capability) => capability.id),
+        requiredCapabilities: planningCapabilitiesFromTools(task.availableTools ?? []).map((capability) => capability.id),
         targetIds: (task.canonicalState.intent.understanding.deliverables ?? []).map((target) => target.targetId),
         evidenceContract: { requiredKinds: ["delivery_receipt"], caveatPolicy: "none" },
         successCriteria: [{

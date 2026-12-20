@@ -1,5 +1,5 @@
 import { publicRegisteredArtifact, type ArtifactRegistrationService } from "./artifact-registration.ts";
-import type { CanonicalRunState } from "./canonical-run-state.ts";
+import { acceptedCanonicalDelivery, type CanonicalRunState } from "./canonical-run-state.ts";
 import { notFound } from "../shared/errors.ts";
 import {
   collectProcessArtifacts,
@@ -43,12 +43,13 @@ export class RuntimeArtifactQueryService {
   async list(actorUserId: string, runId: string): Promise<ProcessArtifact[]> {
     const run = await this.input.run(actorUserId, runId);
     const events = await this.input.events(actorUserId, runId);
+    const canonicalState = await this.input.canonicalState(runId);
     const legacy = await collectProcessArtifacts({
       runId,
       workspaceRoot: this.input.workspaceRoot(run),
       runCreatedAt: run.createdAt,
       events,
-      canonicalState: await this.input.canonicalState(runId),
+      canonicalState,
     });
     const registrations = this.input.registrations;
     if (!registrations) return legacy;
@@ -60,7 +61,23 @@ export class RuntimeArtifactQueryService {
       await registrations.register({ owner: actorUserId, runId, workspaceRoot: this.input.workspaceRoot(run), files: pending.map(item => ({ path: item.path })), legacy: pending });
       stored = await registrations.list(actorUserId, runId);
     }
-    return [...stored.map(publicRegisteredArtifact), ...legacy.filter(item => !stored.some(saved => saved.path === item.path && saved.sha256 === item.sha256))];
+    const committed = canonicalState?.terminal?.status === "completed" ? Object.values(canonicalState.targets).flatMap(target => {
+      const claim = acceptedCanonicalDelivery(target);
+      return (claim?.artifacts ?? (claim?.artifact ? [claim.artifact] : [])).map(file => ({ file, targetId: target.targetId }));
+    }) : [];
+    const registered = stored.map((snapshot): ProcessArtifact => {
+      const item = publicRegisteredArtifact(snapshot);
+      const samePath = committed.filter(({ file }) => file.path === item.path);
+      if (!samePath.length) return item;
+      const targetIds = samePath.filter(({ file }) => file.sha256 === item.sha256 && file.bytes === item.bytes).map(t => t.targetId);
+      const accepted = targetIds.length > 0;
+      return { ...item, role: accepted ? "final" : "process", verification: {
+        file: item.verification?.file ?? "unverified", result: accepted ? "accepted" : "unverified",
+        delivery: accepted ? "committed" : "uncommitted", targetIds, limitations: item.verification?.limitations ?? [],
+      } };
+    });
+    registered.sort((a, b) => Number(b.role === "final") - Number(a.role === "final"));
+    return [...registered, ...legacy.filter(item => !stored.some(saved => saved.path === item.path && saved.sha256 === item.sha256))];
   }
 
   async read(actorUserId: string, runId: string, artifactId: string): Promise<{ artifact: ProcessArtifact; content: Buffer }> {

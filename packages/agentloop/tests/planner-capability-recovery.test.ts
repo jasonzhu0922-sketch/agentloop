@@ -1,13 +1,13 @@
+import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
+import { registeredTestTools } from "./registered-runtime-tools.ts";
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
 import test from "node:test";
-import { ModelPlanner } from "../src/planning/planner.ts";
+import { compilePlanDraft, ModelPlanner } from "../src/planning/planner.ts";
 import { contextSourcesForSections } from "../src/runtime/context-presentation.ts";
 import type { ConversationTurnResolution, PlanProposal, PlanningCapability, PlanningToolSummary, TaskSpec } from "../src/planning/contracts.ts";
 import type { ModelAdapter, ModelInvocation, ModelResponse } from "../src/runtime/contracts.ts";
 import { understandTask } from "../src/runtime/task-intent.ts";
 import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
-import { inspectSkillPackage } from "../src/skills/skill-package.ts";
 import type { PrivateSkill } from "../src/skills/skill-service.ts";
 import { selectPlanningSkillRoles } from "../src/runtime/run-service.ts";
 import { admitPlan } from "../src/planning/admission.ts";
@@ -20,21 +20,21 @@ const tools: readonly PlanningToolSummary[] = [
   {
     name: "mcp_data_asset_read",
     description: "Read ODS data.",
-    source: {
-      id: "data-asset",
-      transport: "mcp",
-      capabilities: [{
+    capabilities: [{
         id: "data_asset.ods_read",
         category: "data_asset",
         producesEvidenceKinds: ["source_summary", "schema_summary", "record_counts"],
         sourceKinds: ["database"],
-      }],
+      }], source: {
+      id: "data-asset",
+      transport: "mcp",
+      
     },
   },
-  { name: "materialize_result_json", description: "Materialize an authorized JSON Result." },
-  { name: "computer_inspect_table", description: "Inspect structured table records and coverage." },
-  { name: "computer_compute_table", description: "Calculate over explicitly selected table records." },
-  { name: "computer_run_command", description: "Compute over a materialized workspace input." },
+  { capabilities: builtinToolCapabilities("runtime_result_json_materialization"),  name: "materialize_result_json", description: "Materialize an authorized JSON Result." },
+  { capabilities: builtinToolCapabilities("workspace_structured_artifact_read"),  name: "computer_read_file", description: "Inspect structured table records and coverage." },
+  { capabilities: builtinToolCapabilities("workspace_table_computation"),  name: "computer_compute_table", description: "Calculate over explicitly selected table records." },
+  { capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"),  name: "computer_run_command", description: "Compute over a materialized workspace input." },
 ];
 
 const sourceCapability: PlanningCapability = {
@@ -64,87 +64,25 @@ const coverageCapability: PlanningCapability = {
   risk: "low",
 };
 
-function proposal(capabilities: readonly string[]): ModelResponse {
-  return {
-    content: "",
-    finishReason: "tool_calls",
-    toolCalls: [{
-      id: `proposal-${capabilities.join("-")}`,
-      name: "submit_outcome_plan",
-      arguments: {
-        schema: "agentloop.outcomePlan/v2",
-        goal: "Query an ODS table's structure and calculate field value distributions, null rates, and row counts.",
-        shape: "single_leaf",
-        selectedSkillRoles: [],
-        leaves: [{
-          id: "distribution",
-          objective: "Read ODS metadata and records, materialize the structured result, then calculate field value distributions and null rates.",
-          dependsOn: [],
-          role: "fact_acquisition",
-          skillIds: [],
-          requiredCapabilities: capabilities,
-          evidenceContract: {
-            requiredKinds: ["source_summary", "schema_summary", "record_counts", "structured_extraction_artifact", "table_coverage"],
-            caveatPolicy: "mark_unverified_facts",
-          },
-        }],
-      },
-    }],
-  };
-}
-
-test("Planner does not preserve an aggregation process as a completion evidence requirement", async () => {
+test("Planner selects source and materialization once without requiring aggregation-process receipts", async () => {
+  const goal = "Read the requested ODS records and explain their distributions.";
   let calls = 0;
-  const model: ModelAdapter = {
-    limits: { contextWindowTokens: 40_000, maxOutputTokens: 2_048 },
-    async complete(request: ModelInvocation): Promise<ModelResponse> {
-      calls += 1;
-      assert.ok(contextSourcesForSections(request.runtimeContext?.promptSections?.sections).length > 0,
-        "Planner correction and capability expansion retain typed current-context sources");
-      if (calls === 1) {
-        assert.match(request.runtimeContext?.content ?? "", /"canonicalRunState"/);
-        assert.match(request.runtimeContext?.content ?? "", /"currentUserInput":"查询 ODS 表的数据结构/);
-        assert.doesNotMatch(request.runtimeContext?.content ?? "", /"planningTask"/);
-        return proposal(["data_asset.ods_read", "workspace_structured_artifact_read"]);
-      }
-      if (calls === 2) {
-        assert.match(request.runtimeContext?.content ?? "", /Candidate additions are additive/);
-        assert.match(request.runtimeContext?.content ?? "", /runtime_result_json_materialization/);
-        return proposal(["data_asset.ods_read", "runtime_result_json_materialization"]);
-      }
-      throw new Error(`Unexpected Planner call ${calls}`);
-    },
-  };
-  const task: TaskSpec = {
-    runId: "run-capability-recovery-preservation",
-    canonicalState: createCanonicalRunState({
-      runId: "run-capability-recovery-preservation",
-      userInput: "查询 ODS 表的数据结构，并分析各字段取值分布、空值率和行数。",
-      understanding: understandTask({
-        objective: "查询 ODS 表的数据结构，并分析各字段取值分布、空值率和行数。",
-        toolNames: tools.map((tool) => tool.name),
-      }),
-      now: 1,
-    }),
-    availableSkills: [],
-    availableToolNames: tools.map((tool) => tool.name),
-    availableTools: tools,
-    availableCapabilities: [sourceCapability, coverageCapability],
-    capabilityRecovery: {
-      availableSkills: [],
-      availableCapabilities: [sourceCapability, materializationCapability, coverageCapability],
-    },
-  };
-
-  const admitted = await new ModelPlanner(model, { maxPlanningTurns: 2 }).plan(task);
-
-  assert.equal(calls, 2);
-  assert.deepEqual(admitted.steps[0]?.requiredCapabilities, [
-    "data_asset.ods_read",
-    "runtime_result_json_materialization",
-  ]);
-  assert.equal(admitted.steps[0]?.evidenceContract?.requiredKinds.includes("table_coverage"), false);
-  assert.deepEqual(admitted.steps[0]?.successCriteria.map((criterion) => criterion.id), ["distribution-core-result"]);
+  const task: TaskSpec = { runId: "distribution", canonicalState: createCanonicalRunState({ runId: "distribution", userInput: goal,
+    understanding: understandTask({ objective: goal, toolNames: tools.map(tool => tool.name) }) }), availableSkills: [],
+    availableToolNames: tools.map(tool => tool.name), availableTools: tools,
+    availableCapabilities: [sourceCapability, materializationCapability, coverageCapability] };
+  const proposal = await new ModelPlanner({ limits: { contextWindowTokens: 40000, maxOutputTokens: 4096 }, complete: async request => {
+    calls++;
+    assert.ok(contextSourcesForSections(request.runtimeContext?.promptSections?.sections).length > 0);
+    return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "distribution", name: "submit_outcome_plan", arguments: {
+      schema: "agentloop.planDraft/v2", leaves: [{ key: "distribution", objective: goal, targetIds: [],
+        execution: { kind: "capabilities", capabilityIds: ["data_asset.ods_read", "runtime_result_json_materialization"] } }],
+    } }] };
+  } }, { maxPlanningTurns: 1 }).plan(task);
+  assert.equal(calls, 1);
+  assert.deepEqual(proposal.steps[0]!.requiredCapabilities, ["data_asset.ods_read", "runtime_result_json_materialization"]);
+  assert.ok(!proposal.steps[0]!.evidenceContract?.requiredKinds.includes("table_coverage"));
+  assert.ok(!proposal.steps[0]!.successCriteria.some(criterion => criterion.description.includes("aggregation process")));
 });
 
 test("Planner rejects the removed derived aggregation evidence kind", async () => {
@@ -157,24 +95,10 @@ test("Planner rejects the removed derived aggregation evidence kind", async () =
         toolCalls: [{
           id: "legacy-evidence-kind",
           name: "submit_outcome_plan",
-          arguments: {
-            schema: "agentloop.outcomePlan/v2",
-            goal: "Produce a report.",
-            shape: "single_leaf",
-            selectedSkillRoles: [],
-            leaves: [{
-              id: "report",
-              objective: "Produce a report.",
-              dependsOn: [],
-              role: "produce",
-              skillIds: [],
-              requiredCapabilities: ["workspace_artifact_write"],
-              evidenceContract: {
-                requiredKinds: ["derived_aggregation"],
-                caveatPolicy: "none",
-              },
-            }],
-          },
+          arguments: { schema: "agentloop.planDraft/v2", leaves: [{ key: "report", objective: "Produce a report.",
+            execution: { kind: "capabilities", capabilityIds: ["workspace_artifact_write"] },
+            receipts: ["derived_aggregation"],
+          }] },
         }],
       };
     },
@@ -189,12 +113,12 @@ test("Planner rejects the removed derived aggregation evidence kind", async () =
       now: 1,
     }),
     availableSkills: [],
-    availableToolNames: ["computer_write_file"],
+    availableToolNames: ["computer_write_file"], availableTools: registeredTestTools(["computer_write_file"]),
   };
 
   await assert.rejects(
     new ModelPlanner(model, { maxPlanningTurns: 1 }).plan(task),
-    /unsupported evidence kind derived_aggregation/,
+    /receipt|derived_aggregation/,
   );
 });
 
@@ -207,10 +131,22 @@ test("Planner repairs an uploaded table capability mistakenly bound as a Skill a
     resolvedTaskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "analysis", requiresExecution: true,
       deliverables: [{ targetId: "answer", purpose: goal, expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] } });
   const canonicalState = createCanonicalRunState({ runId, userInput: goal, understanding });
-  const toolsForRun: PlanningToolSummary[] = [{ name: "extract_source_tables", description: "Extract an authorized uploaded table." },
-    { name: "computer_run_command", description: "Run the authorized local table-analysis workflow." }];
+  const toolsForRun: PlanningToolSummary[] = [{ capabilities: builtinToolCapabilities("uploaded_table_extraction"),  name: "extract_source_tables", description: "Extract an authorized uploaded table." },
+    { capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"),  name: "computer_run_command", description: "Run the authorized local table-analysis workflow." }];
   const availableCapabilities = planningCapabilitiesFromTools(toolsForRun, [source]);
   assert.ok(availableCapabilities.some(capability => capability.id === "uploaded_table_extraction"));
+  // e899d447: only initial acquisition needs the initial topology. A committed extraction
+  // may feed a new consumer directly. Admission still requires proof for the selected upload.
+  const result = { schema: "agentloop.resultRef/v1", resultId: "rr_00000000-0000-4000-8000-000000000123" } as const;
+  const taskBasis = { runId, canonicalState, availableTools: toolsForRun, availableToolNames: toolsForRun.map(tool => tool.name),
+    availableCapabilities, availableSkills: [], sources: [source] };
+  const remaining = { schema: "agentloop.planDraft/v2", leaves: [{key:"compare", objective:goal, targetIds:["answer"],
+    execution:{kind:"conversation"}, inputs:[{kind:"result",id:result.resultId}]}] } as const;
+  assert.throws(() => compilePlanDraft(remaining as any, taskBasis), /fact_then_produce|topology/);
+  const recompiled = compilePlanDraft(remaining as any, {...taskBasis,planningPurpose:"replan"});
+  assert.equal(recompiled.steps.length, 1);
+  assert.equal(recompiled.shape, "recovery_patch");
+  assert.deepEqual(recompiled.steps[0].inputResultRefs, [result]);
   const invalidDraft = { schema: "agentloop.planDraft/v2", shape: "fact_then_produce", leaves: [
     { key: "extract", objective: "Extract the authorized workbook into a structured result.", role: "fact_acquisition", targetIds: [], dependsOn: [],
       execution: { kind: "skills", bindings: [{ skillId: "uploaded_table_extraction", role: "source_provider", reason: "Use the table extraction capability." }] },
@@ -239,7 +175,7 @@ test("Planner repairs an uploaded table capability mistakenly bound as a Skill a
     availableTools: toolsForRun, availableCapabilities, sources: [source] };
   const events: { type: string; data: Readonly<Record<string, unknown>> }[] = [];
   let proposal: PlanProposal;
-  try { proposal = await new ModelPlanner(model, { draftProtocol: "v2", maxPlanningTurns: 3 }).plan(task, undefined, event => { events.push(event); }); }
+  try { proposal = await new ModelPlanner(model, { maxPlanningTurns: 3 }).plan(task, undefined, event => { events.push(event); }); }
   catch (error) { assert.fail(`${(error as Error).message}\n${JSON.stringify(events.filter(event => ["planning.draft.rejected", "planning.repair.decided", "planning.outcome_plan.submitted", "planning.contract_failed"].includes(event.type)).map(event => ({ type: event.type, data: { ...event.data, privatePlanDraft: undefined } })))}`); }
   assert.equal(invocations.length, 2);
   assert.equal(proposal.steps[0]!.requiredCapabilities.includes("uploaded_table_extraction"), true);
@@ -252,10 +188,102 @@ test("Planner repairs an uploaded table capability mistakenly bound as a Skill a
   assert.ok(events.every(event => event.type !== "planning.repair.decided" || event.data.strategy !== "admission"));
 });
 
+test("v2 source-grounding repair targets the execution method alone and uses an actually available ToolSource capability", async () => {
+  const goal = "查询我今年已完成的学时并说明是否达标";
+  const runId = "v2-source-grounding-method-repair";
+  const intent = { schema: "agentloop.conversationTaskIntent/v1" as const, operation: "query" as const, requiresExecution: true,
+    deliverables: [{ targetId: "answer", purpose: goal, expectedArtifactCount: 1, action: "none" as const, kind: "none" as const, surface: "conversation" as const }] };
+  const understanding = understandTask({ objective: goal, evidenceDemand: "source_grounded", resolvedTaskIntent: intent });
+  const canonicalState = createCanonicalRunState({ runId, userInput: goal, understanding });
+  const sourceTool: PlanningToolSummary = { name: "mcp_baowu_learning_query", description: "Query the current user's learning records.", capabilities: [{ id: "learning.query", category: "learning_query", label: "Query learning records",
+      producesEvidenceKinds: ["source_summary"], sourceKinds: ["database"] }], source: {
+    id: "baowu-learning-query", displayName: "宝武学习问数", transport: "mcp",
+    
+  } };
+  const availableTools = [sourceTool];
+  const availableCapabilities = planningCapabilitiesFromTools(availableTools);
+  const capabilityId = "learning.query";
+  const initial = { schema: "agentloop.planDraft/v2", shape: "single_leaf", leaves: [{ key: "answer", objective: "Answer the requested learning-hours question.",
+    role: "deliver", targetIds: ["answer"], dependsOn: [], inputs: [], execution: { kind: "conversation" },
+    receipts: ["source_summary"], caveatPolicy: "mark_unverified_facts" }] };
+  const invocations: ModelInvocation[] = [];
+  const model: ModelAdapter = { limits: { contextWindowTokens: 40_000, maxOutputTokens: 4_096 }, complete: async invocation => {
+    invocations.push(invocation);
+    if (invocations.length === 1) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "source-plan", name: "submit_outcome_plan", arguments: initial }] };
+    assert.equal(invocations.length, 2, "a single precise method correction should reach Admission");
+    assert.equal(invocation.tools[0]?.name, "submit_plan_field_correction");
+    const section = invocation.runtimeContext?.promptSections?.sections.find(item => item.key === "runtime.correction");
+    assert.ok(section);
+    const correction = JSON.parse(section.content);
+    const diagnostics = correction.diagnostics as Array<{ path: string; pointer: string; expected: string }>;
+    assert.deepEqual(diagnostics.map(item => item.path), ["leaves[0].execution"], JSON.stringify(diagnostics));
+    assert.match(diagnostics[0]!.expected, /learning\.query/);
+    assert.doesNotMatch(diagnostics[0]!.expected, /schema_summary|record_counts|table_coverage|structured_extraction_artifact/);
+    return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "source-method", name: "submit_plan_field_correction", arguments: {
+      expectedRevision: 1, edits: [{ pointer: "/leaves/0/execution", value: { kind: "capabilities", capabilityIds: [capabilityId] } }],
+    } }] };
+  } };
+  const task: TaskSpec = { runId, canonicalState, availableSkills: [], availableToolNames: availableTools.map(tool => tool.name), availableTools, availableCapabilities };
+  const events: { type: string; data: Readonly<Record<string, unknown>> }[] = [];
+  const proposal = await new ModelPlanner(model, { maxPlanningTurns: 3 }).plan(task, undefined, event => { events.push(event); });
+  assert.equal(invocations.length, 2);
+  assert.deepEqual(proposal.steps[0]!.requiredCapabilities, [capabilityId]);
+  const plan = admitPlan({ runId, canonicalState, proposal, availableSkills: [], availableToolNames: new Set(task.availableToolNames), availableTools, availableCapabilities });
+  assert.ok(plan.steps[0]!.executionBinding.resolvedToolNames.includes(sourceTool.name));
+  assert.ok(events.some(event => event.type === "planning.draft.rejected" && (event.data.diagnostics as any[])?.length === 1));
+});
+
+test("v2 source repair compiles minimum provenance when an explicitly required MCP uses generic authorized_tool_use", async () => {
+  const goal = "查询宝山账套并返回账套信息";
+  const runId = "v2-explicit-mcp-source-provenance";
+  const intent = { schema: "agentloop.conversationTaskIntent/v1" as const, operation: "query" as const, requiresExecution: true,
+    deliverables: [{ targetId: "answer", purpose: goal, expectedArtifactCount: 1, action: "none" as const, kind: "none" as const, surface: "conversation" as const }] };
+  const sourceId = "baowu-ask";
+  const canonicalState = createCanonicalRunState({ runId, userInput: goal,
+    understanding: understandTask({ objective: goal, evidenceDemand: "lookup_lite", resolvedTaskIntent: intent }), requiredToolSourceIds: [sourceId] });
+  const sourceTool: PlanningToolSummary = { name: "mcp_baowu_ask_nl2sql_ask", description: "Ask the authorized Baowu question service.", capabilities: [], source: {
+    id: sourceId, displayName: "宝武问数", transport: "mcp", 
+  } };
+  const availableTools = [sourceTool];
+  const availableCapabilities = planningCapabilitiesFromTools(availableTools);
+  const initial = { schema: "agentloop.planDraft/v2", shape: "single_leaf", leaves: [{ key: "answer", objective: "Answer from the required Baowu MCP.",
+    role: "produce", targetIds: ["answer"], dependsOn: [], inputs: [], execution: { kind: "conversation" } }] };
+  const invocations: ModelInvocation[] = [];
+  const model: ModelAdapter = { limits: { contextWindowTokens: 40_000, maxOutputTokens: 4_096 }, complete: async invocation => {
+    invocations.push(invocation);
+    if (invocations.length === 1) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "initial", name: "submit_outcome_plan", arguments: initial }] };
+    const section = invocation.runtimeContext?.promptSections?.sections.find(item => item.key === "runtime.correction");
+    assert.ok(section);
+    const correction = JSON.parse(section.content);
+    assert.equal(correction.diagnostics[0]?.pointer, "/leaves/0/execution");
+    assert.match(correction.diagnostics[0]?.expected, /authorized_tool_use/);
+    return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "repair", name: "submit_plan_field_correction", arguments: {
+      expectedRevision: 1, edits: [{ pointer: "/leaves/0/execution", value: { kind: "capabilities", capabilityIds: ["authorized_tool_use", "conversation_delivery"] } }],
+    } }] };
+  } };
+  const task: TaskSpec = { runId, canonicalState, availableSkills: [], availableToolNames: availableTools.map(tool => tool.name), availableTools, availableCapabilities };
+  const proposal = await new ModelPlanner(model, { maxPlanningTurns: 3 }).plan(task);
+  assert.equal(invocations.length, 2);
+  const plan = admitPlan({ runId, canonicalState, proposal, availableSkills: [], availableToolNames: new Set(task.availableToolNames), availableTools, availableCapabilities });
+  assert.deepEqual(plan.steps[0]!.executionBinding.requiredToolSourceIds, [sourceId]);
+  assert.ok(plan.steps[0]!.evidenceContract?.requiredKinds.includes("source_summary"), "Runtime derives source provenance from the explicit Run source binding");
+
+  const noSourceRequirement = structuredClone(canonicalState);
+  (noSourceRequirement.intent as any).requiredToolSourceIds = [];
+  (noSourceRequirement.intent as any).understanding.evidence.need = "none";
+  (noSourceRequirement.intent as any).understanding.intent.sourceNeed = "none";
+  const availableOnly = admitPlan({ runId, canonicalState: noSourceRequirement, proposal, availableSkills: [],
+    availableToolNames: new Set(task.availableToolNames), availableTools, availableCapabilities });
+  assert.equal(availableOnly.steps[0]!.executionBinding.requiredToolSourceIds, undefined,
+    "the same generic capability cannot bind a source merely because its Tool exists in the Run catalog");
+  assert.equal(availableOnly.steps[0]!.evidenceContract?.requiredKinds.includes("source_summary"), undefined,
+    "source provenance is not inferred from generic Tool availability");
+});
+
 test("a planner retry confirmation does not invalidate the saved planning checkpoint", () => {
   const base: TaskSpec = { runId: "hil-plan-checkpoint", canonicalState: createCanonicalRunState({ runId: "hil-plan-checkpoint",
     userInput: "Analyze the uploaded table.", understanding: understandTask({ objective: "Analyze the uploaded table." }) }),
-    availableSkills: [], availableToolNames: [] };
+    availableSkills: [], availableToolNames: [], availableTools: registeredTestTools([]) };
   const initialAuthority = buildUserAuthorityContext({ userInput: base.canonicalState.intent.userInput, intent: base.canonicalState.intent });
   const retryAuthority = buildUserAuthorityContext({ userInput: base.canonicalState.intent.userInput, intent: base.canonicalState.intent,
     humanLoopAnswers: [{ responseId: "hil-response", requestId: "hil-request", requestRevision: 1, createdAt: 1, eventSeq: 12,
@@ -270,11 +298,13 @@ test("a planner retry confirmation does not invalidate the saved planning checkp
 });
 
 async function customSkill(name: string): Promise<PrivateSkill> {
-  const inspection = await inspectSkillPackage(resolve(import.meta.dirname, "../../../apps/agentloop-multi-runtime/custom-skills", name));
-  return { id: `discovered:${name}`, name, description: inspection.description, agentLoop: inspection.agentLoop } as PrivateSkill;
+  // Kernel selection coverage uses declared metadata, independent of retired application packages.
+  return { id: `discovered:${name}`, name, description: name === "data-analysis" ? "Query regional sales" : "Query human resources",
+    agentLoop: { roles: ["primary_builder", "source_provider"], artifactKinds: ["none"], sourceKinds: ["database"],
+      qaKinds: [], executionProfiles: ["local_script"], producesEvidenceKinds: ["source_summary", "record_counts"] } } as PrivateSkill;
 }
 
-test("the real data-analysis package owns regional sales acquisition and passes first-turn Planner and final Admission without an HR source", async () => {
+test("a declared analysis workflow owns its source acquisition and passes first-turn Planner and final Admission without an HR source", async () => {
   const analysis = await customSkill("data-analysis");
   const hr = await customSkill("hr-report-data");
   assert.ok(analysis.agentLoop?.roles.includes("primary_builder"));
@@ -294,8 +324,8 @@ test("the real data-analysis package owns regional sales acquisition and passes 
   assert.equal(selected[0].selection.role, "primary_builder");
   const availableSkills = selected.map(({ skill }) => skill);
   const localTools = [
-    { name: "load_skill", description: "Load a bound Skill" },
-    { name: "computer_run_command", description: "Run a bound Skill script" },
+    { capabilities: builtinToolCapabilities("skill_instruction_load"),  name: "load_skill", description: "Load a bound Skill" },
+    { capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"),  name: "computer_run_command", description: "Run a bound Skill script" },
   ];
   const runId = "regional-sales-own-source";
   const canonicalState = createCanonicalRunState({ runId, userInput: goal, understanding, turnResolution, now: 1 });
@@ -307,14 +337,10 @@ test("the real data-analysis package owns regional sales acquisition and passes 
       assert.match(request.runtimeContext?.content ?? "", /skill_source_provider.database.discovered:data-analysis/);
       assert.doesNotMatch(request.runtimeContext?.content ?? "", /hr-report-data/);
       return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "regional-sales", name: "submit_outcome_plan", arguments: {
-        schema: "agentloop.outcomePlan/v2", goal, shape: "fact_then_produce",
-        selectedSkillRoles: [{ skillId: analysis.id, role: "primary_builder", reason: "Query and analyze the selected scenario." }],
-        leaves: [
-          { id: "acquire", objective: "Query regional sales in June 2026 and preserve source facts.", role: "fact_acquisition",
-            dependsOn: [], skillIds: [analysis.id], targetIds: [], requiredCapabilities: ["skill_local_script_execution"],
-            evidenceContract: { requiredKinds: ["source_summary", "record_counts"], caveatPolicy: "mark_unverified_facts" } },
-          { id: "answer", objective: "Explain regional sales amounts and shares from the acquired facts.", role: "deliver",
-            dependsOn: ["acquire"], skillIds: [], targetIds: ["answer"], requiredCapabilities: ["conversation_delivery"] },
+        schema: "agentloop.planDraft/v2", leaves: [
+          { key: "acquire", objective: "Acquire the selected records.", role: "fact_acquisition", targetIds: [],
+            execution: { kind: "skills", bindings: [{ skillId: analysis.id, role: "primary_builder", reason: "Owns source acquisition." }] } },
+          { key: "answer", objective: goal, role: "deliver", dependsOn: ["acquire"], targetIds: ["answer"], execution: { kind: "conversation" } },
         ],
       } }] };
     },
@@ -328,7 +354,7 @@ test("the real data-analysis package owns regional sales acquisition and passes 
     availableCapabilities: planningCapabilitiesForSelectedSkills({ selectedSkillIds: proposal.selectedSkillIds,
       availableSkills, availableTools: localTools, availableToolNames: localTools.map((tool) => tool.name) }),
   });
-  const acquire = plan.steps.find((step) => step.id === "acquire")!;
+  const acquire = plan.steps.find((step) => step.role === "fact_acquisition")!;
   assert.deepEqual(acquire.skillIds, [analysis.id]);
   assert.deepEqual(acquire.executionBinding.sourceKinds, ["database"]);
   assert.ok(acquire.executionBinding.evidenceProducers.some((producer) => producer.evidenceKind === "source_summary"

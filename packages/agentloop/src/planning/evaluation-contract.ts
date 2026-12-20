@@ -41,7 +41,13 @@ export function compileGoalEvaluationContract(input: {
   capabilities: readonly ArtifactVerificationCapability[];
 }): GoalEvaluationContract {
   const requirements = input.criteria.flatMap(criterion => {
-    const observable = isArtifactRequirement(criterion);
+    // Optional planner check names cannot create a physical target for a
+    // conversation. Keep the original criterion for semantic assessment.
+    const conversationJudgment = criterion.targetId !== undefined
+      && input.state.targets[criterion.targetId]?.surface === "conversation"
+      && criterion.verification === "model_judged" && criterion.checksRequired !== true
+      && !ARTIFACT_REQUIREMENT_KINDS.has(criterion.id);
+    const observable = !conversationJudgment && isArtifactRequirement(criterion);
     const targets = observable ? input.targets.filter(target => criterion.targetId === undefined
       || target.id === criterion.targetId || target.deliveryTargetId === criterion.targetId) : [];
     return (targets.length === 0 ? [undefined] : targets).map(target => {

@@ -169,7 +169,7 @@ def run_batch(period_start: str, period_end: str, args) -> None:
     else:
         raise ValueError(
             "批量生成必须提供 --accounts-csv、--accounts-json 或 --input-manifest；"
-            "请先通过 report-eplat-connector.ctool 获取 JR_RPT03 公司清单并保存为 JSON"
+            "请先通过 Report Data MCP 获取 JR_RPT03 公司清单并保存为 JSON"
         )
 
     if args.skip_fetch and not args.dry_run:

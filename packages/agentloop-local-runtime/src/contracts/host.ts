@@ -1,4 +1,4 @@
-import type { RuntimeStateConfig, RuntimePersistence, AppDatabase, ModelAdapter, ModelFactory, ModelRetryReporter, RunService, McpServerRegistration, WebToolsOptions, SkillLoadDiagnostic, SkillServiceOptions } from "@zhujun/agentloop";
+import type { RuntimeStateConfig, RuntimePersistence, AppDatabase, ModelAdapter, ModelFactory, ModelRetryReporter, RunService, McpServerRegistration, WebToolsOptions, SkillLoadDiagnostic, SkillServiceOptions, RuntimeExecutorVerification } from "@zhujun/agentloop";
 import type { MemoryStore } from "@zhujun/agentloop-memory";
 import type { ConnectorConnection } from "@zhujun/agentloop-connector-sdk";
 import type { ConnectorConnectionRuntime, ConnectorModuleRegistration } from "../connectors/index.ts";
@@ -76,6 +76,7 @@ export interface LocalRuntimeMcpDiagnostic {
 
 /** Transitional trusted-host API for the existing Supervisor, not a UI API. */
 export interface LocalRuntimeControl extends LocalRuntimeDefinition {
+  readonly executorVerification?: RuntimeExecutorVerification;
   readonly skillDiagnostics?: readonly SkillLoadDiagnostic[];
   readonly mcpDiagnostics?: readonly LocalRuntimeMcpDiagnostic[];
   readonly database: AppDatabase;
@@ -107,6 +108,7 @@ export interface LocalRuntimeHostOptions {
   readonly providerConfigPath?: string;
   readonly environment?: Readonly<Record<string, string | undefined>>;
   readonly integrationEnvironment?: Readonly<Record<string, string | undefined>>;
+  readonly executionLimits?: KernelOptions["executionLimits"];
   readonly planningMaxTurns?: number;
   readonly stepMaxTurns?: number;
   readonly computerCommandEnvironment?: Readonly<Record<string, string>>;

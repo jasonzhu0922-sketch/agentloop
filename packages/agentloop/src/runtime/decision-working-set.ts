@@ -5,9 +5,9 @@ import type { CommittedDecisionRecords } from "./committed-decision-records.ts";
 import type { ModelMessage } from "./contracts.ts";
 import type { CurrentDecisionView } from "./current-decision-view.ts";
 import { parseRuntimeResultRef, type RuntimeResultRef } from "./runtime-result.ts";
-import { decisionContextArgumentUpdates, decisionContextArgumentDecisions } from "./decision-context-transport.ts";
+import { decisionContextArgumentUpdates, decisionContextArgumentDecisions, toolCallWithoutDecisionContext } from "./decision-context-transport.ts";
 import { deriveCurrentEvidence, type CurrentEvidence, type CurrentEvidenceInventoryEntry } from "./current-evidence.ts";
-import { successfulObservation, observationFact, observationBasis } from "./observation-identity.ts";
+import { successfulObservation, observationFact, observationBasis, observationHash } from "./observation-identity.ts";
 
 /** Derived from the existing committed transcript, never an authority or database. */
 export interface DecisionContextItem {
@@ -25,6 +25,16 @@ export interface DecisionContextItem {
   readonly version?: { path: string; versionId: string };
 }
 export interface DecisionWorkingSet {
+  /** Canonical progress projection for the current decision boundary. It is
+   * derived from CurrentDecisionView, Action/Result records and the same
+   * working-set frontier; it owns no additional facts or permissions. */
+  readonly progress?: {
+    readonly schema: "agentloop.progressView/v1";
+    readonly state: "continue" | "repeated_observation" | "review_required" | "recovery_required" | "ready_for_assessment";
+    readonly currentWork: { readonly stepId: string };
+    readonly evidence: { readonly projectedResultRefs: readonly string[]; readonly boundResultRefs: readonly string[]; readonly unreadResultCount: number; readonly pendingToolCallCount: number; readonly assessmentGapCount: number; readonly missingEvidenceKinds: readonly string[] };
+
+  };
   /** Bounded negative observations. A diagnostic is not consumed evidence. */
   readonly recentResultReadDiagnostics?: readonly { readonly toolCallId: string; readonly diagnostic: ResultReadDiagnostic; readonly correctionObserved?: { readonly toolCallId: string; readonly scope: "partial_selection_only" } }[];
   readonly jsonReadState?: readonly ReturnType<typeof deriveJsonReadSelections>[];
@@ -65,8 +75,12 @@ export interface DecisionWorkingSet {
   /** Runtime observation frontier; semantic prose can predate these effects. */
   readonly latestCommittedAction?: {
     readonly checkpointOrdinal: number;
-    readonly toolCalls: readonly { readonly toolCallId: string; readonly toolName: string; readonly resultRef?: RuntimeResultRef;
-      readonly invocationStatus: string; readonly operationStatus: string; readonly receipt: "committed" | "missing" }[];
+    readonly toolCalls: readonly { readonly toolCallId: string; readonly toolName: string; readonly arguments: unknown; readonly resultRef?: RuntimeResultRef;
+      readonly invocationStatus: string; readonly operationStatus: string; readonly receipt: "committed" | "missing";
+      /** Same operation arguments are navigation only, never source equivalence or replay permission. */
+      readonly priorMatchingInvocation?: { readonly count: number; readonly toolCallId: string; readonly resultRef?: RuntimeResultRef;
+        readonly invocationStatus: string; readonly operationStatus: string; readonly sourceEquivalence: "not_established" };
+    }[];
   };
   readonly historicalObservationCount?: number;
   readonly materializedObservationCount?: number;
@@ -86,16 +100,17 @@ interface Exchange {
   readonly start: number;
   readonly end: number;
 }
-export const ACTION_DECISION_INSTRUCTION = "With each ordinary action emit _agentloopContext.decision: target=stable work subject; progress=supported work with limits; remaining=open needs/unknowns; purpose=how this action advances them; evidence=visible refs ([] if none); disposition=retain or carry. These are model interpretations, not facts, authority or completion. carry declares ALL still-needed content of cited observations is preserved in progress/remaining and current items; otherwise retain. Current sources stay exact; only inactive carried detail can retire. Preserve durable conflicts, unknowns and promises with updates. actionHistory separates beforeExecution interpretation from afterExecution outcome; the outcome is not proof its purpose succeeded. Reconcile it in the next normal decision, without a maintenance call. priorMatchingSuccess locates same-input/same-version success; inspect it and explain any repeat. It grants no reuse/retry permission.";
+export const ACTION_DECISION_INSTRUCTION = "Optional actionHistory records a model interpretation before its action, followed by the actual committed outcome. It is not the current backlog or proof of completion. If a new interpretation is needed, decision uses target/progress/remaining/purpose, visible evidence and disposition. carry declares all still-needed content of cited observations is preserved in the interpretation and current items; otherwise retain. Current sources stay exact; only inactive carried detail can retire. Preserve unresolved conflicts and commitments with updates. priorMatchingSuccess requires verified observation identity; it grants no reuse/retry permission.";
 
 export const DECISION_WORKING_SET_INSTRUCTION = [
   "Decide from the exact user goal/authority, current state/products and exact currentEvidence; consult history for missing details. Runtime materializes committed Results without a model summary or maintenance turn. arguments identify source selection; result is the observed receipt, never proof of domain truth, completeness, authorization or completion. Different scopes/versions remain distinct. A replacement file does not repair a conclusion from another scope. Check conflicts before combining values.",
-  "Current needs come from currentDecisionView.currentGap and the current stage. actionHistory.beforeExecution is historical interpretation, never the current backlog; its remaining text does not undo afterExecution receipts. Do not infer that a semantic issue is resolved from operation success. Use currentEvidence directly. latestCommittedAction is the Runtime receipt frontier, not a model claim. Model items and assistant statements are authored BEFORE their source action executes: pending/next language there does not undo later committed outcomes. Check the frontier before repeating actions. Repeated identical reads share one copy; obsolete consumed file reads move to history. Historical does not mean resolved. Missing necessary content remains a gap; read it before relying on it.",
+  "Current needs come from currentDecisionView.currentGap and the current stage. Use exact currentEvidence and the latestCommittedAction receipt frontier before choosing more work. Its priorMatchingInvocation identifies an earlier same-tool/same-argument call, including failed or unknown outcomes; inspect the existing result before repeating. It establishes neither source equivalence nor replay permission. ActionHistory is historical interpretation; pending/remaining text there cannot undo a later outcome. Operation success does not establish semantic completion. Historical does not mean resolved. Missing necessary content remains a gap; read it before relying on it.",
+  "The progress projection is a Runtime view of the same currentDecisionView and Action/Result frontier. state=repeated_observation means a same-operation result was committed without a new semantic basis; state=ready_for_assessment means the current evidence may be submitted for Assessment; state=review_required or recovery_required identifies the formal boundary. A new Result address alone never changes progress.",
   "Optional _agentloopContext.updates records CHANGED semantic findings, conflicts, unknowns, decisions or promises alongside a normal action. Runtime strips it before execution. Do not duplicate exact receipts, journal steps, emit updates as prose, or call tools solely to maintain state. Final answers use pending receipts directly.",
   "Reuse stable item ids for the same subject/scope; preserve necessary exact values, conflicts and uncertainty. Distinct sources stay distinct. evidence accepts visible @e aliases, exact Result IDs or call IDs bound to this request. Use Runtime-prepared bound input Result IDs only when currently authorized; they are inputResults, not local Tool observations. Never invent references or cite an unexecuted call. Runtime checks provenance and presented revisions; all item content remains model interpretation.",
   "disposition=carry declares text contains ALL still-needed content of its cited observations; completed exchanges may then leave input if effect/protocol safety permits. retain keeps the original content. Do not claim carry merely to shorten input. version binds only an observed current file version. Superseded/deleted version-bound items leave the current view without resolving unrelated issues.",
   "To resolve an existing issue/unknown/promise, name its current id in resolves, explain the resolution and cite NEW successful evidence. A same-id finding may resolve its prior unknown incarnation. Tool success alone closes neither unrelated issues nor canonical gaps. Rejected updates preserve prior state/evidence and need no repair-only turn.",
-  'History remains durable. read_result(resultId=history.anchor.resultId,view="step_history",pointer="/entries",offset/limit) locates exchanges; view="producer_exchange",toolCallId retrieves exact arguments/text/receipts. Default view reads the authorized Result. Reuse acquired same-version windows. jsonReadCoverage merges exact consumed item ranges only within the same authorized source version. A final page with hasMore=false can have sourceComplete=false; combine it with earlier retained windows. Reading coverage never approves an answer. Never repeat effects to recover output; unknown effects do not authorize retries.',
+  'History remains durable. read_result(resultId=history.anchor.resultId,view="step_history",pointer="/entries",offset/limit) locates exchanges; view="producer_exchange",toolCallId retrieves exact arguments/text/receipts. Default view reads the authorized Result. Reuse acquired same-version windows. jsonReadCoverage merges exact consumed item ranges only within the same authorized source version. A final page with hasMore=false can have sourceComplete=false; combine it with earlier retained windows. Reading coverage never approves an answer. Recover existing output from its recorded Result.',
 ].join("\n");
 
 /** Complete native exchanges only. Unknown, partial and provider state stay native. */
@@ -137,6 +152,7 @@ export function deriveDecisionWorkingSet(input: {
   readonly retainUnconsumedEffects?: boolean;
   readonly retainUnconsumedReads?: boolean;
   readonly releaseConsumedReads?: boolean;
+  readonly domainCovered?: ReadonlySet<string>;
 }) {
   const batches = exchanges(input.messages);
   const inScope = (identity: CurrentDecisionView["identity"] | undefined) => identity?.runId === input.runId
@@ -190,7 +206,9 @@ export function deriveDecisionWorkingSet(input: {
       const proposal = decisionContextArgumentDecisions([call], basis.contextArgumentTools, basis.contextEvidenceBindings)[0]?.decision;
       // Old committed archives have no decision frame. Never invent one from
       // prose or receipts; require it only when the persisted request offered it.
-      if (proposal === undefined && !basis.contextDecisionRequired) continue;
+      const envelope = record(record(call.arguments)?._agentloopContext);
+      const submitted = envelope !== undefined && Object.hasOwn(envelope, "decision");
+      if (proposal === undefined && !basis.contextDecisionRequired && !submitted) continue;
       const refs = proposal?.evidence;
       const inputResults = (basis.contextInputResults ?? []).filter(entry =>
         typeof entry?.version === "string" && entry.version.length > 0 && parseRuntimeResultRef(entry.result) !== undefined
@@ -249,7 +267,12 @@ export function deriveDecisionWorkingSet(input: {
       currentDecision = checkpointDecisions.at(-1);
       parallelDecisions = checkpointDecisions.slice(0, -1);
       // A malformed sibling cannot authorize partial retirement of a batch.
-      if (checkpointDecisions.length === checkpoint.toolCalls.filter(call => basis.contextArgumentTools?.includes(call.name)).length) {
+      const expectedDecisions = checkpoint.toolCalls.filter(call => {
+        const envelope = record(record(call.arguments)?._agentloopContext);
+        return basis.contextArgumentTools?.includes(call.name)
+          && (basis.contextDecisionRequired || envelope !== undefined && Object.hasOwn(envelope, "decision"));
+      }).length;
+      if (checkpointDecisions.length === expectedDecisions) {
         for (const frame of checkpointDecisions) if (frame.disposition === "carry") frame.evidence.forEach(ref => absorbed.add(ref.toolCallId));
       }
     }
@@ -420,7 +443,25 @@ export function deriveDecisionWorkingSet(input: {
     ...batches.filter(batch => input.releaseNativeExchanges === false || requiresNativeReasoning(batch))
       .flatMap(batch => batch.results.map(result => result.toolCallId)),
   ]);
+  const activeItemEvidence = new Set(active.flatMap(item => item.evidence.map(ref => ref.toolCallId)));
+  const domainCovered = new Set(input.domainCovered?.size && input.releaseNativeExchanges && input.records
+    ? batches.filter(batch => !batch.assistant.content.trim() && batch.results.every(result => {
+      const id = result.toolCallId;
+      const owner = byId.get(id);
+      const identity = owner?.checkpoint.basis?.identity;
+      const current = input.currentView?.identity;
+      const receipt = owner?.result.toolReceipt;
+      return input.domainCovered!.has(id) && candidates.has(id) && !nativeRequired.has(id) && !activeItemEvidence.has(id)
+        && identity?.canonicalState !== undefined && identity.canonicalState.intentId === current?.canonicalState?.intentId
+        && identity.planVersion === current?.planVersion && identity.planId === current?.planId && identity.stepId === current?.stepId
+        && owner?.checkpoint.basis?.toolEffects[result.name] === "read" && !result.isError && !owner.result.isError
+        && owner.result.executionOutcome?.operationStatus === "succeeded" && result.executionOutcome?.operationStatus === "succeeded"
+        && (!receipt?.output?.continuation || receipt.output.continuation.state === "ready")
+        && !["partial", "unknown"].includes(receipt?.output?.content?.completeness ?? "")
+        && receipt?.protocolStatus !== "invalid";
+    })).flatMap(batch => batch.results.map(result => result.toolCallId)) : []);
   const exact = deriveCurrentEvidence({ records, currentView: input.currentView, candidates, carried: carriedDetail, resolved: resolvedEvidence, required,
+    domainCovered,
     releaseConsumedReads: input.releaseConsumedReads && input.releaseNativeExchanges,
     nativeToolCallIds: nativeRequired,
     materialize: input.materializeObservations === true,
@@ -463,6 +504,7 @@ export function deriveDecisionWorkingSet(input: {
       ? [{ anchor: ref, runId: input.runId, planId: identity.planId, stepId: identity.stepId }] : [];
   })[0];
   const archived = new Set(releasable.flatMap(batch => batch.results.map(result => result.toolCallId)));
+  // Retention protects history even when a terminal receipt leaves no recovery decision.
   const unsafeEffectToolCallIds = new Set(records.observations.filter(result => {
     const effect = byId.get(result.toolCallId)?.checkpoint.basis?.toolEffects[result.name];
     return effect === undefined || effect === "unknown" || result.executionOutcome?.operationStatus === "unknown"
@@ -471,6 +513,7 @@ export function deriveDecisionWorkingSet(input: {
   }).map(result => result.toolCallId));
   const omitted = new Set(releasable.flatMap(batch => Array.from({ length: batch.end - batch.start }, (_, index) => batch.start + index)));
   const neededReferences = new Set([...required, ...exact.entries.map(entry => entry.toolCallId),
+    ...domainCovered,
     ...records.observations.filter(result => !transferred.has(result.toolCallId)).map(result => result.toolCallId)]);
   const evidenceReferences = records.observations.flatMap((result, index) => neededReferences.has(result.toolCallId)
     && inScope(byId.get(result.toolCallId)?.checkpoint.basis?.identity)
@@ -479,15 +522,34 @@ export function deriveDecisionWorkingSet(input: {
       ...(result.resultRef ? { resultId: result.resultRef.resultId } : {}) }] : []);
   const scopedCheckpoints = records.checkpoints.filter(checkpoint => inScope(checkpoint.basis?.identity));
   const latest = scopedCheckpoints.at(-1);
+  const invocationKey = (call: import("./contracts.ts").ModelToolCall, checkpoint: typeof scopedCheckpoints[number]) =>
+    observationHash([call.name, toolCallWithoutDecisionContext(call, new Set(checkpoint.basis?.contextArgumentTools ?? [])).arguments]);
+  const previousInvocations = new Map<string, { count: number; result: typeof records.observations[number] }>();
+  if (latest) for (const checkpoint of scopedCheckpoints) {
+    if (checkpoint.position >= latest.position || checkpoint.basis?.identity.planVersion !== latest.basis?.identity.planVersion) continue;
+    for (const call of checkpoint.toolCalls) {
+      const result = byId.get(call.id)?.result;
+      if (!result || result.position >= latest.position || owners.get(call.id)?.length !== 1) continue;
+      const key = invocationKey(call, checkpoint), previous = previousInvocations.get(key);
+      previousInvocations.set(key, { count: (previous?.count ?? 0) + 1, result });
+    }
+  }
   const latestCommittedAction = latest === undefined ? undefined : {
     checkpointOrdinal: scopedCheckpoints.length,
     toolCalls: latest.toolCalls.map(call => {
       const result = byId.get(call.id)?.result;
+      const previous = previousInvocations.get(invocationKey(call, latest));
       return { toolCallId: call.id, toolName: call.name,
+        arguments: toolCallWithoutDecisionContext(call, new Set(latest.basis?.contextArgumentTools ?? [])).arguments,
         ...(result?.resultRef ? { resultRef: result.resultRef } : {}),
         invocationStatus: result?.executionOutcome?.invocationStatus ?? "unknown",
         operationStatus: result?.executionOutcome?.operationStatus ?? "unknown",
-        receipt: result ? "committed" as const : "missing" as const };
+        receipt: result ? "committed" as const : "missing" as const,
+        ...(previous ? { priorMatchingInvocation: { count: previous.count, toolCallId: previous.result.toolCallId,
+          ...(previous.result.resultRef ? { resultRef: previous.result.resultRef } : {}),
+          invocationStatus: previous.result.executionOutcome?.invocationStatus ?? "unknown",
+          operationStatus: previous.result.executionOutcome?.operationStatus ?? "unknown",
+          sourceEquivalence: "not_established" as const } } : {}) };
     }),
   };
   const pendingToolCallIds = records.observations
@@ -613,6 +675,10 @@ export function deriveDecisionWorkingSet(input: {
     diagnosticBudget -= size; return true;
   }).reverse();
   const jsonReadCoverage = [...coverageScopes.values()].flatMap(group => deriveJsonReadCoverage(group.observations, input.currentView?.workProducts.objects, group.scope));
+  const synthesisRequested = latest !== undefined && latest.position === records.synthesisCheckpointPosition
+    && latest.toolCalls.every(call => byId.get(call.id)?.checkpoint === latest);
+  const progress = input.currentView === undefined ? undefined : deriveProgressView(input.currentView,
+    pendingToolCallIds, synthesisRequested, exact.entries);
   return {
     history: anchor,
     transportDiagnostics,
@@ -625,15 +691,16 @@ export function deriveDecisionWorkingSet(input: {
     view: {
       ...(recentResultReadDiagnostics.length ? { recentResultReadDiagnostics } : {}),
       schema: "agentloop.decisionWorkingSet/v1" as const, ...(jsonReadCoverage.length ? { jsonReadCoverage } : {}), ...(jsonReadState.length ? { jsonReadState } : {}), items: active, semanticSource, semanticBasisDigest, observationBasisDigest,
+      ...(progress === undefined ? {} : { progress }),
+      ...(latestCommittedAction ? { latestCommittedAction } : {}),
+      ...(input.materializeObservations ? { currentEvidence: exact.entries } : {}),
       evidenceInventory: exact.inventory,
       historicalItemCount: acceptedUpdateCount - active.length, absorbedExchangeCount: releasable.length,
       retainedExchangeCount: batches.length - releasable.length, rejectionCount: rejections.length,
       ...(currentDecision ? { currentDecision } : {}),
       ...(parallelDecisions?.length ? { parallelDecisions } : {}),
-      ...(input.materializeObservations ? { currentEvidence: exact.entries } : {}),
       historicalObservationCount: exact.historical.size,
       materializedObservationCount: exact.materialized.size,
-      ...(latestCommittedAction ? { latestCommittedAction } : {}),
       pendingToolCallIds,
       evidenceReferences,
       ...(evidenceReferenceScope ? { evidenceReferenceScope } : {}),
@@ -662,6 +729,32 @@ export function projectDecisionWorkingSetForPrompt(view: DecisionWorkingSet) {
       ...(decision.source.result === undefined ? {} : { result: decision.source.result }), outcome: decision.outcome,
       ...(decision.priorMatchingSuccess === undefined ? {} : { priorMatchingSuccess: decision.priorMatchingSuccess }) },
   })) };
+}
+
+function deriveProgressView(
+  current: CurrentDecisionView,
+  pendingToolCallIds: readonly string[],
+  synthesisRequested: boolean,
+  evidence: readonly CurrentEvidence[],
+): NonNullable<DecisionWorkingSet["progress"]> {
+  const awaitingReview = current.currentGap.assessmentGaps.some(gap => !current.currentGap.repairInProgressGapIds.includes(gap.id));
+  const state = current.candidateReadiness.blockedBy.includes("recovery_decision") ? "recovery_required"
+    : awaitingReview ? "review_required"
+      : synthesisRequested ? "repeated_observation"
+        : current.candidateReadiness.readyForAssessment ? "ready_for_assessment" : "continue";
+  return {
+    schema: "agentloop.progressView/v1",
+    state,
+    currentWork: { stepId: current.identity.stepId },
+    evidence: {
+      projectedResultRefs: evidence.map(item => item.resultRef.resultId),
+      boundResultRefs: current.contract.resultBindings.map(binding => binding.result.resultId),
+      unreadResultCount: current.currentGap.unreadResultRefs.length,
+      pendingToolCallCount: pendingToolCallIds.length,
+      assessmentGapCount: current.currentGap.assessmentGaps.length,
+      missingEvidenceKinds: current.currentGap.receipts.missingRequiredEvidenceKinds,
+    },
+  };
 }
 function hash(value: string): string { return createHash("sha256").update(value).digest("hex").slice(0, 24); }
 function semanticHash(value: unknown): string {

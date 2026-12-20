@@ -1,3 +1,4 @@
+import { approvingTestAssessor } from "../runtime-test-helpers.ts";
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -8,23 +9,23 @@ const loadedKernel = { entry: kernelEntry, sha256: createHash('sha256').update(f
 const root = process.env.INITIAL_PLANNING_ROOT;
 const phase = process.argv[2];
 const db = new api.AppDatabase(path.join(root, 'state.sqlite'));
-const goal = 'Explain the supplied observation 42 for last month; preserve instrument A and source S.';
+const goal = 'Explain the supplied observation 42 for 2026年11月; preserve instrument A and source S.';
 const skills = new api.SkillService(db);
 let planned = 0, corrected = 0, executed = 0;
-const service = new api.RunService({ database: db, skills, workspaceRoot: path.join(root, 'workspace'),
+const service = new api.RunService({ database: db, skills, assessmentMode: "model", assessorFactory: approvingTestAssessor, workspaceRoot: path.join(root, 'workspace'),
   clock: () => Date.parse('2026-12-06T12:00:00Z'), timeZone: 'Asia/Shanghai', promptLayout: 'history-prefix-v1',
   plannerFactory: () => ({ identity: { id: 'fixture.fixed-planner', version: process.env.INITIAL_PLANNER_VERSION ?? '1', kind: 'deterministic' },
     plan: async task => {
       planned++;
       const contexts = [{ schema: 'agentloop.hostExecutionContext/v1', namespace: 'fixture', key: 'scope', revision: '1',
         kind: 'execution_constraint', targetIds: Object.keys(task.canonicalState.targets), content: { owner: 'owner', scope: 'instrument-A' } }];
-      return api.compilePlanDraft({ schema: 'agentloop.planDraft/v1', leaves: [{ key: 'answer', objective: goal,
-        targetIds: Object.keys(task.canonicalState.targets), inputs: [{ kind: 'result', id: 'future-result' }] }] }, { ...task, executionContexts: contexts });
+      return api.compilePlanDraft({ schema: 'agentloop.planDraft/v2', leaves: [{ key: 'answer', objective: goal,
+        targetIds: Object.keys(task.canonicalState.targets), execution: { kind: 'conversation' }, inputs: [{ kind: 'result', id: 'future-result' }] }] }, { ...task, executionContexts: contexts });
     },
     repair: async (task, failure) => {
       corrected++;
       assert.equal(task.canonicalState.intent.userInput, goal);
-      assert.equal(task.canonicalState.intent.turnResolution.temporalScope.expression, 'last month');
+      assert.equal(task.canonicalState.intent.turnResolution.temporalScope.expression, '2026年11月');
       assert.equal(task.executionContexts[0].content.scope, 'instrument-A');
       assert.deepEqual(task.canonicalState.intent.turnResolution.userConstraints, ['instrument A', 'source S']);
       assert.deepEqual(failure.diagnostics.map(d => d.pointer), ['/leaves/0/inputs/0']);
@@ -44,14 +45,13 @@ const service = new api.RunService({ database: db, skills, workspaceRoot: path.j
     if (request.tools[0]?.name === 'resolve_conversation_turn') return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'resolve', name: 'resolve_conversation_turn', arguments: {
       mode: 'execute', relation: 'new_goal', inputMode: 'none', effectiveGoal: goal, evidenceStrategy: 'none', sourceBinding: { mode: 'none', visibleDirectoryIds: [] },
       userConstraints: ['instrument A', 'source S'], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
-      temporalScope: { expression: 'last month', basis: 'runtime_clock', alignment: 'calendar_month', startMonthOffset: -1, endMonthOffset: 0 },
-      taskIntent: { schema: 'agentloop.conversationTaskIntent/v1', operation: 'answer', requiresExecution: true,
-        deliverables: [{ targetId: 'answer', purpose: goal, expectedArtifactCount: 1, action: 'none', kind: 'none', surface: 'conversation' }] },
+      timeRequirements: [{ kind: 'interval', expression: '2026年11月', period: '2026-11' }],
+      taskIntent: {},
     } }] };
     assert.ok(!request.tools.some(t => t.name.startsWith('submit_recovery')), 'pre-admission failures never enter Plan revision');
     executed++;
     assert.match(request.runtimeContext.content, /instrument-A/);
-    return { content: 'Instrument A, source S: supplied observation 42 for last month.', finishReason: 'stop', toolCalls: [] };
+    return { content: 'Instrument A, source S: supplied observation 42 for 2026年11月.', finishReason: 'stop', toolCalls: [] };
   } }),
 });
 try {

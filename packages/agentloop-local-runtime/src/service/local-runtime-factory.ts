@@ -1,4 +1,4 @@
-import { openRuntimeState, RuntimeRecordMaintenance, FileRuntimeArchiveStore, type RuntimeStateConfig } from "@zhujun/agentloop";
+import { openRuntimeState, RuntimeRecordMaintenance, FileRuntimeArchiveStore, prepareRuntimeExecutor, verifyRuntimeExecutor, type RuntimeStateConfig } from "@zhujun/agentloop";
 import { mkdir } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { AppDatabase, AppError, LlmProviderRegistry, RunService, SkillService, createRuntimeCapabilitySnapshotFromSources, createWebTools, loadMcpToolsFromConfig, type LoadedMcpIntegration, type RuntimeCapabilitySnapshot, type WebToolsOptions } from "@zhujun/agentloop";
@@ -37,20 +37,20 @@ function configuredMcpCapabilitySnapshot(
       state: loaded.has(server.key)
         ? "loaded_for_runtime"
         : failed.has(server.key) ? "load_failed" : "configured_for_runtime",
-      capabilities: server.capabilities,
-      operations: integration.tools
+      operations: loaded.has(server.key) ? integration.tools
         .filter((tool) => tool.source?.id === server.key)
         .map((tool) => ({
           label: tool.source?.toolName ?? tool.name,
           description: tool.description,
-        })),
+          capabilities: tool.capabilities ?? [],
+        })) : (server.operationCapabilities ?? []).map(operation => ({ label: operation.toolName,
+          description: "Configured operation; no successful discovery or execution authorization is implied.", capabilities: operation.capabilities })),
       identityValues: [server.key, ...(server.aliases ?? [])],
     })), {
       label: "Web search", transport: "http",
       state: webTools.length > 0 ? "loaded_for_runtime" : configuration.webSearchAvailability?.enabled ? "load_failed" : "configured_for_runtime",
       ...(webTools.length > 0 ? {} : { unavailableReason: configuration.webSearchAvailability?.unavailableReason ?? "web_search_disabled" }),
-      capabilities: [{ id: "web_research", category: "source", description: "Search and read current public web information.", sourceKinds: ["web"] }],
-      operations: webTools.map(tool => ({ label: tool.name, description: tool.description })),
+      operations: webTools.map(tool => ({ label: tool.name, description: tool.description, capabilities: tool.capabilities ?? [] })),
     }],
   });
 }
@@ -316,7 +316,15 @@ export class LocalRuntimeFactory {
         { servers: configuration.mcpServers },
         { environment: integrationEnvironment },
       );
+      const executor = await prepareRuntimeExecutor({ id: executionRuntimeId,
+        environment: commandConfiguration?.environment ?? this.input.computerCommandEnvironment,
+        readOnlyRoots: commandConfiguration?.readOnlyRoots,
+        sandbox: this.input.computerCommandSandbox,
+      });
+      const executorVerification = await verifyRuntimeExecutor(executor, { workspaceRoot: sharedStorageRoot });
       const runs = new RunService({
+        executionLimits: this.input.executionLimits,
+        runtimeExecutor: executor,
         artifactArchiveStore,
         ...(assessmentMode === undefined ? {} : { assessmentMode }),
         executionRuntimeId,
@@ -349,10 +357,6 @@ export class LocalRuntimeFactory {
           ...webTools,
           ...mcpIntegration.tools,
         ],
-        computerCommandEnvironment: commandConfiguration?.environment ?? this.input.computerCommandEnvironment,
-        computerCommandSandbox: commandConfiguration && this.input.computerCommandSandbox ? {
-          ...this.input.computerCommandSandbox, readOnlyRoots: [...(this.input.computerCommandSandbox.readOnlyRoots ?? []), ...commandConfiguration.readOnlyRoots],
-        } : this.input.computerCommandSandbox,
         ...(this.input.runEventLogSink === undefined ? {} : { runEventLogSink: (line) => this.input.runEventLogSink!(definition, line) }),
       });
       const secretValues = Object.values(configuration.integrationEnvironment).filter((value): value is string => typeof value === "string" && value.length > 0);
@@ -413,7 +417,7 @@ export class LocalRuntimeFactory {
         });
       }, 10_000);
       planningRecoveryTimer.unref();
-      return { ...definition, database, runtimeState, executionRuntimeId, scopes, runs,
+      return { ...definition, database, runtimeState, executionRuntimeId, executorVerification, scopes, runs,
         get skillDiagnostics() { return [...(configuration.skillDiagnostics ?? []), ...skills.loadDiagnostics()]; },
         ...(mcpDiagnostics.length === 0 ? {} : { mcpDiagnostics }),
         ...(memory === undefined || memoryTenantId === undefined ? {} : { memory: { store: memory.store, tenantId: memoryTenantId } }),

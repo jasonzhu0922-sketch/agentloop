@@ -28,7 +28,12 @@ test("registered artifacts archive through bound transport and remain readable a
     await db.prepare("INSERT INTO mr_platform_assignment_bindings(assignment_id,binding_json,endpoint) VALUES(?,?,?)").run(a.id, JSON.stringify({ agentId: "synthetic", releaseId: "r1", storageDomainId: "domain", runtimeId: "host", protocolVersion: 2 }), "http://private-host");
     assert.equal((await router.artifacts(a.id))?.artifacts.length, 1); assert.equal(reads, 1);
     await store.observeRun(a.id, { remoteRunId: "run", status: "completed" });
+    const committed = { ...artifact, verification: { file: "verified", result: "accepted", delivery: "committed",
+      targetIds: ["report"], limitations: [] } } as const;
+    await catalog.capture({ assignmentId: a.id, tenantId: "tenant", ownerUserId: "user", conversationId: "c",
+      remoteRunId: "run", artifacts: [committed] });
     online = false;
+    assert.equal((await router.artifacts(a.id))?.artifacts[0].verification?.delivery, "committed");
     assert.equal((await router.artifacts(a.id))?.artifacts[0].registration?.versionId, "version");
     assert.deepEqual((await router.readArtifact(a.id, artifact.id))?.content, content);
     assert.ok(await router.previewArtifact(a.id, artifact.id)); assert.equal(reads, 1);

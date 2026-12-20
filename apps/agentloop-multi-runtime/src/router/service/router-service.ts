@@ -1,3 +1,4 @@
+import type { RuntimeHumanLoopSubmission } from "../../shared/contracts.ts";
 import type { AgentRegistry } from "../../platform/registry.ts";
 import { controlBinding } from "../../shared/runtime-binding.ts";
 import { assertCloudTask } from "./cloud-task-policy.ts";
@@ -332,11 +333,22 @@ export class RouterService {
     return { assignment, request };
   }
 
-  async respondHumanLoop(id: string, requestId: string, input: { readonly value: unknown; readonly expectedRevision: number }) {
+  async respondHumanLoop(id: string, requestId: string, input: RuntimeHumanLoopSubmission) {
     const assignment = await this.store.assignment(id);
     if (assignment === undefined || assignment.remoteRunId.length === 0) return undefined;
-    const response = await this.endpointFactory(assignment.runtimeEndpoint, assignment).respondHumanLoop?.(assignment.remoteRunId, requestId, input);
-    return response === undefined ? undefined : { assignment, response };
+    const resources = input.supplementalResources;
+    if (resources) {
+      if (resources.subject.tenantId !== assignment.tenantId || resources.subject.userId !== assignment.ownerUserId
+        || resources.conversationId !== assignment.conversationId) throw new TypeError("planning_input_scope_mismatch");
+      if (!this.store.prepareHumanLoopResourceImport || !this.store.finishHumanLoopResourceImport) throw new TypeError("planning_input_resources_not_supported");
+      await this.store.prepareHumanLoopResourceImport(id, requestId, input.expectedRevision, resources.refs.map(ref => ref.attachmentId));
+    }
+    try {
+      const response = await this.endpointFactory(assignment.runtimeEndpoint, assignment).respondHumanLoop?.(assignment.remoteRunId, requestId, input);
+      return response === undefined ? undefined : { assignment, response };
+    } finally {
+      if (resources) await this.store.finishHumanLoopResourceImport!(id, requestId, input.expectedRevision);
+    }
   }
 
   async heartbeat(input: Parameters<ControlPlaneRepository["heartbeat"]>[0]): Promise<void> {

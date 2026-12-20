@@ -28,6 +28,7 @@ const SEMANTIC_ARTIFACT_FAMILIES = new Set([
   "image",
   "audio",
   "code",
+  "generic_file",
 ]);
 
 /**

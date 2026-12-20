@@ -101,7 +101,7 @@ test("HTML continuation keeps an open style prefix across writes and verifies th
           const receipt = writingContext(request).committedWrites[0];
           assert.equal(receipt.tail.content, head.slice(-800));
           assert.equal(await fs.readFile(join(root, "portal.html"), "utf8"), head);
-          assert.match(request.tools.find(t => t.name === "computer_write_file")!.description, /Chunks form ONE final file and may have incomplete syntax/);
+          assert.match((request.tools.find(t => t.name === "computer_write_file")!.inputSchema as any).properties.content.description, /chunks form one file and may have incomplete syntax/i);
         }
         if (turn <= 2) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `write-${turn}`,
           name: "computer_write_file", arguments: { path: "portal.html", mode: turn === 1 ? "create" : "append", content: turn === 1 ? head : tail } }] };
@@ -128,8 +128,8 @@ test("a complete HTML file larger than the old quarter budget is written in one 
       tools: new ToolRegistry(createComputerTools(new ComputerExecutor(root))), grant: grant(root),
       emit: event => { events.push(event); }, model: { limits, complete: async request => {
         assert.equal(maxContent(request), 48_000);
-        assert.match(request.tools[0]!.description, /proactively split long or uncertain content/);
-        assert.match(request.tools[0]!.description, /Chunks form ONE final file/);
+        assert.match((request.tools[0]!.inputSchema as any).properties.content.description, /Split large content/);
+        assert.match((request.tools[0]!.inputSchema as any).properties.content.description, /chunks form one file/i);
         assert.match(writingContext(request).instruction, /proactively split/);
         return ++turn === 1 ? { content: "", finishReason: "tool_calls", toolCalls: [{ id: "complete-file", name: "computer_write_file",
           arguments: { path: "portal.html", content } }] } : done;

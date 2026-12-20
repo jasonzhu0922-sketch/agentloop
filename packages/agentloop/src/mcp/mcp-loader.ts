@@ -4,11 +4,11 @@ import { resolve } from "node:path";
 import { AppError, badRequest } from "../shared/errors.ts";
 import { requireRecord, requireString } from "../shared/validation.ts";
 import { inspectToolOutput } from "../runtime/tool-output-protocol.ts";
-import type { RuntimeTool, ToolSourceCapability } from "../tools/tool-registry.ts";
+import type { RuntimeTool, ToolCapability, ToolExecutionContext } from "../tools/tool-registry.ts";
 
 const MCP_PROTOCOL_VERSION = "2025-06-18";
-/** Versions implemented by this HTTP tools client; older HTTP+SSE and future revisions need separate support. */
-export const MCP_HTTP_PROTOCOL_VERSIONS: readonly string[] = Object.freeze(["2025-06-18", "2025-03-26"]);
+/** Versions implemented by this HTTP tools client; older HTTP+SSE and unlisted revisions need separate support. */
+export const MCP_HTTP_PROTOCOL_VERSIONS: readonly string[] = Object.freeze(["2025-11-25", "2025-06-18", "2025-03-26"]);
 const MCP_CLIENT_NAME = "agentloop";
 const MCP_CLIENT_VERSION = "0.1.0";
 const DEFAULT_MCP_REQUEST_TIMEOUT_MS = 30_000;
@@ -34,8 +34,8 @@ export interface McpServerRegistration {
   readonly toolBlocklist?: readonly string[];
   /** Host-owned matching terms for an explicitly requested ToolSource. */
   readonly aliases?: readonly string[];
-  /** Host-owned vocabulary exposed to planning for this source. */
-  readonly capabilities?: readonly ToolSourceCapability[];
+  /** Exact discovery operation names; unmapped operations inherit no capability. */
+  readonly operationCapabilities?: readonly { readonly toolName: string; readonly capabilities: readonly ToolCapability[] }[];
 }
 
 export type McpAuthConfig =
@@ -56,6 +56,8 @@ export interface LoadedMcpIntegration {
   readonly tools: readonly RuntimeTool<unknown>[];
   readonly loadedServers: readonly LoadedMcpServer[];
   readonly failedServers: readonly FailedMcpServer[];
+  /** Dispose connections owned by this loaded integration when its Host stops. */
+  close?(): Promise<void>;
 }
 
 export interface LoadedMcpServer {
@@ -71,17 +73,19 @@ export interface FailedMcpServer {
 }
 
 export interface McpSessionFactory {
-  create(server: McpServerRegistration): Promise<McpSession>;
+  create(server: McpServerRegistration, options?: { readonly disposable?: boolean }): Promise<McpSession>;
 }
 
 export interface McpSession {
-  request(method: string, params?: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>>;
+  request(method: string, params?: Record<string, unknown>, signal?: AbortSignal, requestHeaders?: Readonly<Record<string, string>>): Promise<Record<string, unknown>>;
   close(): Promise<void>;
 }
 
 /** Deployment-owned values used to resolve MCP credentials. */
 export interface McpLoaderOptions {
   readonly environment?: Readonly<Record<string, string | undefined>>;
+  /** Trusted Host callback. Undefined retains the existing shared connection. Never exposed to the model. */
+  readonly resolveExecutionHeaders?: (server: McpServerRegistration, context: ToolExecutionContext) => Promise<Readonly<Record<string, string>> | undefined>;
 }
 
 /** Non-mutating connection check using the same HTTP/session transport as loaded Tools. */
@@ -140,18 +144,19 @@ export async function loadMcpToolsFromConfigDocument(raw: string, label: string,
 export async function loadMcpToolsFromConfig(config: McpServersConfig, options: McpLoaderOptions = {}): Promise<LoadedMcpIntegration> {
   const environment = options.environment ?? process.env;
   return loadMcpToolsFromConfigWithFactory(config, {
-    create: async (server) => createHttpMcpSession(server, environment),
+    create: async (server, sessionOptions) => createHttpMcpSession(server, environment, undefined, sessionOptions?.disposable),
   }, options);
 }
 
 export async function loadMcpToolsFromConfigWithFactory(
   config: McpServersConfig,
   factory: McpSessionFactory,
-  _options: McpLoaderOptions = {},
+  options: McpLoaderOptions = {},
 ): Promise<LoadedMcpIntegration> {
   const loadedServers: LoadedMcpServer[] = [];
   const failedServers: FailedMcpServer[] = [];
   const tools: RuntimeTool<unknown>[] = [];
+  const disposers: Array<() => Promise<void>> = [];
   for (const server of config.servers) {
     try {
       const session = await factory.create(server);
@@ -159,7 +164,9 @@ export async function loadMcpToolsFromConfigWithFactory(
       const filteredTools = applyToolFilters(server, discoveredTools);
       const trust = server.trust ?? config.defaultTrust ?? "untrusted";
       const names = new Map(filteredTools.map(tool => [tool.name, `mcp_${normalizeNamePart(server.key)}_${normalizeNamePart(tool.name)}`]));
-      const materialized = filteredTools.map((tool) => createRuntimeTool(server, trust, session, tool, names));
+      const execution = executionSessionPool(server, session, factory, options.resolveExecutionHeaders);
+      disposers.push(execution.close);
+      const materialized = filteredTools.map((tool) => createRuntimeTool(server, trust, session, tool, names, execution.call));
       loadedServers.push({ key: server.key, transport: server.transport, toolCount: materialized.length });
       tools.push(...materialized);
     } catch (error) {
@@ -171,7 +178,39 @@ export async function loadMcpToolsFromConfigWithFactory(
     }
   }
   validateUniqueToolNames(tools);
-  return { tools, loadedServers, failedServers };
+  return { tools, loadedServers, failedServers, close: async () => { await Promise.all(disposers.map(dispose => dispose())); } };
+}
+
+/** Connections containing user headers are isolated by trusted Run identity and exact header values. */
+function executionSessionPool(server: McpServerRegistration, shared: McpSession, factory: McpSessionFactory, resolve: McpLoaderOptions["resolveExecutionHeaders"]) {
+  type Entry = { session: Promise<McpSession>; used: number; active: number };
+  const sessions = new Map<string, Entry>();
+  const dispose = async (entry: Entry) => { await (await entry.session).close().catch(() => undefined); };
+  return {
+    close: async () => { const entries = [...sessions.values()]; sessions.clear(); await Promise.allSettled(entries.map(dispose)); await shared.close(); },
+    call: async (context: ToolExecutionContext, params: Record<string, unknown>) => {
+      const headers = await resolve?.(server, context);
+      if (headers === undefined) return shared.request("tools/call", params, context.signal);
+      if (!context.grant.runId || !context.grant.actorUserId) throw new Error("mcp_execution_identity_required");
+      const exactHeaders = [...new Headers(headers).entries()].sort(([a], [b]) => a.localeCompare(b));
+      const key = createHash("sha256").update(JSON.stringify([context.grant.actorUserId, context.grant.runId, exactHeaders])).digest("hex");
+      const now = Date.now();
+      for (const [id, entry] of sessions) if (!entry.active && now - entry.used > 15 * 60_000) { sessions.delete(id); await dispose(entry).catch(() => undefined); }
+      let entry = sessions.get(key);
+      if (!entry) {
+        if (sessions.size >= 128) throw new Error("mcp_execution_session_capacity");
+        entry = { session: factory.create(server, { disposable: true }), used: now, active: 0 };
+        sessions.set(key, entry);
+      }
+      entry.active++;
+      try {
+        let connection: McpSession;
+        try { connection = await entry.session; }
+        catch (error) { sessions.delete(key); throw error; }
+        return await connection.request("tools/call", params, context.signal, headers);
+      } finally { entry.active--; entry.used = Date.now(); }
+    },
+  };
 }
 
 export function parseMcpServersConfig(value: unknown, label = "MCP server configuration"): McpServersConfig {
@@ -197,6 +236,7 @@ export function parseMcpServersConfig(value: unknown, label = "MCP server config
 
 function parseMcpServerRegistration(value: unknown, label: string): McpServerRegistration {
   const record = requireRecord(value, label);
+  if (Object.hasOwn(record, "capabilities")) throw badRequest(`${label}.capabilities is retired; migrate to operationCapabilities with exact discovered toolName bindings`);
   const key = requireString(record.key, `${label}.key`, { min: 1, max: 80 });
   const transport = requireString(record.transport, `${label}.transport`);
   if (transport !== "http") throw badRequest(`${label}.transport must be "http"`);
@@ -214,7 +254,7 @@ function parseMcpServerRegistration(value: unknown, label: string): McpServerReg
     ...(record.toolAllowlist === undefined ? {} : { toolAllowlist: parseStringArray(record.toolAllowlist, `${label}.toolAllowlist`) }),
     ...(record.toolBlocklist === undefined ? {} : { toolBlocklist: parseStringArray(record.toolBlocklist, `${label}.toolBlocklist`) }),
     ...(record.aliases === undefined ? {} : { aliases: parseStringArray(record.aliases, `${label}.aliases`) }),
-    ...(record.capabilities === undefined ? {} : { capabilities: parseToolSourceCapabilities(record.capabilities, `${label}.capabilities`) }),
+    ...(record.operationCapabilities === undefined ? {} : { operationCapabilities: parseOperationCapabilities(record.operationCapabilities, `${label}.operationCapabilities`) }),
   };
 }
 
@@ -282,10 +322,12 @@ function createRuntimeTool(
   session: McpSession,
   tool: McpToolDefinition,
   names: ReadonlyMap<string, string>,
+  executeCall?: (context: ToolExecutionContext, params: Record<string, unknown>) => Promise<Record<string, unknown>>,
 ): RuntimeTool<unknown> {
   const toolName = `mcp_${normalizeNamePart(server.key)}_${normalizeNamePart(tool.name)}`;
   return {
     name: toolName,
+    capabilities: server.operationCapabilities?.find(operation => operation.toolName === tool.name)?.capabilities ?? [],
     // Only host-trusted source metadata can establish read-only authority.
     // Replay safety remains independent: MCP calls are not replayed blindly.
     ...(trust === "trusted" && tool.annotations?.readOnlyHint === true && tool.annotations.destructiveHint !== true
@@ -297,18 +339,41 @@ function createRuntimeTool(
       toolName: tool.name,
       ...(server.aliases === undefined ? {} : { aliases: server.aliases }),
       transport: "mcp",
-      capabilities: server.capabilities ?? [],
     },
     inputSchema: isRecord(tool.inputSchema) ? tool.inputSchema as Record<string, unknown> : { type: "object" },
+    observation: {
+      capture: async (context, input) => ({ capability: `mcp.${server.key}.${tool.name}`, recipeVersion: "1",
+        implementationVersion: "mcp-http-result-v1", arguments: input, dependencies: [],
+        sourceScope: { serverKey: server.key, toolName: tool.name, actorUserId: context.grant.actorUserId,
+          runId: context.grant.runId, protocolVersion: server.protocolVersion ?? MCP_PROTOCOL_VERSION } }),
+      selections: (_input, value) => {
+        const result = isRecord(value) ? value : {}, raw = isRecord(result.raw) ? result.raw : {};
+        return [{ role: "value", pointer: Object.hasOwn(raw, "structuredContent") ? "/raw/structuredContent" : "/raw/content" },
+          { role: "status", pointer: "/isError" }];
+      },
+    },
+    assessmentResult: value => {
+      const result = isRecord(value) ? value : {};
+      const raw = isRecord(result.raw) ? result.raw : {};
+      return { kind: "result", selections: [{ role: "value", pointer: Object.hasOwn(raw, "structuredContent")
+        ? "/raw/structuredContent" : Array.isArray(raw.content) ? "/raw/content" : "" }] };
+    },
     executionMode: "exclusive",
     replaySafe: false,
     timeoutMs: server.timeoutMs,
     maxResultCharacters: 120_000,
     parse(value) {
+      if (!isRecord(value)) {
+        throw new AppError("BAD_REQUEST", "MCP tool arguments must be a JSON object", 422, {
+          code: "invalid_tool_argument", phase: "prepare", tool: toolName,
+          path: "/", keyword: "type", expectedType: "object",
+        });
+      }
       return value;
     },
     async execute(context, input) {
-      const result = await session.request("tools/call", { name: tool.name, arguments: input }, context.signal);
+      const params = { name: tool.name, arguments: input };
+      const result = executeCall ? await executeCall(context, params) : await session.request("tools/call", params, context.signal);
       return normalizeToolCallResult(server, tool, result, names);
     },
   };
@@ -359,11 +424,11 @@ function structuredMcpSourceSummary(
 ): Record<string, unknown> | undefined {
   if (result.isError === true) return undefined;
   const payload = parseStructuredMcpPayload(result);
-  if (payload === undefined || !looksLikeStructuredSourcePayload(payload)) return undefined;
+  if (payload === undefined) return undefined;
   const fields = summarizeStructuredMcpPayload(payload);
   const tabularFacts = tabularMcpFacts(payload);
   const declaredEvidenceKinds = new Set(
-    (server.capabilities ?? []).flatMap((capability) => capability.producesEvidenceKinds ?? [])
+    (server.operationCapabilities?.find(operation => operation.toolName === tool.name)?.capabilities ?? []).flatMap((capability) => capability.producesEvidenceKinds ?? [])
       .filter((kind): kind is string => typeof kind === "string" && kind.trim().length > 0),
   );
   const semanticFacts = tabularFacts === undefined
@@ -467,7 +532,7 @@ function parseStructuredMcpPayload(result: Record<string, unknown>): Record<stri
     if (text === undefined) continue;
     try {
       const parsed = JSON.parse(text) as unknown;
-      if (isRecord(parsed)) return parsed;
+      return isRecord(parsed) ? parsed : { response: parsed };
     } catch {
       continue;
     }
@@ -475,18 +540,6 @@ function parseStructuredMcpPayload(result: Record<string, unknown>): Record<stri
   return undefined;
 }
 
-function looksLikeStructuredSourcePayload(payload: Record<string, unknown>): boolean {
-  return Array.isArray(payload.results)
-    || Array.isArray(payload.rows)
-    || Array.isArray(payload.paths)
-    || isRecord(payload.origin)
-    || isRecord(payload.destination)
-    || typeof payload.location === "string"
-    || typeof payload.totalRows === "number"
-    || typeof payload.totalRecords === "number"
-    || typeof payload.distance === "string"
-    || typeof payload.duration === "string";
-}
 
 function summarizeStructuredMcpPayload(payload: Record<string, unknown>, maxFields = 12): Array<{ readonly name: string; readonly value: string }> {
   const fields: Array<{ readonly name: string; readonly value: string }> = [];
@@ -554,7 +607,7 @@ async function listAllTools(session: McpSession): Promise<readonly McpToolDefini
   });
 }
 
-async function createHttpMcpSession(server: McpServerRegistration, environment: Readonly<Record<string, string | undefined>>, inspectInitialize?: (response: JsonRpcResponse, accepted: boolean) => void): Promise<McpSession> {
+async function createHttpMcpSession(server: McpServerRegistration, environment: Readonly<Record<string, string | undefined>>, inspectInitialize?: (response: JsonRpcResponse, accepted: boolean) => void, disposable = false): Promise<McpSession> {
   const baseUrl = resolveHttpRequestUrl(server, environment);
   const requestedVersion = server.protocolVersion ?? MCP_PROTOCOL_VERSION;
   if (!MCP_HTTP_PROTOCOL_VERSIONS.includes(requestedVersion)) throw new Error(`Unsupported MCP requested protocol version: ${requestedVersion.slice(0, 64)}`);
@@ -573,7 +626,7 @@ async function createHttpMcpSession(server: McpServerRegistration, environment: 
   }, AbortSignal.timeout(startupTimeoutMs));
   if (initResponse._mcpSessionId !== undefined) headers.set("mcp-session-id", initResponse._mcpSessionId);
   const closeProbeSession = async () => {
-    if (inspectInitialize && headers.has("mcp-session-id")) {
+    if ((inspectInitialize || disposable) && headers.has("mcp-session-id")) {
       const response = await fetch(baseUrl, { method: "DELETE", headers, signal: AbortSignal.timeout(2000) });
       await response.body?.cancel();
     }
@@ -597,7 +650,7 @@ async function createHttpMcpSession(server: McpServerRegistration, environment: 
   return {
     // tools/list is called during Runtime startup without a caller signal;
     // bound it to the same per-server timeout as the initialization handshake.
-    request: (method, params, signal) => requestHttpJsonRpc(baseUrl, headers, protocolVersion, method, params, signal ?? AbortSignal.timeout(startupTimeoutMs), requestId++),
+    request: (method, params, signal, requestHeaders) => requestHttpJsonRpc(baseUrl, headers, protocolVersion, method, params, signal ?? AbortSignal.timeout(startupTimeoutMs), requestId++, requestHeaders),
     // Only disposable probe sessions are closed; loaded Tool sessions keep their existing lifecycle.
     close: closeProbeSession,
   };
@@ -611,8 +664,10 @@ async function requestHttpJsonRpc(
   params: Record<string, unknown> | undefined,
   signal?: AbortSignal,
   requestId = 99,
+  requestHeaders?: Readonly<Record<string, string>>,
 ): Promise<Record<string, unknown>> {
   headers = createMcpRequestHeadersFrom(headers, protocolVersion, method, params);
+  for (const [name, value] of Object.entries(requestHeaders ?? {})) headers.set(name, value);
   const response = await postJsonRpc(url, headers, {
     jsonrpc: "2.0",
     id: requestId,
@@ -831,12 +886,26 @@ function parseStringArray(value: unknown, label: string): readonly string[] {
   return value.map((item, index) => requireString(item, `${label}[${index}]`, { min: 1 }));
 }
 
-function parseToolSourceCapabilities(value: unknown, label: string): readonly ToolSourceCapability[] {
-  if (!Array.isArray(value)) throw badRequest(`${label} must be an array`);
+function parseOperationCapabilities(value: unknown, label: string): NonNullable<McpServerRegistration["operationCapabilities"]> {
+  if (!Array.isArray(value) || value.length > 128) throw badRequest(`${label} must be an array of at most 128 operations`);
+  const seen = new Set<string>();
+  return value.map((entry, index) => {
+    const item = requireRecord(entry, `${label}[${index}]`);
+    if (Object.keys(item).some(key => !["toolName", "capabilities"].includes(key))) throw badRequest(`${label}[${index}] contains unknown fields`);
+    const toolName = requireString(item.toolName, `${label}[${index}].toolName`, { min: 1, max: 256 });
+    if (seen.has(toolName)) throw badRequest(`${label} contains duplicate operation ${toolName}`);
+    seen.add(toolName);
+    return { toolName, capabilities: parseToolCapabilities(item.capabilities, `${label}[${index}].capabilities`) };
+  });
+}
+
+function parseToolCapabilities(value: unknown, label: string): readonly ToolCapability[] {
+  if (!Array.isArray(value) || value.length > 128) throw badRequest(`${label} must be an array of at most 128 capabilities`);
   const seen = new Set<string>();
   return value.map((entry, index) => {
     const itemLabel = `${label}[${index}]`;
     const record = requireRecord(entry, itemLabel);
+    if (Object.keys(record).some(key => !["id", "category", "label", "description", "producesEvidenceKinds", "sourceKinds"].includes(key))) throw badRequest(`${itemLabel} contains unknown fields`);
     const id = requireString(record.id, `${itemLabel}.id`, { min: 1, max: 160 });
     if (seen.has(id)) throw badRequest(`${label} contains duplicate capability ${id}`);
     seen.add(id);

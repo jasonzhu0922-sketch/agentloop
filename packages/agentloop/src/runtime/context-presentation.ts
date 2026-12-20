@@ -1,12 +1,14 @@
 import { createHash } from "node:crypto";
 import type { ModelInvocation, ModelMessage, RuntimePromptSections } from "./contracts.ts";
 import { decideContextProjection, type ContextProjectionNeed, type ContextProjectionProvision } from "./context-projection.ts";
+import { measureContextValue, stageInputMeasurements } from "./context-input-metrics.ts";
 
 /** Ephemeral renderer-owned provenance. It is deliberately not a vendor or
  * proxy field. A serialized/old host loses this proof, never gains authority.
  * The owner must only register sources preserved losslessly in this section. */
 const sectionSources = new WeakMap<object, { digest: string; sources: readonly ContextProjectionNeed[] }>();
 const sectionNeeds = new WeakMap<object, readonly ContextProjectionNeed[]>();
+const sectionInputMetrics = new WeakMap<object, { digest: string; metrics: NonNullable<ReturnType<typeof stageInputMeasurements>> }>();
 const nativeSources = new WeakMap<object, { role: string; content: string; sources: readonly ContextProjectionNeed[] }>();
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 type Section = RuntimePromptSections["sections"][number];
@@ -23,6 +25,9 @@ export function bindContextSources(section: Section, sources: readonly ContextPr
  * invalidates its provisions, not the phase's still-outstanding requirements. */
 export function bindContextNeeds(section: Section, needs: readonly ContextProjectionNeed[]): void {
   sectionNeeds.set(section, needs.map(need => Object.freeze({ ...need })));
+  const metrics = stageInputMeasurements(needs);
+  if (metrics) sectionInputMetrics.set(section, { digest: hash(section.content), metrics });
+  else sectionInputMetrics.delete(section);
 }
 
 /** Source ownership comes from the phase, never inferred from message text.
@@ -90,6 +95,11 @@ export function prepareContextPresentation(invocation: ModelInvocation, encoded:
     ...contextNeedsForSections(invocation.runtimeContext?.promptSections?.sections),
   ];
   const scope = JSON.stringify([invocation.runId, invocation.phase]);
+  const sections = [...(invocation.systemPromptSections?.sections ?? []), ...(invocation.runtimeContext?.promptSections?.sections ?? [])];
+  const inputMeasurements = sections.flatMap(section => {
+    const registration = sectionInputMetrics.get(section);
+    return registration?.digest === hash(section.content) ? [{ sectionKey: hash(section.key), ...registration.metrics }] : [];
+  });
   const add = (source: ContextProjectionNeed, target: string, carrier: "inline" | "native" = "inline") => {
     needs.push(source); provisions.push({ ...source, target, carrier });
   };
@@ -132,7 +142,7 @@ export function prepareContextPresentation(invocation: ModelInvocation, encoded:
   const expectedTools = invocation.tools.map(tool => ({ name: tool.name, description: tool.description,
     parameters: tool.inputSchema, ...(tool.strict === undefined ? {} : { strict: tool.strict }) }));
   const preparationMs = performance.now() - started;
-  const summarize = (verified: boolean, verificationStarted: number) => {
+  const summarize = (verified: boolean, verificationStarted: number, wire: Message, wireProtocol: Protocol) => {
     const decisions = decideContextProjection({ needs, provisions,
       presentedTargets: verified ? new Set(provisions.map(provision => provision.target!)) : new Set() });
     const counts = { satisfied: 0, read_required: 0, unsatisfied: 0 };
@@ -150,6 +160,16 @@ export function prepareContextPresentation(invocation: ModelInvocation, encoded:
         count: stageNeeds.length, counts: stageCounts, completeBusinessNeedCoverage: false,
         samples: stageDecisions.slice(0, 16).map((decision, index) => ({ sourceKey: contextSourceKey(stageNeeds[index]),
           satisfaction: decision.satisfaction, reason: decision.reason })), omitted: Math.max(0, stageNeeds.length - 16) },
+      inputMeasurements: { coverage: inputMeasurements.length ? "local_phase_assemblies_only" : "unknown",
+        sections: inputMeasurements.slice(0, 8), omittedSections: Math.max(0, inputMeasurements.length - 8),
+        wireRangeCoverage: "unknown", semanticDuplicateCoverage: "unknown" },
+      wireComposition: {
+        boundary: "sdk_encoded_before_http_dispatch;not_provider_received",
+        accounting: "serialized_wire_components;estimates_not_provider_usage;input_measurements_are_non_additive_subcomponents",
+        ...(wireProtocol === "responses" ? { instructions: measureContextValue(wire.instructions ?? ""),
+          input: measureContextValue(wire.input ?? []) } : { messages: measureContextValue(wire.messages ?? []) }),
+        tools: measureContextValue(wire.tools ?? []), toolCount: Array.isArray(wire.tools) ? wire.tools.length : 0,
+      },
       accounting: {
         basis: "selected_renderer_declarations_and_encoded_atoms",
         declaredIdentities: declaredIdentities.size,
@@ -178,7 +198,7 @@ export function prepareContextPresentation(invocation: ModelInvocation, encoded:
           ...(fn?.strict === undefined ? {} : { strict: fn.strict }) };
       });
       return summarize(JSON.stringify(actual) === expected
-        && JSON.stringify(tools) === JSON.stringify(expectedTools), verificationStarted);
+        && JSON.stringify(tools) === JSON.stringify(expectedTools), verificationStarted, wire, protocol);
     },
   };
 }

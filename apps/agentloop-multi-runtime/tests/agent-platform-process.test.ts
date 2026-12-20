@@ -43,7 +43,7 @@ test("separate Host processes run three modules through one authenticated Router
       const ready = await startWorker(child, { type: "start", root: dir, deployment, release, routerUrl: endpoint, token }); pids.add(ready.pid);
       const registered = { ...deployment, endpoint: ready.endpoint }; deployments.set(runtimeId, registered);
       await registry.registerAgent({ schema: "agentloop.agentManifest/v1", agentId, displayName: agentId, description: "Synthetic process test", capabilities: [] }); await registry.registerRelease(release); await registry.registerDeployment(registered); await registry.activate(agentId, "r1", "fixture");
-      await registry.grant({ agentId, tenantId: session.principal.tenantId, userId: session.principal.userId, storageDomainId: agentId, enabled: true }, "fixture");
+      await registry.setUserAgents({ tenantId: session.principal.tenantId, userId: session.principal.userId, agentIds: (await registry.enabledAgentIds(session.principal.tenantId, session.principal.userId)).concat(agentId) }, "fixture");
       await store.seedRuntimes([{ id: runtimeId, endpoint: ready.endpoint, profile: "general", capabilities: [], maxConcurrentRuns: 2, activeRunCount: 0, status: "ready" }]);
       await store.heartbeat({ runtimeId, activeRunCount: 0, queuedRunCount: 0, status: "ready", observedAt: Date.now() });
     }

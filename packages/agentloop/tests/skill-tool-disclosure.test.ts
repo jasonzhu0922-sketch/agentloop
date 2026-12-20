@@ -1,3 +1,4 @@
+import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { promises as fs } from "node:fs";
@@ -43,7 +44,7 @@ async function fixture(t: test.TestContext) {
   }
   const manifests = new Map(await Promise.all(skills.map(async skill => [skill.id, await readSkillExecutionManifest(skill.package!.root)] as const)));
   let effects = 0;
-  const command: RuntimeTool = { name: "computer_run_command", description: "Host transport", inputSchema: { type: "object" },
+  const command: RuntimeTool = { capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"),  name: "computer_run_command", description: "Host transport", inputSchema: { type: "object" },
     effect: "read", executionMode: "exclusive", replaySafe: true, parse: value => value,
     execute: async (_context, input) => { effects++; return { exitCode: 0, stdout: JSON.stringify(input) }; } };
   const actions = createSkillActionTools({ commandTool: command, skills, manifests, scope });
@@ -96,13 +97,15 @@ for (const failure of ["failed", "denied", "cancelled", "commit-rejected"]) test
     if (failure === "commit-rejected") return f.loader.execute(...args);
     throw new AppError(failure === "denied" ? "TOOL_POLICY_DENIED" : failure === "cancelled" ? "CANCELLED" : "SKILL_PACKAGE_INVALID", failure, 403);
   } };
-  await f.run((request, turn) => {
+  const pending = f.run((request, turn) => {
     assert.deepEqual(actionNames(request), []);
     return turn === 1 ? call("bad-load", "load_skill", { name: f.skills[0]!.name }) : stop();
   }, { tools: new ToolRegistry([f.command, loader, ...f.actions]), emit: event => {
     if (failure === "commit-rejected" && event.type === "tool.completed") throw new Error("durable sink rejected");
     f.events.push({ ...event, seq: f.events.length + 1 });
   } });
+  if (failure === "commit-rejected") await assert.rejects(pending, (error: any) => error.code === "TOOL_EXECUTION_ERROR" && error.details?.reason === "tool_result_handoff_failed");
+  else await pending;
   assert.equal(f.effects(), 0);
   assert.ok(!f.events.some(event => event.type === "skill.activated"));
 });

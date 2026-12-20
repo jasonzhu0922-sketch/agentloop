@@ -6,6 +6,8 @@
 export { BatchService } from "./batch/batch-service.ts";
 export type { BatchItemRecord, BatchRecord } from "./batch/batch-service.ts";
 export { ComputerExecutor, buildCommandEnvironment } from "./computer/computer-executor.ts";
+export { prepareRuntimeExecutor, verifyRuntimeExecutor, runtimeExecutorOptions } from "./computer/runtime-executor.ts";
+export type { RuntimeExecutorConfiguration, RuntimeExecutorVerification } from "./computer/runtime-executor.ts";
 export type { HostCommandRunner, HostCommandRequest, HostCommandResult } from "./computer/computer-executor.ts";
 export type { ComputerDriver, ComputerSnapshot } from "./computer/computer-driver.ts";
 export { ArtifactAcceptanceService } from "./acceptance/artifact-acceptance.ts";
@@ -85,7 +87,7 @@ export type {
   MaterializedTools,
   PreparedToolCall,
   RuntimeTool,
-  ToolSourceCapability,
+  ToolCapability,
   ToolSourceDescriptor,
   ToolExecutionContext,
   ToolExecutionPlugin,
@@ -143,6 +145,7 @@ export type {
 export { resolveCapabilityGaps, resolveSourceGroundingGap } from "./planning/capability-resolution.ts";
 export type { CapabilityGap, CapabilityGapCandidate } from "./planning/capability-resolution.ts";
 export { createCapabilityGrant } from "./runtime/capability-grant.ts";
+export { planningCapabilitiesFromTools, planningCapabilitiesFromSkills, planningCapabilitiesForSelectedSkills } from "./planning/step-execution-binding.ts";
 export { resolveOperationBindings } from "./runtime/decision-binding.ts";
 export type { ResolvedOperationBinding } from "./runtime/decision-binding.ts";
 export type * from "./runtime/contracts.ts";
@@ -242,6 +245,7 @@ export type {
   StructuredTaskUnderstanding,
 } from "./runtime/task-intent.ts";
 export { CanonicalRunStateRepository } from "./runtime/canonical-run-state-repository.ts";
+export type { EffectiveTemporalContext, PendingTemporalRequirement } from "./runtime/runtime-clock.ts";
 export {
   bindCanonicalPlan,
   canonicalRunStateRef,
@@ -276,12 +280,10 @@ export type {
 export { StepResultCommitter } from "./runtime/step-result-committer.ts";
 export { markActionFailedBeforeEffect } from "./runtime/action-effect.ts";
 export type {
-  ReplayPolicy,
   RuntimeActionKind,
   RuntimeActionRecord,
   RuntimeActionState,
 } from "./runtime/runtime-action-repository.ts";
-export type { RuntimeActionEffectState } from "./runtime/action-effect.ts";
 export { HumanLoopRepository } from "./runtime/human-loop.ts";
 export type {
   HumanLoopKind,
@@ -320,14 +322,13 @@ export type {
   HostRunProjection,
   ModelFactory,
   PlannerFactory,
-  PlanRevisionAssessorFactory,
   RecoveryDetail,
   RecoveryPlannerFactory,
   RunRecord,
   StoredRunEvent,
   ToolArgumentsContent,
 } from "./runtime/run-service.ts";
-export { ModelPlanRevisionAssessor, ModelRecoveryPlanner } from "./runtime/recovery-planning.ts";
+export { ModelRecoveryPlanner } from "./runtime/recovery-planning.ts";
 export type { RecoveryDecisionKind, RecoveryDecisionProposal, RecoveryPlanner } from "./runtime/recovery-planning.ts";
 export { DEFAULT_MAX_STEPS, MAX_SUPPORTED_STEP_TURNS } from "./runtime/run-service.ts";
 export { RecoveryRepository } from "./runtime/recovery-repository.ts";
@@ -412,8 +413,8 @@ export { admitPlan } from "./planning/admission.ts";
 export { DEFAULT_MAX_PLANNING_TURNS, MAX_SUPPORTED_PLANNING_TURNS, ModelPlanner } from "./planning/planner.ts";
 export type { ModelPlannerOptions } from "./planning/planner.ts";
 export { compilePlanDraft } from "./planning/planner.ts";
-export { PLAN_DRAFT_SCHEMA, PLAN_DRAFT_TOOL, PLAN_DRAFT_V2_SCHEMA, PLAN_DRAFT_V2_TOOL } from "./planning/plan-draft.ts";
-export type { PlanDraft, PlanDraftV2 } from "./planning/plan-draft.ts";
+export { PLAN_DRAFT_V2_SCHEMA, PLAN_DRAFT_V2_TOOL } from "./planning/plan-draft.ts";
+export type { PlanDraftV2, PlanDraftV2Input } from "./planning/plan-draft.ts";
 export type { PlanningCheckpoint } from "./planning/planning-checkpoint.ts";
 export type { PlanDiagnostic } from "./planning/plan-diagnostics.ts";
 export type { InitialPlanningFailure } from "./planning/initial-planning.ts";
@@ -446,6 +447,8 @@ export {
 
 export { RunInputRepository } from "./runtime/run-input-repository.ts";
 export type { RunInputMessage, RunInputStatus } from "./runtime/run-input-repository.ts";
+export type { DomainContextMode, DomainContextPhase, DomainContextScope, DomainContextProjection,
+  DomainContextProjectionInput, DomainContextUpdate, DomainContextWriteResult, DomainContextProvider } from "./runtime/domain-context.ts";
 
 export { MODEL_CONFIGURATION_EDITOR_SCHEMA, MODEL_PROVIDER_DEFINITIONS, MODEL_SERVICE_PRESETS, modelProviderDefinition, modelServicePreset } from "./runtime/model-configuration-schema.ts";
 export type { ModelProviderKind, ModelReasoning, ModelServicePresetId } from "./runtime/model-configuration-schema.ts";
@@ -505,3 +508,13 @@ export { assertPromptLayout, withPromptLayout } from "./runtime/prompt-configura
 
 export type { SkillInvocationBinding } from "./runtime/skill-invocation-policy.ts";
 export type { ToolInvocationDiagnostic } from "./tools/tool-invocation-diagnostic.ts";
+
+export { RuntimeHistorySearch } from "./runtime/runtime-history-search.ts";
+
+export { GoalExecutionPlanner, type ExecutionLimits } from "./planning/goal-execution.ts";
+
+export type { WorkTransitionRequest } from "./planning/work-transition.ts";
+
+export type { ToolResultAssessment, ResultAssessmentDefinition, AssessmentResultSet } from "./runtime/result-assessment.ts";
+
+export { migrateOperationCapabilities } from "./mcp/operation-capability-migration.ts";

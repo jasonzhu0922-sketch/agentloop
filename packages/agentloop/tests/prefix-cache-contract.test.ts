@@ -89,6 +89,12 @@ for (const Model of [OpenAICompatibleModel, ResponsesModel]) test(`${Model.name}
   assert.match(second.text, new RegExp(second.projected.runtimeContext.id));
   assert.deepEqual(sent[0].tools, sent[1].tools);
   const diagnostics = JSON.stringify(second.result.promptDiagnostics);
+  const comparison = second.result.promptDiagnostics?.attempts[0] as any;
+  assert.equal(comparison.components.systemStable.unchanged, true);
+  assert.equal(comparison.components.skillBody.unchanged, true);
+  assert.equal(comparison.components.systemDynamic.unchanged, false);
+  assert.equal(comparison.components.runtimeDynamic.unchanged, false);
+  assert.equal(comparison.contextPresentation.wireVerified, true);
   assert.doesNotMatch(diagnostics, /EXACT protected|Current user authority|never-log-key|classification-two/);
   active = [skill("UPDATED exact Skill")];
   const updated = await send();
@@ -192,6 +198,63 @@ test("wire comparison is bounded, scoped and detects early tool changes independ
   assert.deepEqual(changed.changedComponents, ["tools"]);
   assert.equal((diagnostics.observe("scope-two", wire, "responses") as any).comparisonAvailable, false);
   assert.doesNotMatch(JSON.stringify(changed), /private|long instructions|scope-one/);
+});
+
+test("wire tool diagnostics distinguish order, membership, schema and definition changes without recording names or content", () => {
+  for (const protocol of ["chat", "responses"]) {
+    const diagnostics = new PromptCacheDiagnostics();
+    const definition = (name: string, type = "string") => protocol === "responses"
+      ? { type: "function", name, description: "private description", parameters: { type: "object", properties: { secret: { type } } } }
+      : { type: "function", function: { name, description: "private description", parameters: { type: "object", properties: { secret: { type } } } } };
+    const observe = (tools: unknown[]) => diagnostics.observe("private scope", { tools }, protocol) as any;
+    const initial = observe([definition("private-a"), definition("private-b")]);
+    assert.equal(initial.toolCatalog.comparison, "initial");
+    assert.equal(observe([definition("private-a"), definition("private-b")]).toolCatalog.comparison, "unchanged");
+    const reordered = observe([definition("private-b"), definition("private-a")]);
+    assert.equal(reordered.toolCatalog.comparison, "order_only");
+    assert.deepEqual(reordered.toolCatalog.schemaChanged, []);
+    const schema = observe([definition("private-b"), definition("private-a", "number")]);
+    assert.equal(schema.toolCatalog.comparison, "definitions_changed");
+    assert.equal(schema.toolCatalog.schemaChanged.length, 1);
+    const revoked = observe([definition("private-a", "number"), definition("private-c")]);
+    assert.equal(revoked.toolCatalog.comparison, "membership_changed");
+    assert.equal(revoked.toolCatalog.removed.length, 1);
+    assert.equal(revoked.toolCatalog.added.length, 1);
+    assert.deepEqual(revoked.toolCatalog.changed, []);
+    const strict = observe([{ ...definition("private-a", "number"), strict: true }, definition("private-c")]);
+    assert.equal(strict.toolCatalog.changed.length, 1);
+    assert.deepEqual(strict.toolCatalog.schemaChanged, []);
+    assert.doesNotMatch(JSON.stringify([initial, reordered, schema, revoked, strict]), /private|secret|description/);
+    const oversized = observe(Array.from({ length: 300 }, (_, i) => definition(`tool-${i}`)));
+    assert.equal(oversized.toolCatalog.entries.length, 256);
+    assert.equal(oversized.toolCatalog.entriesTruncated, true);
+    assert.equal(oversized.toolCatalog.detailComparisonComplete, false);
+    assert.equal(oversized.toolCatalog.added, undefined);
+    observe([definition("duplicate"), definition("duplicate")]);
+    assert.equal(observe([definition("duplicate")]).toolCatalog.comparison, "unknown");
+  }
+});
+
+test("registry preserves wire comparisons across new adapters and isolates model, Run and phase", async t => {
+  t.mock.method(globalThis, "fetch", async () => new Response(JSON.stringify(responseFor(false)), { headers: { "content-type": "application/json" } }));
+  const registry = LlmProviderRegistry.fromConfigObject({ defaultProvider: "test", defaultModelKey: "one",
+    providers: { test: { kind: "openai-compatible", baseUrl: settings.baseUrl, apiKey: settings.apiKey, defaultModel: settings.model } },
+    models: { one: { providerKey: "test", providerModel: settings.model }, two: { providerKey: "test", providerModel: settings.model } } });
+  const profile = system("registry diagnostic test");
+  const run = { ...invocation, systemPrompt: profile.content, systemPromptSections: profile.promptSections,
+    runtimeContext: { id: "registry-context", phase: "execution" as const, ...renderPromptBlocks([{ key: "runtime.base", content: "authority" }]) },
+    promptLayout: "history-prefix-v1" as const };
+  const first = await registry.create("one").complete(run);
+  const next = await registry.create("one").complete(run);
+  assert.equal((first.promptDiagnostics?.attempts[0] as any).comparisonAvailable, false);
+  const comparison = next.promptDiagnostics?.attempts[0] as any;
+  assert.equal(comparison.comparisonAvailable, true);
+  assert.equal(comparison.components.instructions.unchanged, true);
+  assert.equal(comparison.historyContinuity.change, "unchanged");
+  for (const [model, candidate] of [["two", run], ["one", { ...run, runId: "different-run" }], ["one", { ...run, phase: "planning" as const }]] as const) {
+    const result = await registry.create(model).complete(candidate);
+    assert.equal((result.promptDiagnostics?.attempts[0] as any).comparisonAvailable, false);
+  }
 });
 
 test("durable request events include explicit cache reporting and per HTTP attempt diagnostics", async t => {

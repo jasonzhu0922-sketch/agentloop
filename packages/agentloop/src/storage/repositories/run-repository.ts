@@ -136,8 +136,8 @@ export class RunRepository {
       await this.state.records.remove("conversations", { id: conversationId, owner_user_id: ownerUserId });
     });
   }
-  async conversationTranscript(conversationId: string): Promise<Array<{ input: string; output: string | null }>> {
-    return (await this.topLevelRunsInConversation(conversationId)).map(row => ({ input: row.input, output: row.output }));
+  async conversationTranscript(conversationId: string): Promise<Array<Pick<RunRow, "input" | "output" | "status">>> {
+    return (await this.topLevelRunsInConversation(conversationId)).map(({ input, output, status }) => ({ input, output, status }));
   }
   async eventsByRun(runId: string): Promise<RunEventRow[]> { return await readRunEvents(this.state, runId); }
   async eventsByRunAfter(runId: string, afterSeq: number): Promise<RunEventRow[]> {

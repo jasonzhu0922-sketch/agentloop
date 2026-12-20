@@ -13,6 +13,7 @@ export const SKILL_AGENT_LOOP_ARTIFACT_KIND_VALUES = [
   "image",
   "audio",
   "code",
+  "generic_file",
   "none",
 ] as const;
 
@@ -36,6 +37,7 @@ export const SKILL_AGENT_LOOP_QA_KIND_VALUES = [
 
 export const SKILL_AGENT_LOOP_EXECUTION_PROFILE_VALUES = [
   "local_script",
+  "runtime_tool_use",
 ] as const;
 
 /**
@@ -77,8 +79,13 @@ export interface SkillAgentLoopMetadata {
   readonly intentExamples?: readonly string[];
   /** Evidence emitted by this Skill's source-reading execution interface. */
   readonly producesEvidenceKinds?: readonly SkillAgentLoopProducedEvidenceKind[];
-  /** Package names selected with this Skill before Planner invocation. */
+  /** Package names bound with this Skill before Plan admission. */
   readonly requiredSkillNames?: readonly string[];
+  /** Operation capability dependencies of this selected method. Registration
+   * owns implementations; this requirement never grants a Tool. */
+  readonly requiredToolCapabilities?: readonly string[];
+  /** Additional methods usable when supplied, never admission prerequisites. */
+  readonly optionalToolCapabilities?: readonly string[];
 }
 
 export const SKILL_AGENT_LOOP_METADATA_FIELDS = {
@@ -124,4 +131,6 @@ export const SKILL_AGENT_LOOP_METADATA_FIELDS = {
     required: false,
     type: "list",
   },
+  requiredToolCapabilities: { required: false, type: "list" },
+  optionalToolCapabilities: { required: false, type: "list" },
 } as const;

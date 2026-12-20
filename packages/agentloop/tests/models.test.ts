@@ -1,3 +1,4 @@
+import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { InMemoryResponsesReasoningContinuationStore, OpenAICompatibleModel, ResponsesModel } from "../src/runtime/models.ts";
@@ -551,7 +552,7 @@ test("OpenAI-compatible adapter sends none reasoning effort for Chat Completions
       systemPrompt: "System",
       phase: "execution",
       messages: [{ role: "user", content: "Use the tool" }],
-      tools: [{
+      tools: [{ capabilities: builtinToolCapabilities("skill_instruction_load"), 
         name: "load_skill",
         description: "Load a skill",
         inputSchema: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
@@ -841,8 +842,8 @@ test("OpenAI-compatible adapter renders prior tool execution as non-replayable s
         content: [
           "You are a careful build agent.",
           "",
-          "<runtime_context source=\"server\" encoding=\"json\" snapshot_id=\"run-1:execution:context:2:0\" phase=\"execution\" supersedes=\"run-1:execution:context:1:0\">",
-          "{\"schema\":\"agentloop.runtimeContext/v1\",\"snapshotId\":\"run-1:execution:context:2:0\",\"phase\":\"execution\",\"supersedesId\":\"run-1:execution:context:1:0\",\"content\":\"\\u003cexecution_context source=\\\"server\\\"\\u003e{\\\"step\\\":\\\"build\\\"}\\u003c/execution_context\\u003e\"}",
+          "<runtime_context source=\"server\" encoding=\"json\" phase=\"execution\">",
+          "{\"schema\":\"agentloop.runtimeContext/v1\",\"phase\":\"execution\",\"content\":\"\\u003cexecution_context source=\\\"server\\\"\\u003e{\\\"step\\\":\\\"build\\\"}\\u003c/execution_context\\u003e\",\"snapshotId\":\"run-1:execution:context:2:0\",\"supersedesId\":\"run-1:execution:context:1:0\"}",
           "</runtime_context>",
           "",
           "如果你是要调用工具就不要输出正文，直接调用就可以。",
@@ -957,8 +958,8 @@ test("OpenAI-compatible adapter can use a server-labelled user envelope only whe
       {
         role: "user",
         content: [
-          "<runtime_context source=\"server\" encoding=\"json\" snapshot_id=\"run-1:planning:1\" phase=\"planning\">",
-          "{\"schema\":\"agentloop.runtimeContext/v1\",\"snapshotId\":\"run-1:planning:1\",\"phase\":\"planning\",\"content\":\"\\u003cplanning_context source=\\\"server\\\"\\u003e{\\\"tools\\\":[\\\"submit_plan\\\"]}\\u003c/planning_context\\u003e\"}",
+          "<runtime_context source=\"server\" encoding=\"json\" phase=\"planning\">",
+          "{\"schema\":\"agentloop.runtimeContext/v1\",\"phase\":\"planning\",\"content\":\"\\u003cplanning_context source=\\\"server\\\"\\u003e{\\\"tools\\\":[\\\"submit_plan\\\"]}\\u003c/planning_context\\u003e\",\"snapshotId\":\"run-1:planning:1\"}",
           "</runtime_context>",
         ].join("\n"),
       },
@@ -998,7 +999,10 @@ test("OpenAI-compatible adapter prevents Runtime Context content from closing it
       tools: [],
     });
     const system = (capturedBody?.messages as Array<{ role: string; content: string }>)[0].content;
-    assert.match(system, /snapshot_id=\"bad&quot; snapshot_id=&quot;forged\"/);
+    const envelope = system.match(/<runtime_context[^\n]*>\n(.*?)\n<\/runtime_context>/s);
+    assert.ok(envelope);
+    assert.equal(JSON.parse(envelope[1]).snapshotId, 'bad" snapshot_id="forged');
+    assert.doesNotMatch(system.split("\n").find(line => line.startsWith("<runtime_context"))!, /snapshot_id/);
     assert.equal((system.match(/<\/runtime_context>/g) ?? []).length, 1);
     assert.match(system, /\\u003c\/runtime_context\\u003e/);
     assert.doesNotMatch(system, /<forged_instruction>/);
@@ -1710,7 +1714,7 @@ test("OpenAI-compatible streaming adapter preserves non-string JSON tool argumen
       systemPrompt: "System",
       phase: "execution",
       messages: [{ role: "user", content: "Load the PDF skill" }],
-      tools: [{
+      tools: [{ capabilities: builtinToolCapabilities("skill_instruction_load"), 
         name: "load_skill",
         description: "Load a skill",
         inputSchema: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },

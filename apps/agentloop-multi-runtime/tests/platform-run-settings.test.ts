@@ -70,7 +70,7 @@ test("authenticated admin save reaches Host startup and real Runs, while old Hos
     await assert.rejects(loadRouterRunSettings({ routerUrl: url, runtimeId: "host", token: "wrong-token" }), /denied/);
     await assert.rejects(loadRouterRunSettings({ routerUrl: url, runtimeId: "unknown-host", token }), /denied/);
     runtime = await start();
-    assert.equal((await api("POST", { expectedRevision: 0, assessmentMode: "model", promptLayout: "history-prefix-v1" })).status, 200);
+    assert.equal((await api("POST", { expectedRevision: 0, assessmentMode: "model", promptLayout: "history-prefix-v2" })).status, 200);
     const old = await runtime.runs.executeConversation("owner", "hello");
     assert.equal(old.status, "completed");
     assert.equal((await new CanonicalRunStateRepository(hostDb).get(old.id)).assessmentMode, "auto_approve");
@@ -81,8 +81,8 @@ test("authenticated admin save reaches Host startup and real Runs, while old Hos
     assert.equal((await new CanonicalRunStateRepository(hostDb).get(current.id)).assessmentMode, "model");
     assert.equal((await new CanonicalRunStateRepository(hostDb).get(old.id)).assessmentMode, "auto_approve");
     assert.ok(seen.some(invocation => invocation.tools.some(tool => tool.name === "submit_assessment")));
-    assert.ok(seen.every(invocation => invocation.promptLayout === "history-prefix-v1"));
-    const heartbeat = await fetch(url + "/v1/internal/runtimes/host/heartbeat", { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ status: "ready", activeRunCount: 0, queuedRunCount: 0, runSettings: { revision: 1, assessmentMode: "model", promptLayout: "history-prefix-v1" } }) });
+    assert.ok(seen.every(invocation => invocation.promptLayout === "history-prefix-v2"));
+    const heartbeat = await fetch(url + "/v1/internal/runtimes/host/heartbeat", { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ status: "ready", activeRunCount: 0, queuedRunCount: 0, runSettings: { revision: 1, assessmentMode: "model", promptLayout: "history-prefix-v2" } }) });
     assert.equal(heartbeat.status, 204);
     const snapshot = await (await api("GET")).json() as any;
     assert.equal(snapshot.runtimeNodes[0].runSettings.revision, 1);

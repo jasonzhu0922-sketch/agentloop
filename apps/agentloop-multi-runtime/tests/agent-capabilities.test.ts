@@ -46,7 +46,7 @@ test("actual Agent Host catalog reaches authenticated management detail with ker
     id: "workflow", description: "Domain workflow", command: "python3", script: "entry.py", actions: [{ id: "inspect", description: "Inspect business inputs",
       inputs: [], args: ["inspect"], result: "Inspection metadata", effect: "read", replayPolicy: "safe" }],
   }] }));
-  const runtime = await createAgentRuntime({ runtimeId: deployment.runtimeId, deployment, release, module: { manifest, prepare: () => ({ skillOptions: { skillDirectories: [domain] }, runOptions: { tools: [tool("business_tool")] } }) },
+  const runtime = await createAgentRuntime({ runtimeId: deployment.runtimeId, deployment, release, module: { manifest, prepare: () => ({ skillOptions: { skillDirectories: [domain] }, tools: [tool("business_tool")] }) },
     state: runtimePersistence(hostDb), catalogue: hostDb, namespace: "capabilities", workspaceRoot: join(root, "workspace"), archiveRoot: join(root, "archive"),
     skillOptions: { skillDirectories: [...bundledSkillDirectories(), custom] }, runOptions: { modelFactory: () => model, tools: [tool("host_tool")] },
     platformTools: [tool("mcp_fixture")], maxConcurrentRuns: 1, attachmentToken: "synthetic-attachment-token", authorize: async () => {}, moduleAccess: async () => ({ skillNames: ["*"] }) });
@@ -129,12 +129,10 @@ test("actual Agent Host catalog reaches authenticated management detail with ker
   assert.equal(await page.locator('#agent-settings').isVisible(), true);
   await page.getByRole('tab', { name: '部署版本', exact: true }).click();
   assert.equal(await page.locator('#agent-settings').isVisible(), false);
-  const historyPanel = page.locator('.agent-deployment-history');
-  assert.equal(await historyPanel.getAttribute('open'), null);
-  assert.equal(await historyPanel.getByText('business-old', { exact: true }).isVisible(), false);
-  await historyPanel.locator('summary').click();
-  assert.equal(await historyPanel.getByText('business-old', { exact: true }).isVisible(), true);
-  await historyPanel.locator('summary').click();
+  const deploymentPanel = page.locator('.agent-current-deployment');
+  await deploymentPanel.getByRole('heading', { name: '当前部署', exact: true }).waitFor();
+  assert.equal(await deploymentPanel.getByText(deployment.runtimeId, { exact: true }).isVisible(), true);
+  assert.equal(await deploymentPanel.getByText('business-old', { exact: true }).count(), 0);
   await page.getByRole('tab', { name: '概览', exact: true }).click();
   await page.getByRole('tab', { name: '概览', exact: true }).press('ArrowRight');
   assert.equal(await page.getByRole('tab', { name: '模型', exact: true }).getAttribute('aria-selected'), 'true');

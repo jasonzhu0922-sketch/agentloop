@@ -55,11 +55,34 @@ test("request-bound short references carry content explicitly and survive stream
 });
 
 test("new requests expose one current-item disposition without manual revision or action-completion state", () => {
-  const { definitions, protocol } = decisionContextToolDefinitions([{ name: "inspect", description: "Read", inputSchema: { type: "object" } }], true);
+  const { definitions, protocol } = decisionContextToolDefinitions([{ name: "inspect", description: "Read", inputSchema: { type: "object" } }]);
   assert.deepEqual((definitions[0].inputSchema as any).properties._agentloopContext.properties.updates.items, { type: "object" });
   const item = JSON.parse(protocol!).schema.properties.updates.items;
   assert.deepEqual(item.properties.disposition.enum, ["carry", "retain"]);
   for (const old of ["absorbs", "status", "replaces"]) assert.equal(item.properties[old], undefined);
+});
+
+test("stable optional update syntax cannot mint first-turn, empty, invented, foreign or unpresented evidence", () => {
+  for (const evidence of [[], ["invented"], ["previous-run-call"], ["source"]]) {
+    const result = derive([checkpoint("first", [update({ evidence })], { contextEvidenceToolCallIds: [] }), receipt("first")]);
+    assert.equal(result.items.length, 0);
+    assert.equal(result.archived.size, 0);
+    assert.equal(result.rejections.length, 1);
+    assert.equal(result.rejections[0].reason, evidence.length === 0 ? "invalid_context_item" : "uncommitted_or_out_of_scope_evidence");
+  }
+  for (const foreign of [{ runId: "other-run" }, { planId: "other-plan" }, { stepId: "other-step" }]) {
+    const result = derive([checkpoint("source", [], { identity: { ...basis.identity, ...foreign } }), receipt("source"),
+      checkpoint("next", [update({ evidence: ["source"] })], { contextEvidenceToolCallIds: ["source"] }), receipt("next")]);
+    assert.equal(result.items.length, 0);
+    assert.equal(result.rejections[0].reason, "uncommitted_or_out_of_scope_evidence");
+  }
+  const unpresented = derive([checkpoint("source"), receipt("source"),
+    checkpoint("next", [update({ evidence: ["source"] })], { contextEvidenceToolCallIds: [] }), receipt("next")]);
+  assert.equal(unpresented.items.length, 0);
+  assert.equal(unpresented.rejections[0].reason, "uncommitted_or_out_of_scope_evidence");
+  const optional = derive([checkpoint("first"), receipt("first")]);
+  assert.equal(optional.rejections.length, 0);
+  assert.equal(optional.items.length, 0);
 });
 
 test("exact Result identity binds to its unique visible producer; ambiguous identities and call-ID collisions do not bind", () => {

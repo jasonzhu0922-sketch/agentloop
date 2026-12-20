@@ -1,19 +1,20 @@
-import { testOwner } from "./runtime-test-helpers.ts";
+import { readActiveSkillBodies } from "./fixtures/prompt-context.ts";
+import { testOwner, TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
 import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import test from "node:test";
 import type { ModelAdapter, ModelInvocation, ModelResponse } from "../src/runtime/contracts.ts";
+import { compilePlanDraft } from "../src/planning/planner.ts";
+import { ModelStepAssessor } from "../src/planning/assessor.ts";
 import { RunService } from "../src/runtime/run-service.ts";
-import type { RuntimeTool } from "../src/tools/tool-registry.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
 import { removeSkillPackage } from "../src/skills/skill-package.ts";
 import { AppDatabase } from "../src/storage/database.ts";
 
 const ROOT = resolve(import.meta.dirname, "..", "..", "agentloop-skills");
 const SKILL_DIRECTORY = resolve(ROOT, "skills");
-const DELIVERY_TOOL = "test_generate_skill_delivery";
 
 interface SkillScenario {
   readonly skillName: "frontend-design";
@@ -59,346 +60,67 @@ const SCENARIOS: readonly SkillScenario[] = [
   },
 ];
 
-test("real frontend-design package requires exact Skill compliance after candidate repair", async (t) => {
-  const workspace = await fs.mkdtemp(join(tmpdir(), "agentloop-real-skill-compression-"));
-  const packageStore = join(workspace, ".agentloop", "skill-packages");
+test("real frontend-design retains exact instructions during result repair without Skill QA", async t => {
+  const workspace = await fs.mkdtemp(join(tmpdir(), "agentloop-real-skill-repair-"));
   const database = new AppDatabase(":memory:");
-  try {
-
-    const owner = testOwner();
-    const skills = new SkillService(database, {
-      packageStoreRoot: packageStore,
-      skillDirectory: SKILL_DIRECTORY,
+  t.after(async () => { await database.close(); await removeSkillPackage(workspace).catch(() => undefined); });
+  const owner = testOwner(), scenario = SCENARIOS[0]!;
+  const skills = new SkillService(database, { packageStoreRoot: join(workspace, "packages"), skillDirectory: SKILL_DIRECTORY });
+  await skills.refreshSkillDirectory();
+  const skill = (await skills.resolveForConversation(owner.user.id)).find(skill => skill.name === scenario.skillName)!;
+  assert.ok(skill);
+  let turns = 0, assessments = 0, exactBodyChecks = 0;
+  const model: ModelAdapter = { limits: TEST_MODEL_LIMITS, complete: async request => {
+    if (request.runId.startsWith("conversation-turn:")) return toolResponse("resolve", "resolve_conversation_turn", {
+      mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: scenario.task, evidenceStrategy: "none",
+      sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [],
+      requiredCapabilityReferences: [],
+      taskIntent: { operation: "create_artifact", deliverables: [{ targetId: "page", purpose: scenario.task, kind: "html", format: "html" }] },
     });
-    await skills.refreshSkillDirectory();
-    const available = await skills.listAvailable(owner.user.id);
-
-    for (const scenario of SCENARIOS) {
-      await t.test(`${scenario.skillName} uses exact loaded Skill instructions during candidate repair`, async () => {
-        const skill = available.find((candidate) => candidate.name === scenario.skillName);
-        assert.notEqual(skill, undefined);
-        const model = new CompressionComplianceModel(scenario, skill!.id);
-        const runs = new RunService({
-          database,
-          skills,
-          workspaceRoot: workspace,
-          tools: [createDeliveryTool(workspace, scenario)],
-          modelFactory: () => model,
-        });
-
-        const run = await runs.execute(owner.user.id, scenario.task, {
-          allowDangerousTools: true,
-        });
-        assert.equal(run.status, "completed");
-        assert.equal(run.output, scenario.finalOutput);
-        assert.equal(model.summaryCalls <= model.reloadCalls, true);
-        assert.equal(model.assessmentCalls, 2);
-        assert.equal(model.executionCalls, 4 + model.reloadCalls);
-
-        for (const file of scenario.deliveryFiles) {
-          assert.equal(await fs.readFile(join(workspace, file.path), "utf8"), file.content);
-        }
-
-        const { plan, assessments } = await runs.plan(owner.user.id, run.id);
-        assert.deepEqual(plan.selectedSkillIds, [skill!.id]);
-        assert.equal(plan.steps[0].skillIds[0], skill!.id);
-        assert.equal(assessments.length, 2);
-        assert.equal(assessments[0].approved, false);
-        assert.equal(assessments[0].skills[0].followed, false);
-        assert.equal(assessments[1].approved, true);
-        assert.equal(assessments[1].skills[0].followed, true);
-
-        const events = await runs.events(owner.user.id, run.id);
-        const activated = events.filter((event) => event.type === "skill.activated");
-        assert.equal(activated.length, 1);
-        assert.equal(activated.every((event) => event.data.name === scenario.skillName), true);
-        assert.equal(events.some((event) => event.type === "context.compacted"), false);
-        assert.equal(events.filter((event) => event.type === "skill.compliance.assessed").length, 2);
-        assert.equal(events.at(-1)?.type, "run.completed");
+    if (request.phase === "assessment") {
+      assessments++;
+      const view = JSON.parse(request.runtimeContext!.content.match(/<assessment_context source="server">\n([^\n]+)\n/)![1]!).resultContext;
+      assert.equal(view.limitations.semanticReview, "user_requirements_and_material_claims_against_supplied_sources_and_delivery");
+      assert.equal(Object.hasOwn(view, "skills"), false);
+      assert.ok(view.observations.resultContents.some((file: any) => file.content.includes("Find a crossing")));
+      const satisfied = view.result.output === scenario.finalOutput;
+      return toolResponse(`assess-${assessments}`, "submit_assessment", {
+        criteria: view.semanticRequirements.map(() => ({ satisfied, rationale: satisfied ? "The page and description satisfy the requested archive." : "The candidate does not describe the delivered page.",
+          contractCheck: { status: "valid", rationale: "Compare the delivered page with the user's request." } })),
+        feedback: satisfied ? "" : "Describe the delivered page and its user purpose.", repairPrerequisite: "existing_evidence",
       });
     }
-  } finally {
-    await database.close();
-    await removeSkillPackage(workspace).catch(() => undefined);
-  }
+    turns++;
+    const carrier = [...readActiveSkillBodies(request.runtimeContext?.content), request.systemPrompt, request.runtimeContext?.content, ...request.messages.map(message => message.content)].join("\n");
+    assert.ok(carrier.includes(skill.instructions), "The current exact Skill body remains visible during execution and repair");
+    exactBodyChecks++;
+    for (const probe of scenario.instructionProbes) assert.ok(carrier.includes(probe));
+    if (turns === 1) return toolResponse("write", "computer_write_file", { path: scenario.deliveryFiles[0]!.path, content: scenario.deliveryFiles[0]!.content });
+    if (turns === 2) return toolResponse("register", "register_artifacts", { files: [{ path: scenario.deliveryFiles[0]!.path }] });
+    return { content: turns === 3 ? "UNVERIFIED DRAFT" : scenario.finalOutput, finishReason: "stop", toolCalls: [] };
+  } };
+  const runs = new RunService({ database, skills, workspaceRoot: workspace, assessmentMode: "model", modelFactory: () => model,
+    plannerFactory: () => ({ plan: async task => compilePlanDraft({ schema: "agentloop.planDraft/v2", leaves: [{ key: "page", objective: scenario.task,
+      targetIds: ["page"], execution: { kind: "skills", bindings: [{ skillId: skill.id, role: "primary_builder", reason: "Design the requested page." }], additionalCapabilityIds: ["workspace_artifact_write"] } }] }, task) }),
+    assessorFactory: model => new ModelStepAssessor(model),
+  });
+  const run = await runs.executeConversation(owner.user.id, scenario.task, { allowDangerousTools: true }).catch(async error => { throw new Error(JSON.stringify((await runs.events(owner.user.id, error.details.runId)).filter(event => /failed|rejected/.test(event.type))), { cause: error }); });
+  const events = await runs.events(owner.user.id, run.id);
+  assert.equal(run.status, "completed", JSON.stringify(events.filter(event => /failed|rejected/.test(event.type))));
+  assert.equal(run.output, scenario.finalOutput + "\n\n[" + scenario.task + "](" + scenario.deliveryFiles[0]!.path + ")");
+  assert.equal(assessments, 2); assert.ok(exactBodyChecks >= 4);
+  const { plan, assessments: saved } = await runs.plan(owner.user.id, run.id);
+  assert.deepEqual(plan.selectedSkillIds, [skill.id]);
+  assert.deepEqual(saved.map(assessment => assessment.approved), [false, true]);
+  assert.ok(saved.every(assessment => assessment.skills.every(skill => skill.status === "not_assessed")));
+  assert.equal(events.filter(event => event.type === "tool.completed" && event.data.toolName === "computer_write_file").length, 1);
+  assert.equal(events.filter(event => event.type === "tool.completed" && event.data.toolName === "load_skill").length, 1);
+  const artifacts = await runs.processArtifacts(owner.user.id, run.id);
+  const registered = artifacts.find(artifact => artifact.registration)!;
+  assert.ok(registered);
+  assert.equal((await runs.readProcessArtifact(owner.user.id, run.id, registered.id)).content.toString(), scenario.deliveryFiles[0]!.content);
 });
 
-function createDeliveryTool(workspace: string, scenario: SkillScenario): RuntimeTool<unknown> {
-  return {
-    name: DELIVERY_TOOL,
-    description: "Controlled test-only delivery recorder for a Skill scenario.",
-    inputSchema: {
-      type: "object",
-      additionalProperties: false,
-      required: ["skillName"],
-      properties: { skillName: { type: "string" } },
-    },
-    executionMode: "exclusive",
-    replaySafe: false,
-    parse: (input) => {
-      if (input === null || typeof input !== "object" || Array.isArray(input)) {
-        throw new TypeError("delivery arguments must be an object");
-      }
-      const skillName = (input as Record<string, unknown>).skillName;
-      if (skillName !== scenario.skillName) throw new TypeError("delivery must name the bound Skill");
-      return { skillName };
-    },
-    execute: async () => {
-      for (const file of scenario.deliveryFiles) {
-        const output = join(workspace, file.path);
-        await fs.mkdir(dirname(output), { recursive: true });
-        await fs.writeFile(output, file.content, "utf8");
-      }
-      return {
-        skillName: scenario.skillName,
-        files: scenario.deliveryFiles.map((file) => file.path),
-        note: "Controlled delivery receipt; visual quality is not asserted by this runtime test.",
-      };
-    },
-  };
-}
-
-class CompressionComplianceModel implements ModelAdapter {
-  readonly limits = { contextWindowTokens: 40_000, maxOutputTokens: 1_024 } as const;
-  readonly scenario: SkillScenario;
-  readonly skillId: string;
-  plannerCalls = 0;
-  executionCalls = 0;
-  summaryCalls = 0;
-  assessmentCalls = 0;
-  reloadCalls = 0;
-  private deliveryRecorded = false;
-  private draftSubmitted = false;
-  private reloadedAfterSummary = false;
-
-  constructor(scenario: SkillScenario, skillId: string) {
-    this.scenario = scenario;
-    this.skillId = skillId;
-  }
-
-  async complete(request: ModelInvocation): Promise<ModelResponse> {
-    if (request.systemPrompt.includes("Planner for a Plan-first Runtime")) {
-      return this.plan(request);
-    }
-    if (request.systemPrompt.includes("context summarization component inside an agent runtime")) {
-      return this.summarize(request);
-    }
-    if (request.phase === "assessment") {
-      return this.assess(request);
-    }
-    return this.execute(request);
-  }
-
-  private plan(request: ModelInvocation): ModelResponse {
-    this.plannerCalls += 1;
-    assert.equal(this.plannerCalls, 1);
-    assert.deepEqual(request.tools.map((tool) => tool.name), ["submit_outcome_plan"]);
-    assert.match(request.runtimeContext?.content ?? "", new RegExp(`<name>${this.scenario.skillName}</name>`));
-    assert.match(request.runtimeContext?.content ?? "", /"availableCapabilities"/);
-    assert.doesNotMatch(request.runtimeContext?.content ?? "", new RegExp(DELIVERY_TOOL));
-    this.assertSkillIsNotVisible(request);
-    return toolResponse("planner-submit", "submit_outcome_plan", {
-      schema: "agentloop.outcomePlan/v2",
-      goal: this.scenario.task,
-      shape: "single_leaf",
-      selectedSkillRoles: [{
-        skillId: this.skillId,
-        role: "primary_builder",
-        reason: "The requested delivery must follow the selected real Skill package.",
-      }],
-      leaves: [{
-        id: `deliver-${this.scenario.skillName}`,
-        objective: this.scenario.criterion,
-        dependsOn: [],
-        role: "produce",
-        skillIds: [this.skillId],
-        requiredCapabilities: ["custom_tool_call"],
-        evidenceContract: {
-          requiredKinds: ["delivery_receipt"],
-          caveatPolicy: "none",
-        },
-      }],
-    });
-  }
-
-  private summarize(request: ModelInvocation): ModelResponse {
-    this.summaryCalls += 1;
-    const conversation = request.messages.map((message) => message.content).join("\n");
-    assert.match(conversation, /Exact Skill body omitted from compaction input; reload after compaction/);
-    this.assertSkillIsNotVisible(request);
-    return {
-      content: [
-        "## Goal",
-        this.scenario.task,
-        "",
-        "## Constraints & Preferences",
-        "- Reload the exact bound Skill after compaction.",
-        "",
-        "## Progress",
-        "### Done",
-        "- A controlled delivery receipt was recorded.",
-        "",
-        "### In Progress",
-        "- Candidate completion requires renewed Skill activation.",
-        "",
-        "### Blocked",
-        "- none",
-        "",
-        "## Key Decisions",
-        "- **Skill authority**: The compacted body must not be inferred from the summary.",
-        "",
-        "## Evidence",
-        "- The first load_skill result is preserved only as canonical evidence.",
-        "",
-        "## Next Steps",
-        "1. Reload the bound Skill before the final candidate.",
-        "",
-        "## Critical Context",
-        `- Bound Skill: ${this.scenario.skillName}.`,
-      ].join("\n"),
-      toolCalls: [],
-      finishReason: "stop",
-    };
-  }
-
-  private assess(request: ModelInvocation): ModelResponse {
-    this.assessmentCalls += 1;
-    assert.equal(request.messages.length, 0);
-    const assessmentInput = JSON.parse(contextPayload(request, "assessment_context")) as {
-      readonly skills: readonly {
-        readonly instructionSummary: string;
-        readonly description: string;
-        readonly instructions?: unknown;
-      }[];
-      readonly evidence: { readonly candidateOutput: string };
-      readonly contextSummary?: string;
-    };
-    assert.equal(assessmentInput.skills.length, 1);
-    assert.equal(typeof assessmentInput.skills[0].instructionSummary, "string");
-    assert.equal(assessmentInput.skills[0].instructionSummary.length > 0, true);
-    assert.equal(assessmentInput.skills[0].instructionSummary.length <= 700, true);
-    assert.equal("instructions" in assessmentInput.skills[0], false);
-    if (this.assessmentCalls === 1) {
-      assert.match(assessmentInput.evidence.candidateOutput, /INTENTIONALLY-OVERLONG-UNVERIFIED-DRAFT/);
-      return toolResponse("assessment-reject", "submit_assessment", {
-        criteria: [{
-          criterionId: "delivery_receipt",
-          satisfied: false,
-          contractCheck: { status: "valid", rationale: "The request requires a delivered result." },
-          rationale: "The first candidate is intentionally unverified and does not cite the controlled delivery.",
-          evidenceRefs: [],
-        }],
-        skills: [{
-          skillId: this.skillId,
-          status: "not_followed",
-          followed: false,
-          rationale: "The first candidate does not demonstrate the bound Skill's required design decisions.",
-          evidenceRefs: [],
-        }],
-        feedback: "Reload the exact Skill after compaction and submit a delivery-backed candidate.", failedBoundary: null,
-      });
-    }
-    assert.equal(this.assessmentCalls, 2);
-    assert.equal("contextSummary" in assessmentInput, false);
-    assert.equal(assessmentInput.evidence.candidateOutput, this.scenario.finalOutput);
-    return toolResponse("assessment-approve", "submit_assessment", {
-      criteria: [{
-        criterionId: "delivery_receipt",
-        satisfied: true,
-        contractCheck: { status: "valid", rationale: "The request requires a delivered result." },
-        rationale: "The final candidate cites the controlled delivery and its Skill-specific design decisions.",
-        evidenceRefs: ["candidateOutput", "test-record-delivery"],
-      }],
-      skills: [{
-        skillId: this.skillId,
-        status: "followed",
-        followed: true,
-        rationale: "The final candidate directly addresses the bound Skill's loaded requirements after renewed activation.",
-        evidenceRefs: ["candidateOutput", "load_skill"],
-      }],
-      feedback: "", failedBoundary: null,
-    });
-  }
-
-  private execute(request: ModelInvocation): ModelResponse {
-    this.executionCalls += 1;
-    const tools = request.tools.map((tool) => tool.name);
-    if (this.executionCalls === 1) {
-      assertExecutionTools(tools);
-      this.assertSkillIsNotVisible(request);
-      return toolResponse("step-load", "load_skill", { name: this.scenario.skillName });
-    }
-    if (!this.hasExactLoadedSkill(request)) {
-      assertExecutionTools(tools);
-      assert.match(request.runtimeContext?.content ?? "", /Reload any Skill you intend to continue applying/);
-      this.reloadedAfterSummary = true;
-      this.reloadCalls += 1;
-      return toolResponse("step-reload", "load_skill", { name: this.scenario.skillName });
-    }
-    if (!this.deliveryRecorded) {
-      assertExecutionTools(tools);
-      this.assertExactLoadedSkill(request);
-      this.deliveryRecorded = true;
-      return toolResponse("record-delivery", DELIVERY_TOOL, { skillName: this.scenario.skillName });
-    }
-    if (!this.draftSubmitted) {
-      assertExecutionTools(tools);
-      this.assertExactLoadedSkill(request);
-      this.draftSubmitted = true;
-      return {
-        content: `INTENTIONALLY-OVERLONG-UNVERIFIED-DRAFT\n${"draft ".repeat(5_000)}`,
-        toolCalls: [],
-        finishReason: "stop",
-      };
-    }
-    // File-producing Skills receive candidate-repair grace, so the final
-    // candidate is produced on a tool-enabled turn rather than a stripped
-    // convergence turn; the model still stops and is assessed normally.
-    assertExecutionTools(tools);
-    assert.doesNotMatch(request.runtimeContext?.content ?? "", /structured_summary/);
-    this.assertExactLoadedSkill(request);
-    return { content: this.scenario.finalOutput, toolCalls: [], finishReason: "stop" };
-  }
-
-  private hasExactLoadedSkill(request: ModelInvocation): boolean {
-    const content = [request.runtimeContext?.content ?? "", ...request.messages.map((message) => message.content)].join("\n");
-    return this.scenario.instructionProbes.every((probe) => new RegExp(escapeRegExp(probe)).test(content))
-      && new RegExp(`<skill_content [^>]*name=\"${this.scenario.skillName}\"`).test(content);
-  }
-
-  private assertExactLoadedSkill(request: ModelInvocation): void {
-    const content = [request.runtimeContext?.content ?? "", ...request.messages.map((message) => message.content)].join("\n");
-    for (const probe of this.scenario.instructionProbes) assert.match(content, new RegExp(escapeRegExp(probe)));
-    assert.match(content, new RegExp(`<skill_content [^>]*name=\"${this.scenario.skillName}\"`));
-  }
-
-  private assertSkillIsNotVisible(request: ModelInvocation): void {
-    const content = [request.systemPrompt, request.runtimeContext?.content ?? "", ...request.messages.map((message) => message.content)].join("\n");
-    for (const probe of this.scenario.instructionProbes) assert.doesNotMatch(content, new RegExp(escapeRegExp(probe)));
-  }
-}
-
-function contextPayload(request: ModelInvocation, tag: string): string {
-  const match = (request.runtimeContext?.content ?? "").match(new RegExp(`<${tag}[^>]*>\\n([\\s\\S]*?)\\n</${tag}>`));
-  assert.ok(match?.[1], `${tag} must be present in the server Runtime Context`);
-  return match[1];
-}
-
-function toolResponse(id: string, name: string, argumentsValue: unknown): ModelResponse {
-  return {
-    content: "",
-    finishReason: "tool_calls",
-    toolCalls: [{ id, name, arguments: argumentsValue }],
-  };
-}
-
-function assertExecutionTools(tools: readonly string[]): void {
-  assert.equal(tools.includes(DELIVERY_TOOL), true);
-  assert.equal(tools.includes("load_skill"), true);
-  assert.equal(tools.includes("submit_plan"), false);
-  assert.equal(tools.includes("submit_assessment"), false);
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function toolResponse(id: string, name: string, args: unknown): ModelResponse {
+  return { content: "", finishReason: "tool_calls", toolCalls: [{ id, name, arguments: args }] };
 }

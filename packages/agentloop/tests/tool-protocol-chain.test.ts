@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { DefaultStepExecutionStrategy } from '../src/runtime/step-execution-strategy.ts';
 import { runAgentLoop } from '../src/runtime/agent-loop.ts';
 import { createCapabilityGrant } from '../src/runtime/capability-grant.ts';
 import { ToolRegistry } from '../src/tools/tool-registry.ts';
@@ -21,15 +22,101 @@ import { coalesceProviderToolCalls, reconcileToolOutcomes } from '../src/runtime
 import { toolEventOutcome, toolEventReceipt } from '../src/runtime/tool-event-outcome.ts';
 import { ContextAssembler } from '../src/runtime/context-assembler.ts';
 import { createToolReceipt, defineToolOutput } from '../src/runtime/tool-output-protocol.ts';
+import { unchangedInvocationReceiptIdentity, unchangedSuccessfulInvocationIdentity } from '../src/runtime/execution-progress.ts';
 
 const limits = { contextWindowTokens: 1000000, maxOutputTokens: 4096 };
 const call = (id: string, n = 1) => ({ id, name: 'query', arguments: { n } });
+
+const commandReceipt = (stdout = 'exact computation: 42') => ({ exitCode: 0, signal: null, stdout, stderr: '',
+  fileChanges: [], fileChangesTruncated: false, truncated: false,
+  executionReceipt: { schema: 'agentloop.commandExecutionReceipt/v1', startState: 'started', completionState: 'exited',
+    effectScope: 'unbounded', workspaceFileChanges: { coverage: 'complete', count: 0 } } });
+
+test('receipt continuity excludes only its owning Result address and preserves foreign references and delegated method identity', () => {
+  const ref=(n:number)=>({schema:'agentloop.resultRef/v1' as const,resultId:`rr_${n.toString().padStart(8,'0')}-1111-4111-8111-111111111111`});
+  const evidence=(n:number,embedded=ref(n))=>({toolCallId:`receipt-${n}`,toolName:'computer_run_command',invokedToolName:'compute_selected',
+    result:JSON.stringify({...commandReceipt(),resultRef:embedded}),resultRef:ref(n),isError:false,
+    invocationStatus:'completed' as const,operationStatus:'succeeded' as const});
+  const invocation={id:'receipt-1',name:'compute_selected',arguments:{selection:'A'}};
+  const first=unchangedInvocationReceiptIdentity(evidence(1),invocation);
+  assert.ok(first);
+  assert.equal(first,unchangedInvocationReceiptIdentity(evidence(2),{...invocation,id:'receipt-2'}));
+  assert.notEqual(first,unchangedInvocationReceiptIdentity(evidence(2,ref(3)),invocation),
+    'a referenced business Result is not the owning transport address');
+  assert.equal(unchangedInvocationReceiptIdentity(evidence(1),{...invocation,name:'another_method'}),undefined);
+});
+
+test('replay-safe computation continuity ignores a new Runtime Result wrapper', () => {
+  const call = { id: 'compute-1', name: 'computer_compute_table', arguments: { queries: [{ operation: 'count_rows' }] } };
+  const first = { toolCallId: 'compute-1', toolName: call.name, result: JSON.stringify({ schema: 'agentloop.tableComputation/v1', results: [{ value: 4 }] }), resultRef: { schema: 'agentloop.resultRef/v1' as const, resultId: 'rr_first-1111-4111-8111-111111111111' }, isError: false, invocationStatus: 'completed' as const, operationStatus: 'succeeded' as const };
+  const second = { ...first, toolCallId: 'compute-2', resultRef: { schema: 'agentloop.resultRef/v1' as const, resultId: 'rr_second-1111-4111-8111-111111111111' } };
+  assert.equal(unchangedSuccessfulInvocationIdentity(first, call, new Set(), true), unchangedSuccessfulInvocationIdentity(second, { ...call, id: 'compute-2' }, new Set(), true));
+});
+
+test('replay-safe results with no observation adapter enter synthesis and review', async () => {
+  let calls = 0;
+  const events: any[] = [];
+  const registry = new ToolRegistry([{ name: 'compute', description: 'bounded computation', effect: 'write',
+    inputSchema: { type: 'object' }, executionMode: 'parallel', replaySafe: true, parse: value => value,
+    execute: async () => ({ schema: 'computation/v1', value: 42 }) }]);
+  await assert.rejects(() => runAgentLoop({ runId: grant.runId, systemPrompt: 'compute', input: 'compute', grant: {
+    ...grant, allowedToolNames: new Set(['compute']) }, tools: registry, maxSteps: 10, deferFailureReport: true,
+    emit: event => { events.push(event); }, model: { limits, complete: async () => {
+      calls++;
+      return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: `compute-${calls}`, name: 'compute', arguments: { selection: 'same' } }] };
+    } } }), (error: any) => error.details?.reason === 'unchanged_observation_after_synthesis_request');
+  assert.equal(calls, 3);
+  assert.equal(events.filter(event => event.type === 'runtime.observation_synthesis_requested').length, 1);
+  assert.equal(events.filter(event => event.type === 'runtime.review_snapshot.created').length, 1);
+});
 const grant = createCapabilityGrant({ actorUserId: 'owner', runId: 'chain', planId: 'plan', stepId: 'step', depth: 0,
   allowedToolNames: ['query'], allowedSkillIds: [] });
 function tools(execute: () => Promise<unknown>) {
   return new ToolRegistry([{ name: 'query', description: 'neutral operation', inputSchema: { type: 'object' },
     executionMode: 'exclusive', replaySafe: false, parse: value => value, execute }]);
 }
+
+test('aa952fb7: identical successful command receipts enter synthesis then shared review without a source-equivalence claim', async () => {
+  let effects = 0;
+  const events: any[] = [];
+  await assert.rejects(() => runAgentLoop({ runId: grant.runId, systemPrompt: 'Complete the current user request', input: 'Use the computed value to create the result', grant,
+    tools: tools(async () => { effects++; return commandReceipt(); }), maxSteps: 20, deferFailureReport: true,
+    emit: event => { events.push(event); }, model: { limits, complete: async request => {
+      if (effects === 2) {
+        assert.ok(request.tools.some(tool => tool.name === 'query'), 'first synthesis keeps legal local method choices');
+        assert.match(request.runtimeContext!.content, /not proof of source equivalence/);
+        assert.match(JSON.stringify(request), /exact computation: 42/);
+      }
+      return { content: '', finishReason: 'tool_calls', toolCalls: [call('opaque-' + effects)] };
+    } } }), (error: any) => error.details?.reason === 'unchanged_observation_after_synthesis_request');
+  assert.equal(effects, 3, 'success without changed receipts cannot loop until the step budget');
+  const synthesis = events.filter(event => event.type === 'runtime.observation_synthesis_requested');
+  assert.equal(synthesis.length, 1);
+  assert.equal(synthesis[0].data.basis, 'invocation_receipt_only');
+  assert.equal(events.some(event => event.type === 'execution.failure_observed'), false);
+  assert.equal(events.some(event => event.type === 'loop.provisional_output_observed'), false);
+  assert.ok(events.some(event => event.type === 'runtime.review_snapshot.created'));
+});
+
+for (const change of ['output', 'workspace'] as const) test(`changed ${change} is preserved without an opaque-receipt repeat claim`, async () => {
+  let effects = 0;
+  const events: any[] = [];
+  const result = await runAgentLoop({ runId: grant.runId, systemPrompt: 'Use current exact results', input: 'Read the changing result', grant,
+    tools: tools(async () => {
+      const value: any = commandReceipt(change === 'output' ? `value-${++effects}` : 'same stdout');
+      if (change === 'workspace') {
+        effects++;
+        value.fileChanges = [{ path: 'result.txt', afterSha256: String(effects).repeat(64) }];
+        value.executionReceipt.workspaceFileChanges.count = 1;
+      }
+      return value;
+    }), maxSteps: 5, emit: event => { events.push(event); }, model: { limits, complete: async () => effects < 3
+      ? { content: '', finishReason: 'tool_calls', toolCalls: [call('changed-' + effects)] }
+      : { content: 'The observed current result is available.', finishReason: 'stop', toolCalls: [] } } });
+  assert.equal(effects, 3);
+  assert.match(result.output, /current result/);
+  assert.equal(events.some(event => event.type === 'runtime.observation_synthesis_requested'), false);
+});
 
 test('duplicate batch identities are rejected before any tool effect', async () => {
   let effects = 0;
@@ -63,7 +150,7 @@ test('committed Result survives history sink failure without a second model turn
       tools: tools(async () => ({ value: ++effects })), maxSteps: 3,
       actionTracker: { executeToolCall: async (input, operation) => {
         let resultRef: any;
-        const value = await actions.execute({ runId: grant.runId, planId: 'plan', stepId: 'step', kind: 'tool_call', replayPolicy: 'unsafe', deadlineMs: 5000,
+        const value = await actions.execute({ runId: grant.runId, planId: 'plan', stepId: 'step', kind: 'tool_call',  deadlineMs: 5000,
           metadata: { toolCallId: input.toolCallId, toolName: input.toolName }, resultFailureCode: toolOperationFailureCode,
           prepareResult: async (value, action) => {
             const result = createRuntimeResult({ kind: 'tool', producer: { runId: grant.runId, planId: 'plan', stepId: 'step', actionId: action.id,
@@ -116,7 +203,7 @@ test('committed Result survives history sink failure without a second model turn
       const ledger = await host.runtimeEvents(grant.runId);
       assert.equal(ledger.filter((e: any) => e.type === 'tool.completed' && e.data.toolCallId === 'committed').length, 1);
       const pausedAction = (await actions.list(grant.runId)).find(action => action.state === 'recovery_required')!;
-      assert.equal(pausedAction.replayPolicy, 'safe');
+      assert.equal(pausedAction.metadata.reason, 'tool_result_handoff_failed');
       assert.equal(pausedAction.metadata.executionAlreadyCommitted, true);
       assert.equal((await database.prepare('SELECT status FROM runs WHERE id=?').get(grant.runId)).status, 'running');
     } finally { await rm(workspaceRoot, { recursive: true, force: true }); }
@@ -151,7 +238,7 @@ test('unknown operation stays unknown in the persisted Action outcome and effect
     const actions = new RuntimeActionRepository(database);
     await database.prepare("INSERT INTO plans(id,run_id,version,goal,selected_skill_ids_json,input_bindings_json,status,created_at,updated_at) VALUES('plan','chain',1,'test','[]','[]','running',?,?)").run(Date.now(), Date.now());
     let ref: any;
-    await actions.execute({ runId: 'chain', planId: 'plan', stepId: 'step', kind: 'tool_call', replayPolicy: 'unsafe', deadlineMs: 5000, resultFailureCode: toolOperationFailureCode,
+    await actions.execute({ runId: 'chain', planId: 'plan', stepId: 'step', kind: 'tool_call',  deadlineMs: 5000, resultFailureCode: toolOperationFailureCode,
       prepareResult: async (value, action) => {
         const saved = createRuntimeResult({ kind: 'tool', producer: { runId: 'chain', planId: 'plan', stepId: 'step', actionId: action.id },
           value, publication: { status: 'committed' } }); ref = saved.ref; return saved;
@@ -159,7 +246,7 @@ test('unknown operation stays unknown in the persisted Action outcome and effect
       async () => ({ toolOutput: { schema: 'agentloop.toolOutput/v1', operation: { status: 'unknown' } } }));
     const action = (await actions.list('chain'))[0];
     assert.equal(action.state, 'succeeded', 'closed invocation state remains compatible');
-    assert.equal(action.effectState, 'unknown');
+    assert.equal(Object.hasOwn(action, 'effectState'), false);
     assert.equal((action.metadata.toolOperationOutcome as any).status, 'unknown');
     assert.equal((await new RuntimeResultRepository(database).validateRecoveryHandoff({ runId: 'chain', ownerUserId: 'owner', resultId: ref.resultId })).reason,
       'source_operation_not_successful');
@@ -361,4 +448,43 @@ test('persisted failure events quarantine a newly captured equivalent handle aft
   initialExecutionFailureGuardState:state,model:{limits,complete:async()=>({content:'',finishReason:'tool_calls',toolCalls:[{id:'after-'+(++turns),name:'query',arguments:{handle:'fresh-after-restart'}}]})}}),
   (error:any)=>error.details?.reason==='execution_failure_circuit_open');
  assert.equal(effects,2,'reconstructed guard never replays the unchanged operation');
+});
+
+test('a repeated observation keeps the admitted methods for alternative evidence and dispatch', async () => {
+  const strategy = new DefaultStepExecutionStrategy();
+  const catalogs: string[][] = [];
+  let attempts = 0, executions = 0;
+  const registry = new ToolRegistry(['query', 'read_result'].map(name => ({
+    name, description: name, effect: 'read' as const, inputSchema: { type: 'object' },
+    executionMode: 'exclusive' as const, replaySafe: true, parse: (value: unknown) => value,
+    ...(name === 'read_result' ? { publishesRuntimeResult: false, availableDuringCompletionPreparation: true } : {}),
+    execute: async () => { executions++; return { value: 42 }; },
+  })));
+  await runAgentLoop({ runId: grant.runId, input: 'audit', systemPrompt: 'audit', maxSteps: 6, tools: registry,
+    grant: { ...grant, allowedToolNames: new Set(['query', 'read_result']) },
+    deliveryTargets: [{ targetId: 'answer', purpose: 'audit', surface: 'conversation', kind: 'text',
+      expectedCount: 1, terminalRequired: true, status: 'open', ownerStepIds: ['step'] }],
+    actionTracker: { executeToolCall: async (_input, operation) => ({ value: await operation(),
+      resultRef: { schema: 'agentloop.resultRef/v1', resultId: `rr_0000000${attempts}-1111-4111-8111-111111111111` } }) },
+    stepExecutionStrategy: { id: strategy.id, prepareModelStep(input) {
+      catalogs.push(input.availableTools.map(tool => tool.name));
+      return strategy.prepareModelStep(input);
+    } },
+    model: { limits, complete: async request => {
+      attempts++;
+      assert.deepEqual(request.tools.map(tool => tool.name).sort(), [...catalogs.at(-1)!].sort());
+      if (attempts === 3) {
+        assert.deepEqual(catalogs.at(-1), catalogs[0]);
+        assert.match(request.runtimeContext!.content, /same arguments and execution receipts/);
+        return { content: '', finishReason: 'tool_calls', toolCalls: [{ ...call("inspect"), name: "read_result" }] };
+      }
+      if (attempts === 4) {
+        assert.deepEqual([...catalogs.at(-1)!].sort(), ['query', 'read_result']);
+        return { content: '42', finishReason: 'stop', toolCalls: [] };
+      }
+      return { content: '', finishReason: 'tool_calls', toolCalls: [call('duplicate-' + attempts)] };
+    } },
+  });
+  assert.equal(attempts, 4);
+  assert.equal(executions, 3);
 });

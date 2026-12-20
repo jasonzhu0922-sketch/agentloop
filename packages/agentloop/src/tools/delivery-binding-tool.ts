@@ -26,7 +26,7 @@ export function createDeliveryBindingTool(products: WorkProductContext, scope: C
   const bound = (grant: CapabilityGrant) => grant.actorUserId === scope.actorUserId && grant.runId === scope.runId
     && grant.planId === scope.planId && grant.stepId === scope.stepId;
   return {
-    name: DELIVERY_BINDING_CAPABILITY.name, effect: DELIVERY_BINDING_CAPABILITY.effect, executionMode: "exclusive", replaySafe: true,
+    name: DELIVERY_BINDING_CAPABILITY.name, scopeRole: "delivery", effect: DELIVERY_BINDING_CAPABILITY.effect, executionMode: "exclusive", replaySafe: true,
     description: DELIVERY_BINDING_CAPABILITY.description,
     inputSchema, isAvailableInGrant: bound,
     parse: value => { validateSkillInput(value, inputSchema); return value; },

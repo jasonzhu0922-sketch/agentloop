@@ -13,7 +13,7 @@ const app = await readFile(new URL('../../web/user/app.js', import.meta.url), 'u
 const part = (start, end) => app.slice(app.indexOf(start), app.indexOf(end, app.indexOf(start)));
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
 const fixture = `
-import { renderProcess } from './packages/agentloop-conversation-ui/process.js';
+import { renderProcess, revealPlan } from './packages/agentloop-conversation-ui/process.js';
 import { renderHumanLoop as renderInlineHumanLoop, bindHumanLoop } from './packages/agentloop-conversation-ui/human-loop.js';
 import { liveProgressForEvent } from './apps/agentloop-multi-runtime/web/user/projections/assistant-event-projection.js';
 import { assistantMessagePresentation, completedArtifactSummary, terminalAwarePlanStepStatus } from './apps/agentloop-multi-runtime/web/user/presentation/assistant-message-presentation.js';
@@ -159,12 +159,12 @@ try {
   await page.screenshot({path:resolve(outputDir,'live-desktop-flow.png'),fullPage:true});
   await page.evaluate(()=>{qa.conversation.messages[2].humanLoop.revision=2;qa.render();});
   assert.equal(await field.inputValue(),'');
-  await page.evaluate(()=>{const turn=qa.conversation.messages[2];turn.status='completed';turn.processOpen=false;turn.humanLoop=undefined;turn.text='**最终回答**：对话流已统一。';turn.completedAt=125900;turn.artifacts=Array.from({length:8},(_,i)=>({id:'f'+i,name:'报告-'+i+'.html',bytes:1200,role:i===5?'final':'process',verification:{delivery:i===5?'committed':'uncommitted'},previewable:true}));qa.render();});
+  await page.evaluate(()=>{const turn=qa.conversation.messages[2];turn.status='completed';turn.processOpen=false;turn.humanLoop=undefined;turn.text='**最终回答**：对话流已统一。';turn.completedAt=125900;turn.artifacts=Array.from({length:8},(_,i)=>({id:'f'+i,name:'报告-'+i+'.html',bytes:1200,role:i>=4?'final':'process',verification:{delivery:i>=4?'committed':'uncommitted'},previewable:true}));qa.render();});
   assert.equal(await page.locator('[data-assistant-message="live"] .execution-process').isVisible(),false);
   assert.equal(await page.locator('[data-assistant-message="live"] .live-output-text strong').textContent(),'最终回答');
   assert.equal(await page.locator('[data-artifact-card]').count(),3);
   await page.locator('[data-artifacts-toggle]').click();
-  assert.equal(await page.locator('[data-artifact-card]').count(),8);
+  assert.deepEqual(await page.locator('[data-artifact-card]').evaluateAll(cards => cards.map(card => card.dataset.artifactCard)), ['f4', 'f5', 'f6', 'f7']);
   for(const width of [1280,390]) {
     await page.setViewportSize({width,height:960});
     await page.evaluate(()=>window.scrollTo(0,0));

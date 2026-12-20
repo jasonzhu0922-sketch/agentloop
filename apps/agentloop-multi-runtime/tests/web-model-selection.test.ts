@@ -94,7 +94,7 @@ test("requested selection survives history projection and browser recovery indep
 test("page wiring restores history after hydration and resets a new chat with a cached catalog", async () => {
   const app = await readFile(new URL("../web/user/app.js", import.meta.url), "utf8");
   let active = { id: "a", messages: [] as Array<{ id: string; role: string; requestedModelKey?: string }> };
-  let context = cloud;
+  let context = { ...cloud, agentId: "general-agent" };
   const select = { value: "", innerHTML: "", disabled: false };
   const catalogSource = app.slice(app.indexOf("const modelCatalog = createModelCatalog("), app.indexOf("// Compatibility bridge"));
   const syncSource = app.slice(app.indexOf("function syncModelSelection()"), app.indexOf("async function loadModels()"));
@@ -115,6 +115,23 @@ test("page wiring restores history after hydration and resets a new chat with a 
   await page.modelCatalog.load(context); // Same context: no catalog onChange callback.
   page.syncModelSelection();
   assert.equal(select.value, "cloud-first");
+});
+
+test("switching from a historical conversation refreshes its scoped catalog and ignores late responses", async () => {
+  const app = await readFile(new URL("../web/user/app.js", import.meta.url), "utf8");
+  const contextSource = app.slice(app.indexOf("function modelCatalogContext()"), app.indexOf("function syncModelSelection()"));
+  let active: any = { id: "old", historySource: "router" };
+  const sandbox = { sessionState: { user: { id: "u" }, authToken: "token" }, selectedAgentId: "report-agent", activeConversation: () => active };
+  const context = vm.runInNewContext(`${contextSource}\nmodelCatalogContext`, sandbox);
+  const old = context(); active = { id: "new" }; const current = context();
+  assert.notEqual(old.key, current.key); assert.equal(old.conversationId, "old"); assert.equal(current.conversationId, undefined);
+  let resolveOld!: (value: any[]) => void;
+  const seen: any[] = []; const requests: any[] = [];
+  const catalog = createModelCatalog({ fetchModels: (scope: any) => { requests.push(scope); return scope.conversationId ? new Promise<typeof cloudModels>(resolve => { resolveOld = resolve; }) : Promise.resolve(cloudModels); }, onChange: (state: any) => seen.push(state) });
+  const first = catalog.load(old); await Promise.resolve();
+  await catalog.load(current); resolveOld([]); await first;
+  assert.equal(requests[0].conversationId, "old"); assert.equal(requests[1].conversationId, undefined);
+  assert.deepEqual(seen.at(-1).models, cloudModels); assert.equal(catalog.accepts(current, "cloud-first"), true);
 });
 
 

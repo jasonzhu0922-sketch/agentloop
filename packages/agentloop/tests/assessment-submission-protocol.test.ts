@@ -1,9 +1,11 @@
+import { registeredTestTools } from "./registered-runtime-tools.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { fromJSONSchema } from "zod";
 import { ModelStepAssessor } from "../src/planning/assessor.ts";
 import { assessmentRepairDetails, assessmentRepairPath, assessmentRepairTool } from "../src/planning/assessment-repair.ts";
-import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
+import { bindCanonicalPlan, createCanonicalRunState, startCanonicalStep } from "../src/runtime/canonical-run-state.ts";
+import { admitPlan } from "../src/planning/admission.ts";
 import { understandTask } from "../src/runtime/task-intent.ts";
 import { OpenAICompatibleModel, ResponsesModel } from "../src/runtime/models.ts";
 import { AppError } from "../src/shared/errors.ts";
@@ -20,88 +22,46 @@ import { SkillService } from "../src/skills/skill-service.ts";
 import { AssessmentCheckpoints } from "../src/runtime/assessment-checkpoint.ts";
 import { runtimePersistence } from "../src/storage/runtime-records.ts";
 
-function inputFor(domain = "research"): StepAssessmentInput {
-  const output = `Report the observed ${domain} value with its uncertainty.`;
-  return { runId: "protocol", planId: "plan", attempt: 1,
-    canonicalState: createCanonicalRunState({ runId: "protocol", userInput: output, understanding: understandTask({ objective: output }), now: 1 }),
-    step: { id: "answer", objective: output, successCriteria: [{ id: "answer", description: output, source: "task", verification: "model_judged" }],
-      executionBinding: { targetIds: [] } }, skills: [], evidence: { candidateOutput: output, toolCalls: [], modelSteps: 1 },
-  } as unknown as StepAssessmentInput;
+function inputFor(): StepAssessmentInput {
+  const output = "Report the observed value with its uncertainty.";
+  const state = createCanonicalRunState({ runId: "protocol", userInput: output,
+    understanding: understandTask({ objective: output }), now: 1 });
+  const plan = admitPlan({ runId: state.runId, canonicalState: state, availableSkills: [], availableToolNames: new Set(), availableTools: registeredTestTools(new Set()),
+    proposal: { goal: output, selectedSkillIds: [], steps: [{ id: "answer", objective: output, dependencies: [],
+      skillIds: [], requiredCapabilities: [], targetIds: [],
+      successCriteria: [{ id: "answer", description: output, source: "task", verification: "model_judged" }] }] } });
+  const step = plan.steps[0]!;
+  return { runId: state.runId, planId: plan.id, attempt: 1,
+    canonicalState: startCanonicalStep(bindCanonicalPlan(state, plan, 2), step.id, 3),
+    step, skills: [], evidence: { candidateOutput: output, toolCalls: [], modelSteps: 1 } } as StepAssessmentInput;
 }
 function submission(input: StepAssessmentInput, satisfied = true): any {
-  return { criteria: input.step.successCriteria.map(c => ({ criterionId: c.id, satisfied, rationale: "The supplied observation supports this judgment.",
-    evidenceRefs: ["candidateOutput"], contractCheck: { status: "valid", rationale: "Matches the user request." } })),
-  skills: input.skills.map(s => ({ skillId: s.id, status: "not_assessed", followed: false, rationale: "QA is outside this request.", evidenceRefs: [] })),
-  claimDependencies: [], feedback: satisfied ? "" : "The requested fact is not established.", failedBoundary: null, concernResolutions: [] };
+  return { criteria: input.step.successCriteria.filter(c => c.verification !== "runtime_verified").map(() => ({
+    satisfied, rationale: "The supplied observation supports this judgment.",
+    contractCheck: { status: "valid", rationale: "Matches the user request." } })),
+    feedback: satisfied ? "" : "The requested fact is not established.", repairPrerequisite: "existing_evidence" };
 }
 const call = (name: string, args: unknown): ModelResponse => ({ content: "", finishReason: "tool_calls", toolCalls: [{ id: "submission", name, arguments: args }] });
 const directive = (request: ModelInvocation) => JSON.parse(request.runtimeContext!.content.match(/<runtime_directive>\n([^\n]+)\n/)![1]!).assessmentRepair;
 const context = (request: ModelInvocation) => JSON.parse(request.runtimeContext!.content.match(/<assessment_context source="server">\n([^\n]+)\n/)![1]!);
 
-for (const domain of ["code", "research", "analysis", "document"]) test(`${domain}: first generation receives schema-derived root/row identities with no preapproved values`, async () => {
-  const input = { ...inputFor(domain), skills: [{ id: "private:source", name: "source", contentHash: "hash", version: 1 } as any] }; let turns = 0;
+test("first generation uses typed ID-free judgments without preapproved values or Skill QA", async () => {
+  const input = inputFor(); let turns = 0;
   const result = await new ModelStepAssessor({ limits: TEST_MODEL_LIMITS, async complete(request) {
     turns++;
     const guide = context(request).submissionContract;
     const tool = request.tools.find(t => t.name === "submit_assessment")!;
     const schema = tool.inputSchema as any;
     assert.equal(tool.strict, true);
-    assert.equal(schema.properties.arguments, undefined);
+    assert.deepEqual(schema.required, ["criteria", "feedback", "repairPrerequisite"]);
     assert.deepEqual(guide.root.requiredFields, schema.required);
-    assert.deepEqual(guide.criteria.exactIds, ["answer"]);
-    assert.deepEqual(guide.skills.exactIds, ["private:source"]);
-    assert.deepEqual(guide.criteria.requiredRowFields, schema.properties.criteria.items.required);
-    assert.equal(guide.criteria.fieldTypes.satisfied, "boolean");
-    assert.equal(guide.skills.fieldTypes.followed, "boolean");
+    assert.equal(schema.properties.criteria.items.properties.criterionId, undefined);
+    assert.equal(schema.properties.skills, undefined);
     assert.equal(JSON.stringify(guide).includes('"satisfied":true'), false);
     const args = submission(input); fromJSONSchema(schema).parse(args);
     return call(tool.name, args);
   } }).assess(input);
   assert.equal(turns, 1); assert.equal(result.approved, true);
-});
-
-test("first-generation schema describes each field's actual evidence policy and parser bounds", async () => {
-  const input = { ...inputFor(), skills: [{ id: "private:source", name: "source", contentHash: "hash", version: 1 } as any] };
-  let turns = 0;
-  const result = await new ModelStepAssessor({ limits: TEST_MODEL_LIMITS, async complete(request) {
-    turns++;
-    const schema = request.tools.find(t => t.name === "submit_assessment")!.inputSchema as any;
-    const fields = schema.properties;
-    const criterion = fields.criteria.items.properties;
-    const skill = fields.skills.items.properties;
-    const claim = fields.claimDependencies.items.properties;
-    const boundary = fields.failedBoundary.anyOf.find((branch: any) => branch.type === "object").properties;
-    const concern = boundary.evidenceConcerns.items.properties;
-    for (const ref of [criterion.evidenceRefs, claim.evidenceRefs, claim.scope.properties.evidenceRefs, boundary.reusableEvidenceRefs]) {
-      assert.match(ref.description, /Skill instruction handles and gap-only references are NOT allowed/);
-      assert.match(ref.description, /bounded examples are not an exhaustive enum/);
-      assert.equal(ref.maxItems, 100);
-      assert.equal(ref.items.minLength, 1); assert.equal(ref.items.maxLength, 8192);
-    }
-    assert.match(skill.evidenceRefs.description, /Only this Skill row may also cite its own exact/);
-    assert.match(skill.evidenceRefs.description, /never another Skill's handle/);
-    for (const ref of [concern.evidenceRefs, concern.affectedEvidenceRefs, fields.concernResolutions.items.properties.evidenceRefs]) {
-      assert.match(ref.description, /Use only supplied tool\/Result observations/);
-      assert.match(ref.description, /Candidate\/context prose and Skill instruction handles cannot establish a contradiction/);
-    }
-    assert.equal(concern.evidenceRefs.minItems, 1);
-    assert.deepEqual(context(request).submissionContract.evidenceReferencePolicies,
-      { schema: "agentloop.assessmentEvidenceReference/v1", ref: "#/evidenceReferenceContract/fieldPolicies" });
-    assert.match(context(request).evidenceReferenceContract.fieldPolicies.skills, /this entry's exact skill/);
-    for (const id of [criterion.criterionId, skill.skillId, boundary.stepId]) {
-      assert.equal(id.minLength, 1); assert.equal(id.maxLength, 128);
-    }
-    const args = submission(input);
-    args.skills[0].evidenceRefs = ["skill:private:source:hash"];
-    fromJSONSchema(schema).parse(args);
-    for (const rationale of ["", "x".repeat(4_001)]) {
-      const invalid = structuredClone(args); invalid.criteria[0].rationale = rationale;
-      assert.equal(fromJSONSchema(schema).safeParse(invalid).success, false);
-    }
-    return call("submit_assessment", args);
-  } }).assess(input);
-  assert.equal(turns, 1); assert.equal(result.approved, true);
-  assert.deepEqual(result.skills[0]!.evidenceRefs, ["skill:private:source:hash"]);
 });
 
 for (const kind of ["wrapper", "string", "array", "empty", "mixed"] as const) test(`root structure correction: ${kind} preserves judgments and uses one complete resubmission`, async () => {
@@ -135,24 +95,6 @@ test("old mixed-wrapper checkpoints are reclassified before the first retry, ign
     return call("submit_assessment", valid);
   } }).assess({ ...input, assessmentRepair: saved });
   assert.equal(turns, 1); assert.equal(result.approved, true);
-});
-
-test("separate missing arrays advance from criteria to skills without rewriting prior fields", async () => {
-  const input = inputFor(); const valid = submission(input);
-  const { criteria, skills, ...broken } = valid;
-  const draft = { ...broken, skills: null }; let turns = 0;
-  const result = await new ModelStepAssessor({ limits: TEST_MODEL_LIMITS, async complete(request) {
-    if (++turns === 1) return call("submit_assessment", draft);
-    const repair = directive(request);
-    const path = turns === 2 ? "/criteria" : "/skills";
-    assert.equal(assessmentRepairPath(repair), path);
-    assert.equal(repair.validationDetails.field, turns === 2 ? "criteria" : "skills");
-    return call("repair_assessment", { path, replacementJson: JSON.stringify(turns === 2 ? criteria : skills) });
-  } }).assess(input);
-  assert.equal(turns, 3); assert.equal(result.approved, true);
-  assert.equal(result.criteria[0]!.rationale, criteria[0].rationale);
-  const legacy = { draft: { ...valid, skills: null }, validationError: "Invalid assessment: criteria and skills must be arrays" };
-  assert.equal(assessmentRepairPath(legacy), "/skills");
 });
 
 test("root correction cannot silently alter an already retained criterion", async () => {
@@ -196,14 +138,17 @@ test("unchanged structural output stops early with the candidate still unapprove
 });
 
 test("local schema lookup traverses nullable objects and never grants an unknown patch path", () => {
-  const schema: any = { name: "submit_assessment", inputSchema: { type: "object", properties: { failedBoundary: {
-    anyOf: [{ type: "object", properties: { stepId: { type: "string", enum: ["answer"] } } }, { type: "null" }],
+  const schema: any = { name: "submit_assessment", inputSchema: { type: "object", properties: { criteria: {
+    type: "array", items: { type: "object", properties: { contractCheck: {
+      anyOf: [{ type: "object", properties: { status: { type: "string", enum: ["valid", "invalid"] } } }, { type: "null" }],
+    } } },
   } } } };
-  const state = { draft: submission(inputFor()), validationError: "Invalid assessment: failedBoundary.stepId must match the assessed step" };
+  const state = { draft: submission(inputFor()), validationError: "Invalid contract judgment",
+    validationDetails: { expectedProtocol: "result-context-v1", field: "criteria[0].contractCheck.status" } };
   const tool = assessmentRepairTool(state, schema)!;
-  assert.deepEqual(tool.inputSchema.properties.path.enum, ["/failedBoundary/stepId"]);
-  assert.match(tool.description, /answer/);
-  assert.equal(assessmentRepairTool({ ...state, validationDetails: { field: "failedBoundary.invented" } }, schema), undefined);
+  assert.deepEqual(tool.inputSchema.properties.path.enum, ["/criteria/0/contractCheck/status"]);
+  assert.match(tool.description, /valid/);
+  assert.equal(assessmentRepairTool({ ...state, validationDetails: { ...state.validationDetails, field: "criteria[0].invented" } }, schema), undefined);
   assert.equal(assessmentRepairDetails({ draft: { arguments: "{}" }, validationError: "old" })?.repairScope, "root");
 });
 
@@ -221,8 +166,9 @@ test("a persisted legacy wrapper retries through RunService to formal delivery w
         return ++executed === 1 ? call("inspect", {}) : { content: "Observed value: 42. Scope B is unverified.", finishReason: "stop", toolCalls: [] };
       }
       assessments++;
-      const step = context(request).step;
-      const args = { ...submission({ ...inputFor(), step }), skills: [] };
+      const tool = request.tools.find(t => t.name === "submit_assessment")!;
+      const count = (tool.inputSchema as any).properties.criteria.minItems;
+      const args = { ...submission(inputFor()), criteria: Array.from({ length: count }, () => submission(inputFor()).criteria[0]) };
       if (!retrying) return call("submit_assessment", { arguments: JSON.stringify(args) });
       assert.equal(directive(request).validationDetails.repairScope, "root");
       assert.ok(request.tools.some(t => t.name === "submit_assessment"));

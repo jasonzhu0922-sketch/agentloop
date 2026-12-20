@@ -126,7 +126,6 @@ export interface RuntimeRows {
     state: "dispatched" | "succeeded" | "failed" | "recovery_required";
     attempt: number;
     max_attempts: number;
-    replay_policy: "safe" | "idempotent" | "unsafe";
     deadline_at: number | null;
     lease_until: number | null;
     fence: number;
@@ -134,7 +133,6 @@ export interface RuntimeRows {
     metadata_json: string;
     result_ref: string | null;
     error_code: string | null;
-    effect_state: "not_started" | "unknown" | "applied";
     created_at: number;
     updated_at: number;
     closed_at: number | null;
@@ -376,6 +374,20 @@ export interface RuntimeRows {
     created_at: number;
     updated_at: number;
   };
+  history_search_documents: {
+    scope: string;
+    source_id: string;
+    conversation_id: string;
+    fingerprint: string;
+    metadata_json: string;
+  };
+  history_search_postings: {
+    scope: string;
+    source_id: string;
+    conversation_id: string;
+    document_scope: string;
+    character_offset: number;
+  };
   run_planning_budgets: {
     run_id: string;
     max_turns: number;
@@ -499,7 +511,7 @@ export const runtimeRecordSchema = {
   plan_steps: {"key":["plan_id","step_id"],"defaults":{"plan_id":null,"step_id":null,"kind":"leaf","parent_step_id":null,"position":null,"objective":null,"dependencies_json":null,"role":null,"refinement_state":"not_refinable","required_facts_json":"[]","skill_ids_json":null,"required_capabilities_json":"[]","recommended_tool_names_json":null,"execution_binding_json":null,"evidence_contract_json":null,"success_criteria_json":null,"status":null,"output":null,"evidence_json":null,"error":null,"repair_boundary_json":null,"started_at":null,"finished_at":null},"required":["plan_id","step_id","kind","position","objective","dependencies_json","refinement_state","required_facts_json","skill_ids_json","required_capabilities_json","recommended_tool_names_json","success_criteria_json","status"],"unique":[["plan_id","position"],["plan_id","step_id"]],"enums":{"kind":["leaf","milestone"],"refinement_state":["not_refinable","pending_facts","ready_to_refine","refining","refined"],"status":["pending","running","completed","failed"]},"foreignKeys":[{"table":"plans","columns":["plan_id"],"references":["id"],"onDelete":"CASCADE"}]},
   run_events: {"key":["run_id","seq"],"defaults":{"run_id":null,"seq":null,"type":null,"payload_json":null,"created_at":null},"required":["run_id","seq","type","payload_json","created_at"],"unique":[["run_id","seq"]],"enums":{},"foreignKeys":[{"table":"runs","columns":["run_id"],"references":["id"],"onDelete":"CASCADE"}]},
   run_event_sequences: {"key":["run_id"],"defaults":{"run_id":null,"next_seq":null},"required":["run_id","next_seq"],"unique":[["run_id"]],"enums":{},"foreignKeys":[{"table":"runs","columns":["run_id"],"references":["id"],"onDelete":"CASCADE"}]},
-  runtime_actions: {"key":["id"],"defaults":{"id":null,"run_id":null,"plan_id":null,"step_id":null,"kind":null,"state":null,"attempt":null,"max_attempts":null,"replay_policy":null,"deadline_at":null,"lease_until":null,"fence":null,"revision":null,"metadata_json":null,"result_ref":null,"error_code":null,"effect_state":"unknown","created_at":null,"updated_at":null,"closed_at":null},"required":["id","run_id","kind","state","attempt","max_attempts","replay_policy","fence","revision","metadata_json","effect_state","created_at","updated_at"],"unique":[["result_ref"],["id"]],"enums":{"kind":["planning","model_turn","tool_call","assessment","compaction","recovery_review"],"state":["dispatched","succeeded","failed","recovery_required"],"replay_policy":["safe","idempotent","unsafe"],"effect_state":["not_started","unknown","applied"]},"foreignKeys":[{"table":"plans","columns":["plan_id"],"references":["id"],"onDelete":"SET NULL"},{"table":"runs","columns":["run_id"],"references":["id"],"onDelete":"CASCADE"}]},
+  runtime_actions: {"key":["id"],"defaults":{"id":null,"run_id":null,"plan_id":null,"step_id":null,"kind":null,"state":null,"attempt":null,"max_attempts":null,"deadline_at":null,"lease_until":null,"fence":null,"revision":null,"metadata_json":null,"result_ref":null,"error_code":null,"created_at":null,"updated_at":null,"closed_at":null},"required":["id","run_id","kind","state","attempt","max_attempts","fence","revision","metadata_json","created_at","updated_at"],"unique":[["result_ref"],["id"]],"enums":{"kind":["planning","model_turn","tool_call","assessment","compaction","recovery_review"],"state":["dispatched","succeeded","failed","recovery_required"]},"foreignKeys":[{"table":"plans","columns":["plan_id"],"references":["id"],"onDelete":"SET NULL"},{"table":"runs","columns":["run_id"],"references":["id"],"onDelete":"CASCADE"}]},
   human_loop_requests: {"key":["id"],"defaults":{"id":null,"run_id":null,"plan_id":null,"step_id":null,"action_id":null,"origin":null,"kind":null,"title":null,"prompt":null,"rationale":null,"evidence_refs_json":null,"response_schema_json":null,"resume_json":null,"status":null,"revision":null,"created_at":null,"resolved_at":null},"required":["id","run_id","origin","kind","title","prompt","rationale","evidence_refs_json","response_schema_json","resume_json","status","revision","created_at"],"unique":[["id"]],"enums":{"origin":["skill","tool","planner","assessor","recovery"],"kind":["selection","input","confirmation","approval"],"status":["open","answered","superseded","cancelled","expired"]},"foreignKeys":[{"table":"runtime_actions","columns":["action_id"],"references":["id"],"onDelete":"SET NULL"},{"table":"plans","columns":["plan_id"],"references":["id"],"onDelete":"SET NULL"},{"table":"runs","columns":["run_id"],"references":["id"],"onDelete":"CASCADE"}]},
   human_loop_responses: {"key":["id"],"defaults":{"id":null,"request_id":null,"run_id":null,"request_revision":null,"response_json":null,"actor_user_id":null,"created_at":null},"required":["id","request_id","run_id","request_revision","response_json","actor_user_id","created_at"],"unique":[["request_id"],["id"]],"enums":{},"foreignKeys":[{"table":"runs","columns":["run_id"],"references":["id"],"onDelete":"CASCADE"},{"table":"human_loop_requests","columns":["request_id"],"references":["id"],"onDelete":"CASCADE"}]},
   run_recovery_states: {"key":["run_id"],"defaults":{"run_id":null,"state":null,"action_id":null,"question":null,"resume_token":null,"resume_lease_until":null,"resume_fence":null,"planning_token":null,"planning_lease_until":null,"planning_fence":null,"updated_at":null},"required":["run_id","state","action_id","updated_at"],"unique":[["run_id"]],"enums":{"state":["waiting_recovery","waiting_user","ready_to_resume"]},"foreignKeys":[{"table":"runtime_actions","columns":["action_id"],"references":["id"],"onDelete":"RESTRICT"},{"table":"runs","columns":["run_id"],"references":["id"],"onDelete":"CASCADE"}]},
@@ -521,6 +533,8 @@ export const runtimeRecordSchema = {
   batch_items: {"key":["id"],"defaults":{"id":null,"batch_id":null,"item_key":null,"position":null,"input":null,"status":null,"run_id":null,"output":null,"error_code":null,"started_at":null,"finished_at":null},"required":["id","batch_id","item_key","position","input","status"],"unique":[["batch_id","position"],["batch_id","item_key"],["id"]],"enums":{"status":["pending","running","completed","failed","cancelled"]},"foreignKeys":[{"table":"runs","columns":["run_id"],"references":["id"],"onDelete":"SET NULL"},{"table":"batches","columns":["batch_id"],"references":["id"],"onDelete":"CASCADE"}]},
   audit_events: {"key":["id"],"defaults":{"id":null,"actor_user_id":null,"action":null,"resource_type":null,"resource_id":null,"outcome":null,"created_at":null},"required":["id","action","resource_type","outcome","created_at"],"unique":[["id"]],"enums":{},"foreignKeys":[]},
   run_rounds: {"key":["run_id","round_number"],"defaults":{"run_id":null,"round_number":null,"status":null,"plan_id":null,"revision":null,"created_at":null,"updated_at":null},"required":["run_id","round_number","status","revision","created_at","updated_at"],"unique":[["run_id","round_number"]],"enums":{"status":["planning","executing","completed","failed","cancelled"]},"foreignKeys":[{"table":"plans","columns":["plan_id"],"references":["id"],"onDelete":"SET NULL"},{"table":"runs","columns":["run_id"],"references":["id"],"onDelete":"CASCADE"}]},
+  history_search_documents: {"key":["scope","source_id"],"defaults":{"scope":null,"source_id":null,"conversation_id":null,"fingerprint":null,"metadata_json":null},"required":["scope","source_id","conversation_id","fingerprint","metadata_json"],"unique":[["scope","source_id"]],"enums":{},"foreignKeys":[{"table":"conversations","columns":["conversation_id"],"references":["id"],"onDelete":"CASCADE"}]},
+  history_search_postings: {"key":["scope","source_id"],"defaults":{"scope":null,"source_id":null,"conversation_id":null,"document_scope":null,"character_offset":null},"required":["scope","source_id","conversation_id","document_scope","character_offset"],"unique":[["scope","source_id"]],"enums":{},"foreignKeys":[{"table":"conversations","columns":["conversation_id"],"references":["id"],"onDelete":"CASCADE"}]},
   run_planning_budgets: {"key":["run_id"],"defaults":{"run_id":null,"max_turns":null,"used_turns":null,"updated_at":null},"required":["run_id","max_turns","used_turns","updated_at"],"unique":[["run_id"]],"enums":{},"foreignKeys":[{"table":"runs","columns":["run_id"],"references":["id"],"onDelete":"CASCADE"}]},
   run_intent_budgets: {"key":["run_id"],"defaults":{"run_id":null,"max_turns":null,"used_turns":null,"updated_at":null},"required":["run_id","max_turns","used_turns","updated_at"],"unique":[["run_id"]],"enums":{},"foreignKeys":[{"table":"runs","columns":["run_id"],"references":["id"],"onDelete":"CASCADE"}]},
   run_planning_recovery: {"key":["run_id"],"defaults":{"run_id":null,"state":null,"context_json":null,"failure_phase":null,"error_code":null,"request_id":null,"resume_attempts":0,"lease_token":null,"lease_until":null,"revision":null,"updated_at":null},"required":["run_id","state","context_json","resume_attempts","revision","updated_at"],"unique":[["run_id"]],"enums":{"state":["prepared","waiting","resuming","completed","cancelled"]},"foreignKeys":[{"table":"runs","columns":["run_id"],"references":["id"],"onDelete":"CASCADE"}]},

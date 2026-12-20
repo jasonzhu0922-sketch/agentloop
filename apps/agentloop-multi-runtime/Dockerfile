@@ -52,7 +52,9 @@ RUN npm run build --workspace @zhujun/agentloop \
   && npm run build --workspace @zhujun/agentloop-connector-sdk \
   && npm run build --workspace @zhujun/agentloop-local-runtime \
   && npm run build --workspace agentloop-account-service \
-  && npm rebuild sharp --workspace agentloop-multi-runtime --foreground-scripts
+  && npm rebuild sharp --workspace agentloop-multi-runtime --foreground-scripts \
+  && npm run build:web --workspace agentloop-multi-runtime \
+  && cp apps/agentloop-multi-runtime/dist/web/user-app.js apps/agentloop-multi-runtime/web/user/app.js
 
 WORKDIR /app/apps/agentloop-multi-runtime
 

@@ -1,6 +1,6 @@
 import { AppError } from "../shared/errors.ts";
 import { artifactMatchesExpectedTarget } from "./tool-progress-policy.ts";
-import { resolveDeliveryTargetFileSet } from "./delivery-target-selection.ts";
+import { deliveryTargetSelectionIds, resolveDeliveryTargetFileSet } from "./delivery-target-selection.ts";
 import type { WorkProductObservationState } from "./work-product-observations.ts";
 import type { WorkProductDeliveryBinding, WorkProductDeliveryTarget } from "./work-product-semantics.ts";
 
@@ -28,8 +28,16 @@ export function resolveCandidateDeliveries(facts: WorkProductObservationState, t
     const members = entry.artifactRefs.map((ref: unknown, index: number) => {
       if (typeof ref !== "string" || !ref.length || ref.length > 256 || seenRefs.has(ref)) return reject(`${field}/artifactRefs/${index}`, "invalid or repeated registration handle");
       seenRefs.add(ref);
-      const observations = facts.observations.filter(observation => observation.artifactRef === ref
+      // Registration receipts carry both the public artifactRef and a scoped
+      // artifact id. Models sometimes echo the latter when filling the
+      // artifactRefs field. Resolve either value only against this Run's
+      // successful registration receipt, then carry the canonical binding
+      // forward so Assessment and publication see one identity.
+      const observations = facts.observations.filter(observation => (observation.artifactRef === ref || observation.artifactId === ref)
         && observation.source.toolName === "register_artifacts" && observation.operationStatus === "succeeded");
+      const identities = new Set(observations.map(item => JSON.stringify([item.source.runId, item.source.workspaceId,
+        item.artifactRef, item.path, item.sha256, item.bytes])));
+      if (identities.size > 1) return reject(`${field}/artifactRefs/${index}`, "ambiguous registration id; copy the artifactRef from the matching receipt");
       const observation = observations.at(-1);
       if (!observation || !observation.sha256 || !(observation.bytes! > 0)) return reject(`${field}/artifactRefs/${index}`, "unknown or unavailable registered artifactRef; reuse a registration receipt, do not regenerate files");
       const object = facts.objects.find(object => object.path === observation.path);
@@ -42,7 +50,7 @@ export function resolveCandidateDeliveries(facts: WorkProductObservationState, t
     });
     if (new Set(members.map(member => member.observation.path)).size !== members.length) return reject(field, "select only one registered version per path for this target");
     const selected = resolveDeliveryTargetFileSet(targets, entry.targetId, members.map(member => member.observation.path));
-    if (!selected.length) return reject(`${field}/targetId`, "target is not admitted for this step");
+    if (!selected.length) return reject(`${field}/targetId`, `target is not admitted for this step; select a file target from ${JSON.stringify(deliveryTargetSelectionIds(targets))}`);
     if (selected.some(selection => !selection.paths.length)) return reject(field, "incomplete file collection for the admitted instance count");
     for (const { target, paths } of selected) {
       if (bindings.some(binding => binding.targetId === target.targetId)) return reject(field, "overlapping logical target and instance selections");

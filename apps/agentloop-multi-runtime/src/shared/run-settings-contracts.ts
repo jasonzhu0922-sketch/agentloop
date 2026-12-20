@@ -1,7 +1,7 @@
 /** Platform Runtime policy; independent of model profiles and provider parameters. */
 export interface RuntimeRunSettings {
   assessmentMode: "auto_approve" | "model";
-  promptLayout: "legacy" | "stable-prefix-v1" | "history-prefix-v1";
+  promptLayout: "legacy" | "stable-prefix-v1" | "history-prefix-v1" | "history-prefix-v2";
 }
 export interface RunSettingsSnapshot extends RuntimeRunSettings {
   schema: "agentloop.platformRunSettings/v1";
@@ -18,7 +18,7 @@ export interface ActiveRunSettings {
 export function parseRunSettings(value: unknown): RuntimeRunSettings {
   const item = value as RuntimeRunSettings;
   if (!item || !["auto_approve", "model"].includes(item.assessmentMode)
-    || !["legacy", "stable-prefix-v1", "history-prefix-v1"].includes(item.promptLayout)) throw new TypeError("invalid_run_settings");
+    || !["legacy", "stable-prefix-v1", "history-prefix-v1", "history-prefix-v2"].includes(item.promptLayout)) throw new TypeError("invalid_run_settings");
   return { assessmentMode: item.assessmentMode, promptLayout: item.promptLayout };
 }
 export function parseActiveRunSettings(value: unknown): ActiveRunSettings {

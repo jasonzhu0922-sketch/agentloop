@@ -1,3 +1,5 @@
+import { requiresArtifactCheck } from "../src/runtime/tool-progress-policy.ts";
+import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
 import { artifactAcceptanceIdentity } from "../src/runtime/artifact-acceptance-progress.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -12,7 +14,8 @@ import { WorkProductContext } from "../src/runtime/work-product-context.ts";
 import { createCanonicalRunState, reconcileCanonicalDeliveryTargetBindings, recordCanonicalAssessment, acceptedCanonicalDelivery, markCanonicalReadyForTerminal, type CanonicalRunState } from "../src/runtime/canonical-run-state.ts";
 import { buildRuntimeDeliveryCandidate, deliveryClaimsForCurrentTargetBindings } from "../src/runtime/delivery-candidate.ts";
 import { collectProcessArtifacts, readProcessArtifact } from "../src/runtime/process-artifacts.ts";
-import { deriveCurrentDecisionView } from "../src/runtime/current-decision-view.ts";
+import { deriveRuntimeStepEvidenceState } from "../src/runtime/tool-progress-policy.ts";
+import { deriveCurrentDecisionView, deliveryTargetView } from "../src/runtime/current-decision-view.ts";
 import { runAgentLoop } from "../src/runtime/agent-loop.ts";
 import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
 import { ToolRegistry } from "../src/tools/tool-registry.ts";
@@ -190,7 +193,7 @@ test("unbound observed files can be verified and selected as a bundle without ch
     progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance"], [{ id: "report", kind: "document", format: "markdown", terminalRequired: true }]),
     grant: createCapabilityGrant({ runId, depth: 0, allowedToolNames: ["verify_artifact_acceptance", "noop"], allowedSkillIds: [] }),
     tools: new ToolRegistry([
-      { name: "verify_artifact_acceptance", description: "Inspect file", inputSchema: { type: "object" }, parse: input => input as { artifactPath: string },
+      { capabilities: builtinToolCapabilities("artifact_acceptance"),  name: "verify_artifact_acceptance", description: "Inspect file", inputSchema: { type: "object" }, parse: input => input as { artifactPath: string },
         execute: async (_, input) => { verified++; return JSON.parse(acceptance(10 + verified, input.artifactPath, hash(`1:${input.artifactPath}`)).evidence.result); } },
       { name: "noop", description: "Commit selection", inputSchema: { type: "object" }, parse: input => input, execute: async () => ({ ok: true }) },
     ]),
@@ -244,9 +247,9 @@ test("automatic verifier does not reuse same-path same-hash acceptance from an o
     progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance"], [{ id: "report", kind: "document", format: "markdown", terminalRequired: true }]),
     grant: createCapabilityGrant({ runId, depth: 0, allowedToolNames: ["computer_run_command", "verify_artifact_acceptance"], allowedSkillIds: [] }),
     tools: new ToolRegistry([
-      { name: "computer_run_command", description: "Rewrite report", inputSchema: { type: "object" }, parse: input => input,
+      { capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"),  name: "computer_run_command", description: "Rewrite report", inputSchema: { type: "object" }, parse: input => input,
         execute: async () => JSON.parse(command(3, ["report.md"], { sha, change: "modified" }).evidence.result) },
-      { name: "verify_artifact_acceptance", description: "Inspect current report", inputSchema: { type: "object" }, parse: input => input,
+      { capabilities: builtinToolCapabilities("artifact_acceptance"),  name: "verify_artifact_acceptance", description: "Inspect current report", inputSchema: { type: "object" }, parse: input => input,
         execute: async () => { verifications++; return JSON.parse(acceptance(4, "report.md", sha).evidence.result); } },
     ]),
     model: { limits: TEST_MODEL_LIMITS, complete: async () => ++turns === 1
@@ -323,4 +326,29 @@ test("identical built-in file checks reuse one identity across profile labels wh
   const provider = { capabilities: [...configuration.capabilities, { id: "host.office", version: "1", profiles: ["docx", "word"], checks: ["format_matches_request"], readiness: "ready" }] };
   assert.notDeepEqual(artifactAcceptanceIdentity({ observations, configuration: provider, arguments: { artifactPath: "report.docx", artifactKind: "docx" } }),
     artifactAcceptanceIdentity({ observations, configuration: provider, arguments: { artifactPath: "report.docx", artifactKind: "word" } }));
+});
+
+test("only matching registered versions discharge implicit file checks, never explicit QA or source gaps", () => {
+  const build = command(1, ["final.md", "support.md"], { bind: false });
+  const file = { path: "final.md", bytes: 12, sha256: hash("1:final.md"), artifactRef: "ar_file", registration: { status: "registered" } };
+  const registration: WorkProductToolEvent = { runId, workspaceId, seq: 2, evidence: {
+    toolCallId: "registered", toolName: "register_artifacts", isError: false,
+    result: JSON.stringify({ schema: "agentloop.artifactRegistration/v1", artifacts: [file] }),
+  } };
+  const targets = deliveryTargetView(derive([build, registration]));
+  assert.equal(targets[0]!.registeredArtifactRef, file.artifactRef);
+  const progress = (required: string[], deliveryTargets = targets) => {
+    const policy = artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", ...required],
+      [{ id: "report", kind: "document", format: "markdown", terminalRequired: true }]);
+    return deriveRuntimeStepEvidenceState({ policy: { ...policy!, artifactDeliveryRequired: true },
+      evidence: [build.evidence, registration.evidence], deliveryTargets })!;
+  };
+  assert.equal(Object.hasOwn(progress([])!, "nextAction"), false);
+  assert.equal(requiresArtifactCheck(progress([], [{ ...targets[0]!, sha256: hash("other") }])!), true);
+  assert.equal(requiresArtifactCheck(progress([], [{ ...targets[0]!, registeredArtifactRef: undefined }])!), true);
+  for (const kind of ["artifact_acceptance", "source_summary"]) {
+    const evidence = progress([kind]);
+    assert.ok(evidence.missingToolEvidenceKinds.includes(kind));
+    assert.equal(deriveCurrentDecisionView({ runId, evidence }).candidateReadiness.readyForAssessment, false);
+  }
 });

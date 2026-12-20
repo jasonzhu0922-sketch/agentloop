@@ -1,6 +1,6 @@
 import { escape as e, empty } from "./console-ui.js";
 
-export function userAgentAccess(snapshot) { return snapshot.userAgentAccess ?? snapshot.grants ?? []; }
+export function userAgentAccess(snapshot) { return snapshot.userAgentAccess ?? []; }
 export function enabledAgentIds(snapshot, user) {
   const access = userAgentAccess(snapshot).filter(access => access.tenantId === user.tenantId && access.userId === user.userId);
   const ids = new Set(access.filter(row => row.enabled).map(row => row.agentId));

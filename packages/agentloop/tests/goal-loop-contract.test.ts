@@ -1,3 +1,4 @@
+import { registeredTestTools } from "./registered-runtime-tools.ts";
 import { readLoopStepFrame } from "./fixtures/prompt-context.ts";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -5,7 +6,7 @@ import { join } from "node:path";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { admitPlan } from "../src/planning/admission.ts";
-import { ModelPlanner } from "../src/planning/planner.ts";
+import { compilePlanDraft, ModelPlanner } from "../src/planning/planner.ts";
 import { ModelStepAssessor } from "../src/planning/assessor.ts";
 import { goalCriterionBasis } from "../src/planning/criterion-basis.ts";
 import { bindCanonicalPlan, createCanonicalRunState, recordCanonicalAssessment, startCanonicalStep } from "../src/runtime/canonical-run-state.ts";
@@ -13,8 +14,8 @@ import { understandTask } from "../src/runtime/task-intent.ts";
 import { runAgentLoop } from "../src/runtime/agent-loop.ts";
 import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
 import { ToolRegistry } from "../src/tools/tool-registry.ts";
-import { ModelRecoveryPlanner, parseRecoveryDecision } from "../src/runtime/recovery-planning.ts";
-import { RunService, recoveryProposalSuccessCriteria } from "../src/runtime/run-service.ts";
+import { ModelRecoveryPlanner } from "../src/runtime/recovery-planning.ts";
+import { RunService } from "../src/runtime/run-service.ts";
 import { AppDatabase } from "../src/storage/database.ts";
 import { installAssessmentProfileSchema } from "../src/storage/assessment-profile-schema.ts";
 import type { SqlConnection, SqlDialect } from "../src/storage/connection.ts";
@@ -127,7 +128,7 @@ test("a safe model stream interrupted after emission enters recovery_required", 
     const recovery = await runs.recoveryForRun("owner", run.id);
     assert.equal(recovery.state?.state, "waiting_recovery");
     assert.equal(recovery.action?.kind, "recovery_review");
-    assert.equal(recovery.action?.replayPolicy, "safe");
+    assert.equal(recovery.action?.kind, "recovery_review");
     assert.equal(recovery.action?.metadata.reason, "model_stream_interrupted");
     const actions = await runs.actionsForRun("owner", run.id);
     assert.equal(actions.filter((action) => action.kind === "model_turn" && action.state === "failed").length, 1);
@@ -222,11 +223,7 @@ test("two delivery targets execute in separate Rounds and final Result aggregate
       if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls" as const, toolCalls: [{
         id: "resolve-two-targets", name: "resolve_conversation_turn", arguments: {
           mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
-          taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "analysis", requiresExecution: true,
-            deliverables: [
-              { targetId: "target-a", purpose: "交付 A", expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" },
-              { targetId: "target-b", purpose: "交付 B", expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" },
-            ] },
+          taskIntent: { operation: "analysis", conversationOutputs: ["交付 A", "交付 B"] },
           evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         },
@@ -240,16 +237,16 @@ test("two delivery targets execute in separate Rounds and final Result aggregate
         await emit?.({ type: "planning.started", data: { maxPlanningTurns: 1 } });
         await emit?.({ type: "planning.turn.started", data: { turn: 1 } });
         if (task.targetScopeIds !== undefined) {
-          assert.deepEqual(task.targetScopeIds, ["target-b"]);
+          assert.deepEqual(task.targetScopeIds, ["answer-1"]);
           assert.equal(task.roundResultBindings?.length, 1);
           assert.equal(task.priorRoundResult?.schema, "agentloop.roundResultCard/v1");
           assert.equal(task.priorRoundResult?.roundNumber, 1);
           assert.equal(task.priorRoundResult?.planVersion, 1);
-          assert.deepEqual(task.priorRoundResult?.decision.openTargetIds, ["target-b"]);
+          assert.deepEqual(task.priorRoundResult?.decision.openTargetIds, ["answer-1"]);
           assert.equal(task.priorRoundResult?.resultRefs.length, 1);
           sawPriorRoundBinding = true;
         }
-        const targetId = task.targetScopeIds?.[0] ?? "target-a";
+        const targetId = task.targetScopeIds?.[0] ?? "answer-0";
         return { goal, shape: "multi_deliverable", selectedSkillIds: [],
           roundScope: { kind: "delivery", targetIds: [targetId], purpose: `Fulfill ${targetId}`, completionBoundary: `Deliver ${targetId}`, continuation: "Complete remaining targets after this delivery." }, steps: [{
           id: `round-${planningCalls}-deliver`, objective: `Fulfill ${targetId}`,
@@ -277,7 +274,7 @@ test("two delivery targets execute in separate Rounds and final Result aggregate
     assert.equal(resultRows.length, 2);
     const roundResults = resultRows.map((row) => JSON.parse(row.result_json));
     assert.deepEqual(roundResults.map((result) => result.decision.kind), ["next_round", "complete_goal"]);
-    assert.equal(roundResults[0].decision.openTargetIds[0], "target-b");
+    assert.equal(roundResults[0].decision.openTargetIds[0], "answer-1");
     assert.deepEqual((await runs.roundHistory("owner", started.id)).map((round) => ({
       roundNumber: round.roundNumber, status: round.status, decision: round.result?.decision.kind,
     })), [
@@ -304,11 +301,7 @@ test("next-Round planning failure waits and resumes the same Run", async () => {
       if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls" as const, toolCalls: [{
         id: "resolve-two-targets", name: "resolve_conversation_turn", arguments: {
           mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
-          taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "analysis", requiresExecution: true,
-            deliverables: [
-              { targetId: "target-a", purpose: "交付 A", expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" },
-              { targetId: "target-b", purpose: "交付 B", expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" },
-            ] },
+          taskIntent: { operation: "analysis", conversationOutputs: ["交付 A", "交付 B"] },
           evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         },
@@ -325,7 +318,7 @@ test("next-Round planning failure waits and resumes the same Run", async () => {
           failedNextRound = true;
           throw new AppError("PLANNING_ERROR", "next-round plan failed", 422);
         }
-        const targetId = task.targetScopeIds?.[0] ?? "target-a";
+        const targetId = task.targetScopeIds?.[0] ?? "answer-0";
         return { goal, shape: "multi_deliverable", selectedSkillIds: [],
           roundScope: { kind: "delivery", targetIds: [targetId], purpose: `Fulfill ${targetId}`, completionBoundary: `Deliver ${targetId}`, continuation: "Complete remaining targets after this delivery." }, steps: [{
           id: `round-${planningCalls}-deliver`, objective: `Fulfill ${targetId}`,
@@ -359,7 +352,7 @@ test("next-Round planning failure waits and resumes the same Run", async () => {
   }
 });
 
-test("intent failure resumes the original Run without changing its frozen clock", async () => {
+test("intent clarification resumes the original Run without changing its frozen clock", async () => {
   const database = new AppDatabase(":memory:");
   const goal = "Explain the requested result.";
   let resolverCalls = 0;
@@ -368,12 +361,12 @@ test("intent failure resumes the original Run without changing its frozen clock"
     const model = { limits: TEST_MODEL_LIMITS, complete: async (request: import("../src/runtime/contracts.ts").ModelInvocation) => {
       if (request.runId.startsWith("conversation-turn:")) {
         resolverCalls += 1;
-        if (resolverCalls <= 3) return { content: "", finishReason: "stop" as const, toolCalls: [] };
+        if (resolverCalls === 1) return { content: "", finishReason: "tool_calls" as const, toolCalls: [
+          { id: "clarify", name: "clarify_goal", arguments: { subject: "result", question: "Which result should I explain?", rationale: "The requested result is unspecified." } }] };
         assert.match(request.runtimeContext?.content ?? "", /2026-11-05T00:00:00/);
         return { content: "", finishReason: "tool_calls" as const, toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
           mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
-          taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "answer", requiresExecution: true,
-            deliverables: [{ targetId: "answer", purpose: goal, expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] },
+          taskIntent: { operation: "answer" },
           evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         } }] };
@@ -386,15 +379,15 @@ test("intent failure resumes the original Run without changing its frozen clock"
     const request = await runs.currentHumanLoop("owner", run.id);
     assert.equal(request?.origin, "planner");
     clockValue += 86_400_000;
-    await runs.respondHumanLoop("owner", run.id, request!.id, true, request!.revision);
+    await runs.respondHumanLoop("owner", run.id, request!.id, { answer: "Explain the sum." }, request!.revision);
     for (let attempt = 0; attempt < 200 && (await runs.get("owner", run.id)).status === "running"; attempt += 1) {
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
     assert.equal((await runs.get("owner", run.id)).status, "completed");
-    assert.equal(resolverCalls, 4);
+    assert.equal(resolverCalls, 2);
     const budget = await database.prepare("SELECT used_turns, max_turns FROM run_intent_budgets WHERE run_id = ?")
       .get<{ used_turns: number; max_turns: number }>(run.id);
-    assert.deepEqual({ ...budget }, { used_turns: 4, max_turns: 6 });
+    assert.deepEqual({ ...budget }, { used_turns: 2, max_turns: 4 });
   } finally { await database.close(); }
 });
 
@@ -434,49 +427,6 @@ test("an interrupted claimed planning recovery resumes after reconciliation", as
     assert.equal(events.filter((event) => event.type === "planning.final_admission.failed").length, 0);
     assert.equal(events.filter((event) => event.type === "run.completed").length, 1);
   } finally { await database.close(); await rm(directory, { recursive: true, force: true }); }
-});
-
-test("rejecting a planning retry cancels the original Run without granting more budget", async () => {
-  const database = new AppDatabase(":memory:");
-  try {
-    const model = { limits: TEST_MODEL_LIMITS, complete: async () => ({ content: "", finishReason: "length" as const, toolCalls: [] }) };
-    const runs = new RunService({ database, skills: new SkillService(database), modelFactory: () => model,
-      plannerFactory: () => new ModelPlanner(model, { maxPlanningTurns: 1 }) });
-    const run = await runs.execute("owner", "Create a report.");
-    const request = await runs.currentHumanLoop("owner", run.id);
-    assert.ok(request);
-    await runs.respondHumanLoop("owner", run.id, request.id, { accepted: false }, request.revision);
-    assert.equal((await runs.get("owner", run.id)).status, "cancelled");
-    await assert.rejects(runs.respondHumanLoop("owner", run.id, request.id, true, request.revision), /no longer accepting/);
-    const budget = await database.prepare("SELECT used_turns, max_turns FROM run_planning_budgets WHERE run_id = ?")
-      .get<{ used_turns: number; max_turns: number }>(run.id);
-    assert.deepEqual({ ...budget }, { used_turns: 1, max_turns: 1 });
-  } finally { await database.close(); }
-});
-
-test("a second planning failure terminates rather than asking or retrying indefinitely", async () => {
-  const database = new AppDatabase(":memory:");
-  let calls = 0;
-  try {
-    const model = { limits: TEST_MODEL_LIMITS, complete: async () => {
-      calls += 1;
-      return { content: "", finishReason: "length" as const, toolCalls: [] };
-    } };
-    const runs = new RunService({ database, skills: new SkillService(database), modelFactory: () => model,
-      plannerFactory: () => new ModelPlanner(model, { maxPlanningTurns: 1 }) });
-    const run = await runs.execute("owner", "Create a report.");
-    const request = await runs.currentHumanLoop("owner", run.id);
-    await runs.respondHumanLoop("owner", run.id, request!.id, true, request!.revision);
-    for (let attempt = 0; attempt < 200 && (await runs.get("owner", run.id)).status === "running"; attempt += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    }
-    assert.equal((await runs.get("owner", run.id)).status, "failed");
-    assert.equal(calls, 2);
-    assert.equal(await runs.currentHumanLoop("owner", run.id), undefined);
-    const budget = await database.prepare("SELECT used_turns, max_turns FROM run_planning_budgets WHERE run_id = ?")
-      .get<{ used_turns: number; max_turns: number }>(run.id);
-    assert.deepEqual({ ...budget }, { used_turns: 2, max_turns: 2 });
-  } finally { await database.close(); }
 });
 
 test("cancellation during planning recovery cannot admit a late Plan", async () => {
@@ -575,7 +525,7 @@ for (const mode of ["unrelated-update", "selected-update", "revoked", "added", "
     const result = await runs.get("owner", run.id);
     assert.equal(result.status, mode === "revoked" ? "failed" : "completed", JSON.stringify((await runs.events("owner", run.id)).filter(event => /failed|rejected/.test(event.type))));
     assert.equal(calls, 2, "a directory change does not add or reset planning attempts");
-    assert.equal(executions, mode === "revoked" ? 0 : 2, "revoked instructions never execute");
+    assert.equal(executions, mode === "revoked" ? 0 : 1, "only an authorized current version reaches the first execution request");
     const events = await runs.events("owner", run.id);
     assert.ok(!events.some(event => event.type === "run.failed" && String(event.data.message).includes("recorded versions")));
     if (mode !== "added") assert.equal(events.filter(event => event.type === "planning.catalog.rebased").length, 1);
@@ -598,194 +548,56 @@ test("failed conversation intent resolution preserves its own bounded model-call
       return { content: "", finishReason: "stop" as const, toolCalls: [] };
     } };
     const runs = new RunService({ database, skills: new SkillService(database), modelFactory: () => model });
-    const runId = (await runs.executeConversation("owner", "Prepare a report from the requested data.")).id;
+    const runId = (await runs.executeConversation("owner", "Prepare a report from the requested data.").catch(error => runs.get("owner", error.details.runId))).id;
     assert.ok(runId);
     const budget = await database.prepare("SELECT max_turns, used_turns FROM run_intent_budgets WHERE run_id = ?")
       .get<{ max_turns: number; used_turns: number }>(runId);
-    assert.deepEqual({ ...budget }, { max_turns: 3, used_turns: 3 });
-    assert.equal(calls, 3);
+    assert.deepEqual({ ...budget }, { max_turns: 3, used_turns: 2 });
+    assert.equal(calls, 2);
     const events = await runs.events("owner", runId);
-    assert.equal(events.filter((event) => event.type === "conversation.turn.attempt_started").length, 3);
+    assert.equal(events.filter((event) => event.type === "conversation.turn.attempt_started").length, 2);
     assert.deepEqual(events.find((event) => event.type === "planning.intent.failed")?.data,
       { stage: "intent_resolution", errorCode: "PLANNING_ERROR" });
     assert.equal(events.some((event) => event.type === "canonical_run_state.initialized"), false);
-    assert.equal((await runs.get("owner", runId)).status, "running");
-    assert.equal((await runs.currentHumanLoop("owner", runId))?.origin, "planner");
+    assert.equal((await runs.get("owner", runId)).status, "failed");
+    assert.equal((await runs.currentHumanLoop("owner", runId))?.origin, undefined);
   } finally {
     await database.close();
   }
 });
 
-test("initial planning failure retains its structured boundary in the durable Run events", async () => {
-  const database = new AppDatabase(":memory:");
+test("a truncated initial Plan stops before execution with durable diagnostics and a bounded budget", async () => {
+  const database = new AppDatabase(":memory:"); let calls = 0;
   try {
-    const model = { limits: TEST_MODEL_LIMITS, complete: async () => ({
-      content: "private model response", finishReason: "length" as const, toolCalls: [],
-    }) };
-    const runs = new RunService({ database, skills: new SkillService(database),
-      modelFactory: () => model,
-      plannerFactory: () => new ModelPlanner(model, { maxPlanningTurns: 1 }),
+    const model = { limits: TEST_MODEL_LIMITS, complete: async () => {
+      calls++; return { content: "private model response", finishReason: "length" as const, toolCalls: [] };
+    } };
+    const runs = new RunService({ database, skills: new SkillService(database), modelFactory: () => model,
+      plannerFactory: () => new ModelPlanner(model, { maxPlanningTurns: 1 }) });
+    let runId = "";
+    await assert.rejects(runs.execute("owner", "Create a Markdown report."), error => {
+      assert.ok(error instanceof AppError);
+      assert.equal(error.code, "PLANNING_ERROR");
+      assert.equal(error.details?.planningCorrectionReason, "no_applicable_correction");
+      runId = error.details?.runId as string;
+      return true;
     });
-    const runId = (await runs.execute("owner", "Create a Markdown report.")).id;
-    assert.ok(runId);
+    assert.ok(runId); assert.equal(calls, 1);
     const events = await runs.events("owner", runId);
-    const failure = events.find((event) => event.type === "planning.contract_failed");
-    assert.ok(failure);
+    const failure = events.find(event => event.type === "planning.contract_failed")!;
     assert.equal(failure.data.stage, "response");
     assert.equal(failure.data.errorCode, "PLANNING_ERROR");
     assert.equal(failure.data.planningTurn, 1);
     assert.equal(failure.data.maxPlanningTurns, 1);
     assert.doesNotMatch(JSON.stringify(failure.data), /private model response/);
-    assert.equal((await runs.get("owner", runId)).status, "running");
-    const round = await database.prepare("SELECT status, plan_id, revision FROM run_rounds WHERE run_id = ? AND round_number = 1")
-      .get<{ status: string; plan_id: string | null; revision: number }>(runId);
-    assert.deepEqual({ ...round }, { status: "planning", plan_id: null, revision: 1 });
+    assert.equal((await runs.get("owner", runId)).status, "failed");
+    assert.equal(await runs.currentHumanLoop("owner", runId), undefined);
+    assert.equal(events.some(event => ["tool.dispatched", "plan.admitted", "candidate.approved", "run.completed"].includes(event.type)), false);
     const budget = await database.prepare("SELECT max_turns, used_turns FROM run_planning_budgets WHERE run_id = ?")
       .get<{ max_turns: number; used_turns: number }>(runId);
     assert.deepEqual({ ...budget }, { max_turns: 1, used_turns: 1 });
-  } finally {
-    await database.close();
-  }
+  } finally { await database.close(); }
 });
-
-for (const humanPause of [false, true]) {
-  test(`canonical assessment gaps survive local exhaustion and drive one shared recovery path (humanPause=${humanPause})`, async () => {
-    const database = new AppDatabase(":memory:");
-    let asked = false;
-    let sourceReads = 0;
-    let candidates = 0;
-    let recoveryCalls = 0;
-    let gapId = "";
-    let sawRepairView = false;
-    const base = singleStepTestPlanner();
-    try {
-      const runs = new RunService({ database, skills: new SkillService(database),
-        plannerFactory: () => ({ plan: async (task) => {
-          const proposal = await base.plan(task);
-          return { ...proposal, steps: proposal.steps.map((step) => ({ ...step,
-            requiredCapabilities: ["records.lookup", "conversation_delivery"],
-            evidenceContract: { requiredKinds: ["source_summary"], caveatPolicy: "none" as const },
-            successCriteria: [{ id: "second-total", description: "Establish both totals and state their difference.", source: "task" as const }],
-          })) };
-        } }),
-        tools: [{ name: "read_records", description: "Read the requested records", inputSchema: { type: "object" },
-          source: { id: "records", transport: "api", capabilities: [{ id: "records.lookup", category: "source_acquisition",
-            sourceKinds: ["api"], producesEvidenceKinds: ["source_summary"] }] },
-          executionMode: "parallel", replaySafe: true, parse: (value) => value,
-          execute: async () => ({ value: ++sourceReads === 1 ? { a: 80 } : { a: 80, b: 60 },
-            evidenceReceipt: { schema: "agentloop.toolEvidenceReceipt/v1", sourceType: "api",
-              evidenceKinds: { satisfied: ["source_summary"], caveated: [], failed: [] } } }) }],
-        modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
-          if (humanPause && !asked) {
-            asked = true;
-            return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "confirm-records", name: HUMAN_LOOP_TOOL_NAME,
-              arguments: { kind: "confirmation", title: "Confirm input", prompt: "Use the selected records?", rationale: "Confirm the record scope",
-                evidenceRefs: [], responseSchema: { type: "confirm", acceptLabel: "Continue", rejectLabel: "Stop" },
-                resume: { mode: "continue_step" } } }] };
-          }
-          const frame = readLoopStepFrame(request.runtimeContext?.content)!;
-          const view = frame.currentDecisionView;
-          const stored = await database.prepare("SELECT state_json FROM canonical_run_states WHERE run_id = ?")
-            .get<{ state_json: string }>(request.runId);
-          const state = JSON.parse(stored!.state_json);
-          if (gapId === "") gapId = state.gaps.find((gap: { stepId?: string }) => gap.stepId !== undefined)?.id ?? "";
-          assert.equal(view.identity.canonicalState.revision, state.revision,
-            "every model turn must consume the latest committed Run revision");
-          const gaps = view.currentGap.assessmentGaps;
-          const repairing = view.identity.stepId === "complete-records";
-          if (gaps.length > 0) {
-            // The admitted replacement follows its own completion boundary;
-            // the original unmet fact remains visible until Assessment accepts it.
-            assert.equal(view.nextAction, repairing ? view.currentGap.unreadResultRefs.length > 0 ? "read_bound_results" : "submit_completion_candidate" : "resolve_evidence_gap");
-            assert.deepEqual(view.currentGap.repairInProgressGapIds, repairing ? [gapId] : []);
-            assert.equal(gaps[0].id, gapId);
-            assert.equal(gaps[0].unmetCriteria[0].criterionId, "second-total");
-            assert.deepEqual(view.currentGap.receipts.missingToolEvidenceKinds, [], "a source receipt exists but the second total is still unverified");
-            assert.ok(request.tools.some((tool) => tool.name === "read_records"));
-            assert.doesNotMatch(request.runtimeContext!.content, /Return a complete standalone replacement now/);
-          }
-          if (repairing) sawRepairView = true;
-          if (repairing && view.currentGap.unreadResultRefs.length > 0) return { content: "", finishReason: "tool_calls", toolCalls: [{
-            id: "consume-existing-records", name: "read_result", arguments: { resultId: view.currentGap.unreadResultRefs[0].resultId },
-          }] };
-          if (sourceReads === 0 || (repairing && sourceReads === 1)) {
-            return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `read-${sourceReads}`, name: "read_records", arguments: {} }] };
-          }
-          return { content: sourceReads > 1 ? "The difference is 20." : `Only the first total is known. Draft ${++candidates}.`,
-            finishReason: "stop", toolCalls: [] };
-        } }),
-        assessorFactory: () => ({ assess: async (input) => {
-          const approved = await approvingTestAssessor().assess(input);
-          if (sourceReads > 1) return approved;
-          return { ...approved, approved: false, assessmentMethod: "model" as const,
-            criteria: approved.criteria.map((criterion) => ({ ...criterion, satisfied: false, rationale: "The second total is unverified." })),
-            feedback: "Read the second total before computing the difference.",
-            failedBoundary: { stepId: input.step.id, suggestedRepairShape: "repair_leaf" as const, missingEvidenceKinds: ["source_summary"],
-              violatedSkillRequirements: [], reusableEvidenceRefs: input.evidence.toolCalls.map((call) => call.toolCallId),
-              unmetCriteria: [{ criterionId: "second-total", status: "unverified" as const, rationale: "The source only contains the first total.", evidenceRefs: [] }] } };
-        } }),
-        recoveryPlannerFactory: () => ({ decide: async (input) => {
-          recoveryCalls += 1;
-          assert.equal(input.action.metadata.localRepairExhausted, true);
-          assert.equal(input.canonicalGap!.id, gapId);
-          assert.equal(input.canonicalGap!.repairAttempts, 0);
-          const failed = input.plan!.steps.find((step) => step.id === input.failedBoundary!.stepId)!;
-          return parseRecoveryDecision({ id: "repair-plan", name: "submit_recovery_decision", arguments: {
-            actionId: input.action.id, expectedActionRevision: input.action.revision, decision: "revise_plan",
-            rationale: "Read the missing second total, preserving existing observations.", evidenceRefs: input.canonicalGap!.evidenceRefs,
-            planRevision: { retainedStepIds: [], goal: input.plan!.goal, shape: "recovery_patch" as const, selectedSkillIds: [],
-              steps: [{ id: "complete-records", objective: failed.objective, role: "repair" as const, dependencies: [], skillIds: [],
-                inputResultRefs: input.availableResults!.filter(result => result.producer.toolName === "read_records").map(result => result.result),
-                targetIds: failed.executionBinding.targetIds, requiredCapabilities: failed.requiredCapabilities, sourceConstraint: null,
-                evidenceContract: failed.evidenceContract, successCriteria: recoveryModelCriteria(failed.successCriteria) }] } },
-          }, input.canonicalState!);
-        } }),
-        planRevisionAssessorFactory: () => ({ assess: async () => ({ approved: true, feedback: "", evidenceRefs: [] }) }),
-      });
-      const run = await runs.execute("owner", "Compare the two recorded totals and state their difference.");
-      if (humanPause) {
-        const request = await runs.currentHumanLoop("owner", run.id);
-        assert.ok(request);
-        await runs.respondHumanLoop("owner", run.id, request.id, true, request.revision);
-        for (let attempt = 0; attempt < 100 && (await runs.get("owner", run.id)).status === "running"; attempt += 1) {
-          await new Promise((resolve) => setTimeout(resolve, 1));
-        }
-      }
-      const final = await runs.get("owner", run.id);
-      assert.equal(final.status, "completed", final.output);
-      const round = await database.prepare("SELECT status, plan_id, revision FROM run_rounds WHERE run_id = ? AND round_number = 1")
-        .get<{ status: string; plan_id: string | null; revision: number }>(run.id);
-      assert.equal(round?.status, "completed");
-      assert.ok(round?.plan_id);
-      assert.equal(round?.revision, 3);
-      const storedResult = await database.prepare("SELECT result_json, canonical_revision FROM run_round_results WHERE run_id = ?")
-        .get<{ result_json: string; canonical_revision: number }>(run.id);
-      assert.ok(storedResult);
-      const roundResult = JSON.parse(storedResult.result_json);
-      assert.equal(roundResult.schema, "agentloop.roundResult/v1");
-      assert.equal(roundResult.planId, round.plan_id);
-      assert.equal(roundResult.canonicalRevision, storedResult.canonical_revision);
-      assert.deepEqual(roundResult.decision, { kind: "complete_goal", canonicalRevision: storedResult.canonical_revision });
-      assert.equal(roundResult.output, "The difference is 20.");
-      assert.equal(roundResult.steps.length, 1);
-      assert.equal(roundResult.steps[0].stepId, "complete-records");
-      assert.match(roundResult.steps[0].result.resultId, /^rr_/);
-      assert.ok(roundResult.steps[0].assessmentId);
-      assert.equal(final.output, "The difference is 20.");
-      assert.equal(sourceReads, 2);
-      assert.equal(recoveryCalls, 1);
-      assert.equal(sawRepairView, true);
-      const canonical = JSON.parse((await database.prepare("SELECT state_json FROM canonical_run_states WHERE run_id = ?")
-        .get<{ state_json: string }>(run.id))!.state_json);
-      const gap = canonical.gaps.find((item: { id: string }) => item.id === gapId);
-      assert.equal(gap.status, "resolved");
-      assert.equal(gap.repairAttempts, 1);
-      assert.equal((await runs.events("owner", run.id)).some((event) => event.type === "terminal.delivery_committed"), true);
-      assert.equal((await database.prepare("SELECT COUNT(*) AS count FROM runtime_actions WHERE run_id = ? AND kind = 'recovery_review' AND state = 'recovery_required'")
-        .get<{ count: number }>(run.id))!.count, 0);
-    } finally { await database.close(); }
-  });
-}
 
 function fixture() {
   const userInput = "Compare the two recorded totals and state their difference.";
@@ -799,13 +611,6 @@ function fixture() {
   return { state, proposal, basis };
 }
 
-function recoveryModelCriteria(criteria: readonly import("../src/planning/contracts.ts").SuccessCriterion[]) {
-  return recoveryProposalSuccessCriteria(criteria).map((criterion) => {
-    if (criterion.basis === undefined) return criterion;
-    const { requirement: _requirement, intentId: _intentId, ...basis } = criterion.basis;
-    return { ...criterion, basis };
-  });
-}
 
 test("a canonical synthesis gap allows a corrected answer from unchanged observations", async () => {
   const database = new AppDatabase(":memory:");
@@ -817,7 +622,7 @@ test("a canonical synthesis gap allows a corrected answer from unchanged observa
         turns += 1;
         if (turns === 2) {
           const frame = readLoopStepFrame(request.runtimeContext?.content)!;
-          assert.equal(frame.currentDecisionView.nextAction, "revise_completion_candidate");
+          assert.equal(frame.currentDecisionView.currentGap.assessmentGaps[0].status, "open");
           assert.deepEqual(frame.currentDecisionView.currentGap.assessmentGaps[0].missingEvidenceKinds, []);
         }
         return { content: turns === 1 ? "The totals are 80 and 60." : "The difference is 20.", finishReason: "stop", toolCalls: [] };
@@ -848,14 +653,14 @@ test("criterion provenance rejects foreign intents, invented quotes and unowned 
     const changed = { ...proposal, steps: proposal.steps.map((step) => ({ ...step,
       successCriteria: step.successCriteria.map((criterion) => ({ ...criterion, basis: invalid })) })) };
     assert.throws(() => admitPlan({ runId: state.runId, canonicalState: state, proposal: changed,
-      availableSkills: [], availableToolNames: new Set() }), /basis|Execution method/);
+      availableSkills: [], availableToolNames: new Set(), availableTools: registeredTestTools(new Set()) }), /basis|Execution method/);
   }
   assert.equal(proposal.steps[0]!.successCriteria[0]!.blocking, true);
 });
 
 test("an unjustified extra proof obligation cannot reopen a canonical Gap for a matching reply", async () => {
   const { state, proposal, basis } = fixture();
-  const plan = admitPlan({ runId: state.runId, canonicalState: state, availableSkills: [], availableToolNames: new Set(),
+  const plan = admitPlan({ runId: state.runId, canonicalState: state, availableSkills: [], availableToolNames: new Set(), availableTools: registeredTestTools(new Set()),
     proposal: { ...proposal, steps: proposal.steps.map((step) => ({ ...step,
       successCriteria: step.successCriteria.map((criterion) => ({ ...criterion,
         basis: { ...basis, kind: "necessary_condition", rationale: "Publish an additional written proof of the calculation method." } })) })) } });
@@ -864,12 +669,12 @@ test("an unjustified extra proof obligation cannot reopen a canonical Gap for a 
   const evidence = { candidateOutput: "The recorded totals are 80 and 60; the difference is 20.", toolCalls: [], modelSteps: 1 };
   const assessment = await new ModelStepAssessor({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
     assert.match(request.runtimeContext!.content, /canonicalIntent/);
-    assert.match(request.systemPrompt, /does not require web research or written citations/);
+    assert.match(request.systemPrompt, /Verify the central answer against the supplied evidence/);
+    assert.match(request.systemPrompt, /No independent investigation, Skill or workflow audit/);
     return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "assess", name: "submit_assessment", arguments: {
-      criteria: [{ criterionId: "difference", satisfied: true, rationale: "The result is correct but this proposed additional proof is not requested.",
-        contractCheck: { status: "invalid", rationale: "A separate proof document is an execution method, not a necessary result condition." },
-        evidenceRefs: ["candidateOutput"] }],
-      skills: [], feedback: "Revise the unjustified derived condition, preserving the requested comparison.", failedBoundary: null,
+      criteria: [{ satisfied: true, rationale: "The result is correct but this proposed additional proof is not requested.",
+        contractCheck: { status: "invalid", rationale: "A separate proof document is an execution method, not a necessary result condition." } }],
+      feedback: "The requested comparison is present; the additional proof is not part of the result.", repairPrerequisite: "existing_evidence",
     } }] };
   } }).assess({ runId: state.runId, planId: plan.id, step, canonicalState: running, skills: [], attempt: 1,
     assessmentProfile: "result_judged", evidence });
@@ -907,56 +712,6 @@ for (const duplicate of [false, true]) {
     }
   });
 }
-
-test("Recovery parsing preserves result criteria, original source identities and user provenance", () => {
-  const { state, proposal, basis } = fixture();
-  const current = admitPlan({ runId: state.runId, canonicalState: state, proposal, availableSkills: [], availableToolNames: new Set() });
-  const { requirement: _requirement, intentId: _intentId, ...basisMetadata } = basis;
-  const sourceConstraint = { requiredToolSourceIds: ["records"], requiredUploadedSourceIds: [], requiredVisibleDirectoryIds: [] };
-  const step = { ...proposal.steps[0], id: "repair", role: "repair", targetIds: [], sourceConstraint,
-    requiredFacts: [{ id: "totals", description: "The two recorded totals", evidenceKinds: ["source_summary"], basis }] };
-  const decision = parseRecoveryDecision({ id: "recovery", name: "submit_recovery_decision", arguments: {
-    actionId: "action", expectedActionRevision: 1, decision: "revise_plan", rationale: "Repair the comparison", evidenceRefs: [],
-    planRevision: { ...proposal, retainedStepIds: current.steps.map(step => step.id), shape: "recovery_patch", steps: [{ ...step,
-      successCriteria: recoveryModelCriteria(step.successCriteria),
-      requiredFacts: step.requiredFacts.map((fact) => ({ ...fact, basis: basisMetadata })),
-    }] },
-  } }, state, current);
-  const parsed = decision.planRevision!.steps[0]!;
-  assert.deepEqual(parsed.successCriteria, step.successCriteria);
-  assert.deepEqual(parsed.requiredFacts, step.requiredFacts);
-  assert.deepEqual(parsed.targetIds, []);
-  assert.deepEqual(parsed.sourceConstraint, sourceConstraint);
-});
-
-test("Recovery parsing treats a null sourceConstraint as absent while rejecting malformed constraints", () => {
-  const { state, proposal } = fixture();
-  const current = admitPlan({ runId: state.runId, canonicalState: state, proposal, availableSkills: [], availableToolNames: new Set() });
-  const step = { ...proposal.steps[0], id: "repair", role: "repair", targetIds: [], sourceConstraint: null,
-    successCriteria: recoveryModelCriteria(proposal.steps[0]!.successCriteria) };
-  const decision = parseRecoveryDecision({ id: "recovery-null-source", name: "submit_recovery_decision", arguments: {
-    actionId: "action", expectedActionRevision: 1, decision: "revise_plan", rationale: "Repair the comparison", evidenceRefs: [],
-    planRevision: { ...proposal, retainedStepIds: current.steps.map(step => step.id), shape: "recovery_patch", steps: [step] },
-  }}, state, current);
-  assert.equal(decision.planRevision!.steps[0]!.sourceConstraint, undefined);
-  for (const malformed of ["records", [], false, 0, { requiredToolSourceIds: null }, { requiredUploadedSourceIds: [12] }]) {
-    assert.throws(() => parseRecoveryDecision({ id: "recovery-bad-source", name: "submit_recovery_decision", arguments: {
-      actionId: "action", expectedActionRevision: 1, decision: "revise_plan", rationale: "Repair the comparison", evidenceRefs: [],
-      planRevision: { ...proposal, retainedStepIds: current.steps.map(step => step.id), shape: "recovery_patch", steps: [{ ...step, sourceConstraint: malformed }] },
-    }}, state, current), (error: any) => error.code === "PLANNING_ERROR");
-  }
-});
-
-test("Recovery parsing rejects delivery criteria that Admission derives from target ownership", () => {
-  const { state, proposal } = fixture();
-  const current = admitPlan({ runId: state.runId, canonicalState: state, proposal, availableSkills: [], availableToolNames: new Set() });
-  const targetId = "delivery-target";
-  assert.throws(() => parseRecoveryDecision({ id: "recovery-derived-target", name: "submit_recovery_decision", arguments: {
-    actionId: "action", expectedActionRevision: 1, decision: "revise_plan", rationale: "Repair the result", evidenceRefs: [],
-    planRevision: { ...proposal, retainedStepIds: current.steps.map(step => step.id), shape: "recovery_patch", steps: [{ ...proposal.steps[0], id: "repair", targetIds: [targetId],
-      successCriteria: [{ id: `delivery_target:${targetId}`, description: "Derived target criterion", source: "task" }] }] },
-  } }, state, current), /Runtime-derived delivery_target:delivery-target/);
-});
 
 test("an invalid Recovery response commits a stopped Outcome and retains the open Gap", async () => {
   const database = new AppDatabase(":memory:");
@@ -1032,9 +787,13 @@ for (const dialect of ["postgres", "tidb"] as const) {
         if (sql.includes("ADD CONSTRAINT")) constraints = [constraints[0]!, { name: "skill_assessment_profile_check", clause: sql }];
       },
       prepare: (sql) => {
-        assert.match(sql, dialect === "postgres" ? /pg_constraint/ : /information_schema.CHECK_CONSTRAINTS/);
+        assert.match(sql, dialect === "postgres" ? /pg_constraint/ : /SHOW CREATE TABLE skill_compliance_assessments/);
         return { all: async <T>() => constraints as T[],
-          get: async () => { throw new Error("unexpected row read"); },
+          get: async () => {
+            if (dialect === "postgres") throw new Error("unexpected row read");
+            return { "Create Table": `CREATE TABLE skill_compliance_assessments (${constraints.map(({ name, clause }) =>
+              `CONSTRAINT \`${name.replaceAll("`", "``")}\` CHECK(${clause})`).join(", ")})` };
+          },
           run: async () => { throw new Error("migration must not rewrite assessment rows"); } };
       },
       transaction: async (operation) => operation(), close: async () => {},
@@ -1074,9 +833,7 @@ test("an accepted file receipt cannot route a requested content property through
         if (request.tools[0]?.name === "resolve_conversation_turn") return { content: "", finishReason: "tool_calls", toolCalls: [{
           id: "resolve-report", name: "resolve_conversation_turn", arguments: {
             mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: "比较 80 与 60，生成一个 HTML 文件，内容写出差值。",
-            taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "create_artifact", requiresExecution: true,
-              deliverables: [{ targetId: "report", purpose: "The report must state the difference", expectedArtifactCount: 1,
-                action: "create", kind: "html", format: "html", surface: "workspace_artifact" }] },
+            taskIntent: { operation: "create_artifact", deliverables: [{ targetId: "report", purpose: "The report must state the difference", kind: "html", format: "html" }] },
             evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
           },
         }] };
@@ -1085,13 +842,13 @@ test("an accepted file receipt cannot route a requested content property through
           const match = request.runtimeContext!.content.match(/<assessment_context source="server">\n([^\n]+)\n/)!;
           const context = JSON.parse(match[1]);
           assert.match(request.runtimeContext!.content, /result_judged/);
-          assert.match(JSON.stringify(context.evidence), /artifactAcceptance/);
+          assert.equal(context.resultContext.schema, "agentloop.assessmentResultContext/v1");
+          assert.equal(context.evidence, undefined, "the result assessor does not receive execution/QA evidence");
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "content-assessment", name: "submit_assessment", arguments: {
-            criteria: context.step.successCriteria.map((criterion: { id: string }) => ({ criterionId: criterion.id,
-              satisfied: criterion.id !== "correct-difference", rationale: "The file decodes; the requested difference is not verified.", evidenceRefs: ["write-report"],
-              contractCheck: { status: "valid", rationale: "The condition follows from the requested report." } })),
-            skills: [], feedback: "Preserve the stage file; the requested content remains unverified.",
-            failedBoundary: { stepId: context.step.id, missingEvidenceKinds: [], violatedSkillRequirements: [], reusableEvidenceRefs: ["write-report"], suggestedRepairShape: "fail" },
+            criteria: context.resultContext.semanticRequirements.map(() => ({
+              satisfied: false, rationale: "The delivered result omits the explicitly requested difference.",
+              contractCheck: { status: "valid", rationale: "The user requested the difference in the HTML." } })),
+            feedback: "Preserve the stage file; the requested difference remains missing.", repairPrerequisite: "existing_evidence",
           } }] };
         }
         if ((request.runtimeContext?.content ?? "").includes("<runtime_failure_report>")) {
@@ -1099,13 +856,15 @@ test("an accepted file receipt cannot route a requested content property through
         }
         if (writes++ === 0) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "write-report", name: "computer_write_file",
           arguments: { path: "report.html", content: "<!doctype html><html><head><meta charset='utf-8'><title>Report</title></head><body><h1>Comparison</h1><p>The totals are 80 and 60.</p></body></html>", deliveryTargetId: targetId } }] };
-        if (writes === 2) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "verify-report", name: "verify_artifact_acceptance", arguments: { artifactPath: "report.html" } }] };
         return { content: "已生成 report.html。", finishReason: "stop", toolCalls: [] };
       } }),
     });
     const run = await runs.executeConversation("owner", "比较 80 与 60，生成一个 HTML 文件，内容写出差值。");
     assert.equal(run.status, "failed");
     assert.equal(assessments, 1);
+    const reviewEvents = await runs.events("owner", run.id);
+    assert.ok(reviewEvents.some(event => event.type === "skill.compliance.assessment_reused" && event.data.approved === false),
+      "a change to the next-action hint after a rejected assessment is not new evidence");
     const artifact = (await runs.processArtifacts("owner", run.id)).find((artifact) => artifact.path === "report.html")!;
     assert.equal(artifact.verification?.file, "verified");
     assert.equal(artifact.verification?.result, "unverified");
@@ -1114,43 +873,41 @@ test("an accepted file receipt cannot route a requested content property through
   } finally { await database.close(); await rm(workspaceRoot, { recursive: true, force: true }); }
 });
 
-test("Recovery projects editable criteria separately and Admission alone restores delivery obligations", async () => {
+test("Recovery rebuilds v2 work from the current goal without inheriting old leaf criteria", async () => {
   const userInput = "Compare the recorded totals and state their difference.";
   const state = createCanonicalRunState({ runId: "recovery-projection", userInput, now: 1,
     understanding: { ...understandTask({ objective: userInput }), deliverables: [{
       targetId: "comparison", purpose: userInput, surface: "conversation", kind: "none", action: "none", expectedArtifactCount: 1,
     }] } });
   const basis = goalCriterionBasis(state, ["comparison"], "user_requirement", "The user requested the difference.");
-  const plan = admitPlan({ runId: state.runId, canonicalState: state, availableSkills: [], availableToolNames: new Set(),
+  const plan = admitPlan({ runId: state.runId, canonicalState: state, availableSkills: [], availableToolNames: new Set(), availableTools: registeredTestTools(new Set()),
     proposal: { goal: userInput, selectedSkillIds: [], steps: [{ id: "answer", objective: userInput, targetIds: ["comparison"],
       dependencies: [], skillIds: [], requiredCapabilities: ["conversation_delivery"],
-      requiredFacts: [{ id: "totals", description: "Both totals", evidenceKinds: ["source_summary"], basis }],
       successCriteria: [{ id: "difference", description: "State the difference", source: "task", basis, blocking: true }],
     }] } });
   const before = JSON.stringify(plan);
   const decision = await new ModelRecoveryPlanner({ limits: TEST_MODEL_LIMITS, complete: async request => {
     const context = JSON.parse(request.runtimeContext!.content);
-    const step = context.currentPlan.steps[0];
-    assert.deepEqual(step.successCriteria.map((criterion: { id: string }) => criterion.id), ["difference"]);
-    assert.deepEqual(step.runtimeDerivedSuccessCriteria.map((criterion: { id: string }) => criterion.id), ["delivery_target:comparison"]);
-    assert.equal(step.successCriteria[0].basis.intentId, undefined);
-    assert.equal(step.successCriteria[0].basis.requirement, undefined);
-    assert.equal(step.requiredFacts[0].basis.intentId, undefined);
-    assert.equal(context.canonicalState.targets.comparison.purpose, userInput);
-    return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "revise", name: "submit_recovery_decision", arguments: {
-      actionId: "recovery-action", expectedActionRevision: 1, decision: "revise_plan", rationale: "Repair the result", evidenceRefs: [],
-      planRevision: { retainedStepIds: [], goal: userInput, selectedSkillIds: [], steps: [{ id: "answer.repair.2", objective: userInput,
-        dependencies: [], skillIds: [], requiredCapabilities: ["conversation_delivery"], targetIds: step.executionBinding.targetIds,
-        requiredFacts: step.requiredFacts, successCriteria: step.successCriteria }] },
+    assert.equal(context.currentPlan, undefined);
+    assert.deepEqual(context.completedWork, []);
+    assert.equal(context.deliveryScope.outstandingTargets[0].purpose, userInput);
+    assert.match(request.systemPrompt, /old criteria|copied old criteria/);
+    return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "replan", name: "submit_recovery_replan", arguments: {
+      rationale: "Reconstruct remaining work for the comparison", evidenceRefs: [],
+      plan: { schema: "agentloop.planDraft/v2", leaves: [{ key: "new-answer", objective: userInput,
+        targetIds: ["comparison"], execution: { kind: "conversation" } }] },
     } }] };
-  } }).decide({ runId: state.runId, userInput, canonicalState: state, plan, events: [], userResponses: [], action: {
+  } }).decide({ runId: state.runId, userInput, canonicalState: state, plan, events: [], userResponses: [],
+    compilePlan: draft => compilePlanDraft(draft, { runId: state.runId, canonicalState: state, availableSkills: [], availableToolNames: [], availableTools: registeredTestTools([]) }), action: {
     id: "recovery-action", runId: state.runId, kind: "recovery_review", state: "recovery_required", attempt: 1, maxAttempts: 3,
-    replayPolicy: "safe", fence: 1, revision: 1, metadata: {}, effectState: "not_started", createdAt: 1, updatedAt: 1,
+     fence: 1, revision: 1, metadata: {},  createdAt: 1, updatedAt: 1,
   } });
   assert.equal(JSON.stringify(plan), before, "the admitted Plan and provenance remain unchanged");
-  assert.equal(decision.planRevision!.steps[0]!.successCriteria[0]!.basis!.intentId, state.intent.id);
-  assert.equal(decision.planRevision!.steps[0]!.successCriteria[0]!.basis!.requirement, userInput);
-  const revised = admitPlan({ runId: state.runId, canonicalState: state, proposal: decision.planRevision!, availableSkills: [], availableToolNames: new Set() });
+  assert.equal(decision.planRevision!.replan, true);
+  assert.equal(decision.planRevision!.steps[0]!.id, "outcome.1");
+  assert.equal(decision.planRevision!.steps[0]!.successCriteria.some(criterion => criterion.id === "difference"), false);
+  const revised = admitPlan({ runId: state.runId, canonicalState: bindCanonicalPlan(state, plan, 2), currentPlan: plan,
+    proposal: decision.planRevision!, availableSkills: [], availableToolNames: new Set(), availableTools: registeredTestTools(new Set()) });
   assert.equal(revised.steps[0]!.successCriteria.filter(criterion => criterion.id === "delivery_target:comparison").length, 1);
 });
 

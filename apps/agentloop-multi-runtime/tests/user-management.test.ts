@@ -34,7 +34,7 @@ async function fixture() {
   const accountUrl = await listen(account), identity = new RemoteIdentityService(accountUrl), client = new AccountUserClient(accountUrl, serviceToken);
   const registry = new AgentRegistry(control, false), store = new ControlPlaneStore(control, registry); await store.ready();
   await registry.registerAgent({ schema: "agentloop.agentManifest/v1", agentId: "third", displayName: "第三模块", description: "Synthetic", capabilities: [] });
-  await registry.registerRelease({ schema: "agentloop.agentRelease/v1", agentId: "third", releaseId: "r1", module: { specifier: "fixture", sha256: "1".repeat(64) }, kernel: "fixture", skills: "fixture", python: "none", executionConfig: "fixture", modelKeys: ["fixture"] });
+  await registry.registerRelease({ schema: "agentloop.agentRelease/v1", agentId: "third", releaseId: "r1", packagedAt: Date.UTC(2026, 11, 10, 12), module: { specifier: "fixture", sha256: "1".repeat(64) }, kernel: "fixture", skills: "fixture", python: "none", executionConfig: "fixture", modelKeys: ["fixture"] });
   await registry.registerDeployment({ agentId: "third", releaseId: "r1", storageDomainId: "third-domain", runtimeId: "host", protocolVersion: 2, endpoint: "http://host.invalid", serviceTokenEnv: "FIXTURE", modelKeys: ["fixture"], capabilities: [] });
   await registry.activate("third", "r1", "fixture");
   await registry.registerRuntimeSkills({ agentId: "third", releaseId: "r1", runtimeId: "host", storageDomainId: "third-domain", protocolVersion: 2 }, [{ name: "synthetic-skill", displayName: "合成测试能力", description: "测试用的业务能力。" }, { name: "second-skill", displayName: "第二项能力", description: "仅在管理员勾选后提供。" }]);
@@ -64,16 +64,24 @@ test("account authority and Router admin support users without exposing credenti
   assert.equal((await f.db.prepare("SELECT id FROM mr_identity_users WHERE email = ?").get("unauthorized@example.test")), undefined);
   const direct = await fetch(f.accountUrl + "/v1/admin/users", { headers: { authorization: `Bearer ${f.admin.token}` } }); assert.equal(direct.status, 403);
   const ordinaryDirect = await fetch(f.accountUrl + "/v1/admin/users", { headers: { authorization: `Bearer ${f.ordinary.token}`, "x-agentloop-account-service-token": f.serviceToken } }); assert.equal(ordinaryDirect.status, 403);
-  const created = await f.request("/users", { email: "Created@example.test", password: f.password, displayName: "合成账号" }); assert.equal(created.status, 200);
+  const created = await f.request("/users", { email: "Created@example.test", password: f.password, displayName: "合成账号", userNumber: "000017" }); assert.equal(created.status, 200);
   const body = await created.json(); userId = body.user.userId; assert.equal(body.token, undefined); assert.equal(body.user.email, "created@example.test");
+  assert.equal(body.user.userNumber, "000017");
   assert.equal((await f.db.prepare("SELECT id FROM mr_identity_sessions WHERE user_id = ?").all(userId)).length, 0);
-  const session = await f.local.login("created@example.test", f.password), second = await f.local.login("created@example.test", f.password);
+  const accountIdentity = new RemoteIdentityService(f.accountUrl);
+  const session = await accountIdentity.login("created@example.test", f.password), second = await accountIdentity.login("created@example.test", f.password);
+  assert.equal(session.principal.userNumber, "000017");
+  const currentProfile = () => fetch(f.routerUrl + "/v1/auth/me", { headers: { authorization: `Bearer ${session.token}` } });
+  assert.equal((await currentProfile()).status, 200);
+  assert.equal((await (await currentProfile()).json()).user.userNumber, "000017");
+  assert.equal((await fetch(f.routerUrl + "/v1/auth/profile", { method: "POST", headers: { authorization: `Bearer ${session.token}`, "content-type": "application/json" }, body: JSON.stringify({ displayName: "合成用户", userNumber: "999999" }) })).status, 400, "users cannot edit their administrator-maintained number");
   const deployment = (await f.registry.list<import("../src/platform/contracts.ts").AgentDeployment>("deployment"))[0];
-  await f.registry.grant({ ...session.principal, agentId: deployment.agentId, storageDomainId: deployment.storageDomainId, enabled: true, skillNames: ["fixture"] }, "fixture");
+  await f.registry.setUserAgents({ ...session.principal, agentIds: [deployment.agentId] }, "fixture");
+  await f.registry.saveAgentSettings({ agentId: deployment.agentId, skillNames: ["synthetic-skill"], expectedRevision: 0 }, "fixture");
   const runtimeServices = createRuntimeServices({ deployments: [deployment], environment: { FIXTURE: "synthetic-host-service-token" }, legacyGeneral: false,
     dispatchToken: "unused", attachmentToken: "unused", store: new ControlPlaneStore(f.control, f.registry), registry: f.registry, authorizeSubject: subject => f.client.assertEnabled(subject) });
   const moduleRequest = () => runtimeServices.api.moduleAccess!({ runtimeId: deployment.runtimeId, subject: session.principal }, "Bearer synthetic-host-service-token");
-  assert.deepEqual((await moduleRequest() as { skillNames: string[] }).skillNames, ["fixture"]);
+  assert.deepEqual((await moduleRequest() as { skillNames: string[] }).skillNames, ["synthetic-skill"]);
   const list = await (await f.request("/users?query=CREATED&limit=1&offset=0")).json(); assert.equal(list.users.length, 1); assert.equal(list.users[0].activeSessionCount, 2);
   const ordinaryList = await (await f.request("/users?role=platform")).json();
   assert.ok(ordinaryList.users.every((u: any) => !u.platformAdministrator)); assert.equal(ordinaryList.users.length, 2);
@@ -86,6 +94,9 @@ test("account authority and Router admin support users without exposing credenti
   const secondPage = await (await f.request("/users?limit=1&offset=1")).json(); assert.notEqual(firstPage.users[0].userId, secondPage.users[0].userId);
   const encoded = JSON.stringify(list); for (const secret of [f.password, session.token, "password_hash", "token_hash"]) assert.ok(!encoded.includes(secret));
   assert.equal((await f.request(`/users/${userId}`, { displayName: "更新姓名" })).status, 200);
+  assert.equal((await f.request(`/users/${userId}`, { userNumber: "000018" })).status, 200);
+  assert.equal((await (await f.request("/users?query=000018")).json()).users[0].userNumber, "000018");
+  assert.equal((await accountIdentity.authenticate(`Bearer ${session.token}`)).userNumber, "000018", "attribute changes are visible without reissuing the user session");
   assert.equal((await f.local.authenticate(`Bearer ${session.token}`)).displayName, "更新姓名");
   assert.equal((await f.request(`/users/${userId}`, { enabled: false, role: "admin" })).status, 400);
   assert.equal((await f.request(`/users/${f.admin.principal.userId}`, { enabled: false })).status, 409);
@@ -105,7 +116,7 @@ test("account authority and Router admin support users without exposing credenti
   finally { await reopened.close(); }
   assert.equal((await f.request(`/users/${userId}`, { enabled: true })).status, 200);
   const relogin = await f.local.login("created@example.test", f.password); await f.client.assertEnabled(relogin.principal);
-  assert.deepEqual((await moduleRequest() as { skillNames: string[] }).skillNames, ["fixture"]);
+  assert.deepEqual((await moduleRequest() as { skillNames: string[] }).skillNames, ["synthetic-skill"]);
   assert.equal((await f.request(`/users/${userId}/revoke-sessions`, {})).status, 200);
   await assert.rejects(f.local.authenticate(`Bearer ${relogin.token}`));
   const resetSession = await f.local.login("created@example.test", f.password);
@@ -115,7 +126,7 @@ test("account authority and Router admin support users without exposing credenti
   await assert.rejects(f.local.authenticate(`Bearer ${resetSession.token}`));
   await assert.rejects(f.local.login("created@example.test", f.password));
   assert.equal((await f.local.login("created@example.test", "new-synthetic-password-123")).principal.userId, userId);
-  const audits = await (await f.request("/users/audit")).json(); assert.deepEqual(new Set(audits.audit.map((a: any) => a.action)), new Set(["user.create", "user.profile.update", "user.disable", "user.enable", "user.sessions.revoke", "user.password.reset"]));
+  const audits = await (await f.request("/users/audit")).json(); assert.deepEqual(new Set(audits.audit.map((a: any) => a.action)), new Set(["user.create", "user.profile.update", "user.number.update", "user.disable", "user.enable", "user.sessions.revoke", "user.password.reset"]));
   assert.deepEqual(await f.control.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'ac_%' OR name LIKE 'mr_identity_%'").all(), [], "Router has no account data tables");
 });
 
@@ -127,6 +138,7 @@ test("admin user browser creates, searches, edits, grants, disables and re-enabl
   await f.registry.registerRelease({ ...initialRelease, releaseId: "r2" });
   const initialDeployment = (await f.registry.list<import("../src/platform/contracts.ts").AgentDeployment>("deployment"))[0];
   await f.registry.registerDeployment({ ...initialDeployment, runtimeId: "host-r2", releaseId: "r2", endpoint: "http://host-r2.invalid" });
+  await f.registry.registerDeployment({ ...initialDeployment, runtimeId: "host-second", endpoint: "http://host-second.invalid" });
   await f.store.seedRuntimes([{ id: "host-r2", endpoint: "http://host-r2.invalid", profile: "general", capabilities: [], status: "ready", maxConcurrentRuns: 4, activeRunCount: 0 }]);
   await f.store.heartbeat({ runtimeId: "host-r2", status: "ready", activeRunCount: 0, queuedRunCount: 0, maxConcurrentRuns: 4, observedAt: Date.now() });
   const web = createWebServer({ routerUpstreamUrl: f.routerUrl }); const url = await listen(web); t.after(() => close(web));
@@ -138,10 +150,11 @@ test("admin user browser creates, searches, edits, grants, disables and re-enabl
   await page.locator("#auth-email").fill("admin-users@example.test"); await page.locator("#auth-password").fill(f.password); await page.locator("#auth-submit").click();
   await page.getByRole("heading", { name: "平台用户", exact: true }).waitFor(); await page.locator("#users tr").first().waitFor();
   await page.locator("#create-user-open").click();
-  await page.locator("#create-email").fill("browser-synthetic@example.test"); await page.locator("#create-name").fill("浏览器测试"); await page.locator("#create-password").fill(f.password); await page.locator("#create-user button[type=submit]").click();
+  await page.locator("#create-email").fill("browser-synthetic@example.test"); await page.locator("#create-name").fill("浏览器测试"); await page.locator("#create-number").fill("000101"); await page.locator("#create-password").fill(f.password); await page.locator("#create-user button[type=submit]").click();
   const row = page.locator("#users tr").filter({ hasText: "browser-synthetic@example.test" }); await row.waitFor();
   await page.locator("#query").fill("browser-synthetic"); await page.locator("#search-form button").click(); await page.waitForFunction(() => document.querySelectorAll("#users tr").length === 1);
-  await row.getByRole("button", { name: "资料与授权" }).click(); await page.locator("#display-name").fill("已更新姓名"); await page.locator("#save-profile").click(); await row.getByText("已更新姓名", { exact: false }).waitFor();
+  await row.getByRole("button", { name: "资料与授权" }).click(); await page.locator("#display-name").fill("已更新姓名"); await page.locator("#user-number").fill("000102"); await page.locator("#save-profile").click(); await row.getByText("已更新姓名", { exact: false }).waitFor();
+  assert.equal((await page.locator("#user-number").inputValue()), "000102");
   await page.getByRole("tab", { name: "Agent 授权", exact: true }).click();
   assert.equal(await page.locator("#grant-domain, #grant-skills, #grant-agent").count(), 0);
   assert.equal(await page.locator('[data-user-panel="access"]').getByText("Skill", { exact: false }).count(), 0);
@@ -187,9 +200,10 @@ test("admin user browser creates, searches, edits, grants, disables and re-enabl
   assert.equal(await page.locator("#users tr").count(), 1); assert.equal(await page.locator("#create-user-open").count(), 0);
   await page.getByRole("link", { name: "Agent 管理", exact: true }).click();
   await page.locator("#agents").waitFor(); await page.screenshot({ path: "/tmp/platform-console-agents-20261205.png", fullPage: true });
-  await page.getByRole("button", { name: "详情", exact: true }).first().click();
+  await page.getByRole("row").filter({ hasText: "第三模块" }).getByRole("button", { name: "详情", exact: true }).click();
   await page.locator("#agent-dialog").waitFor();
-  await page.getByRole("heading", { name: "运行配置", exact: true }).waitFor();
+  await page.getByRole("tab", { name: "配置", exact: true }).click();
+  await page.getByRole("heading", { name: "Agent 配置", exact: true }).waitFor();
   await page.locator("#agent-storage").selectOption("third-domain");
   await page.getByRole("button", { name: "全选当前清单", exact: true }).click();
   await page.getByRole("checkbox", { name: "第二项能力", exact: false }).uncheck();
@@ -207,15 +221,16 @@ test("admin user browser creates, searches, edits, grants, disables and re-enabl
   assert.deepEqual((await f.registry.moduleAccess(targetUser.principal.tenantId, targetUser.principal.userId, { agentId: "third", releaseId: "r1", storageDomainId: "third-domain" })).skillNames, ["synthetic-skill"]);
 
   assert.equal(await page.getByRole("link", { name: "Release 管理", exact: true }).count(), 0);
-  await page.locator("#agent-dialog [data-release-detail]").first().click(); await page.getByRole("heading", { name: "部署版本详情", exact: true }).waitFor();
-  await page.locator("#detail-dialog [data-close]").click();
-  await page.locator('#agent-dialog [data-release]').filter({hasText:"切换到此版本"}).click();
-  await page.locator("#confirm-action").click();
-  await page.waitForFunction(() => document.querySelector('#agent-dialog .details-grid')?.textContent?.includes('r2'));
-  assert.equal((await f.registry.get<{releaseId:string}>("active", "third"))?.releaseId, "r2");
-  await page.locator('#agent-dialog [data-release]').filter({hasText:"切换到此版本"}).click(); await page.locator("#confirm-action").click();
-  await page.waitForFunction(() => document.querySelector('#agent-dialog .details-grid')?.textContent?.includes('r1'));
-  assert.equal((await f.registry.get<{releaseId:string}>("active", "third"))?.releaseId, "r1");
+  await page.getByRole("tab", { name: "部署版本" }).click();
+  const current = page.locator("#agent-dialog .agent-current-deployment");
+  await current.getByText("部署包 SHA-256").waitFor();
+  assert.equal(await current.getByText("1".repeat(64), { exact: true }).count(), 1);
+  assert.equal(await current.getByText(/2026.*12.*10/).count(), 1);
+  assert.equal(await current.getByText("host", { exact: true }).count(), 1);
+  assert.equal(await current.getByText("host-second", { exact: true }).count(), 1);
+  assert.equal(await page.locator("#agent-dialog").getByText("历史部署").count(), 0);
+  assert.equal(await current.getByText("host-r2", { exact: true }).count(), 0);
+  assert.equal(await page.locator("#agent-dialog [data-release]").count(), 0);
   await page.locator("#agent-dialog [data-close]").click();
   await page.getByRole("link", { name: "Runtime 实例", exact: true }).click(); await page.locator("#runtime-rows").waitFor();
   await page.locator('[data-runtime="host"]').click(); await page.locator("#runtime-state").selectOption("draining");

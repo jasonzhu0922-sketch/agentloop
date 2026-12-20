@@ -57,7 +57,8 @@ a:focus-visible,button:focus-visible {
 .auth-page {
   display:grid;
   min-height:100svh;
-  grid-template-columns:minmax(0,1.15fr) minmax(440px,1fr);
+  grid-template-columns:minmax(0,min(57%,720px)) minmax(440px,min(43%,540px));
+  justify-content:center;
   background:radial-gradient(ellipse at 20% 55%,#c6e5ff70,transparent 55%),radial-gradient(ellipse at 93% 8%,#ffffff,transparent 50%),linear-gradient(120deg,#f2f9ff,#e5f2ff 55%,#dcedff);
 }
 .auth-intro {
@@ -66,7 +67,8 @@ a:focus-visible,button:focus-visible {
   overflow:hidden;
   display:flex;
   flex-direction:column;
-  padding:38px clamp(32px,5vw,88px) 26px;
+  padding:38px clamp(32px,5vw,64px) 26px;
+  padding-inline-end:32px;
   color:var(--ink);
   background:transparent;
 }

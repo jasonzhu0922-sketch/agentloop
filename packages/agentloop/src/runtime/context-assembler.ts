@@ -8,7 +8,7 @@ import type { ActiveSkillInstructions, SkillReloadRequirement } from "./skill-ac
 import { projectEvidenceContext, EVIDENCE_CONTEXT_ENCODING_INSTRUCTION } from "./evidence-context-projection.ts";
 import { committedDecisionRecords } from "./committed-decision-records.ts";
 import { deriveDecisionWorkingSet, projectDecisionWorkingSetForPrompt, DECISION_WORKING_SET_INSTRUCTION, ACTION_DECISION_INSTRUCTION, type DecisionWorkingSet } from "./decision-working-set.ts";
-import type { CurrentDecisionView } from "./current-decision-view.ts";
+import { CURRENT_DECISION_VIEW_INSTRUCTION, type CurrentDecisionView } from "./current-decision-view.ts";
 import { createHash } from "node:crypto";
 import { EXECUTION_HISTORY_POLICY, executionHistoryContext, projectExecutionHistory } from "./execution-history-projection.ts";
 import { AppError } from "../shared/errors.ts";
@@ -30,11 +30,12 @@ import type {
 } from "./contracts.ts";
 import type { PromptProjectionDecision } from "./step-execution-strategy.ts";
 import { completeWithRequestTelemetry } from "./model-streaming.ts";
-import { isRuntimeResultId, type RuntimeResultContextEntry, type RuntimeResultRef } from "./runtime-result.ts";
+import { isRuntimeResultId, parseRuntimeResultRef, type RuntimeResultContextEntry, type RuntimeResultRef } from "./runtime-result.ts";
 import { decideContextProjection, type ContextProjectionNeed, type ContextProjectionProvision } from "./context-projection.ts";
 import { bindContextSources, contextSourceKey, contextValueSource, scopeContextSources } from "./context-presentation.ts";
 import { evidenceContextSources } from "./evidence-context-projection.ts";
 import { stageContextForSection } from "./stage-context-assembly.ts";
+import type { DomainContextProjection } from "./domain-context.ts";
 
 export interface ContextPolicy {
   /** Disable the bounded JSON navigation frontier for controlled comparisons. */
@@ -205,6 +206,7 @@ export class ContextAssembler {
   private readAccounting?: { tools: readonly ModelToolDefinition[]; context: RuntimeContextSnapshot; messages: readonly ModelMessage[] };
   private releaseConsumedEvidence = false;
   private readonly decisionEvents?: () => readonly RuntimeEvent[];
+  private readonly verifyDomainResultRead?: import("./agent-loop.ts").AgentLoopOptions["verifyDomainResultRead"];
   private readonly currentSkillInstructions?: () => readonly ActiveSkillInstructions[];
   private skillInstructions: readonly ActiveSkillInstructions[] = [];
   private readonly currentSkillReloads?: () => readonly SkillReloadRequirement[];
@@ -229,6 +231,9 @@ export class ContextAssembler {
   private runtimeDirective?: string;
   private authoringContext?: string;
   private readonly runtimePromptAugmentations = new Map<string, RuntimePromptAugmentation>();
+  private domainContextProjection?: DomainContextProjection;
+  private domainContextExtensionId?: string;
+  private domainContextStatus: "current" | "stale" | "unavailable" = "current";
   private runtimeStepFrame?: string;
   private typedRuntimeStepFrame?: Readonly<Record<string, unknown>>;
   private runtimeStepFrameSources: readonly ContextProjectionNeed[] = [];
@@ -261,6 +266,7 @@ export class ContextAssembler {
     emit?: RuntimeEventSink;
     /** Same-leaf acknowledged events; unavailable for legacy transcript-only callers. */
     decisionEvents?: () => readonly RuntimeEvent[];
+    verifyDomainResultRead?: import("./agent-loop.ts").AgentLoopOptions["verifyDomainResultRead"];
     /** Same current identity projection that owns the callable action catalog. */
     currentSkillInstructions?: () => readonly ActiveSkillInstructions[];
     currentSkillReloads?: () => readonly SkillReloadRequirement[];
@@ -274,6 +280,7 @@ export class ContextAssembler {
     this.model = options.model;
     this.emit = options.emit;
     this.decisionEvents = options.decisionEvents;
+    this.verifyDomainResultRead = options.verifyDomainResultRead;
     this.currentSkillInstructions = options.currentSkillInstructions;
     this.currentSkillReloads = options.currentSkillReloads;
     this.onCompactionCommitted = options.onCompactionCommitted;
@@ -283,11 +290,46 @@ export class ContextAssembler {
 
   setCurrentDecisionView(view: CurrentDecisionView): void { this.decisionView = view; }
 
+  get currentDecisionView(): CurrentDecisionView | undefined { return this.decisionView; }
+
   get decisionWorkingSet(): DecisionWorkingSet | undefined { return this.workingSet; }
 
   decisionBasisDigest(baseDigest: string): string {
     const semantic = this.workingSet?.semanticBasisDigest;
     return semantic === undefined ? baseDigest : createHash("sha256").update(JSON.stringify({ baseDigest, semantic })).digest("hex");
+  }
+
+  private async verifiedDomainResults(events: readonly RuntimeEvent[] | undefined): Promise<ReadonlySet<string>> {
+    const projection = this.domainContextProjection;
+    const verify = this.verifyDomainResultRead;
+    const identity = this.decisionView?.identity;
+    const covered = new Set<string>();
+    if (!events || !verify || !projection?.coveredResultSourceIds?.length || this.domainContextStatus !== "current"
+      || identity?.canonicalState === undefined || projection.scope.runId !== this.runId
+      || projection.scope.intentId !== identity.canonicalState.intentId
+      || projection.scope.canonicalRevision !== identity.canonicalState.revision
+      || projection.scope.planId !== identity.planId || projection.scope.planVersion !== identity.planVersion
+      || projection.scope.stepId !== identity.stepId) return covered;
+    const { runId, intentId } = projection.scope;
+    const selected = new Set(projection.coveredResultSourceIds);
+    const sources = projection.sources.filter(source => selected.has(source.id));
+    const commits = events.filter(event => event.type === "tool.result_committed");
+    await Promise.all([...new Set(sources.map(source => source.sourceId))].map(async resultId => {
+      const entries = sources.filter(source => source.sourceId === resultId);
+      const version = entries[0]!.version;
+      if (entries.some(source => source.version !== version || source.scope !== JSON.stringify({ runId, intentId }))
+        || projection.needs.some(need => need.sourceId === resultId)) return;
+      const matches = commits.filter(({ data }) => parseRuntimeResultRef(data.resultRef)?.resultId === resultId);
+      const commit = matches.length === 1 ? matches[0]!.data : undefined;
+      if (!commit || commit.operationStatus !== "succeeded" || commit.invocationStatus !== "completed"
+        || commit.resultSha256 !== version || typeof commit.toolCallId !== "string") return;
+      try {
+        if (await verify({ resultId, version, toolCallId: commit.toolCallId, selections: entries.map(source => source.selection!) })) {
+          covered.add(commit.toolCallId);
+        }
+      } catch { /* The ordinary transport remains available if readback fails. */ }
+    }));
+    return covered;
   }
 
   async refreshDecisionWorkingSet(messages: readonly ModelMessage[], tools: readonly ModelToolDefinition[]): Promise<void> {
@@ -302,12 +344,15 @@ export class ContextAssembler {
       this.invalidateSnapshot();
     }
     const started = performance.now();
-    const records = this.decisionEvents === undefined ? undefined : committedDecisionRecords(this.decisionEvents());
+    const events = this.decisionEvents?.();
+    const records = events === undefined ? undefined : committedDecisionRecords(events);
     const readable = tools.some(tool => tool.name === "read_result"
       && JSON.stringify(tool.inputSchema).includes("producer_exchange") && JSON.stringify(tool.inputSchema).includes("step_history"));
-    const derived = deriveDecisionWorkingSet({ runId: this.runId, messages, currentView: this.decisionView,
+    const releaseNativeExchanges = records !== undefined && this.model.completedExchangePolicy === "releasable" && readable;
+    const domainCovered = await this.verifiedDomainResults(releaseNativeExchanges ? events : undefined);
+    const derived = deriveDecisionWorkingSet({ runId: this.runId, messages, currentView: this.decisionView, domainCovered,
       releaseConsumedReads: this.releaseConsumedEvidence,
-      releaseNativeExchanges: records !== undefined && this.model.completedExchangePolicy === "releasable" && readable,
+      releaseNativeExchanges,
       reasoningHistoryPolicy: this.model.reasoningHistoryPolicy,
       // An effectful committed result must be consumed once beside its actual call.
       // Otherwise old retained loads become the native conversation frontier
@@ -418,6 +463,21 @@ export class ContextAssembler {
     this.contextRevision += 1;
     this.invalidateSnapshot();
     return applied;
+  }
+
+  setDomainContextProjection(value: DomainContextProjection | undefined, input: {
+    readonly status?: "current" | "stale" | "unavailable";
+    readonly extensionId?: string;
+  } = {}): void {
+    const status = input.status ?? "current";
+    const extensionId = value?.extensionId ?? input.extensionId;
+    if (JSON.stringify(this.domainContextProjection) === JSON.stringify(value)
+      && this.domainContextStatus === status && this.domainContextExtensionId === extensionId) return;
+    this.domainContextProjection = value === undefined ? undefined : structuredClone(value);
+    this.domainContextStatus = status;
+    this.domainContextExtensionId = extensionId;
+    this.contextRevision += 1;
+    this.invalidateSnapshot();
   }
 
   get runtimeContextRevision(): number {
@@ -921,8 +981,7 @@ export class ContextAssembler {
       if (message.role !== "tool" || exact.has(message.toolCallId) || this.absorbedToolCallIds.has(message.toolCallId)) continue;
       const receipt = message.toolReceipt;
       const controlRequired = receipt?.output?.continuation !== undefined
-        || ['partial', 'unknown'].includes(receipt?.output?.content?.completeness ?? '')
-        || receipt?.execution?.effectState === 'unknown' || receipt?.protocolStatus === 'invalid';
+        || ['partial', 'unknown'].includes(receipt?.output?.content?.completeness ?? '') || receipt?.protocolStatus === 'invalid';
       if (!message.isError && message.executionOutcome?.operationStatus !== "unknown"
         && message.executionOutcome?.operationStatus !== "failed" && !controlRequired
         && !this.isCurrentReferenceWindow(canonicalMessages, index)) continue;
@@ -977,6 +1036,7 @@ export class ContextAssembler {
     return { mergedExchangeCount: projection.mergedExchangeCount, sourceToolCallIds: projection.sourceToolCallIds,
       decisionWorkingSet: this.workingSet === undefined ? undefined : {
         semanticSource: this.workingSet.semanticSource,
+        progressState: this.workingSet.progress?.state,
         observationCount: this.semanticObservationCount, reconciledObservationCount: this.reconciledToolCallIds.size,
         pendingObservationCount: this.workingSet.pendingToolCallIds.length,
         projectionMs: this.decisionProjectionMs,
@@ -991,6 +1051,7 @@ export class ContextAssembler {
         actionDecisionCount: (this.workingSet.currentDecision ? 1 : 0) + (this.workingSet.parallelDecisions?.length ?? 0),
         currentDecisionEvidenceCount: this.workingSet.currentDecision?.evidence.length ?? 0,
         priorMatchingSuccessCount: this.workingSet.currentDecision?.priorMatchingSuccess?.count ?? 0,
+        priorMatchingInvocationCount: this.workingSet.latestCommittedAction?.toolCalls.reduce((sum, call) => sum + (call.priorMatchingInvocation?.count ?? 0), 0) ?? 0,
       } };
   }
 
@@ -1693,6 +1754,7 @@ export class ContextAssembler {
     const combine = typedBase !== undefined && ["decisionWorkingSet", "loopStepFrame", "runtimeResultContext"]
       .every(key => !Object.hasOwn(typedBase.assembly.view, key));
     const combineFrame = combine && this.typedRuntimeStepFrame !== undefined;
+    const combineWorkingSet = combine && this.policy.executionHistoryProjection === "current";
     const workingSetSources = this.policy.executionHistoryProjection !== "current" ? [] : scopeContextSources(
         evidenceContextSources({ evidence: { toolCalls: this.workingSet?.currentEvidence } }),
         this.workingSet?.evidenceReferenceScope ?? { runId: this.runId });
@@ -1718,7 +1780,7 @@ export class ContextAssembler {
         '<structured_summary>',
         summary,
         "</structured_summary>",
-        "A summary is an unverified historical index. Exact committed outcomes, currentEvidence, execution effects, completeness and registration records take precedence. Historical failure is not success or resolution; unknown effects never authorize replay. A preview or prepared template is not execution or registration.",
+        "A summary is an unverified historical index. Exact committed outcomes, currentEvidence, execution effects, completeness and registration records take precedence. Historical failure is not success or resolution; A preview or prepared template is not execution or registration.",
         "<skill_disclosure_rule>",
         "The summary never substitutes for exact Skill instructions. Use the exact current bodies in active_skill_instructions; when no current body is present, load the Skill before applying it. Historical load messages do not select a Skill.",
         "</skill_disclosure_rule>",
@@ -1762,38 +1824,63 @@ export class ContextAssembler {
       assertPromptSections(this.runtimeContextBase.promptSections, this.runtimeContextBase.content);
       blocks[0] = { ...blocks[0], sections: this.runtimeContextBase.promptSections.sections };
     }
+    const combinedFrame = combineFrame ? this.typedRuntimeStepFrame : undefined;
+    let frame = combinedFrame;
+    let hasFixedDecisionGuidance = false;
+    const currentDecision = combinedFrame?.currentDecisionView;
+    if (currentDecision && typeof currentDecision === "object" && "instruction" in currentDecision
+      && currentDecision.instruction === CURRENT_DECISION_VIEW_INSTRUCTION) {
+      const { instruction: _guide, ...facts } = currentDecision;
+      frame = { ...combinedFrame, currentDecisionView: facts };
+      hasFixedDecisionGuidance = true;
+    }
     if (combine && typedBase && typedSection) {
       const projected: Record<string, unknown> = this.workingSet === undefined ? {} : projectDecisionWorkingSetForPrompt(this.workingSet);
       const { jsonReadState, ...workingSet } = projected;
       const view = { ...typedBase.assembly.view,
         contextOrganization: { ...typedBase.assembly.view.contextOrganization,
           current: { ...typedBase.assembly.view.contextOrganization.current,
-            ...(combineFrame ? { facts: [...(typedBase.assembly.view.contextOrganization.current.facts ?? []), "loopStepFrame"] } : {}),
+            facts: [...(typedBase.assembly.view.contextOrganization.current.facts ?? []),
+              ...(combineFrame ? ["loopStepFrame"] : []),
+              ...(this.policy.executionHistoryProjection === "current" ? ["decisionWorkingSet"] : [])],
             ...(this.resultContextEntries.length || this.contentReferenceCoverage.length
               ? { input: [...(typedBase.assembly.view.contextOrganization.current.input ?? []), "runtimeResultContext"] } : {}),
           },
         },
-        ...(this.policy.executionHistoryProjection !== "current" ? {} : { decisionWorkingSet: {
-          instruction: [DECISION_WORKING_SET_INSTRUCTION,
-            ...(this.actionDecisionOffered || this.workingSet?.currentDecision ? [ACTION_DECISION_INSTRUCTION] : [])].join("\n"),
+        ...(!combineWorkingSet ? {} : { decisionWorkingSet: {
+          ...(this.actionDecisionOffered || this.workingSet?.currentDecision ? { instruction: ACTION_DECISION_INSTRUCTION } : {}),
           ...workingSet, ...(this.policy.jsonReadState && jsonReadState ? { jsonReadState } : {}),
           ...(this.workingSet?.currentEvidence?.length ? { evidenceEncodingInstruction: EVIDENCE_CONTEXT_ENCODING_INSTRUCTION } : {}),
         } }),
-        ...(combineFrame ? { loopStepFrame: this.typedRuntimeStepFrame } : {}),
+        ...(frame === undefined ? {} : { loopStepFrame: frame }),
         ...(this.resultContextEntries.length === 0 && this.contentReferenceCoverage.length === 0 ? {} : { runtimeResultContext: resultContext }),
       };
-      const content = typedBase.render(view, [...typedBase.assembly.primaryKeys, ...(combineFrame ? ["loopStepFrame"] : [])], [
+      const primaryKeys = [...typedBase.assembly.primaryKeys,
+        ...(this.policy.executionHistoryProjection === "current" ? ["decisionWorkingSet"] : []),
+        ...(combineFrame ? ["loopStepFrame"] : [])];
+      const copies = [
         { primary: ["resultBindings"], duplicate: ["loopStepFrame", "currentDecisionView", "contract", "resultBindings"] },
-      ]);
+        { primary: ["currentPlanStep", "successCriteria"], duplicate: ["loopStepFrame", "successCriteria"] },
+        { primary: ["stepSemanticFrame", "completionBoundary"], duplicate: ["loopStepFrame", "currentDecisionView", "contract", "completionBoundary"] },
+        { primary: ["stepSemanticFrame", "completionBoundary"], duplicate: ["loopStepFrame", "currentPlanStepBoundary", "completionBoundary"] },
+      ];
+      const content = typedBase.render(view, primaryKeys, copies);
       // Keep appended host sections and their individual provenance; rebuild
       // only the typed section from the same selected values as its mappings.
       const replacement = renderPromptBlocks([{ key: typedSection.key, content,
+        historyPrefixV2: typedBase.renderWorkSplit?.(view, primaryKeys, copies),
         contextNeeds: typedBase.assembly.needs, contextSources: [...typedBase.assembly.sources, ...workingSetSources,
           ...(combineFrame ? this.runtimeStepFrameSources : [])] }]);
       const sections = this.runtimeContextBase.promptSections!.sections.map(section => section === typedSection
         ? replacement.promptSections.sections[0]! : section);
       blocks[0] = { key: "runtime.base", content: sections.map(section => section.content).join("\n"), sections };
     }
+    if (hasFixedDecisionGuidance) blocks.push({
+      key: "runtime.current-decision-guidance", stability: "stable", content: CURRENT_DECISION_VIEW_INSTRUCTION,
+    });
+    if (combineWorkingSet) blocks.push({
+      key: "runtime.working-set-guidance", stability: "stable", content: DECISION_WORKING_SET_INSTRUCTION,
+    });
     if (this.skillInstructions.length > 0) blocks.push({
       key: "runtime.skills",
       content: ['<active_skill_instructions source="server" encoding="json">',
@@ -1807,6 +1894,16 @@ export class ContextAssembler {
     });
     if (dynamicSegments.length > 0) blocks.push({ key: "runtime.state", content: dynamicSegments.join("\n"),
       contextSources: combine ? combineFrame ? [] : this.runtimeStepFrameSources : runtimeSources });
+    if (this.domainContextProjection !== undefined || this.domainContextStatus === "unavailable") blocks.push({
+      key: "runtime.domain-context",
+      content: this.domainContextProjection === undefined
+        ? `<runtime_domain_context source="${escapeXmlAttribute(this.domainContextExtensionId ?? "unknown")}" status="unavailable">The current domain context could not be loaded. Use committed Run facts and preserve unknowns; do not assume prior domain state is current.</runtime_domain_context>`
+        : `<runtime_domain_context source="${escapeXmlAttribute(this.domainContextProjection.extensionId)}" revision="${escapeXmlAttribute(this.domainContextProjection.revision)}" status="${this.domainContextStatus}" encoding="escaped-text">\n${this.domainContextStatus === "stale" ? "The host update is stale. Reconcile it against committed Runtime receipts before relying on affected state.\n" : ""}${this.domainContextProjection.content.replaceAll("<", "\\u003c").replaceAll(">", "\\u003e").replaceAll("&", "\\u0026")}\n</runtime_domain_context>`,
+      ...(this.domainContextProjection === undefined ? {} : {
+        contextSources: this.domainContextProjection.sources,
+        contextNeeds: this.domainContextProjection.needs,
+      }),
+    });
     const { content, promptSections } = renderPromptBlocks(blocks);
     const skillBodySection = promptSections.sections.find(section => section.key === "runtime.skills.body");
     if (skillBodySection) bindContextSources(skillBodySection, this.skillInstructions.map(skill => ({
@@ -2129,6 +2226,39 @@ function prunedToolMarker(record: PrunedToolResult): string {
   return [record.preview, ref, marker].filter((value) => value !== undefined).join("\n\n");
 }
 
+/** Preserve whole field keys. Catalog omission is independent of stored input coverage. */
+function extractionTableView(value: Record<string, unknown>) {
+  if (value.schema !== "agentloop.visibleTableExtraction/v1") return undefined;
+  const artifact = recordValue(value.artifact), manifest = recordValue(artifact?.manifest);
+  if (manifest?.schema !== "agentloop.tableExtractionArtifactManifest/v1" || !Array.isArray(manifest.tables)) return undefined;
+  let remaining = 10_000;
+  const tables: Record<string, unknown>[] = [];
+  for (const entry of manifest.tables) {
+    const table = recordValue(entry);
+    if (!table || !Array.isArray(table.fields)) break;
+    const fields = table.fields.map(recordValue).map(f => ({ name: f?.name, nonEmptyCellCount: f?.nonEmptyCellCount,
+      missingKeyCount: f?.missingKeyCount, distinctNonNullCount: f?.distinctNonNullCount, valueKinds: f?.valueKinds }));
+    const examples = Array.isArray(table.sampleRecords) ? table.sampleRecords : [];
+    const sparse = examples.find(example => {
+      const values = recordValue(recordValue(example)?.values);
+      return values && fields.some(field => typeof field.name === "string" && !Object.hasOwn(values, field.name));
+    });
+    const samples = sparse && sparse !== examples[0] ? [examples[0], sparse] : examples.slice(0, 2);
+    const info = { tableId: table.tableId, sheet: table.sheetName, range: table.sourceRange,
+      records: table.recordCount, truncated: table.truncated, recordsPointer: table.recordsPointer,
+      columnsPointer: table.columnsPointer, fields, sampleRecords: samples, omittedManifestFields: 0 };
+    while (samples.length && JSON.stringify(info).length > remaining) samples.pop();
+    while (fields.length && JSON.stringify(info).length > remaining) { fields.pop(); info.omittedManifestFields++; }
+    const size = JSON.stringify(info).length;
+    if (size > remaining) break;
+    remaining -= size;
+    tables.push(info);
+  }
+  return { path: artifact?.path, sha256: artifact?.sha256, totalTables: manifest.totalTables,
+    catalogComplete: tables.length === manifest.totalTables, manifestTruncated: manifest.truncated,
+    recordValuesPointer: "/values", tables };
+}
+
 function structuredToolEvidenceProjection(content: string, identity: RuntimeObservation): string | undefined {
   const value = parseJsonRecord(content);
   if (value === undefined) return undefined;
@@ -2177,7 +2307,12 @@ function structuredToolEvidenceProjection(content: string, identity: RuntimeObse
   const sourceType = stringValue(receipt.sourceType);
   const sourceSchema = stringValue(value.sourceSchema) ?? stringValue(value.schema);
   const sourceRefLimit = sourceRefProjectionLimit(sourceType, sourceSchema);
-  const uploadedSource = sourceType === "uploaded_source" ? uploadedSourceProjection(value) : undefined;
+  // The reader admits a whole window. A second cap here hid committed
+  // chunks and introduced a synthetic prefix in Result selector paths.
+  if (sourceSchema === "agentloop.uploadedSourceRead/v1" && sourceType === "uploaded_source") {
+    const { runtimeObservation, toolReceipt, ...window } = value;
+    return JSON.stringify(window);
+  }
   const analysisResultRef = tableAggregationResultRefProjection(value.resultRef);
   const contentLocation = commandOutputContentLocationProjection(value);
   const sourceContent = sourceSchema === "agentloop.webFetch/v1" && value.binary !== true && typeof value.content === "string"
@@ -2193,11 +2328,11 @@ function structuredToolEvidenceProjection(content: string, identity: RuntimeObse
   const projection = {
     schema: "agentloop.contextEvidenceProjection/v1",
     sourceSchema,
+    tableInput: extractionTableView(value),
     requested: numberValue(value.requested),
     returned: numberValue(value.returned),
     truncated: booleanValue(value.truncated),
     maxTotalCharacters: numberValue(value.maxTotalCharacters),
-    uploadedSource,
     analysisResultRef,
     contentLocation,
     sourceContent,
@@ -2221,8 +2356,6 @@ function structuredToolEvidenceProjection(content: string, identity: RuntimeObse
       ? CONTENT_REFERENCE_READ_INSTRUCTION
       : analysisResultRef !== undefined
       ? "This is a durable deterministic analysis result. Use computer_read_file select.kind=json with queries selecting resultPointer or groupsPointer; itemOffset/itemCount page arrays. Do not infer omitted groups."
-      : sourceType === "uploaded_source"
-      ? "Use read_source with sourceId, chunkIndex, and maxChunks for extracted uploaded-source content; chunkIndex plus maxChunks reads a consecutive window starting at chunkIndex. When original file bytes are required, use materialize_source_file if it is available and then operate only on its returned relative workspace path. Uploaded sources are not filesystem paths; do not search upload storage roots or other conversation directories to recover them."
       : "Use these structured facts and sourceRefs. Reread explicit paths/ranges only when exact omitted text is required.",
   };
   return JSON.stringify(omitUndefinedDeep(projection));
@@ -2390,43 +2523,7 @@ function sameStringSet(left: ReadonlySet<string>, right: ReadonlySet<string>): b
   return left.size === right.size && [...left].every((value) => right.has(value));
 }
 
-const UPLOADED_SOURCE_CONTENT_PROJECTION_LIMIT = 12_000;
 const SOURCE_FACT_TEXT_PREVIEW_PROJECTION_LIMIT = 1_200;
-
-function uploadedSourceProjection(value: Record<string, unknown>): unknown {
-  const chunks = Array.isArray(value.chunks) ? value.chunks : [];
-  let remainingCharacters = UPLOADED_SOURCE_CONTENT_PROJECTION_LIMIT;
-  let omittedContentCount = 0;
-  const projectedChunks = chunks.slice(0, 12).map((item) => {
-    const chunk = recordValue(item);
-    if (chunk === undefined) return item;
-    const content = stringValue(chunk.content);
-    const includeContent = content !== undefined && content.length <= remainingCharacters;
-    if (includeContent) remainingCharacters -= content.length;
-    else if (content !== undefined) omittedContentCount += 1;
-    return omitUndefinedDeep({
-      chunkIndex: numberValue(chunk.chunkIndex),
-      kind: stringValue(chunk.kind),
-      locator: stringValue(chunk.locator),
-      sha256: stringValue(chunk.sha256),
-      contentCharacters: content?.length,
-      contentSha256: content === undefined ? undefined : digest(content),
-      content: includeContent ? content : undefined,
-      contentOmitted: content === undefined ? undefined : !includeContent,
-    });
-  });
-  return omitUndefinedDeep({
-    sourceId: stringValue(value.sourceId),
-    originalName: stringValue(value.originalName),
-    totalChunks: numberValue(value.totalChunks),
-    selectedChunks: numberValue(value.selectedChunks),
-    returnedChunks: numberValue(value.returnedChunks),
-    truncated: booleanValue(value.truncated),
-    chunks: projectedChunks,
-    omittedContentCount: omittedContentCount === 0 ? undefined : omittedContentCount,
-    contentProjectionLimit: UPLOADED_SOURCE_CONTENT_PROJECTION_LIMIT,
-  });
-}
 
 function structuredToolResultProjection(toolName: string, content: string, identity: RuntimeObservation): string | undefined {
   const value = parseJsonRecord(content);

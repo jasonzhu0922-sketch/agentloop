@@ -20,6 +20,7 @@ export type { LocalRuntimeDefinition, LocalRuntimeControl } from "../contracts/h
 import type { LocalRuntimeDefinition, LocalRuntimeControl, LocalRuntimeMcpDiagnostic } from "../contracts/host.ts";
 
 export interface LocalRuntimeSummary extends LocalRuntimeDefinition {
+  readonly executorVerification?: LocalRuntimeControl["executorVerification"];
   readonly skillDiagnostics?: readonly SkillLoadDiagnostic[];
   readonly mcpDiagnostics?: readonly LocalRuntimeMcpDiagnostic[];
   readonly iconKey: string;
@@ -181,6 +182,8 @@ export class LocalRuntimeSupervisor {
       const configuration = await this.configurations.configuration(row.runtime_id);
       return {
         ...toDefinition(row),
+        ...(this.instances.get(row.runtime_id)?.executorVerification
+          ? { executorVerification: this.instances.get(row.runtime_id)!.executorVerification } : {}),
         ...(this.instances.get(row.runtime_id)?.skillDiagnostics?.length
           ? { skillDiagnostics: this.instances.get(row.runtime_id)!.skillDiagnostics } : {}),
         ...(this.instances.get(row.runtime_id)?.mcpDiagnostics?.length

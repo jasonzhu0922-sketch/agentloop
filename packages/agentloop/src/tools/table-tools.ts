@@ -1,18 +1,18 @@
+import { builtinToolCapabilities } from "../planning/capability-catalog.ts";
+import { objectJsonSchema as obj } from "../shared/json-schema.ts";
 import { createHash } from "node:crypto";
 import { badRequest } from "../shared/errors.ts";
 import { requireRecord, requireString } from "../shared/validation.ts";
+import { observationHash } from "../runtime/observation-identity.ts";
+import { inputStillGranted, type WorkspaceInput } from "../runtime/workspace-inputs.ts";
 import type { ComputerExecutor } from "../computer/computer-executor.ts";
 import type { RuntimeTool, ToolExecutionContext } from "./tool-registry.ts";
 
 const MAX_BYTES = 8_000_000;
 const MAX_TABLES = 200;
 const MAX_WINDOW = 12_000;
-const obj = (required: string[], properties: Record<string, unknown>) => ({ type: "object", additionalProperties: false, required, properties });
 const int = (minimum: number, maximum?: number) => ({ type: "integer", minimum, ...(maximum === undefined ? {} : { maximum }) });
 const pointerSchema = { type: "string", maxLength: 2000, pattern: "^(?:/|$)" };
-const sourceSchema = (pinned: boolean) => obj(pinned ? ["path", "sha256"] : ["path"], {
-  path: { type: "string", minLength: 1, maxLength: 4000 }, sha256: { type: "string", pattern: "^[a-f0-9]{64}$" },
-});
 const tablesSchema = { type: "array", minItems: 1, maxItems: MAX_TABLES, items: obj(["pointer"], {
   pointer: pointerSchema, valuePointer: pointerSchema, itemOffset: int(0), itemCount: int(1),
 }) };
@@ -29,12 +29,13 @@ export interface TableDataDocument {
 }
 type Source = TableSourceRef;
 type Selection = TableSelection;
-type Operation = "count" | "sum" | "average" | "min" | "max";
-type Query = { operation: Operation; field?: string; groupBy?: string; order?: "asc" | "desc"; maxGroups?: number;
+const operations = ["count_distinct", "count_rows", "count_non_null", "sum", "average", "min", "max"] as const;
+type Operation = typeof operations[number];
+type Query = { operation: Operation; field?: string; groupBy?: string | string[]; order?: "asc" | "desc"; maxGroups?: number;
   where?: Array<{ field: string; equals: string | number | boolean | null }> };
 type Table = { selection: Selection; name?: string; sourceRange?: string; fields: string[];
   records: Record<string, unknown>[]; totalRecords: number; inputComplete: boolean };
-type Input = { source: Source; tables?: Selection[]; tableOffset?: number; tableCount?: number; sampleRecords?: number; queries?: Query[] };
+type Input = { binding?: WorkspaceInput; source: Source; tables?: Selection[]; tableOffset?: number; tableCount?: number; sampleRecords?: number; queries?: Query[] };
 function record(v: unknown): v is Record<string, unknown> { return v !== null && typeof v === "object" && !Array.isArray(v); }
 function keys(r: Record<string, unknown>, allowed: string[], label: string) {
   const key = Object.keys(r).find(k => !allowed.includes(k));
@@ -69,7 +70,7 @@ function parse(value: unknown, compute: boolean): Input {
   const s = requireRecord(r.source, "source"); keys(s, ["path", "sha256"], "source");
   const path = requireString(s.path, "source.path", { max: 4000 });
   const sha256 = s.sha256 === undefined ? undefined : requireString(s.sha256, "source.sha256", { pattern: /^[a-f0-9]{64}$/u });
-  if (compute && sha256 === undefined) throw badRequest("source.sha256 is required; copy source and selections from computer_inspect_table");
+  if (compute && sha256 === undefined) throw badRequest("A versioned table input is required");
   let tables: Selection[] | undefined;
   if (r.tables !== undefined) {
     if (!Array.isArray(r.tables) || !r.tables.length || r.tables.length > MAX_TABLES) throw badRequest("tables must select 1 to 200 source arrays");
@@ -89,11 +90,15 @@ function parse(value: unknown, compute: boolean): Input {
   if (compute && tables === undefined) throw badRequest("tables is required; computation never selects or combines tables implicitly");
   if (compute) {
     if (!Array.isArray(r.queries) || !r.queries.length || r.queries.length > 20) throw badRequest("queries must contain 1 to 20 operations");
-    const queries = r.queries.map(v => {
+    const queries = r.queries.map((v, index) => {
       const q = requireRecord(v, "query"); keys(q, ["operation", "field", "groupBy", "where", "order", "maxGroups"], "query");
-      if (!["count", "sum", "average", "min", "max"].includes(String(q.operation))) throw badRequest("unsupported table operation");
-      const f = q.field === undefined ? undefined : field(q.field), groupBy = q.groupBy === undefined ? undefined : field(q.groupBy);
-      if (q.operation !== "count" && f === undefined) throw badRequest("field is required for numeric operations");
+      if (!operations.some(op => op === q.operation)) throw badRequest("queries[].operation must be one of " + operations.join(", "));
+      const f = q.field === undefined ? undefined : field(q.field), groupBy = q.groupBy === undefined ? undefined : Array.isArray(q.groupBy)
+        ? q.groupBy.map(field) : field(q.groupBy);
+      if (Array.isArray(groupBy) && (!groupBy.length || groupBy.length > 20 || new Set(groupBy).size !== groupBy.length))
+        throw badRequest(`queries[${index}].groupBy must contain 1 to 20 distinct fields`);
+      if (q.operation === "count_rows" && f !== undefined) throw badRequest(`queries[${index}].field: count_rows takes no field. Remove field and preserve groupBy and where.`);
+      if (q.operation !== "count_rows" && f === undefined) throw badRequest(`queries[${index}].field is required for ${q.operation}`);
       if (groupBy === undefined && (q.order !== undefined || q.maxGroups !== undefined)) throw badRequest("order and maxGroups require groupBy");
       if (q.order !== undefined && q.order !== "asc" && q.order !== "desc") throw badRequest("order must be asc or desc");
       if (q.where !== undefined && (!Array.isArray(q.where) || q.where.length > 20)) throw badRequest("where must contain at most 20 filters");
@@ -162,7 +167,18 @@ async function load(executor: ComputerExecutor, input: Input) {
   if (file.truncated) throw badRequest("Table source exceeds the 8000000 byte limit");
   if (input.source.sha256 !== undefined && input.source.sha256 !== file.sha256) throw badRequest("Table source version changed; inspect again before continuing");
   let document: unknown; try { document = JSON.parse(file.content); } catch { throw badRequest("Table source must be valid JSON"); }
-  const selections = input.tables ?? discover(document);
+  // The producer owns the row shape even when an explicit range is selected.
+  // Never combine parent columns with the keys of an arbitrary wrapper.
+  const typed = record(document) && (document.schema === "agentloop.visibleTableExtraction/v1" || document.schema === "agentloop.tableData/v1");
+  const declared = typed ? discover(document) : undefined;
+  const selections = input.tables?.map(selection => {
+    if (!declared) return selection;
+    const shape = declared.find(item => item.pointer === selection.pointer);
+    if (!shape) throw badRequest("table.pointer must select a declared records array");
+    if (selection.valuePointer !== undefined && selection.valuePointer !== shape.valuePointer)
+      throw badRequest("table.valuePointer conflicts with the declared record format");
+    return { ...selection, ...shape };
+  }) ?? declared ?? discover(document);
   return { source: { path: file.resolvedPath ?? input.source.path, sha256: file.sha256 },
     tables: selections.map(selection => loadTable(document, selection)),
     caveats: record(document) && ["agentloop.tableData/v1", "agentloop.visibleTableExtraction/v1"].includes(String(document.schema))
@@ -185,8 +201,8 @@ function receipt(source: Source, scope: ReturnType<typeof coverage>, caveats: st
       caveated: [...(!full ? ["table_coverage"] : []), ...(caveats.length ? ["explicit_caveats"] : [])], failed: [] } };
 }
 function inspectCall(source: Source, input: Input, tableOffset: number) {
-  return { name: "computer_inspect_table", arguments: { source, ...(input.tables === undefined ? {} : { tables: input.tables }),
-    tableOffset, tableCount: input.tableCount, sampleRecords: input.sampleRecords } };
+  return { name: "computer_read_file", arguments: { path: source.path, expectedSha256: source.sha256, select: { kind: "tables", ...(input.tables === undefined ? {} : { tables: input.tables }),
+    tableOffset, tableCount: input.tableCount, sampleRecords: input.sampleRecords } } };
 }
 function calculate(query: Query, records: Record<string, unknown>[]) {
   const missingCount = query.field === undefined ? 0 : records.filter(r => !Object.hasOwn(r, query.field!)).length;
@@ -195,84 +211,201 @@ function calculate(query: Query, records: Record<string, unknown>[]) {
   const numeric = values.filter((v): v is number => typeof v === "number" && Number.isFinite(v));
   const nonNumericCount = values.filter(v => v !== undefined && v !== null && !(typeof v === "number" && Number.isFinite(v))).length;
   let value: number | null;
-  if (query.operation === "count") value = query.field === undefined ? records.length : values.filter(v => v !== undefined && v !== null).length;
-  else if (!numeric.length) value = null;
+  const count = query.operation === "count_rows" || query.operation === "count_non_null" || query.operation === "count_distinct";
+  if (count) {
+    const present = values.filter(v => v !== undefined && v !== null);
+    const distinctNonNullCount = query.field !== undefined && present.every(scalar) ? new Set(present).size : undefined;
+    if (query.operation === "count_distinct" && distinctNonNullCount === undefined) throw badRequest("count_distinct requires scalar values");
+    return { value: query.operation === "count_distinct" ? distinctNonNullCount! : query.field === undefined ? records.length : present.length,
+      unit: query.operation === "count_distinct" ? "distinct_non_null_values" : query.field === undefined ? "rows" : "rows_with_non_null_field",
+      recordCount: records.length, ...(query.field === undefined ? {} : { missingCount, nullCount, distinctNonNullCount }) };
+  }
+  if (!numeric.length) value = null;
   else if (query.operation === "sum" || query.operation === "average") value = numeric.reduce((n, v) => n + v, 0) / (query.operation === "average" ? numeric.length : 1);
   else value = numeric.reduce((n, v) => query.operation === "min" ? Math.min(n, v) : Math.max(n, v));
   if (value !== null && !Number.isFinite(value)) throw badRequest("Numeric computation exceeds the finite number range");
-  return { value, recordCount: records.length, ...(query.field === undefined ? {} : { missingCount, nullCount,
-    ...(query.operation === "count" ? {} : { numericValueCount: numeric.length, nonNumericCount }) }) };
+  return { value, recordCount: records.length, missingCount, nullCount, numericValueCount: numeric.length, nonNumericCount };
 }
 function scalar(v: unknown): boolean { return v === null || ["string", "number", "boolean"].includes(typeof v); }
 
+export const tableReadSchema = obj(["kind"], { kind: { const: "tables",
+  description: "Discover JSON record arrays and bounded samples when no table structure has been provided." },
+  tables: tablesSchema, tableOffset: int(0), tableCount: int(1, MAX_TABLES), sampleRecords: int(0, 5) });
+
+export function parseTableRead(source: Source, selector: Record<string, unknown>) {
+  const { kind, ...options } = selector;
+  keys(options, ["tables", "tableOffset", "tableCount", "sampleRecords"], "select");
+  return parse({ source, ...options }, false);
+}
+
+export async function readTables(executor: ComputerExecutor, input: Input) {
+  const data = await load(executor, input);
+  const offset = input.tableOffset!, count = input.tableCount!;
+  if (offset > data.tables.length) throw badRequest("tableOffset exceeds the table catalog length");
+  let budget = MAX_WINDOW;
+  const returned: Array<Record<string, unknown>> = [];
+  for (const table of data.tables.slice(offset, offset + count)) {
+    const item = { selection: table.selection, name: table.name !== undefined && table.name.length <= 512 ? table.name : undefined, sourceRange: table.sourceRange !== undefined && table.sourceRange.length <= 512 ? table.sourceRange : undefined,
+      recordCount: table.totalRecords, selectedRecordCount: table.records.length, inputComplete: table.inputComplete,
+      fields: table.fields.slice(0, 80).map(name => ({ name, types: [...new Set(table.records.filter(row => Object.hasOwn(row, name)).map(row =>
+        row[name] === null ? "null" : Array.isArray(row[name]) ? "array" : typeof row[name]))] })),
+      fieldCount: table.fields.length, fieldsComplete: table.fields.length <= 80,
+      sampleRecords: table.records.slice(0, input.sampleRecords).map(row => {
+        const text = JSON.stringify(row); return text.length <= 2000 ? { value: row, complete: true } : { preview: text.slice(0, 2000), complete: false };
+      }) };
+    // Omit whole fields/samples with explicit markers; never truncate exact field keys.
+    if (JSON.stringify(item).length > budget && returned.length > 0) break;
+    while (JSON.stringify(item).length > budget && item.sampleRecords.length) item.sampleRecords.pop();
+    while (JSON.stringify(item).length > budget && item.fields.length) item.fields.pop();
+    item.fieldsComplete = item.fields.length === table.fields.length;
+    const bounded = { ...item, returnedSampleRecords: item.sampleRecords.length,
+      samplesComplete: item.sampleRecords.every(sample => sample.complete) && item.sampleRecords.length === Math.min(table.records.length, input.sampleRecords!) };
+    returned.push(bounded); budget -= JSON.stringify(bounded).length;
+  }
+  const cov = coverage(data.source, selectedTables(data.tables, offset, returned.length), "structure", returned.length, data.tables.length);
+  const caveats = [...data.caveats, ...(!cov.input.complete ? ["Input is incomplete; scope is limited to selected stored arrays."] : [])];
+  return { schema: "agentloop.tableInspection/v1", source: data.source, tableCount: data.tables.length, tables: returned, coverage: cov,
+    nextRead: offset + returned.length < data.tables.length ? inspectCall(data.source, input, offset + returned.length) : null,
+    caveats, evidenceReceipt: receipt(data.source, cov, caveats, "table_inspection") };
+}
+
+const groupOptions = {
+  groupBy: { description: "Exact grouping field, or ordered fields for observed combinations. No Cartesian combinations are invented.", oneOf: [
+    { type: "string", minLength: 1, maxLength: 512 },
+    { type: "array", minItems: 1, maxItems: 20, uniqueItems: true, items: { type: "string", minLength: 1, maxLength: 512 } },
+  ] },
+  order: { type: "string", enum: ["asc", "desc"] }, maxGroups: int(1, 500),
+  where: { type: "array", maxItems: 20, items: obj(["field", "equals"], {
+    field: { type: "string", minLength: 1, maxLength: 512 }, equals: { type: ["string", "number", "boolean", "null"] },
+  }) },
+};
+const queryFields = {
+  queries: { type: "array", minItems: 1, maxItems: 20, items: { oneOf: [
+    obj(["operation"], {
+      operation: { type: "string", enum: ["count_rows"], description: "Count all selected records, including repeated values." },
+      ...groupOptions,
+    }),
+    obj(["operation", "field"], {
+      operation: { type: "string", enum: operations.filter(op => op !== "count_rows"),
+        description: "For entity counts use count_distinct on the identifying field. count_non_null counts records with a non-null field." },
+      field: { type: "string", minLength: 1, maxLength: 512, description: "Exact field name." },
+      ...groupOptions,
+    }),
+  ] } },
+};
+
+function bindTableQueries(inputs: readonly WorkspaceInput[]) {
+  const choices = inputs.flatMap(input => input.tables.map(table => ({
+    key: createHash("sha256").update(JSON.stringify([input.resultId, input.source, table.id, table.selection])).digest("hex").slice(0, 16),
+    input, table,
+  })));
+  if (!choices.length || new Set(choices.map(c => c.key)).size !== choices.length) return undefined;
+  const unique = choices.length === 1 && choices[0].input.catalogComplete;
+  const inputSchema = unique ? obj(["queries"], queryFields) : obj(["tableIds", "queries"], {
+    tableIds: { type: "array", minItems: 1, maxItems: MAX_TABLES, uniqueItems: true,
+      description: "Choose records from one version. Multiple selections combine rows. " +
+        JSON.stringify(choices.map(({ key, table, input }) => ({ key, name: table.name,
+          resultId: input.resultId ?? input.source.path, offset: table.selection.itemOffset, count: table.selection.itemCount }))),
+      items: { type: "string", enum: choices.map(choice => choice.key) } },
+    ...queryFields,
+  });
+  return { inputSchema, parse(value: unknown) {
+    const args = requireRecord(value, "arguments");
+    keys(args, unique ? ["queries"] : ["tableIds", "queries"], "arguments");
+    const ids = unique ? [choices[0].key] : args.tableIds;
+    if (!Array.isArray(ids) || !ids.length || ids.length > MAX_TABLES || new Set(ids).size !== ids.length)
+      throw badRequest("tableIds must select distinct current tables");
+    const selected = ids.map(id => {
+      const choice = choices.find(c => c.key === id);
+      if (!choice) throw badRequest("tableIds contains an unavailable table");
+      return choice;
+    });
+    const binding = selected[0].input;
+    if (selected.some(c => c.input !== binding)) throw badRequest("Select tables from the same input Result");
+    return { ...parse({ source: binding.source, tables: selected.map(c => c.table.selection), queries: args.queries }, true), binding };
+  } };
+}
+
+const computationSelections = [
+  { role: "value", pointer: "/results" }, { role: "scope", pointer: "/source" },
+  { role: "completeness", pointer: "/coverage" }, { role: "caveats", pointer: "/caveats" },
+  { role: "scope", pointer: "/resultArtifact" },
+] as const;
+
 export function createTableTools(executor: ComputerExecutor, scoped: (executor: ComputerExecutor, context: ToolExecutionContext) => ComputerExecutor): RuntimeTool<unknown>[] {
   return [{
-    name: "computer_inspect_table", effect: "read", executionMode: "parallel", replaySafe: true, maxResultCharacters: 120_000,
-    description: "Inspect table structure and samples, without statistics. Copy source and selections for computation; nextRead pages tables. Nested arrays need pointers; valuePointer unwraps each row.",
-    inputSchema: obj(["source"], { source: sourceSchema(false), tables: tablesSchema, tableOffset: int(0), tableCount: int(1, MAX_TABLES), sampleRecords: int(0, 5) }),
-    parse: value => parse(value, false),
-    execute: async (context, value) => {
-      const input = value as Input, data = await load(scoped(executor, context), input);
-      const offset = input.tableOffset!, count = input.tableCount!;
-      if (offset > data.tables.length) throw badRequest("tableOffset exceeds the table catalog length");
-      let budget = MAX_WINDOW;
-      const returned: Array<Record<string, unknown>> = [];
-      for (const table of data.tables.slice(offset, offset + count)) {
-        const item = { selection: table.selection, name: table.name !== undefined && table.name.length <= 512 ? table.name : undefined, sourceRange: table.sourceRange !== undefined && table.sourceRange.length <= 512 ? table.sourceRange : undefined,
-          recordCount: table.totalRecords, selectedRecordCount: table.records.length, inputComplete: table.inputComplete,
-          fields: table.fields.slice(0, 80).map(name => ({ name, types: [...new Set(table.records.filter(row => Object.hasOwn(row, name)).map(row =>
-            row[name] === null ? "null" : Array.isArray(row[name]) ? "array" : typeof row[name]))] })),
-          fieldCount: table.fields.length, fieldsComplete: table.fields.length <= 80,
-          sampleRecords: table.records.slice(0, input.sampleRecords).map(row => {
-            const text = JSON.stringify(row); return text.length <= 2000 ? { value: row, complete: true } : { preview: text.slice(0, 2000), complete: false };
-          }) };
-        // Omit whole fields/samples with explicit markers; never truncate exact field keys.
-        if (JSON.stringify(item).length > budget && returned.length > 0) break;
-        while (JSON.stringify(item).length > budget && item.sampleRecords.length) item.sampleRecords.pop();
-        while (JSON.stringify(item).length > budget && item.fields.length) item.fields.pop();
-        item.fieldsComplete = item.fields.length === table.fields.length;
-        const bounded = { ...item, returnedSampleRecords: item.sampleRecords.length,
-          samplesComplete: item.sampleRecords.every(sample => sample.complete) && item.sampleRecords.length === Math.min(table.records.length, input.sampleRecords!) };
-        returned.push(bounded); budget -= JSON.stringify(bounded).length;
-      }
-      const cov = coverage(data.source, selectedTables(data.tables, offset, returned.length), "structure", returned.length, data.tables.length);
-      const caveats = [...data.caveats, ...(!cov.input.complete ? ["Input is incomplete; scope is limited to selected stored arrays."] : [])];
-      return { schema: "agentloop.tableInspection/v1", source: data.source, tableCount: data.tables.length, tables: returned, coverage: cov,
-        nextRead: offset + returned.length < data.tables.length ? inspectCall(data.source, input, offset + returned.length) : null,
-        caveats, evidenceReceipt: receipt(data.source, cov, caveats, "table_inspection") };
-    },
-  }, {
+    scopeRole: "base",
+    capabilities: builtinToolCapabilities("workspace_table_computation"),
     name: "computer_compute_table", effect: "write", executionMode: "parallel", replaySafe: true, maxResultCharacters: 120_000,
-    description: "Compute over explicit version-pinned arrays. count(field) counts non-null values. Numeric operations report exclusions. resultArtifact stores full output; nextRead reads omitted values. Coverage separates stored input, processing and returned data.",
-    inputSchema: obj(["source", "tables", "queries"], { source: sourceSchema(true), tables: tablesSchema,
-      queries: { type: "array", minItems: 1, maxItems: 20, items: obj(["operation"], {
-        operation: { type: "string", enum: ["count", "sum", "average", "min", "max"] }, field: { type: "string", minLength: 1, maxLength: 512 },
-        groupBy: { type: "string", minLength: 1, maxLength: 512 }, order: { enum: ["asc", "desc"] }, maxGroups: int(1, 500),
-        where: { type: "array", maxItems: 20, items: obj(["field", "equals"], { field: { type: "string", minLength: 1, maxLength: 512 }, equals: { type: ["string", "number", "boolean", "null"] } }) },
-      }) } }),
-    parse: value => parse(value, true),
+    assessmentResult: { kind: "result", selections: computationSelections },
+    observation: {
+      async capture(context, value) {
+        const { binding, source, tables, queries } = value as Input;
+        if (!binding || !inputStillGranted(binding, context.grant)) throw badRequest("Table input permission changed");
+        const dependencies = await scoped(executor, context).captureInputDependencies([source.path]);
+        if (dependencies[0]?.sha256 !== binding.source.sha256) throw badRequest("Table source version changed; inspect again before continuing");
+        return { capability: "workspace_table_computation", recipeVersion: "table-computation/v1", implementationVersion: "table-computation/v1",
+          arguments: { tables, queries }, dependencies,
+          sourceScope: { kind: binding.origin, resultId: binding.resultId,
+            authorization: observationHash({ planId: context.grant.planId, stepId: context.grant.stepId,
+              workspaceRoot: context.grant.workspaceRoot, producer: binding.producer, boundScope: binding.boundScope,
+              uploaded: binding.uploaded, rootId: binding.rootId }) } };
+      },
+      selections: computationSelections,
+    },
+    description: "Aggregate bound records using optional grouping fields and equality filters. Numeric queries report exclusions.",
+    inputSchema: obj(["queries"], queryFields),
+    bindInputs: bindTableQueries,
+    parse: () => { throw badRequest("No committed table input"); },
+    preflight: async (context, value) => {
+      const { binding } = value as Input;
+      if (!binding || !inputStillGranted(binding, context.grant)) throw badRequest("Table input permission changed");
+    },
     execute: async (context, value) => {
       const input = value as Input, exec = scoped(executor, context), data = await load(exec, input);
       const rows = data.tables.flatMap(t => t.records);
+      const tables = data.tables.map(t => t.selection);
       const full = input.queries!.map((query, queryIndex) => {
-        const fields = [query.field, query.groupBy, ...(query.where ?? []).map(f => f.field)].filter((v): v is string => v !== undefined);
+        const grouping = query.groupBy === undefined ? [] : Array.isArray(query.groupBy) ? query.groupBy : [query.groupBy];
+        const fields = [query.field, ...grouping, ...(query.where ?? []).map(f => f.field)].filter((v): v is string => v !== undefined);
         for (const table of data.tables) for (const f of fields) if (!table.fields.includes(f)) throw badRequest("Field " + JSON.stringify(f) + " is absent from selected table " + table.selection.pointer);
         const matched = rows.filter(row => (query.where ?? []).every(f => Object.hasOwn(row, f.field) && row[f.field] === f.equals));
         const base = { queryIndex, ...query, inputRecordCount: rows.length, matchedRecordCount: matched.length };
         if (query.groupBy === undefined) return { ...base, ...calculate(query, matched) };
-        const groups = new Map<string, { value: unknown; valueState: "missing" | "present"; rows: Record<string, unknown>[] }>();
-        for (const row of matched) {
-          const present = Object.hasOwn(row, query.groupBy), value = present ? row[query.groupBy] : null;
-          if (!scalar(value)) throw badRequest("groupBy requires JSON scalar values");
-          const key = String(present) + ":" + typeof value + ":" + JSON.stringify(value);
-          const group = groups.get(key) ?? { value, valueState: present ? "present" : "missing", rows: [] }; group.rows.push(row); groups.set(key, group);
+        const groups = new Map<string, { value: unknown; valueState: "missing" | "present" | ("missing" | "present")[]; rows: Record<string, unknown>[] }>();
+        const included = query.where?.length ? new Set(matched) : undefined;
+        for (const row of rows) {
+          const parts = grouping.map(name => ({ present: Object.hasOwn(row, name), value: Object.hasOwn(row, name) ? row[name] : null }));
+          if (parts.some(part => !scalar(part.value))) {
+            if (included && !included.has(row)) continue;
+            throw badRequest("groupBy requires JSON scalar values");
+          }
+          const key = JSON.stringify(parts.map(part => [part.present, typeof part.value, part.value]));
+          const value = Array.isArray(query.groupBy) ? parts.map(part => part.value) : parts[0].value;
+          const valueState = Array.isArray(query.groupBy) ? parts.map(part => part.present ? "present" as const : "missing" as const)
+            : parts[0].present ? "present" as const : "missing" as const;
+          const group = groups.get(key) ?? { value, valueState, rows: [] };
+          if (!included || included.has(row)) group.rows.push(row);
+          groups.set(key, group);
         }
-        const values = [...groups.values()].map(group => ({ group: group.value, valueState: group.valueState, ...calculate(query, group.rows) }));
+        // No matching record is different from a measured zero or a missing
+        // value. Keep this scope separate from result groups and pagination.
+        const absent = [...groups.values()].filter(g => !g.rows.length);
+        const sample = absent.slice(0, 20).map(g => ({ group: g.value, valueState: g.valueState }));
+        const excluded = absent.length && JSON.stringify(sample).length <= 1000 ? sample : [];
+        const values = [...groups.values()].filter(g => g.rows.length)
+          .map(group => ({ group: group.value, valueState: group.valueState, ...calculate(query, group.rows) }));
         values.sort((a, b) => {
           if (a.value === null || b.value === null) return a.value === b.value ? 0 : a.value === null ? 1 : -1;
           return (query.order === "asc" ? 1 : -1) * (a.value - b.value) || JSON.stringify(a.group).localeCompare(JSON.stringify(b.group));
         });
-        return { ...base, groups: values, groupCount: values.length };
+        // Distinct memberships overlap and group means have unequal valid
+        // denominators. Compute the population from the same filtered rows.
+        const population = query.operation === "count_distinct" || query.operation === "count_non_null" || query.operation === "average"
+          ? calculate(query, matched) : undefined;
+        return { ...base, ...(population ? { acrossAllGroups: population } : {}),
+          ...(absent.length ? { groupsWithoutMatchingRows: { count: absent.length, sample: excluded, complete: excluded.length === absent.length } } : {}),
+          groups: values, groupCount: values.length };
       });
       const fullItems = full.reduce((n, r) => n + ("groups" in r ? r.groups.length : 1), 0);
       let budget = MAX_WINDOW;
@@ -289,9 +422,16 @@ export function createTableTools(executor: ComputerExecutor, scoped: (executor: 
       const returnedItems = results.reduce((n, r) => n + ("groups" in r ? r.groups.length : r.returnedComplete ? 1 : 0), 0);
       const cov = coverage(data.source, data.tables, "records", returnedItems, fullItems);
       const caveats = [...data.caveats, ...(!cov.input.complete ? ["Input is incomplete; calculations cover selected stored records only."] : []),
+        ...full.flatMap((r, i) => {
+          if (!("acrossAllGroups" in r) || !r.acrossAllGroups || !("distinctNonNullCount" in r.acrossAllGroups)) return [];
+          const distinct = r.acrossAllGroups.distinctNonNullCount;
+          if (distinct === undefined) return [];
+          const memberships = r.groups.reduce((n, g) => n + ("distinctNonNullCount" in g ? g.distinctNonNullCount ?? 0 : 0), 0);
+          return memberships > distinct ? ["Query " + i + ": distinct values overlap across groups. Group counts are not additive."] : [];
+        }),
         ...full.flatMap((r, i) => ("groups" in r ? r.groups : [r]).some(p => "nonNumericCount" in p && p.nonNumericCount > 0)
           ? ["Query " + i + " excludes non-numeric values; inspect exclusion counts."] : [])];
-      const content = JSON.stringify({ schema: "agentloop.tableComputationData/v1", source: data.source, tables: input.tables,
+      const content = JSON.stringify({ schema: "agentloop.tableComputationData/v1", source: data.source, tables,
         coverage: { ...cov, returned: { scope: "query_values", complete: true, returnedItems: fullItems, totalItems: fullItems } }, results: full, caveats });
       if (Buffer.byteLength(content) > MAX_BYTES) throw badRequest("Computed output exceeds the 8000000 byte readable artifact limit; narrow tables or split queries");
       const digest = createHash("sha256").update(content).digest("hex");
@@ -299,13 +439,13 @@ export function createTableTools(executor: ComputerExecutor, scoped: (executor: 
       const resultArtifact = { path: stored.path, sha256: stored.sha256, resultsPointer: "/results" };
       const pagedResults = results.map(result => ({ ...result, nextRead: result.returnedComplete ? null : {
         name: "computer_read_file",
- arguments: { path: stored.path, expectedSha256: stored.sha256, select: {
+        arguments: { path: stored.path, expectedSha256: stored.sha256, select: {
           kind: "json", queries: [{ pointer: "groupsPointer" in result ? result.groupsPointer : result.resultPointer,
             ...("groups" in result ? { itemOffset: result.groups.length, itemCount: 50 } : {}) }],
         } },
       } }));
       const evidence = receipt(data.source, cov, caveats, "table_computation");
-      return { schema: "agentloop.tableComputation/v1", source: data.source, tables: input.tables, coverage: cov, results: pagedResults, resultArtifact, caveats,
+      return { schema: "agentloop.tableComputation/v1", source: data.source, tables, coverage: cov, results: pagedResults, resultArtifact, caveats,
         evidenceReceipt: { ...evidence, receiptId: digest, facts: [{ kind: "table_computation", coverage: cov, resultArtifact }] } };
     },
   }];

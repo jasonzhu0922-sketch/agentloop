@@ -1,3 +1,4 @@
+import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
 import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
@@ -425,7 +426,7 @@ test("the provider registry sends none reasoning effort for a Chat Completions t
       systemPrompt: "System",
       phase: "execution",
       messages: [{ role: "user", content: "Reply only: OK" }],
-      tools: [{
+      tools: [{ capabilities: builtinToolCapabilities("skill_instruction_load"), 
         name: "load_skill",
         description: "Load a skill",
         inputSchema: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
@@ -509,7 +510,7 @@ test("the provider registry routes GPT5.6 through the Responses protocol", async
       authorization: "Bearer openai-secret",
       body: {
         model: "gpt-5.6",
-        instructions: "System",
+        instructions: "System\n\n如果你是要调用工具就不要输出正文，直接调用就可以。",
         input: [{ type: "message", role: "user", content: [{ type: "input_text", text: "Check" }] }],
         tools: [{
           type: "function",

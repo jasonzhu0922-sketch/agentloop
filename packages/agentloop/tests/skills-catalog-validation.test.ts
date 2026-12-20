@@ -11,28 +11,24 @@ import { inspectSkillPackage, removeSkillPackage } from "../src/skills/skill-pac
 import { SkillService } from "../src/skills/skill-service.ts";
 import { AppDatabase } from "../src/storage/database.ts";
 import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
+import { skillActionToolName } from "../src/tools/skill-action-tools.ts";
 import { createSkillLoader } from "../src/tools/skill-loader.ts";
 
 const ROOT = resolve(import.meta.dirname, "..", "..", "agentloop-skills");
 const SKILL_DIRECTORY = resolve(ROOT, "skills");
-const CUSTOM_SKILL_DIRECTORY = resolve(import.meta.dirname, "..", "..", "..", "apps", "agentloop-app", "custom-skills");
+const CUSTOM_SKILL_DIRECTORY = resolve(import.meta.dirname, "..", "..", "..", "apps", "agentloop-multi-runtime", "agents", "report-agent", "skills");
 const EXPECTED_BUILTIN_SKILL_NAMES = [
   "build-dashboard",
   "docx",
   "frontend-design",
   "pdf",
   "pptx",
-  "research",
   "skill-creator",
   "theme-factory",
   "xlsx",
 ] as const;
 const EXPECTED_CUSTOM_SKILL_NAMES = [
-  "api-query",
-  "city-carbon-ai-assessment",
-  "pdf-image-text-extractor",
-  "review-contract",
-  "statistical-analysis",
+  "banned-supplier-report", "company-accounts-export", "enterprise-info-query", "hr-report", "prepay-overdue-report",
 ] as const;
 const EXPECTED_SKILL_NAMES = [
   ...EXPECTED_BUILTIN_SKILL_NAMES,
@@ -125,22 +121,15 @@ test("every checked-in Skill package is discoverable, exact, and progressively d
   }
 });
 
-test("data-analysis belongs to the multi-runtime custom catalog rather than bundled Skills", async () => {
+test("business workflows are owned by the current report-agent catalog, outside bundled Skills", async () => {
   const builtin = await discoverSkillDirectory(SKILL_DIRECTORY);
-  assert.equal(builtin.some((entry) => entry.inspection.name === "data-analysis"), false);
-  await assert.rejects(fs.stat(resolve(SKILL_DIRECTORY, "data-analysis.zip")), { code: "ENOENT" });
-
-  const applicationRoot = resolve(import.meta.dirname, "../../../apps/agentloop-multi-runtime");
-  const config = JSON.parse(await fs.readFile(resolve(applicationRoot, "config/skill-directories.json"), "utf8"));
-  assert.ok(config.customSkillDirectories.includes("./custom-skills"));
-  const customRoot = resolve(applicationRoot, "custom-skills/data-analysis");
-  const skill = await inspectSkillPackage(customRoot);
-  assert.equal(skill.name, "data-analysis");
-  assert.ok(skill.agentLoop);
-  assert.ok(skill.files.includes("scripts/data_client.py"));
-  assert.ok(skill.files.includes("references/input-contract.md"));
-  const entrypoints = await readSkillExecutionManifest(customRoot);
-  assert.ok(entrypoints.length > 0);
+  const application = await discoverSkillDirectory(CUSTOM_SKILL_DIRECTORY);
+  for (const entry of application) {
+    assert.ok(!builtin.some(item => item.inspection.name === entry.inspection.name));
+    assert.ok(entry.inspection.agentLoop);
+    assert.ok((await readSkillExecutionManifest(entry.sourceDirectory)).length > 0);
+  }
+  assert.deepEqual(application.map(entry => entry.inspection.name), EXPECTED_CUSTOM_SKILL_NAMES);
 });
 
 test("theme-factory persists both packaged-theme selection and custom-theme approval as HIL", async () => {
@@ -335,7 +324,7 @@ test("load_skill reads a package execution manifest and tells the model to invok
         actorUserId: "test-user",
         runId: "test-run",
         depth: 0,
-        allowedToolNames: ["load_skill"],
+        allowedToolNames: ["load_skill", "computer_run_command", skillActionToolName(skill, "company-query", "search")],
         allowedSkillIds: [skill.id],
       }),
     }, loader.parse({ name: skill.name }));
@@ -399,7 +388,7 @@ test("load_skill reports an invalid manifest as a Skill package error if the pac
           actorUserId: "test-user",
           runId: "test-run",
           depth: 0,
-          allowedToolNames: ["load_skill"],
+          allowedToolNames: ["load_skill", "computer_run_command", skillActionToolName(skill, "company-query", "search")],
           allowedSkillIds: [skill.id],
         }),
       }, loader.parse({ name: skill.name })),

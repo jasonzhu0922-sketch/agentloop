@@ -1,11 +1,10 @@
 import { createServer } from "node:http";
-import type { ModelInvocation } from "@zhujun/agentloop";
+import type { ModelAdapter, ModelInvocation } from "@zhujun/agentloop";
 import { greetingModel } from "./models.ts";
 
 /** Local protocol fixture, not a real model or third-party account acceptance. */
-export async function fixtureProvider(beforeReply?: () => Promise<void>) {
+export async function fixtureProvider(beforeReply?: () => Promise<void>, model: ModelAdapter = greetingModel()) {
   const calls: Array<{ path: string; authorization?: string; body: Record<string, unknown> }> = [];
-  const model = greetingModel();
   const server = createServer((request, response) => { void (async () => {
     try {
       const chunks: Buffer[] = []; for await (const chunk of request) chunks.push(Buffer.from(chunk));

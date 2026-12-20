@@ -30,14 +30,17 @@
       "code"
     ],
     "qaKinds": [],
-    "requiredSkills": []
+    "requiredSkills": [],
+    "requiredToolCapabilities": ["report_data.call", "runtime_result_json_materialization"],
+    "optionalToolCapabilities": ["report_data.read"]
   },
   "execution": {
     "manifest": "agentloop.executors.json"
   },
   "compatibility": {
     "executionProfiles": [
-      "local_script"
+      "local_script",
+      "runtime_tool_use"
     ],
     "producesEvidenceKinds": [
       "source_summary",

@@ -12,7 +12,9 @@ interface RecallInput {
  * are bounded advice, never a capability grant or proof of current facts. */
 export function createMemoryRecallTool(memory: AgentLoopMemoryPlugin, authorizeRun: (actorUserId: string, runId: string) => Promise<void>): RuntimeTool<RecallInput> {
   return {
-    name: "recall_task_knowledge", effect: "read", executionMode: "exclusive", replaySafe: true,
+    name: "recall_task_knowledge",
+    scopeRole: "context",
+    effect: "read", executionMode: "exclusive", replaySafe: true,
     description: [
       "Look up reusable subtask strategies or resource/environment knowledge when this step has a concrete information gap: where to look, how to operate, or what to verify.",
       "Query using the CURRENT information need, not the entire task. Supply resourceContext only from resources/versions already identified in the current task; missing exact selectors deliberately exclude scoped knowledge.",
@@ -21,7 +23,7 @@ export function createMemoryRecallTool(memory: AgentLoopMemoryPlugin, authorizeR
       "Check applicability, recheck rules and current Skill/Tool contracts before use. Bind parameters from this task, verify remembered resource facts, and never treat historical knowledge as current execution evidence or new permission.",
     ].join(" "),
     inputSchema: { type: "object", additionalProperties: false, required: ["query"], properties: {
-      query: { type: "string", minLength: 1, maxLength: 600 }, layer: { enum: ["strategy", "environment"] },
+      query: { type: "string", minLength: 1, maxLength: 600 }, layer: { type: "string", enum: ["strategy", "environment"] },
       resourceContext: { type: "array", maxItems: 12, items: { type: "object", additionalProperties: false,
         required: ["key", "value"], properties: { key: { type: "string", pattern: "^[a-zA-Z][\\w.:-]{0,119}$" }, value: { type: "string", minLength: 1, maxLength: 200 } } } },
     } },

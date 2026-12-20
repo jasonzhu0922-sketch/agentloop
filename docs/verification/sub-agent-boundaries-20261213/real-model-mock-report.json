@@ -1,0 +1,98 @@
+{
+  "modelKey": "deepseek-v4-flash",
+  "runId": "65da46bc-f607-4321-813d-e159d729ad78",
+  "status": "completed",
+  "elapsedMs": 27982,
+  "dataMode": "mock",
+  "planningProtocol": "v2",
+  "planningAttempts": 1,
+  "failedEvents": [],
+  "toolCalls": [
+    {
+      "name": "load_skill",
+      "isError": false
+    },
+    {
+      "name": "computer_run_command",
+      "isError": false
+    },
+    {
+      "name": "verify_artifact_acceptance",
+      "isError": false
+    },
+    {
+      "name": "register_artifacts",
+      "isError": false
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "outputs/预付账款超期提示报告_DEMO001_202609.docx",
+      "bytes": 41967
+    },
+    {
+      "path": "report-work/ea9e8fa8511b485c9ba1d2fb34672a9b/DEMO001/data.csv",
+      "bytes": 481
+    },
+    {
+      "path": "report-work/ea9e8fa8511b485c9ba1d2fb34672a9b/DEMO001/generated/aggregated.json",
+      "bytes": 1559
+    },
+    {
+      "path": "report-work/ea9e8fa8511b485c9ba1d2fb34672a9b/DEMO001/generated/report.md",
+      "bytes": 771
+    },
+    {
+      "path": "report-work/ea9e8fa8511b485c9ba1d2fb34672a9b/DEMO001/generated/预付账款超期提示.docx",
+      "bytes": 41967
+    },
+    {
+      "path": "report-work/ea9e8fa8511b485c9ba1d2fb34672a9b/DEMO001/source/account.json",
+      "bytes": 132
+    },
+    {
+      "path": "report-work/ea9e8fa8511b485c9ba1d2fb34672a9b/DEMO001/source/data.json",
+      "bytes": 796
+    },
+    {
+      "path": "report-work/ea9e8fa8511b485c9ba1d2fb34672a9b/receipt.json",
+      "bytes": 2210
+    }
+  ],
+  "finalMockLabel": true,
+  "root": "/var/folders/nx/tkxmmzq11cs1r8tm4j48224r0000gn/T/agent-module-live-3fLoE9",
+  "modelRequests": 9,
+  "requestsByPhase": {
+    "planning": 3,
+    "execution": 4,
+    "assessment": 2
+  },
+  "usageReported": 9,
+  "usage": {
+    "inputTokens": 253557,
+    "outputTokens": 4485,
+    "cacheReadInputTokens": 61184,
+    "inputTokensNoCache": 192373
+  },
+  "formalArtifacts": [
+    {
+      "path": "outputs/预付账款超期提示报告_DEMO001_202609.docx",
+      "bytes": 41967,
+      "sha256": "70facbc16671d1b5e485d70929ac6b2da1d4fbb18e1c5f472a64e5d7a9916a09"
+    }
+  ],
+  "docxMockLabelVerified": true,
+  "businessReceipts": [
+    {
+      "schema": "report-agent.delivery/v1",
+      "status": "success",
+      "dataMode": "mock"
+    }
+  ],
+  "usageCoverage": {
+    "inputTokens": 9,
+    "outputTokens": 9,
+    "cacheReadInputTokens": 9,
+    "inputTokensNoCache": 9
+  }
+}

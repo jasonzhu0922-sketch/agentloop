@@ -31,12 +31,27 @@ test('usage counts each model request once, preserves unknown and explicit cache
     event(10, 'context.compaction.model.completed', { usage: { inputTokens: 1000, outputTokens: 200 } }),
   ]);
   assert.deepEqual(result, { requestCount: 5, completedRequests: 4, failedRequests: 1, reportedRequests: 2, cacheReportedRequests: 1,
+    cacheReadCoveredRequests: 1, cacheReadCoveredInputTokens: 10, cacheReadCoveredTokens: 0,
     inputTokens: 34, outputTokens: 8, totalTokens: 38, cacheReadInputTokens: 0 });
   const unknown = summarizeRunUsage([event(1, 'model.request.completed', { usage: { cacheReadInputTokens: 0 } })]);
   assert.equal(unknown.cacheReadInputTokens, undefined);
   assert.equal(unknown.totalTokens, undefined);
   assert.equal(usageCoverage(undefined), '用量未上报');
   assert.match(usageCoverage(result), /仅已知合计/);
+});
+
+test('cache hit denominator uses only requests with an explicit valid read and input total', () => {
+  const result = summarizeRunUsage([
+    event(1, 'model.request.completed', { usage: { inputTokens: 100, outputTokens: 2, cacheReadInputTokens: 25 }, cacheUsageReporting: 'reported' }),
+    event(2, 'model.request.completed', { usage: { inputTokens: 200, outputTokens: 3 }, cacheUsageReporting: 'unreported' }),
+    event(3, 'model.request.completed', { usage: { inputTokens: 50, outputTokens: 1, cacheReadInputTokens: 0 }, cacheUsageReporting: 'reported' }),
+    event(4, 'model.request.completed', { usage: { inputTokens: 20, cacheWriteInputTokens: 10 }, cacheUsageReporting: 'reported' }),
+    event(5, 'model.request.completed', { usage: { inputTokens: 10, cacheReadInputTokens: 11 }, cacheUsageReporting: 'reported' }),
+  ]);
+  assert.equal(result.inputTokens, 380);
+  assert.equal(result.cacheReadCoveredRequests, 2);
+  assert.equal(result.cacheReadCoveredInputTokens, 150);
+  assert.equal(result.cacheReadCoveredTokens, 25);
 });
 
 test('admin index retains every assignment, old usage stays unknown, terminal enrichment cannot be regressed, and strict-local text stays private', async () => {

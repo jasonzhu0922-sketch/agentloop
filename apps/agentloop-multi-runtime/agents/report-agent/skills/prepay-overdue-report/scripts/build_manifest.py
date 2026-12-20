@@ -1,4 +1,4 @@
-"""Build a batch manifest from per-company connector JSON files."""
+"""Build a batch manifest from per-company client JSON files."""
 from __future__ import annotations
 
 import argparse

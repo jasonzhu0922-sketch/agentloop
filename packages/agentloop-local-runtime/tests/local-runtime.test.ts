@@ -12,6 +12,17 @@ import { greetingModel, modelPort } from "./fixtures/models.ts";
 const owner = { ownerUserId: "owner-a" };
 const otherOwner = { ownerUserId: "owner-b" };
 
+test("Local Runtime records its standard executor binding and preserves it on reopen", async t => {
+  const { runtime, reopen } = await fixture(t);
+  const started = await runtime.startRun(owner, { input: "你好", modelKey: "local:test" });
+  const run = await settle(runtime, started.id);
+  assert.equal(run.status, "completed", run.errorCode);
+  const events = await runtime.events(owner, run.id);
+  assert.deepEqual(events.find(event => event.type === "run.started")?.data.runtimeExecutor, { id: "local:standalone", backend: "native" });
+  const restored = await reopen();
+  assert.deepEqual(await restored.events(owner, run.id), events);
+});
+
 async function fixture(t: test.TestContext, models = modelPort()) {
   const root = await mkdtemp(join(tmpdir(), "agentloop-shared-local-"));
   const skillRoot = join(root, "skills"); await mkdir(skillRoot);

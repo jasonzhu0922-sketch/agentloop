@@ -10,7 +10,7 @@ function json(response: ServerResponse, status: number, body?: unknown) {
 }
 function sessionBody(session: IdentitySession) {
   return { token: session.token, expiresAt: session.expiresAt,
-    user: { id: session.principal.userId, email: session.principal.email, displayName: session.principal.displayName }, tenant: { id: session.principal.tenantId } };
+    user: { id: session.principal.userId, email: session.principal.email, displayName: session.principal.displayName, userNumber: session.principal.userNumber }, tenant: { id: session.principal.tenantId } };
 }
 async function readCredentialsBody(request: IncomingMessage): Promise<Record<string, unknown>> {
   if (!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(request.headers["content-type"] ?? "")) throw new IdentityError(415, "json_required", "JSON required");
@@ -60,13 +60,14 @@ export function createAccountServer(identity: Pick<IdentityService, "register" |
           }
           const body = await credentials(request, path === "/v1/auth/register");
           const session = path === "/v1/auth/register" ? await identity.register(body.email, body.password, body.displayName) : await identity.login(body.email, body.password);
-          json(response, path === "/v1/auth/register" ? 201 : 200, sessionBody(session)); return;
+          const attributes = await options.administration?.users.attributes(session.principal);
+          json(response, path === "/v1/auth/register" ? 201 : 200, sessionBody({ ...session, principal: { ...session.principal, ...attributes } })); return;
         } finally { inFlight--; }
       }
       if (request.method === "GET" && path === "/v1/auth/me") {
         const principal = await identity.authenticate(request.headers.authorization);
         await options.administration?.users.assertEnabled(principal);
-        json(response, 200, { user: { id: principal.userId, email: principal.email, displayName: principal.displayName }, tenant: { id: principal.tenantId } }); return;
+        json(response, 200, { user: { id: principal.userId, email: principal.email, displayName: principal.displayName, ...await options.administration?.users.attributes(principal) }, tenant: { id: principal.tenantId } }); return;
       }
       if (request.method === "POST" && path === "/v1/auth/presence") {
         const principal = await identity.authenticate(request.headers.authorization);
@@ -81,7 +82,7 @@ export function createAccountServer(identity: Pick<IdentityService, "register" |
         const body = await readCredentialsBody(request);
         if (Object.keys(body).some(key => key !== "displayName")) throw new IdentityError(400, "credentials_invalid");
         const principal = await identity.updateProfile(request.headers.authorization, body.displayName);
-        json(response, 200, { user: { id: principal.userId, email: principal.email, displayName: principal.displayName }, tenant: { id: principal.tenantId } }); return;
+        json(response, 200, { user: { id: principal.userId, email: principal.email, displayName: principal.displayName, ...await options.administration?.users.attributes(principal) }, tenant: { id: principal.tenantId } }); return;
       }
       if (request.method === "POST" && path === "/v1/auth/logout") {
         await identity.authenticate(request.headers.authorization); await identity.revoke(request.headers.authorization);

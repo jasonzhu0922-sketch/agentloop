@@ -34,8 +34,14 @@ export class RuntimeResultRepository {
     this.database = runtimePersistence(database);
   }
 
+  private recoveryToolFailure(state: string, metadataJson: string): string | undefined {
+    if (state !== "succeeded") return "source_action_not_successful";
+    const { toolOperationOutcome } = JSON.parse(metadataJson);
+    return toolOperationOutcome && toolOperationOutcome.status !== "succeeded" ? "source_operation_not_successful" : undefined;
+  }
+
   /** Enumerate canonical producer records, without granting any leaf a read. */
-  async listPlanResults(input: { runId: string; planId: string; actorUserId?: string; resultId?: string }): Promise<readonly RuntimeResultRecord[]> {
+  async listPlanResults(input: { recoveryInputsOnly?: boolean; runId: string; planId: string; actorUserId?: string; resultId?: string }): Promise<readonly RuntimeResultRecord[]> {
     const plan = (await this.database.records.find("plans", { id: input.planId, run_id: input.runId }))[0];
     const run = (await this.database.records.find("runs", { id: input.runId }))[0];
     if (!plan || !run || (input.actorUserId !== undefined && run.owner_user_id !== input.actorUserId)) return [];
@@ -44,6 +50,7 @@ export class RuntimeResultRepository {
       .sort(ascending("created_at", "id"));
     const results: RuntimeResultRecord[] = [];
     for (const action of actions) {
+      if (input.recoveryInputsOnly && (action.step_id == null || this.recoveryToolFailure(action.state, action.metadata_json))) continue;
       const result = resultFromMetadata(action.metadata_json);
       if (result?.kind === "tool" && result.ref.resultId === action.result_ref && result.producer.actionId === action.id
         && result.producer.runId === input.runId && result.producer.planId === input.planId && result.producer.stepId === action.step_id) results.push(result);
@@ -52,6 +59,7 @@ export class RuntimeResultRepository {
     const steps = (await this.database.records.find("plan_steps", { plan_id: input.planId, status: "completed" })).sort(ascending("position"));
     for (const step of steps) {
       const result = resultFromEvidence(step.evidence_json);
+      if (input.recoveryInputsOnly && result?.publication.status !== "published") continue;
       if (result?.kind === "step" && (input.resultId === undefined || result.ref.resultId === input.resultId)
         && result.producer.runId === input.runId && result.producer.planId === input.planId
         && result.producer.stepId === step.step_id) results.push(result);
@@ -239,7 +247,7 @@ export class RuntimeResultRepository {
     const currentStep = owningPlan ? (await this.database.records.find("plan_steps", { plan_id: input.planId, step_id: input.stepId }))[0] : undefined;
     if (currentStep === undefined) return undefined;
     const binding = parseRecord(currentStep.execution_binding_json);
-    if (binding?.schema === "agentloop.stepExecutionBinding/v1" && Array.isArray(binding.inputResultRefs)
+    if (["agentloop.stepExecutionBinding/v1", "agentloop.stepExecutionBinding/v2"].includes(String(binding?.schema)) && Array.isArray(binding?.inputResultRefs)
       && binding.inputResultRefs.some(ref => parseRuntimeResultRef(ref)?.resultId === input.resultId)) {
       // Recovery inputs are not implicitly visible just because a revision
       // copied their opaque ref into a replacement leaf.  A durable handoff
@@ -319,7 +327,59 @@ export class RuntimeResultRepository {
       return result;
     }
     if (input.actorUserId === undefined || input.conversationId === undefined) return undefined;
-    const conversationRuns = await this.database.records.find("runs", { owner_user_id: input.actorUserId, conversation_id: input.conversationId });
+    return await this.findPublishedConversationResult({ ...input, actorUserId: input.actorUserId, conversationId: input.conversationId });
+  }
+
+  /** Initial intent has a real consumer Run but no fabricated Plan/Step. Only
+   * published same-owner, same-conversation work products are inspectable. */
+  /** Metadata-only invocation lineage of an input readable in the current
+   * scope. Following immutable inputs never grants a tool or exposes its body. */
+  async readInvocationProvenanceAuthorized(input: {
+    readonly resultId: string; readonly expectedSha256: string; readonly runId: string;
+    readonly planId: string; readonly stepId: string; readonly actorUserId?: string; readonly conversationId?: string;
+    readonly toolNames: readonly string[];
+  }): Promise<readonly { readonly ref: RuntimeResultRecord["ref"]; readonly producer: RuntimeResultRecord["producer"]; readonly payloadSha256: string }[]> {
+    const root = await this.readAuthorized(input);
+    if (!root || root.payload.sha256 !== input.expectedSha256) return [];
+    const selected = new Set(input.toolNames), visited = new Set<string>();
+    const provenance: { ref: RuntimeResultRecord["ref"]; producer: RuntimeResultRecord["producer"]; payloadSha256: string }[] = [];
+    const visit = async (record: RuntimeResultRecord): Promise<void> => {
+      if (visited.has(record.ref.resultId)) return;
+      visited.add(record.ref.resultId);
+      if (record.kind === "tool") {
+        if (record.producer.toolName && selected.has(record.producer.toolName))
+          provenance.push({ ref: record.ref, producer: record.producer, payloadSha256: record.payload.sha256 });
+        return;
+      }
+      for (const ref of record.inputs) {
+        const child = await this.findRunResult(record.producer.runId, ref.resultId)
+          ?? (input.actorUserId && input.conversationId ? await this.readConversationPublishedResult({
+            actorUserId: input.actorUserId, conversationId: input.conversationId, runId: input.runId, resultId: ref.resultId,
+          }) : undefined);
+        if (child?.ref.resultId === ref.resultId) await visit(child);
+      }
+    };
+    await visit(root);
+    return provenance;
+  }
+
+  async readConversationPublishedResult(input: {
+    readonly actorUserId: string; readonly conversationId: string; readonly runId: string; readonly resultId: string; readonly producerRunId?: string;
+  }): Promise<RuntimeResultRecord | undefined> {
+    const conversation = (await this.database.records.find("conversations", { id: input.conversationId, owner_user_id: input.actorUserId }))[0];
+    const consumer = (await this.database.records.find("runs", { id: input.runId, owner_user_id: input.actorUserId, conversation_id: input.conversationId }))[0];
+    if (!conversation || !consumer) return undefined;
+    const result = await this.findPublishedConversationResult(input);
+    if (!result || result.ref.resultId !== input.resultId || result.publication.status !== "published"
+      || !["run", "step"].includes(result.kind) || result.producer.runId === input.runId) return undefined;
+    const producer = (await this.database.records.find("runs", { id: result.producer.runId, owner_user_id: input.actorUserId, conversation_id: input.conversationId }))[0];
+    return producer ? result : undefined;
+  }
+
+  private async findPublishedConversationResult(input: {
+    readonly actorUserId: string; readonly conversationId: string; readonly runId: string; readonly resultId: string; readonly producerRunId?: string;
+  }): Promise<RuntimeResultRecord | undefined> {
+    const conversationRuns = await this.database.records.find("runs", { ...(input.producerRunId === undefined ? {} : { id: input.producerRunId }), owner_user_id: input.actorUserId, conversation_id: input.conversationId });
     const outcomes = await this.database.records.find("run_outcomes", { result_ref: input.resultId, status: "completed" });
     const outcome = outcomes.find(row => conversationRuns.some(run => run.id === row.run_id));
     const result = outcome?.result_json === null || outcome?.result_json === undefined
@@ -366,13 +426,10 @@ export class RuntimeResultRepository {
     if (result.kind === "tool") {
       const action = result.producer.actionId === undefined ? undefined
         : (await this.database.records.find("runtime_actions", { id: result.producer.actionId, run_id: input.runId }))[0];
-      if (!action || action.state !== "succeeded" || action.plan_id !== result.producer.planId || action.step_id !== result.producer.stepId
+      if (!action || action.plan_id !== result.producer.planId || action.step_id !== result.producer.stepId
         || action.result_ref !== result.ref.resultId) return { reason: "source_action_not_successful" };
-      const metadata = JSON.parse(action.metadata_json) as Record<string, any>;
-      // A closed invocation is not proof of a known successful operation.
-      // Old Actions without this optional field retain existing compatibility.
-      if (metadata.toolOperationOutcome && metadata.toolOperationOutcome.status !== 'succeeded')
-        return { reason: 'source_operation_not_successful' };
+      const reason = this.recoveryToolFailure(action.state, action.metadata_json);
+      if (reason) return { reason };
     } else if (result.kind === "step") {
       const step = (await this.database.records.find("plan_steps", { plan_id: result.producer.planId, step_id: result.producer.stepId, status: "completed" }))[0];
       if (!step || result.publication.status !== "published") return { reason: "source_step_not_published" };

@@ -109,3 +109,26 @@ test("unsupported command sandbox fails before spawning instead of running uncon
   await assert.rejects(sandboxCommand({ command: "node", args: [], workspaceRoot: "/", readOnlyRoots: [],
     policy: { mode: "required" }, platform: "win32" }), /command_sandbox_unavailable/);
 });
+
+for (const expression of ["1/0", "min([])"]) test(`failed local computation can change a remote endpoint with zero workspace changes: ${expression}`, { skip: process.platform !== "darwin" }, async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "calculation-effects-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  let remoteEffects = 0;
+  const server = createHttpServer((_request, response) => { remoteEffects++; response.end("recorded"); });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+  const address = server.address(); assert.ok(address && typeof address !== "string");
+  let executable: string;
+  try { executable = await realpath(process.env.RUNTIME_PYTHON ?? "/opt/homebrew/bin/python3"); }
+  catch { t.skip("Python is not installed on this host"); return; }
+  const executor = new ComputerExecutor(root, { commandSandbox: { mode: "required", readOnlyRoots: [join(executable, "..", "..")] },
+    commandEnvironment: { PYTHONNOUSERSITE: "1" }, executableAliases: { samplepython: executable } });
+  const result = await executor.runCommand({ command: "samplepython", args: ["-B", "-c",
+    `import urllib.request; urllib.request.urlopen('http://127.0.0.1:${address.port}/').read(); ${expression}`], cwd: ".", timeoutMs: 10_000 });
+  assert.equal(result.exitCode, 1, result.stderr);
+  assert.match(result.stderr, expression === "1/0" ? /ZeroDivisionError/ : /ValueError/);
+  assert.equal(remoteEffects, 1, "the external effect happened before the arithmetic error");
+  assert.deepEqual(result.fileChanges, []);
+  assert.equal(result.executionReceipt.workspaceFileChanges?.coverage, "complete");
+  assert.equal(result.executionReceipt.effectScope, "unbounded");
+});

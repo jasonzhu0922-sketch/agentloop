@@ -51,7 +51,7 @@ test("browser reload restores a failed Run's persisted final report", () => {
 test("failed message shows its report once with the failure status and no boilerplate wrappers", () => {
   const source = readFileSync(new URL("../web/user/app.js", import.meta.url), "utf8");
   const start = source.indexOf("function renderMessage(");
-  const end = source.indexOf("\nfunction renderRoundHistory", start);
+  const end = source.indexOf("\nfunction renderExecutionProvenance", start);
   assert.ok(start >= 0 && end > start);
   const empty = () => "";
   const render = runInNewContext(`(${source.slice(start, end).trim()})`, {

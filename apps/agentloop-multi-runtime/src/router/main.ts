@@ -68,8 +68,8 @@ const integrations = new IntegrationSettingsService(database, registry,
   await modelCatalogEncryptionKey(resolve(appRoot, process.env.PLATFORM_INTEGRATION_KEY_PATH ?? "./data/private/integrations.key"), !!await registry.get("platform-integrations", "current")));
 await integrations.adminSnapshot(); // Validate the persisted key before accepting traffic.
 const runSettings = new RunSettingsService(database, registry, {
-  assessmentMode: (process.env.AGENTLOOP_STEP_ASSESSMENT_MODE || "auto_approve") as "auto_approve" | "model",
-  promptLayout: (process.env.AGENTLOOP_PROMPT_LAYOUT || "legacy") as "legacy" | "stable-prefix-v1" | "history-prefix-v1",
+  assessmentMode: (process.env.AGENTLOOP_STEP_ASSESSMENT_MODE || "model") as "auto_approve" | "model",
+  promptLayout: (process.env.AGENTLOOP_PROMPT_LAYOUT || "legacy") as "legacy" | "stable-prefix-v1" | "history-prefix-v1" | "history-prefix-v2",
 });
 const artifactsCatalog = new SharedWorkspaceArtifactCatalog(database, sharedWorkspaceRoot);
 await artifactsCatalog.ready();
@@ -79,7 +79,7 @@ const runtimeServices = createRuntimeServices({
   deployments, environment: process.env, legacyGeneral: platformConfig?.legacyGeneral ?? true,
   dispatchToken: runtimeDispatchToken, attachmentToken: runtimeAttachmentToken, store, registry,
   runSettings, integrations, models: modelCatalog, legacyRuntimeIds: config.runtimes.map(runtime => runtime.id),
-  ...(accountUsers ? { authorizeSubject: subject => accountUsers.assertEnabled(subject) } : {}),
+  ...(accountUsers ? { authorizeSubject: subject => accountUsers.assertEnabled(subject), subjectAttributes: subject => accountUsers.attributes(subject) } : {}),
 });
 const integrationProbes = new IntegrationProbeService(integrations, () => store.adminOperations(positiveInteger(process.env.RUNTIME_HEARTBEAT_TTL_MS, 15_000)), runtimeServices.probeIntegration);
 const router = new RouterService({

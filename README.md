@@ -77,7 +77,7 @@ AgentLoop 的执行链路是：
 → 目标仍开放：基于结果规划下一 Round / 目标满足：Terminal Committer
 ```
 
-Assessment 是状态提交前的评估接口，具体执行宿主配置的策略。当前 `RunService.assessmentMode` 默认是 `auto_approve`；显式选择 `model` 才进行独立模型评估，下文的语义核对与评估反馈描述该模式的能力。新 Run 会持久化所选策略，统一编译目标评估契约；旧回执形状评估和对应开关已删除。已有 Run 保留历史记录，不自动迁移；缺少契约的历史 Run 不能继续旧评估。auto_approve 不代表独立语义验收。
+Assessment 是状态提交前的结果集评估接口。新 Run 默认使用 `model`，按用户要求评估候选结果；只有宿主显式配置 `auto_approve` 时才跳过模型语义评估。新 Run 会持久化所选策略，统一编译目标评估契约；旧回执形状评估和对应开关已删除。已有 Run 保留历史记录，不自动迁移；缺少契约的历史 Run 不能继续旧评估。`auto_approve` 不代表独立语义验收。
 
 ### GoalPlan：渐进式 Round 与 Steer
 
@@ -178,6 +178,7 @@ Skill 的历史加载记录与当前有效激活分开管理：当前精确正�
 | `legacy` | 保留旧编码布局 | 无显式配置时的默认回退；无结构化分段的旧请求使用完整 legacy |
 | `stable-prefix-v1` | 固定系统规则 → 当前精确 Skill → 动态 system / Runtime 状态 → 历史 | 稳定固定指令；动态状态仍可能打断历史前缀 |
 | `history-prefix-v1` | 固定规则与当前精确 Skill → 保留的时序历史 → 最新 Runtime 高优先级尾部 | 让保留且不变的历史具备复用条件；需端点支持尾部 system/developer 权威 |
+| `history-prefix-v2` | 固定规则与当前精确 Skill → 当前步骤目标及验收标准 → 保留的时序历史 → 最新 Runtime 高优先级尾部 | 执行阶段可复用同一步的工作契约。当前操作绑定、授权、更新与证据仍在尾部。默认布局保持原设置 |
 
 完整 content 与 `promptSections` 从同一份类型化区块生成。Chat Completions 和 Responses 共用布局编码与预算依据；Responses 将静态首段放入 `instructions`，当前状态尾部留在 `input`。非法分段、内容错配或 SDK 丢失尾部权威会明确拒绝；旧代理通过能力协商发送完整 legacy 降级。
 

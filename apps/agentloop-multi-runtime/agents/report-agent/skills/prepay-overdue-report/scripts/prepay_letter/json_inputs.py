@@ -1,4 +1,4 @@
-"""Normalize connector JSON inputs into the CSV files used by the pipeline."""
+"""Normalize client JSON inputs into the CSV files used by the pipeline."""
 from __future__ import annotations
 
 import csv
@@ -355,7 +355,7 @@ def _manifest_reference(path: Path, manifest_dir: Path) -> str:
 
 def build_manifest(accounts_argument, data_arguments, output_argument,
                    period: str, region: str = "") -> Path:
-    """Build a per-company manifest from connector JSON files."""
+    """Build a per-company manifest from client JSON files."""
     accounts_path = upload_input_path(accounts_argument)
     if not accounts_path.is_file():
         raise FileNotFoundError(f"输入 accounts 不存在: {accounts_path}")

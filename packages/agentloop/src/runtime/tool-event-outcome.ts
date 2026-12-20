@@ -57,8 +57,8 @@ export function toolEventReceipt(type: string, data: Readonly<Record<string, unk
   const saved = data.toolReceipt as ToolReceipt | undefined;
   const raw = saved?.execution;
   const execution = raw && typeof raw.actionId === 'string' && Number.isSafeInteger(raw.attempt) && raw.attempt >= 1
-    && Number.isSafeInteger(raw.fence) && raw.fence >= 0 && ['not_started','unknown','applied'].includes(raw.effectState)
-    && ['safe','idempotent','unsafe'].includes(raw.replayPolicy) ? raw : undefined;
+    && Number.isSafeInteger(raw.fence) && raw.fence >= 0
+    ? { actionId: raw.actionId, attempt: raw.attempt, fence: raw.fence } : undefined;
   return createToolReceipt({ toolCallId: String(data.toolCallId), toolName: String(data.invokedToolName ?? data.toolName),
     invocationStatus: facts.invocationStatus, operation: facts.operation,
     ...(type === 'tool.completed' ? { value: content } : {}),

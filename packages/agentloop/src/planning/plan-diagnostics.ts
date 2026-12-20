@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { AppError, badRequest } from "../shared/errors.ts";
 
 /** Produced at the parser/validator boundary, never inferred from error prose. */
@@ -97,15 +98,22 @@ export function applyPlanFieldEdits(candidate: unknown, revision: number, diagno
     }
     if (!parent || typeof parent !== "object") throw badRequest("Correction parent is not an object");
     const key = parts.at(-1)!;
-    if (parentArrayRemoval !== undefined) {
+    if (parentArrayRemoval !== undefined && !allowed.has(edit.pointer)) {
       const array = parent[key];
-      if (Array.isArray(parent) || !Array.isArray(array) || parentArrayRemoval.size !== array.length
-        || array.some((_, index) => !parentArrayRemoval.has(index))) {
-        throw badRequest("Correction cannot replace an array containing undiagnosed members");
+      if (Array.isArray(parent) || !Array.isArray(array) || [...parentArrayRemoval].some(index => index >= array.length))
+        throw badRequest("Invalid correction array");
+      if (parentArrayRemoval.size !== array.length) {
+        // The complete retained list is equivalent to removing the diagnosed
+        // entries individually. Only Runtime copies the unaffected members.
+        const retained = array.filter((_, index) => !parentArrayRemoval.has(index));
+        if (!isDeepStrictEqual(edit.value, retained))
+          throw badRequest("Correction cannot replace an array containing undiagnosed members");
+        parent[key] = retained;
+        continue;
       }
       if (edit.remove === true) delete parent[key];
-      else if (Array.isArray(edit.value) && edit.value.length === 0) parent[key] = [];
-      else throw badRequest("A diagnosed removable array may only be cleared or removed as a whole");
+      else if (Array.isArray(edit.value)) parent[key] = structuredClone(edit.value);
+      else throw badRequest("A diagnosed removable array must be replaced by an array or removed");
       continue;
     }
     if (Array.isArray(parent) && (!/^(0|[1-9]\d*)$/u.test(key) || Number(key) >= parent.length)) throw badRequest("Correction cannot resize arrays");
@@ -118,4 +126,16 @@ export function applyPlanFieldEdits(candidate: unknown, revision: number, diagno
   }
   for (const { parent, index } of removals.sort((a, b) => b.index - a.index)) parent.splice(index, 1);
   return copy;
+}
+
+/** Public correction shape only. Never serialize arbitrary error details or rejected values. */
+export function boundedPlanDiagnostics(value: unknown): readonly PlanDiagnostic[] | undefined {
+  const diagnostics = readPlanDiagnostics({ planDiagnostics: value });
+  if (!diagnostics?.length) return undefined;
+  return diagnostics.slice(0, 16).filter(item => typeof item.expected === 'string'
+    && typeof item.actualType === 'string' && ['parse', 'compile', 'admission'].includes(item.stage))
+    .map(item => ({ code: String(item.code).slice(0, 80), stage: item.stage,
+      path: item.path.slice(0, 240), pointer: item.pointer.slice(0, 240), expected: item.expected.slice(0, 600),
+      actualType: item.actualType.slice(0, 40), allowedPaths: item.allowedPaths.slice(0, 16).map(path => path.slice(0, 240)),
+      ...(item.removable === undefined ? {} : { removable: item.removable }) }));
 }

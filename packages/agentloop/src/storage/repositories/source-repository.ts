@@ -81,8 +81,32 @@ export class SourceRepository {
     return source;
   }
 
+  /** Check the live owner and version, including revocation after Run creation. */
+  async requireCurrent(owner: string, source: UploadedSourceSummary, conversationId?: string): Promise<SourceRow> {
+    const row = await this.requireByOwner(owner, source.id);
+    if (row.status !== "ready" || conversationId !== undefined && row.conversation_id !== conversationId) {
+      throw new AppError("FORBIDDEN", "Upload is no longer accessible", 403, { sourceId: source.id, status: row.status });
+    }
+    if (row.sha256 !== source.sha256) {
+      throw new AppError("CONFLICT", "Selected upload version changed", 409, { sourceId: source.id });
+    }
+    return row;
+  }
+
   async listForConversation(ownerUserId: string, conversationId: string): Promise<SourceRow[]> {
     return (await this.connection.records.find("sources", { owner_user_id: ownerUserId, conversation_id: conversationId })).filter(row => row.status !== "deleted").sort(ascending("created_at"));
+  }
+
+  /** Only the resolver's current conversation catalog is eligible here.
+   * Submission is independent of the inputs the earlier answer actually used. */
+  async submissionRunIds(catalog: readonly UploadedSourceSummary[]): Promise<Record<string, string[]>> {
+    const runs: Record<string, string[]> = {};
+    for (const source of catalog) {
+      if (source.status !== "ready") continue;
+      const links = await this.connection.records.find("run_sources", { source_id: source.id, role: "user_supplied" });
+      runs[source.id] = links.map(link => link.run_id).sort();
+    }
+    return runs;
   }
 
   async listByRun(runId: string): Promise<SourceRow[]> {
@@ -118,11 +142,16 @@ export class SourceRepository {
         throw new AppError("FORBIDDEN", "Source belongs to another conversation", 403, { sourceId: row.id });
       }
     }
-    for (const [index, row] of rows.entries()) {
+    const existing = await this.connection.records.find("run_sources", { run_id: input.runId });
+    const bound = new Set(existing.map(row => row.source_id));
+    let position = existing.reduce((max, row) => Math.max(max, row.position + 1), 0);
+    for (const row of rows) {
+      if (bound.has(row.id)) continue;
       const changed = await this.connection.records.update("sources", { id: row.id, owner_user_id: input.ownerUserId }, value =>
         value.conversation_id === null || value.conversation_id === input.conversationId ? { conversation_id: input.conversationId, updated_at: input.createdAt } : undefined);
       if (!changed) throw new AppError("FORBIDDEN", "Source cannot be claimed for this conversation", 403);
-      await this.connection.records.insert("run_sources", { run_id: input.runId, source_id: row.id, position: index, role: "user_supplied", created_at: input.createdAt });
+      await this.connection.records.insert("run_sources", { run_id: input.runId, source_id: row.id, position: position++, role: "user_supplied", created_at: input.createdAt });
+      bound.add(row.id);
     }
     return rows.map((row) => ({ ...row, conversation_id: input.conversationId }));
     });

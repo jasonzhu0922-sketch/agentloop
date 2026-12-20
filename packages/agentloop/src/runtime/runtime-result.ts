@@ -1,6 +1,8 @@
+import { validResultAssessment, type ResultAssessmentDefinition } from "./result-assessment.ts";
 import { createHash, randomUUID } from "node:crypto";
 import type { ExecutionPlan, PlanStep } from "../planning/contracts.ts";
 import type { AgentLoopToolEvidence } from "./contracts.ts";
+import { parseEffectiveTemporalContext, type EffectiveTemporalContext } from "./runtime-clock.ts";
 
 export type RuntimeResultKind = "tool" | "step" | "run";
 
@@ -129,6 +131,10 @@ export interface RuntimeResultPayload {
 }
 
 export interface RuntimeResultRecord {
+  /** Captured from the trusted producer; selects content within this immutable Result. */
+  readonly assessment?: ResultAssessmentDefinition;
+  /** Immutable interpretation at production, never the producer Run's later state. */
+  readonly temporalContext?: EffectiveTemporalContext;
   readonly schema: "agentloop.runtimeResult/v1";
   readonly ref: RuntimeResultRef;
   readonly kind: RuntimeResultKind;
@@ -152,8 +158,11 @@ export interface RuntimeResultRecord {
 
 /** A bounded server view of the same Runtime Result, never a second identity. */
 export interface RuntimeResultCard {
+  readonly temporalContext?: EffectiveTemporalContext;
   readonly schema: "agentloop.resultCard/v1";
   readonly result: RuntimeResultRef;
+  /** Canonical repository payload version, optional for legacy cards. */
+  readonly payloadSha256?: string;
   readonly kind: RuntimeResultKind;
   readonly producer: RuntimeResultRecord["producer"];
   readonly summary: string;
@@ -228,8 +237,10 @@ export function createRuntimeResultCard(input: {
   return {
     schema: "agentloop.resultCard/v1",
     result: input.result.ref,
+    payloadSha256: input.result.payload.sha256,
     kind: input.result.kind,
     producer: input.result.producer,
+    ...(input.result.temporalContext === undefined ? {} : { temporalContext: input.result.temporalContext }),
     goal: input.goal,
     summary: input.summary,
     summaryTruncated: input.summaryTruncated,
@@ -242,6 +253,7 @@ export function createRuntimeResultCard(input: {
 export function parseRuntimeResultCard(value: unknown): RuntimeResultCard | undefined {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
   const record = value as Record<string, unknown>;
+  if (record.temporalContext !== undefined && !parseEffectiveTemporalContext(record.temporalContext)) return undefined;
   const result = parseRuntimeResultRef(record.result);
   const producer = record.producer;
   const kind = record.kind;
@@ -250,6 +262,7 @@ export function parseRuntimeResultCard(value: unknown): RuntimeResultCard | unde
   const evidenceRefs = record.evidenceRefs;
   if (
     record.schema !== "agentloop.resultCard/v1"
+    || record.payloadSha256 !== undefined && (typeof record.payloadSha256 !== "string" || !/^[a-f0-9]{64}$/u.test(record.payloadSha256))
     || result === undefined
     || !["tool", "step", "run"].includes(String(kind))
     || producer === null
@@ -269,8 +282,10 @@ export function parseRuntimeResultCard(value: unknown): RuntimeResultCard | unde
   return {
     schema: "agentloop.resultCard/v1",
     result,
+    ...(record.payloadSha256 === undefined ? {} : { payloadSha256: record.payloadSha256 as string }),
     kind: kind as RuntimeResultKind,
     producer: producer as RuntimeResultRecord["producer"],
+    ...(record.temporalContext === undefined ? {} : { temporalContext: record.temporalContext as EffectiveTemporalContext }),
     summary: record.summary as string,
     summaryTruncated: record.summaryTruncated as boolean,
     characters: record.characters as number,
@@ -281,6 +296,8 @@ export function parseRuntimeResultCard(value: unknown): RuntimeResultCard | unde
 }
 
 export function createRuntimeResult(input: {
+  readonly assessment?: ResultAssessmentDefinition;
+  readonly temporalContext?: EffectiveTemporalContext;
   readonly kind: RuntimeResultKind;
   readonly producer: RuntimeResultRecord["producer"];
   readonly value: unknown;
@@ -294,7 +311,9 @@ export function createRuntimeResult(input: {
     schema: "agentloop.runtimeResult/v1",
     ref: { schema: "agentloop.resultRef/v1", resultId: `rr_${randomUUID()}` },
     kind: input.kind,
+    assessment: structuredClone(input.assessment ?? { kind: "result", selections: [{ role: "value", pointer: "" }] }),
     producer: input.producer,
+    ...(input.temporalContext === undefined ? {} : { temporalContext: structuredClone(input.temporalContext) }),
     inputs: Object.freeze([...(input.inputs ?? [])]),
     publication: input.publication,
     payload: {
@@ -312,6 +331,8 @@ export function createRuntimeResult(input: {
 export function parseRuntimeResult(value: unknown): RuntimeResultRecord | undefined {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
   const record = value as Record<string, unknown>;
+  if (record.assessment !== undefined && !validResultAssessment(record.assessment)) return undefined;
+  if (record.temporalContext !== undefined && !parseEffectiveTemporalContext(record.temporalContext)) return undefined;
   const ref = parseRuntimeResultRef(record.ref);
   const producer = record.producer;
   const publication = record.publication;

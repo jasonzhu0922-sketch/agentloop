@@ -31,6 +31,7 @@
     "start:router": "node --env-file-if-exists=.env src/router/main.ts",
     "start:runtime-host": "node --env-file-if-exists=.env src/runtime-host/main.ts",
     "start:local": "node scripts/start-local.mjs",
+    "build:web": "esbuild web/user/app.js --bundle --format=esm --minify --charset=utf8 --outfile=dist/web/user-app.js",
     "start:web": "node web/server.mjs",
     "start:web:dev": "RUNTIME_CONTROL_DEV_MODE=1 node web/server.mjs",
     "test": "npm run test:contracts",
@@ -40,7 +41,7 @@
     "test:conversation": "node --test --test-isolation=process tests/desktop-conversation-alignment.test.mjs tests/assignment-stream.test.ts tests/partial-result-projection.test.ts",
     "test:web-smoke": "node --test tests/cloud-web-smoke.test.mjs tests/cloud-steer-storage.test.mjs",
     "test:structure": "node --test tests/audience-boundaries.test.ts",
-    "test:report-agent": "node --test tests/report-agent-module.test.ts",
+    "test:report-agent": "node --test tests/report-agent-module.test.ts tests/report-data-mcp-runtime.test.ts tests/report-planning-method.test.ts",
     "package:report-agent": "node scripts/package-report-agent.ts --local-release"
   }
 }

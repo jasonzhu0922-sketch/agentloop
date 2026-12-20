@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { admitModelInput, assertInputTokens, estimateProviderInputTokens, inputBudget } from "../src/runtime/model-input-budget.ts";
 import { OpenAICompatibleModel, ResponsesModel, InMemoryResponsesReasoningContinuationStore } from "../src/runtime/models.ts";
-import { ModelRecoveryPlanner, ModelPlanRevisionAssessor } from "../src/runtime/recovery-planning.ts";
+import { ModelRecoveryPlanner } from "../src/runtime/recovery-planning.ts";
+import { createRuntimeResult } from "../src/runtime/runtime-result.ts";
+import { prepareAssessmentResultSet } from "../src/runtime/result-assessment.ts";
 import { ModelStepAssessor } from "../src/planning/assessor.ts";
 import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
 import { understandTask } from "../src/runtime/task-intent.ts";
@@ -20,12 +22,18 @@ const state = createCanonicalRunState({ runId: "phase-run", userInput: "Explain 
 const step: any = { id: "leaf", objective: "Explain the observed value", status: "failed", dependencies: [], requiredFacts: [], successCriteria: [{ id: "answer", description: "Explain the observed value", source: "task" }],
   executionBinding: { skillIds: [], targetIds: [], requiredCapabilities: [] } };
 const plan: any = { id: "plan", version: 1, runId: state.runId, goal: state.intent.userInput, steps: [step], selectedSkillIds: [] };
-const action: any = { id: "recovery", revision: 1, stepId: step.id, state: "recovery_required", kind: "model_turn", replayPolicy: "safe", attempt: 1, maxAttempts: 3 };
+const action: any = { id: "recovery", revision: 1, stepId: step.id, state: "recovery_required", kind: "model_turn",  attempt: 1, maxAttempts: 3 };
 const recovery: any = { runId: state.runId, userInput: state.intent.userInput, action, plan, canonicalState: state, events: [], userResponses: [] };
-const assessment: any = { runId: state.runId, planId: plan.id, step, canonicalState: state, skills: [], evidence: { candidateOutput: "Observed value: 42", toolCalls: [] } };
-const revision: any = { runId: state.runId, userInput: state.intent.userInput, currentPlan: plan, canonicalState: state, proposal: { goal: plan.goal, selectedSkillIds: [], retainedStepIds: [], steps: [] }, retiredStepIds: [], recoveryAction: action };
+const currentState:any={...state,phase:'executing',plan:{id:plan.id,version:1},steps:{leaf:{stepId:'leaf',status:'running',targetIds:[],evidenceRefs:[],updatedAt:1}}};
+const observed=createRuntimeResult({kind:'tool',producer:{runId:state.runId,planId:plan.id,stepId:step.id,actionId:'observation',toolCallId:'observed',toolName:'observe'},
+  value:{amount:42,note:'EXACT_RESULT_BODY'},publication:{status:'committed'}});
+const observedEvidence:any={toolCallId:'observed',toolName:'observe',result:observed.payload.content,resultRef:observed.ref,isError:false,invocationStatus:'completed',operationStatus:'succeeded'};
+const resultSet=await prepareAssessmentResultSet({repository:{readAuthorized:async()=>observed} as any,scope:{runId:state.runId,planId:plan.id,stepId:step.id},evidence:[observedEvidence],budgetCharacters:64000});
+const assessment:any={runId:state.runId,planId:plan.id,attempt:1,step,canonicalState:currentState,skills:[],resultSet,
+  evidence:{candidateOutput:'Observed value: 42',toolCalls:[observedEvidence]}};
+const resultJudgment={criteria:[{satisfied:true,rationale:'Observed value answers the request',contractCheck:{status:'valid',rationale:'Requested value'}}],feedback:'',repairPrerequisite:'existing_evidence'};
 
-function failDecision() { return { content: "", finishReason: "tool_calls" as const, toolCalls: [{ id: "decision", name: "submit_recovery_decision", arguments: { actionId: action.id, expectedActionRevision: 1, decision: "fail", rationale: "The requested prerequisite cannot be changed by the authorized actions.", evidenceRefs: [] } }] }; }
+function failDecision() { return { content: "", finishReason: "tool_calls" as const, toolCalls: [{ id: "decision", name: "submit_recovery_decision", arguments: { decision: "fail", rationale: "The requested prerequisite cannot be changed by the authorized actions.", evidenceRefs: [] } }] }; }
 
 test("cd3246ea: 129554 full input tokens cannot fit a declared 128000 window; output and safety also reserve capacity", () => {
   const budget = inputBudget(limits, request);
@@ -45,15 +53,14 @@ test("phase admission uses adapter estimate, includes protected inputs and never
   assert.doesNotMatch(JSON.stringify(events), /Use exact evidence|fixed rules/);
 });
 
-for (const phase of ["recovery", "revision", "assessment"] as const) test(`${phase}: sections and admission run on the real phase entry point without telemetry too`, async () => {
+for (const phase of ["recovery", "assessment"] as const) test(`${phase}: sections and admission run on the real phase entry point without telemetry too`, async () => {
   const seen: ModelInvocation[] = []; let estimate = 100;
   const model = withPromptLayout({ limits, estimateInputTokens(invocation) { assertModelPromptSections(invocation); assert.equal(invocation.promptLayout, "history-prefix-v1"); return estimate; }, async complete(invocation) {
     seen.push(invocation); assertModelPromptSections(invocation); assert.ok(invocation.systemPromptSections); assert.ok(invocation.runtimeContext?.promptSections);
     if (phase === "recovery") return failDecision();
-    if (phase === "revision") return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "revision", name: "submit_plan_revision_assessment", arguments: { approved: false, feedback: "Current user obligation has no continuation", evidenceRefs: [] } }] };
-    return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "assessment", name: "submit_assessment", arguments: { criteria: [{ criterionId: "answer", satisfied: true, rationale: "Supplied value answers the request", evidenceRefs: ["candidateOutput"], contractCheck: { status: "valid", rationale: "The user requested this value" } }], skills: [], claimDependencies: [], feedback: "", failedBoundary: null, concernResolutions: [] } }] };
+    return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "assessment", name: "submit_assessment", arguments: resultJudgment }] };
   } } as ModelAdapter, "history-prefix-v1");
-  const invoke = () => phase === "recovery" ? new ModelRecoveryPlanner(model).decide(recovery) : phase === "revision" ? new ModelPlanRevisionAssessor(model).assess(revision) : new ModelStepAssessor(model).assess(assessment);
+  const invoke = () => phase === "recovery" ? new ModelRecoveryPlanner(model).decide(recovery) : new ModelStepAssessor(model).assess(assessment);
   await invoke(); assert.equal(seen.length, 1);
   estimate = 129554; await assert.rejects(invoke(), tooLarge); assert.equal(seen.length, 1, "over-limit phase cannot reach the model");
 });
@@ -90,13 +97,12 @@ test("final wire accounting includes native tail, tools, instructions and opaque
 });
 
 for (const Model of [OpenAICompatibleModel, ResponsesModel]) for (const layout of ["stable-prefix-v1", "history-prefix-v1"] as const) {
-  for (const phase of ["recovery", "revision", "assessment"] as const) test(`${Model.name} ${layout} ${phase}: actual phase → SDK body keeps current state privileged and supplied Skill evidence once`, async t => {
+  for (const phase of ["recovery", "assessment"] as const) test(`${Model.name} ${layout} ${phase}: actual phase → SDK body keeps current state privileged and selected result content once`, async t => {
     let wire: any; const isResponses = Model === ResponsesModel;
     t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
       wire = JSON.parse(String(init.body));
-      const name = phase === "recovery" ? "submit_recovery_decision" : phase === "revision" ? "submit_plan_revision_assessment" : "submit_assessment";
-      const args = phase === "recovery" ? failDecision().toolCalls[0].arguments : phase === "revision" ? { approved: false, feedback: "No useful authorized continuation", evidenceRefs: [] }
-        : { criteria: [{ criterionId: "answer", satisfied: true, rationale: "Observed value answers the request", evidenceRefs: ["candidateOutput"], contractCheck: { status: "valid", rationale: "Requested value" } }], skills: [{ skillId: "skill", status: "not_assessed", followed: false, rationale: "QA is advisory", evidenceRefs: [] }], claimDependencies: [], feedback: "", failedBoundary: null, concernResolutions: [] };
+      const name = phase === "recovery" ? "submit_recovery_decision" : "submit_assessment";
+      const args = phase === "recovery" ? failDecision().toolCalls[0].arguments : resultJudgment;
       return Response.json(isResponses ? { status: "completed", output: [{ type: "function_call", id: "fc", call_id: "call", name, arguments: JSON.stringify(args) }] }
         : { choices: [{ finish_reason: "tool_calls", message: { content: "", tool_calls: [{ id: "call", type: "function", function: { name, arguments: JSON.stringify(args) } }] } }] });
     });
@@ -112,8 +118,7 @@ for (const Model of [OpenAICompatibleModel, ResponsesModel]) for (const layout o
     const adapter = withPromptLayout(underlying, layout);
     let response: any;
     if (phase === "recovery") response = await new ModelRecoveryPlanner(adapter).decide({ ...recovery, userResponses: [{ actionId: "amendment", response: "CURRENT_PERMISSION_READ_ONLY", createdAt: 1 }] });
-    else if (phase === "revision") response = await new ModelPlanRevisionAssessor(adapter).assess({ ...revision, recoveryAction: { ...action, metadata: { permission: "CURRENT_PERMISSION_READ_ONLY" } } });
-    else response = await new ModelStepAssessor(adapter).assess({ ...assessment, evidence: { ...assessment.evidence, toolCalls: [{ toolCallId: "skill-load", toolName: "load_skill", arguments: { name: "current" }, result: "EXACT_CURRENT_SKILL_BODY", isError: false, invocationStatus: "completed", operationStatus: "succeeded" }] }, contextSummary: "CURRENT_PERMISSION_READ_ONLY", skills: [{ id: "skill", name: "current", instructions: "EXACT_CURRENT_SKILL_BODY", contentHash: "hash", version: 1, sourceKind: "inline", description: "Current", updatedAt: 1, ownerUserId: "owner" }] });
+    else response = await new ModelStepAssessor(adapter).assess({ ...assessment, evidence: { ...assessment.evidence, toolCalls: [{ toolCallId: "skill-load", toolName: "load_skill", arguments: { name: "current" }, result: "EXACT_CURRENT_SKILL_BODY", isError: false, invocationStatus: "completed", operationStatus: "succeeded" }] }, canonicalState:{...currentState,intent:{...currentState.intent,userInput:currentState.intent.userInput+" CURRENT_PERMISSION_READ_ONLY"}}, skills: [{ id: "skill", name: "current", instructions: "EXACT_CURRENT_SKILL_BODY", contentHash: "hash", version: 1, sourceKind: "inline", description: "Current", updatedAt: 1, ownerUserId: "owner" }] });
     assert.ok(response); assert.equal(wire.promptLayout, undefined);
     assert.ok(declarations.length > 0 && declarations.every(count => count > 0), "real phase producer supplies typed source declarations");
     const head = isResponses ? wire.instructions : wire.messages[0].content;
@@ -126,36 +131,55 @@ for (const Model of [OpenAICompatibleModel, ResponsesModel]) for (const layout o
       assert.match(JSON.stringify(items.at(-1)), /CURRENT_PERMISSION_READ_ONLY/);
     }
     if (phase === "assessment") {
-      assert.equal(all.split("EXACT_CURRENT_SKILL_BODY").length - 1, 1);
-      // Historical Skill evidence keeps its existing semantics; it is not
-      // promoted into a new active Skill or duplicated as stable authority.
+      assert.equal(all.split("EXACT_RESULT_BODY").length - 1, 1);
+      assert.equal(all.includes("EXACT_CURRENT_SKILL_BODY"),false);
+      // Production workflow bodies do not enter result assessment.
     }
   });
 }
 
-test("assessment: a successful authorized history read is budgeted on the very next attempt, with its complete receipt", async () => {
+test("assessment: a successful selected-result read is budgeted on the very next attempt, with its complete receipt", async () => {
   let calls = 0; let readContent: string | undefined;
-  const payload = JSON.stringify({ schema: "fixture/v1", evidence: "exact evidence, no truncation" });
+  const payload = observed.payload.content;
+  const incompleteResultSet = await prepareAssessmentResultSet({
+    repository: { readAuthorized: async () => observed } as any,
+    scope: { runId: state.runId, planId: plan.id, stepId: step.id },
+    evidence: [observedEvidence], budgetCharacters: 1,
+  });
+  assert.equal(incompleteResultSet.entries[0].availability, "read_required");
   const model: ModelAdapter = { limits, estimateInputTokens(invocation) {
     const tool = invocation.messages.find(m => m.role === "tool");
     if (tool) { readContent = tool.content; return 129554; }
     return 100;
-  }, async complete() { calls++; return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "read", name: "read_result", arguments: { resultId: "rr_11111111-1111-4111-8111-111111111111" } }] }; } };
-  await assert.rejects(new ModelStepAssessor(model).assess({ ...assessment, contextReads: { definitions: [{ name: "read_result", description: "Authorized history", inputSchema: { type: "object" } }], execute: async () => payload } }), tooLarge);
+  }, async complete() { calls++; return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "read", name: "read_result", arguments: { resultId: observed.ref.resultId, pointer: "" } }] }; } };
+  await assert.rejects(new ModelStepAssessor(model).assess({ ...assessment, resultSet: incompleteResultSet, contextReads: { definitions: [{ name: "read_result", description: "Selected result", inputSchema: { type: "object" } }], execute: async () => payload } }), tooLarge);
   assert.equal(calls, 1); assert.equal(readContent, payload, "budget rejection preserves the complete newly read evidence");
 });
 
-test("recovery graph repair retains paired sections and performs admission before the correction call", async () => {
-  const feedback = { attempt: 1, stage: "parse", code: "PLANNING_ERROR", feedback: "Duplicate step IDs: repair", evidenceRefs: [],
-    proposal: { ...failDecision().toolCalls[0].arguments, decision: "revise_plan", planRevision: { goal: plan.goal, retainedStepIds: [], steps: [{ id: "repair" }, { id: "repair" }] } },
-    correction: { invalidField: "planRevision.steps[].id" } };
+test("recovery v2 feedback stays dynamic and is budgeted before the next complete replan", async () => {
+  const feedback = { attempt: 1, stage: "parse", code: "PLANNING_ERROR", feedback: "Duplicate local keys: repair", evidenceRefs: [],
+    proposal: { plan: { schema: "agentloop.planDraft/v2", leaves: [{ key: "repair" }, { key: "repair" }] } },
+    correction: { invalidField: "plan.leaves[].key" } };
+  const seen: ModelInvocation[] = [];
   let estimateCalls = 0;
-  const stop = Error("Captured only; no decision submitted");
-  const model: ModelAdapter = { limits, estimateInputTokens(invocation) { estimateCalls++; assertModelPromptSections(invocation); assert.match(invocation.runtimeContext!.content, /contractCorrection/); return 100; }, async complete(invocation) {
-    assert.equal(invocation.tools[0].name, "submit_recovery_graph_correction");
-    assert.ok(invocation.systemPromptSections!.sections.some(s => s.key === "system.correction" && s.stability === "dynamic"));
-    throw stop;
-  } };
-  await assert.rejects(new ModelRecoveryPlanner(model).decide({ ...recovery, revisionFeedback: [feedback] }), error => error === stop);
-  assert.equal(estimateCalls, 1);
+  const model = withPromptLayout({ limits, estimateInputTokens(invocation) {
+    estimateCalls++; assertModelPromptSections(invocation);
+    if (estimateCalls > 1) {
+      assert.match(invocation.runtimeContext!.content, /Duplicate local keys: repair/);
+      assert.match(invocation.runtimeContext!.content, /plan\.leaves\[\]\.key/);
+    }
+    return estimateCalls > 2 ? 129554 : 100;
+  }, async complete(invocation) {
+    assert.deepEqual(invocation.tools.map(tool => tool.name), ["submit_recovery_decision", "submit_recovery_replan"]);
+    seen.push(invocation);
+    return failDecision();
+  } } as ModelAdapter, "history-prefix-v1");
+  await new ModelRecoveryPlanner(model).decide(recovery);
+  await new ModelRecoveryPlanner(model).decide({ ...recovery, revisionFeedback: [feedback] });
+  assert.equal(seen[0].systemPrompt, seen[1].systemPrompt, "rejected-candidate feedback cannot rewrite the stable recovery prefix");
+  assert.deepEqual(seen[0].systemPromptSections, seen[1].systemPromptSections);
+  assert.doesNotMatch(seen[1].systemPrompt!, /Duplicate local keys/);
+  await assert.rejects(new ModelRecoveryPlanner(model).decide({ ...recovery, revisionFeedback: [feedback] }), tooLarge);
+  assert.equal(estimateCalls, 6, "capacity repair remains bounded while retaining protected feedback");
+  assert.equal(seen.length, 2, "over-limit replan feedback cannot reach the provider");
 });

@@ -38,16 +38,14 @@ test("shared Factory carries configured MCP knowledge into a reply without invok
         resolverSawInventory = true;
         const toolCalls = response.toolCalls.map(call => ({ ...call, arguments: {
           ...(call.arguments as Record<string, unknown>), effectiveGoal: goal,
-          taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "answer", requiresExecution: false,
-            deliverables: [{ targetId: "inventory", purpose: goal, expectedArtifactCount: 1,
-              action: "none", kind: "none", surface: "conversation" }] },
+          taskIntent: { operation: "answer" },
         } }));
         return { ...response, toolCalls };
       }
       if (input.tools.some(tool => tool.name === "submit_assessment")) return response;
       assert.ok(input.tools.some(tool => tool.name === "read_result"));
-      assert.ok(input.tools.some(tool => tool.name === "computer_write_file"), "reply preserves Run-authorized writers");
-      assert.ok(input.tools.some(tool => tool.name.endsWith("archive_search")), "reply preserves MCP tools without effect declarations");
+      assert.ok(!input.tools.some(tool => tool.name === "computer_write_file"), "inventory reply needs no writer");
+      assert.ok(!input.tools.some(tool => tool.name.endsWith("archive_search")), "inventory knowledge does not select a search method");
       const content = input.runtimeContext!.content;
       assert.match(content, /runtime_configured/);
       assert.match(content, /loaded_for_runtime/);

@@ -73,7 +73,7 @@ export class CanonicalRunStateRepository {
         throw new AppError("CONFLICT", "An active Run cannot change its completion assessment mode", 409);
       }
       if (JSON.stringify(previous.executionProtocol) !== JSON.stringify(input.state.executionProtocol)) {
-        throw new AppError("CONFLICT", "An active Run cannot change its planning or candidate protocol", 409);
+        throw new AppError("CONFLICT", "An active Run cannot change its planning, candidate, or domain context protocol", 409);
       }
       const changes = await this.connection.records.update("canonical_run_states", {
         run_id: input.state.runId, state_id: input.state.stateId, intent_id: input.state.intent.id, revision: input.expectedRevision,
@@ -103,9 +103,18 @@ function parseState(row: CanonicalRunStateRow): CanonicalRunState {
     || (parsed.evaluationContractVersion !== undefined && parsed.evaluationContractVersion !== "agentloop.goalEvaluationContract/v1")
     || (parsed.assessmentMode !== undefined && parsed.assessmentMode !== "auto_approve" && parsed.assessmentMode !== "model")
     || (parsed.executionProtocol !== undefined && (!parsed.executionProtocol
+      || (parsed.executionProtocol.orchestration !== undefined && parsed.executionProtocol.orchestration !== "goal-execution-v1")
+      || (parsed.executionProtocol.workTransitions !== undefined && (parsed.executionProtocol.workTransitions !== "v1"
+        || parsed.executionProtocol.orchestration !== "goal-execution-v1"))
       || !["v1", "v2"].includes(parsed.executionProtocol.planningDraft)
       || typeof parsed.executionProtocol.stepCandidateControl !== "boolean"
       || (parsed.executionProtocol.candidateDeliveries !== undefined && parsed.executionProtocol.candidateDeliveries !== "artifact-ref-v1")
+      || (parsed.executionProtocol.assessment !== undefined && parsed.executionProtocol.assessment !== "result-context-v1")
+      || (parsed.executionProtocol.localDecisions !== undefined && parsed.executionProtocol.localDecisions !== "deferred-v1")
+      || (parsed.executionProtocol.domainContext !== undefined && (!parsed.executionProtocol.domainContext
+        || parsed.executionProtocol.domainContext.mode !== "focused-v1"
+        || typeof parsed.executionProtocol.domainContext.extensionId !== "string"
+        || !/^[a-zA-Z0-9_.:@/-]{1,200}$/u.test(parsed.executionProtocol.domainContext.extensionId)))
       || (parsed.executionProtocol.planAdmission !== undefined && parsed.executionProtocol.planAdmission !== "progressive-v1")))
     || parsed.runId !== row.run_id
     || parsed.stateId !== row.state_id
@@ -121,6 +130,9 @@ function parseState(row: CanonicalRunStateRow): CanonicalRunState {
 function assertPlanningProtocol(state: CanonicalRunState): void {
   if ((state.executionProtocol?.planAdmission === "progressive-v1") !== (state.planningState !== undefined)) {
     throw new AppError("CONFLICT", "Run planning protocol and state must be persisted together", 409);
+  }
+  if (state.executionProtocol?.orchestration === "goal-execution-v1" && !state.planningState) {
+    throw new AppError("CONFLICT", "Goal execution requires durable planning authority", 409);
   }
   if (state.planningState) assertRunPlanningState(state.planningState);
 }

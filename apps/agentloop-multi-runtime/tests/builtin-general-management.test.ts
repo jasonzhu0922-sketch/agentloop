@@ -180,10 +180,12 @@ test("Agent details save MCP selection for the real legacy Host, preserve old Ru
       await row.getByRole("button", { name: "详情", exact: true }).click();
       await page.locator("#agent-dialog").getByText("general-01", { exact: true }).waitFor();
       assert.equal(await page.locator("#agent-storage").count(), 0, "no unsupported storage/Skill controls");
+      await page.getByRole("tab", { name: "配置", exact: true }).click();
       await page.locator('[data-mcp-key="amap-mcp"]').check();
       await page.getByRole("button", { name: "保存 Agent 配置", exact: true }).click();
       await page.getByRole("status").filter({ hasText: "Agent 配置已保存" }).waitFor();
       await page.reload(); await page.locator("#agents tr").getByRole("button", { name: "详情", exact: true }).click();
+      await page.getByRole("tab", { name: "配置", exact: true }).click();
       assert.equal(await page.locator('[data-mcp-key="amap-mcp"]').isChecked(), true);
       await mkdir(join(process.cwd(), "docs/verification/builtin-general-20261206"), { recursive: true });
       await page.screenshot({ path: join(process.cwd(), "docs/verification/builtin-general-20261206/agent-mcp.png"), fullPage: true });

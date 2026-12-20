@@ -5,7 +5,7 @@ export type {
   MaterializedTools,
   PreparedToolCall,
   RuntimeTool,
-  ToolSourceCapability,
+  ToolCapability,
   ToolSourceDescriptor,
   ToolExecutionContext,
 } from "./tool-registry.ts";

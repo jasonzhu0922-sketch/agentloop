@@ -1,3 +1,4 @@
+import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { runAgentLoop } from "../src/runtime/agent-loop.ts";
@@ -136,8 +137,10 @@ test("large JSON projections retain complete small query values within one share
     let retainedCharacters = 0;
     for (const [index, query] of projection.queries.entries()) {
       const { value, ...navigation } = queries[index]!;
-      assert.deepEqual({ ...query, readState: undefined, value: undefined, valueOmitted: undefined },
-        { ...navigation, readState: undefined, value: undefined, valueOmitted: undefined });
+      assert.equal(query.sourceComplete, false, "legacy source coverage is unknown");
+      assert.equal(query.complete, query.valueOmitted ? false : undefined, "retained values do not invent an overall source-completeness claim");
+      assert.deepEqual({ ...query, sourceComplete: undefined, complete: undefined, readState: undefined, value: undefined, valueOmitted: undefined },
+        { ...navigation, sourceComplete: undefined, complete: undefined, readState: undefined, value: undefined, valueOmitted: undefined });
       assert.equal(query.readState.valuesComplete, queries[index]!.found !== false && !query.valueOmitted);
       if (query.valueOmitted) assert.equal(Object.hasOwn(query, "value"), false, "no partial values masquerade as complete");
       else {
@@ -589,7 +592,7 @@ for (const length of [2_000, 15_000]) {
     await runAgentLoop({
       runId: `web-source-${length}`, systemPrompt: "依据来源回答", input: "查询公告中的人事信息", maxSteps: 3,
       grant: createCapabilityGrant({ runId: `web-source-${length}`, actorUserId: "user", depth: 0, allowedToolNames: ["webfetch"], allowedSkillIds: [] }),
-      tools: new ToolRegistry([{ name: "webfetch", description: "Fetch", inputSchema: { type: "object" }, executionMode: "parallel", replaySafe: true,
+      tools: new ToolRegistry([{ capabilities: builtinToolCapabilities("web_research"),  name: "webfetch", description: "Fetch", inputSchema: { type: "object" }, executionMode: "parallel", replaySafe: true,
         parse: (value) => value, execute: async () => JSON.parse(result) }]),
       model: { limits: { contextWindowTokens: 64_000, maxOutputTokens: 4_096 }, complete: async (request) => {
         const source = request.messages.find((message) => message.role === "tool");
@@ -736,25 +739,30 @@ test("ContextAssembler preserves uploaded source chunk content and read_source s
   ], []);
   const projected = assembly.messages.find((message) => message.role === "tool")?.content ?? "";
   const projection = JSON.parse(projected.split("\n\n")[0]) as {
-    uploadedSource: {
-      sourceId: string;
-      totalChunks: number;
-      returnedChunks: number;
-      chunks: Array<{ chunkIndex: number; content: string; contentSha256: string }>;
-    };
+    sourceId: string;
+    totalChunks: number;
+    returnedChunks: number;
+    chunks: Array<{ chunkIndex: number; content: string; sha256: string }>;
     evidenceReceipt: { evidenceKinds: { satisfied: string[] } };
-    instruction: string;
   };
 
-  assert.equal(projection.uploadedSource.sourceId, "src_11111111111111111111111111111111");
-  assert.equal(projection.uploadedSource.totalChunks, 1);
-  assert.equal(projection.uploadedSource.returnedChunks, 1);
-  assert.equal(projection.uploadedSource.chunks[0]?.chunkIndex, 0);
-  assert.equal(projection.uploadedSource.chunks[0]?.content, uploadedContent);
-  assert.ok(projection.uploadedSource.chunks[0]?.contentSha256);
+  assert.equal(projection.sourceId, "src_11111111111111111111111111111111");
+  assert.equal(projection.totalChunks, 1);
+  assert.equal(projection.returnedChunks, 1);
+  assert.equal(projection.chunks[0]?.chunkIndex, 0);
+  assert.equal(projection.chunks[0]?.content, uploadedContent);
+  assert.equal(projection.chunks[0]?.sha256, "chunk-hash");
   assert.ok(projection.evidenceReceipt.evidenceKinds.satisfied.includes("explicit_caveats"));
-  assert.match(projection.instruction, /chunkIndex plus maxChunks reads a consecutive window/);
-  assert.match(projection.instruction, /not filesystem paths/);
+
+  const mixed = JSON.parse(toolResult);
+  mixed.chunks = [11999, 501, 601].map((n, chunkIndex) => ({ chunkIndex, kind: "text", content: "t".repeat(n) }));
+  mixed.totalChunks = mixed.selectedChunks = mixed.returnedChunks = 3;
+  const varied = await assembler.assemble([
+    { role: "assistant", content: "", toolCalls: [{ id: "mixed-upload", name: "read_source", arguments: { sourceId: mixed.sourceId } }] },
+    { role: "tool", toolCallId: "mixed-upload", name: "read_source", content: JSON.stringify(mixed), isError: false },
+  ], []);
+  const chunks = JSON.parse(varied.messages.find(m => m.role === "tool")!.content.split("\n\n")[0]).chunks;
+  assert.deepEqual(chunks, mixed.chunks, "preserve each admitted chunk at its exact Result pointer");
   assert.doesNotMatch(projected, /workspace\/uploads/);
 });
 

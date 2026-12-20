@@ -1,3 +1,5 @@
+import { requiresArtifactCheck } from "../src/runtime/tool-progress-policy.ts";
+import { activeTestAssessmentInput } from "./runtime-test-helpers.ts";
 import { compileGoalEvaluationContract } from "../src/planning/evaluation-contract.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -24,16 +26,16 @@ const evidenceAt = (seq: number): AgentLoopToolEvidence[] => fixture.events.filt
 }));
 
 test("production first generation checks the existing file, then first accepted permits independent assessment with the original diagnostic", () => {
-  for (const [seq, action, ready] of [[128, "verify_existing_artifact", false], [157, "submit_completion_candidate", true]] as const) {
+  for (const [seq, ready] of [[128, false], [157, true]] as const) {
     const evidence = evidenceAt(seq), before = structuredClone(evidence);
     const state = deriveRuntimeStepEvidenceState({ policy, evidence })!;
-    assert.equal(state.nextAction, action);
+    assert.equal(requiresArtifactCheck(state), !ready);
     assert.equal(state.pendingComputation, undefined);
     assert.equal(state.recentActionableDiagnostic, false, "an unauthenticated declaration does not diagnose bad file bytes");
     const view = projectCurrentDecisionView(deriveCurrentDecisionView({ runId: fixture.sourceRunId, evidence: state, toolEvidence: evidence }));
-    assert.equal(view.nextAction, action);
+    assert.equal(Object.hasOwn(view, "nextAction"), false);
     assert.equal(view.candidateReadiness.readyForAssessment, ready);
-    assert.match(state.instruction, seq === 128 ? /verifying the artifact/i : /permits candidate assessment/i);
+    assert.match(state.instruction, seq === 128 ? /verification is outstanding/i : /Work product status/i);
     assert.doesNotMatch(state.instruction, /rerun the same command|prefer patching/i);
     assert.match(JSON.stringify(view), /missing_inputs/);
     assert.match(JSON.stringify(view), /unverified/);
@@ -50,7 +52,7 @@ test("accepted file cannot discharge a required source obligation, including aft
   const state = deriveRuntimeStepEvidenceState({ policy: required, evidence: evidenceAt(157) })!;
   assert.equal(state.workProduct.status, "accepted");
   assert.ok(state.missingToolEvidenceKinds.includes("source_summary"));
-  assert.equal(state.nextAction, "acquire_source_evidence");
+  assert.equal(Object.hasOwn(state!, "nextAction"), false);
   assert.equal(deriveCurrentDecisionView({ runId: "required", evidence: state }).candidateReadiness.readyForAssessment, false);
 });
 
@@ -59,10 +61,10 @@ test("physical acceptance cannot close a declared computation repair even withou
     result: JSON.stringify({ exitCode: 0, computationEvidenceError: "Invalid computation output", computationEvidenceFailure: { kind: "invalid_output", remedy: "repair_computation" } }) };
   const state = deriveRuntimeStepEvidenceState({ policy, evidence: [...evidenceAt(128), failed, ...evidenceAt(157).slice(-1)] })!;
   assert.ok(state.pendingComputation);
-  assert.notEqual(state.nextAction, "submit_completion_candidate");
+  assert.ok(state.evidenceDecision?.assessmentBlockers.some(b => b.kind === "pending_computation"));
   const view = deriveCurrentDecisionView({ runId: "required", evidence: state });
   assert.equal(view.candidateReadiness.readyForAssessment, false);
-  assert.equal(view.nextAction, state.nextAction);
+  assert.equal(view.candidateReadiness.blockedBy.includes("pending_computation"), true);
 });
 
 test("additional goals, newer versions and partial evidence keep their own unmet obligations", () => {
@@ -78,7 +80,7 @@ test("additional goals, newer versions and partial evidence keep their own unmet
   const newer = deriveRuntimeStepEvidenceState({ policy, evidence: [...before, { toolCallId: "new-version", toolName: "computer_run_command",
     isError: false, result: JSON.stringify(changed) }] })!;
   assert.notEqual(newer.workProduct.status, "accepted");
-  assert.equal(newer.nextAction, "verify_existing_artifact");
+  assert.equal(requiresArtifactCheck(newer!), true);
   assert.equal(newer.evidenceDecision?.diagnostics.length, 2, "old diagnostic remains an audit fact, never a new obligation");
   const otherStep = deriveRuntimeStepEvidenceState({ policy, evidence: [] })!;
   assert.equal(otherStep.evidenceDecision, undefined);
@@ -90,11 +92,11 @@ test("readiness, stage advice and original diagnostic survive historical reconci
     operationStatus: "unknown", isError: true, result: JSON.stringify({ exitCode: null, signal: "SIGTERM", fileChanges: [] }) };
   const state = deriveRuntimeStepEvidenceState({ policy, evidence: [...evidence, unknown] })!;
   const view = deriveCurrentDecisionView({ runId: fixture.sourceRunId, evidence: state, toolEvidence: [...evidence, unknown] });
-  assert.equal(view.nextAction, "submit_completion_candidate", "unknown effect does not invalidate an independently checked file");
+  assert.equal(Object.hasOwn(view!, "nextAction"), false, "unknown effect does not invalidate an independently checked file");
   assert.equal(view.candidateReadiness.readyForAssessment, true);
   const decision = new DefaultStepExecutionStrategy().prepareModelStep({ modelStep: 4, maxSteps: 10, hardLimit: 10,
     convergenceOnly: false, availableTools: [], priorToolEvidence: evidence, stepEvidenceState: state });
-  assert.equal(decision.loopStepFrame.currentEvidenceState?.nextAction, state.nextAction);
+  assert.equal(Object.hasOwn(decision.loopStepFrame.currentEvidenceState!, "nextAction"), false);
   assert.deepEqual(decision.loopStepFrame.currentEvidenceState?.evidenceDecision, state.evidenceDecision);
   const projected = projectDecisionEvidence({ evidence: [...evidence, unknown], currentView: view,
     workingSet: { semanticSource: "committed_events", history: { anchor: { resultId: "history" } } } as any,
@@ -111,7 +113,7 @@ test("nonzero or cancelled computation remains failed and cannot be certified by
       operationStatus: "failed", result: JSON.stringify({ ...receipt, computationEvidenceFailure: { kind: "command_failed", remedy: "repair_computation" },
         computationEvidenceError: "Command did not succeed, so computation provenance cannot be verified." }) };
     const state = deriveRuntimeStepEvidenceState({ policy, evidence: [...evidenceAt(128), failure, ...evidenceAt(157).slice(-1)] })!;
-    assert.ok(state.pendingComputation); assert.notEqual(state.nextAction, "submit_completion_candidate");
+    assert.ok(state.pendingComputation); assert.ok(state.evidenceDecision?.assessmentBlockers.some(b => b.kind === "pending_computation"));
     assert.equal(deriveCurrentDecisionView({ runId: "failed", evidence: state }).candidateReadiness.readyForAssessment, false);
     assert.equal(failure.operationStatus, "failed");
   }
@@ -122,7 +124,8 @@ for (const correct of [true, false]) test(`independent semantic assessment recei
   const question = "Plot the authorized Orders=7200 source as one bar and deliver the PNG.";
   const state = deriveRuntimeStepEvidenceState({ policy, evidence: toolCalls })!;
   const sourceInput: StepAssessmentInput = { runId: "semantic", planId: "plan", attempt: 1, assessmentProfile: "result_judged", skills: [],
-    canonicalState: createCanonicalRunState({ runId: "semantic", userInput: question, understanding: understandTask({ objective: question }), now: 1 }),
+    canonicalState: createCanonicalRunState({ runId: "semantic", userInput: question, understanding: understandTask({ objective: question, resolvedTaskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "create_artifact", requiresExecution: true,
+      deliverables: binding.targetIds.map((targetId: string) => ({ targetId, purpose: question, expectedArtifactCount: 1, action: "create", kind: "image", format: "png", surface: "workspace_artifact" })) } }), now: 1 }),
     currentDecisionView: projectCurrentDecisionView(deriveCurrentDecisionView({ runId: "semantic", evidence: state, toolEvidence: toolCalls })),
     step: { id: "chart", kind: "leaf", position: 0, status: "running", objective: question, dependencies: [], skillIds: [], requiredCapabilities: [],
       requiredFacts: [], refinementState: "not_refinable", executionBinding: binding,
@@ -133,14 +136,13 @@ for (const correct of [true, false]) test(`independent semantic assessment recei
       criteria: sourceInput.step.successCriteria, targets: binding.artifactTargets ?? [], capabilities: [] }),
   } } };
   const result = await new ModelStepAssessor({ limits: { contextWindowTokens: 1000000, maxOutputTokens: 8192 }, async complete(request) {
-    assert.match(request.runtimeContext!.content, /missing_inputs/);
-    assert.match(request.runtimeContext!.content, /unverified/);
-    assert.match(request.runtimeContext!.content, /accepted/);
+    assert.match(request.runtimeContext!.content, /Orders=7200/);
+    assert.doesNotMatch(request.runtimeContext!.content, /evidenceTimeline/);
     return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "semantic", name: "submit_assessment", arguments: {
-      criteria: [{ criterionId: "correct-value", satisfied: correct, rationale: correct ? "Value matches authorized source" : "99999 contradicts source 7200",
-        evidenceRefs: ["canonicalIntent", "candidateOutput"], contractCheck: { status: "valid", rationale: "Explicit requested value" } }],
-      skills: [], claimDependencies: [], feedback: correct ? "" : "Correct the unsupported chart value", failedBoundary: null, concernResolutions: [],
+      criteria: [{ satisfied: correct, rationale: correct ? "Value matches authorized source" : "99999 contradicts source 7200",
+        contractCheck: { status: "valid", rationale: "Explicit requested value" } }],
+      feedback: correct ? "" : "Correct the unsupported chart value", repairPrerequisite: "existing_evidence",
     } }] };
-  } }).assess(input);
+  } }).assess(activeTestAssessmentInput(input));
   assert.equal(result.approved, correct, "eligibility and accepted physical checks never substitute semantic approval");
 });

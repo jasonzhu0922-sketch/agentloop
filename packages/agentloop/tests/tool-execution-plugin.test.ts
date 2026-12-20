@@ -1,3 +1,4 @@
+import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
@@ -12,7 +13,7 @@ function grant() {
 }
 
 function commandTool(executions: { count: number }): RuntimeTool<{ command: string; args: string[] }> {
-  return {
+  return { capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"), 
     name: "computer_run_command", description: "command", inputSchema: { type: "object" }, executionMode: "exclusive", replaySafe: false,
     parse: (input) => input as { command: string; args: string[] },
     execute: async () => { executions.count += 1; return { exitCode: 0 }; },

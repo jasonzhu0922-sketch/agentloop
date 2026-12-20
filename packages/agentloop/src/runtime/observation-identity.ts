@@ -261,6 +261,7 @@ export function projectObservationResult(value: unknown, maximumCharacters = 12_
     instruction: "Values are exact lexical JSON text selected from this Result. Decode only the explicit sourceSelection.encoding=json-string before applying sourceSelection.select; a JSON Pointer cannot cross a string. View completeness describes only the presented selection, never source completeness. Complete values are usable here without rereading. Partial values are a reading gap: use this resultRef with sourceSelection.pointer, explicit string decoding and character windows; do not rerun effects. Publication and acquisition lineage are audit, not extra independent proof." };
 }
 
+export const MAX_OBSERVATION_SELECTIONS = 32;
 const roles = ["value", "scope", "completeness", "status", "caveats", "freshness"];
 function observationSource(value: unknown): string {
   const body = record(value);
@@ -269,7 +270,7 @@ function observationSource(value: unknown): string {
   return JSON.stringify(source);
 }
 export function assertSelections(selections: readonly ObservationSelection[]): void {
-  if (!Array.isArray(selections) || selections.length < 1 || selections.length > 32
+  if (!Array.isArray(selections) || selections.length < 1 || selections.length > MAX_OBSERVATION_SELECTIONS
     || selections.some(selection => !roles.includes(selection.role) || !validSelector(selection))
     || !selections.some(selection => selection.role === "value")) {
     throw new Error("Observation selections require a value; source scope is captured separately and omitted completeness/caveats remain unspecified");

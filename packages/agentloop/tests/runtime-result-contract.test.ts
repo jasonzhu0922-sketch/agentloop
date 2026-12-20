@@ -1,3 +1,4 @@
+import { registeredTestTools } from "./registered-runtime-tools.ts";
 import { readLoopStepFrame } from "./fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -75,7 +76,7 @@ test("command Result owns original streams before projection and exact reads sur
     await fs.writeFile(join(workspace, "query.mjs"), `process.stdout.write(${JSON.stringify(stdout)});process.stderr.write('diagnostic only');`);
     let resultRef: RuntimeResultRef | undefined;
     const command = await new RuntimeActionRepository(database).execute({
-      runId, planId, stepId, kind: "tool_call", replayPolicy: "safe", deadlineMs: 5000,
+      runId, planId, stepId, kind: "tool_call",  deadlineMs: 5000,
       metadata: { toolCallId: "query", toolName: "computer_run_command" },
       prepareResult: async (value, action) => {
         const record = createRuntimeResult({ kind: "tool", producer: { actionId: action.id, runId, planId, stepId,
@@ -169,7 +170,7 @@ test("read_result distinguishes the persisted slice from continuation in the ori
     const ownerUserId = await seedRun(database);
     const actions = new RuntimeActionRepository(database);
     let ref: RuntimeResultRef | undefined;
-    await actions.execute({ runId, planId, stepId, kind: "tool_call", replayPolicy: "safe", deadlineMs: 1_000,
+    await actions.execute({ runId, planId, stepId, kind: "tool_call",  deadlineMs: 1_000,
       metadata: { toolCallId: "page", toolName: "computer_read_json" },
       prepareResult: async (value, action) => {
         const record = createRuntimeResult({ kind: "tool", producer: { actionId: action.id, runId, planId, stepId,
@@ -193,7 +194,7 @@ test("read_result distinguishes the persisted slice from continuation in the ori
     assert.deepEqual(read.sourceWindow, { path: "records.json", sourcePointer: "/rows", sourceRange: "/rows[0:50]",
       offset: 0, returned: 50, totalItems: 73, nextOffset: 50 });
     assert.deepEqual(read.sourceResultRef, ref);
-    assert.match(tool.description, /offset.*persisted.*window/);
+    assert.match((tool.inputSchema as any).properties.offset.description, /offset.*persisted.*window/);
     let suggested: Record<string, any> | undefined;
     await assert.rejects(
       () => tool.execute({ grant }, tool.parse({ resultId: ref!.resultId, pointer: "/rows", offset: 0, limit: 1 })),
@@ -230,7 +231,7 @@ test("read_result diagnoses oversized objects and array elements with type-corre
     const ownerUserId = await seedRun(database);
     const actions = new RuntimeActionRepository(database);
     let ref: RuntimeResultRef | undefined;
-    await actions.execute({ runId, planId, stepId, kind: "tool_call", replayPolicy: "safe", deadlineMs: 1_000,
+    await actions.execute({ runId, planId, stepId, kind: "tool_call",  deadlineMs: 1_000,
       metadata: { toolCallId: "large-object", toolName: "produce_json" },
       prepareResult: async (value, action) => {
         const result = createRuntimeResult({ kind: "tool", producer: { actionId: action.id, runId, planId, stepId,
@@ -289,7 +290,7 @@ test("failed operations commit readable Results without promoting failure or unk
     const results = new RuntimeResultRepository(database);
     const failure = { exitCode: 1, stdout: JSON.stringify({ status: "unavailable", diagnostic: { phase: "source.read" } }), stderr: "" };
     let ref: RuntimeResultRef | undefined;
-    await actions.execute({ runId, planId, stepId, kind: "tool_call", replayPolicy: "unsafe", deadlineMs: 1000,
+    await actions.execute({ runId, planId, stepId, kind: "tool_call",  deadlineMs: 1000,
       resultFailureCode: toolOperationFailureCode,
       metadata: { toolCallId: "failed-read", toolName: "read_source" },
       prepareResult: async (value, action) => {
@@ -302,7 +303,7 @@ test("failed operations commit readable Results without promoting failure or unk
     const action = (await actions.list(runId))[0]!;
     assert.equal(action.state, "failed");
     assert.equal(action.errorCode, "TOOL_OPERATION_FAILED");
-    assert.equal(action.effectState, "unknown");
+    assert.equal(Object.hasOwn(action, "effectState"), false);
     assert.equal(action.resultRef, ref.resultId);
     const restored = new RuntimeResultRepository(database);
     const read = await restored.readAuthorized({ resultId: ref.resultId, runId, planId, stepId, actorUserId: ownerUserId });
@@ -316,7 +317,7 @@ test("failed operations commit readable Results without promoting failure or unk
 
     // A fenced commit must not leave a readable Result, even though the tool returned a value.
     let fencedRef: RuntimeResultRef | undefined;
-    await assert.rejects(() => actions.execute({ runId, planId, stepId, kind: "tool_call", replayPolicy: "safe", deadlineMs: 1000,
+    await assert.rejects(() => actions.execute({ runId, planId, stepId, kind: "tool_call",  deadlineMs: 1000,
       resultFailureCode: toolOperationFailureCode, prepareResult: async (value, action) => {
         const record = createRuntimeResult({ kind: "tool", producer: { actionId: action.id, runId, planId, stepId },
           value, publication: { status: "committed" } });
@@ -342,7 +343,7 @@ test("successful Tool Actions atomically bind a unified opaque result ref and au
       planId,
       stepId,
       kind: "tool_call",
-      replayPolicy: "safe",
+      
       deadlineMs: 1_000,
       metadata: { toolCallId: "read-values", toolName: "computer_read_json" },
       prepareResult: async (result, action) => {
@@ -444,7 +445,7 @@ test("read_result repairs an accidental pointer on a text Result without losing 
       planId,
       stepId,
       kind: "tool_call",
-      replayPolicy: "safe",
+      
       deadlineMs: 1_000,
       metadata: { toolCallId: "produce-text", toolName: "produce_text" },
       prepareResult: async (value, action) => {
@@ -1058,7 +1059,7 @@ test("an assessed Step result becomes the next Step's formal readable input", as
           assert.equal(inputs.entries[0].windows[0].content, "first-step-value=42");
           const frame = readLoopStepFrame(context)!;
           assert.deepEqual(frame.currentDecisionView.currentGap.unreadResultRefs, []);
-          assert.notEqual(frame.currentDecisionView.nextAction, "read_bound_results");
+          assert.equal(Object.hasOwn(frame.currentDecisionView!, "nextAction"), false);
           if (!fabricatedDependencyCandidateRejected) {
             fabricatedDependencyCandidateRejected = true;
             return { content: "fabricated:first-step-value=969", finishReason: "stop" as const, toolCalls: [] };
@@ -1106,7 +1107,7 @@ test("original command rows flow through assessed fact Result and ResultBinding 
         schema: "agentloop.outcomePlan/v2", shape: "fact_then_produce", goal: task.canonicalState.intent.userInput,
         selectedSkillIds: [], selectedSkillRoles: [], steps: [
           { id: "collect-months", role: "fact_acquisition", objective: "Publish the requested monthly facts for downstream consumption.",
-            dependencies: [], skillIds: [], requiredCapabilities: ["conversation_delivery"], recommendedToolNames: ["computer_run_command"],
+            dependencies: [], skillIds: [], requiredCapabilities: ["workspace_artifact_write"],
             successCriteria: [{ id: "facts", description: "The reusable result contains both months and their amounts.", source: "planner" }] },
           { id: "deliver-months", role: "deliver", objective: "Read the bound fact Result and list the monthly amounts.",
             dependencies: ["collect-months"], skillIds: [], requiredCapabilities: ["conversation_delivery"],
@@ -1117,15 +1118,13 @@ test("original command rows flow through assessed fact Result and ResultBinding 
       modelFactory: () => ({ limits: { contextWindowTokens: 64000, maxOutputTokens: 4096 }, async complete(request) {
         const context = request.runtimeContext?.content ?? "";
         if (request.phase === "assessment") {
-          const view = JSON.parse(context.match(/<assessment_context source="server">\n([^\n]+)\n/)![1]!);
-          scopes.push(view.assessmentPolicy.scope);
-          assert.equal(view.assessmentPolicy.scope, view.step.id === "collect-months" ? "fact_result" : "user_delivery");
-          for (const row of rows) assert.ok(view.evidence.candidateOutput.includes(String(row.amount)));
+          const view = JSON.parse(context.match(/<assessment_context source="server">\n([^\n]+)\n/)![1]!).resultContext;
+          scopes.push(view.responsibility.scope);
+          for (const row of rows) assert.ok(view.result.output.includes(String(row.amount)));
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "assess", name: "submit_assessment", arguments: {
-            criteria: view.step.successCriteria.map((criterion: any) => ({ criterionId: criterion.id, satisfied: true,
-              rationale: "The current owned result contains the requested amounts.", evidenceRefs: ["candidateOutput"],
-              contractCheck: { status: "valid", rationale: "These facts answer the original request within this Step's scope." } })),
-            skills: [], feedback: "The owned result is complete.", failedBoundary: null, concernResolutions: [],
+            criteria: view.semanticRequirements.map(() => ({ satisfied: true, rationale: "The selected result contains the requested amounts.",
+              contractCheck: { status: "valid", rationale: "The result answers the user's requested monthly amounts." } })),
+            feedback: "", repairPrerequisite: "existing_evidence",
           } }] };
         }
         const read = request.messages.findLast(message => message.role === "tool" && message.name === "read_result");
@@ -1160,7 +1159,7 @@ test("original command rows flow through assessed fact Result and ResultBinding 
       } }),
     });
     const run = await runs.execute(owner.user.id, "Read the prepared monthly series and list each month's amount.");
-    assert.equal(run.status, "completed", run.output);
+    assert.equal(run.status, "completed", JSON.stringify((await runs.events(owner.user.id, run.id)).filter(event => /failed|rejected/.test(event.type))));
     assert.deepEqual(scopes, ["fact_result", "user_delivery"]);
     for (const row of rows) assert.ok(run.output?.includes(String(row.amount)));
     const plan = await new PlanRepository(database).getByRun(run.id);
@@ -1229,12 +1228,13 @@ test("Step result publication accepts only Assessment-owned non-blocking caveats
         }],
       },
       availableSkills: [],
-      availableToolNames: new Set(),
+      availableToolNames: new Set(), availableTools: registeredTestTools(new Set()),
     }));
     const committer = new StepResultCommitter(plans);
 
     plan = await plans.startStep(plan.id, "caveated");
     await plans.saveAssessment({
+      evaluationContractDigest: plan.steps.find(step => step.id === "caveated")!.executionBinding.evaluationContract!.digest,
       id: "assessment-caveated",
       planId: plan.id,
       stepId: "caveated",
@@ -1264,6 +1264,7 @@ test("Step result publication accepts only Assessment-owned non-blocking caveats
 
     plan = await plans.startStep(plan.id, "blocked");
     await plans.saveAssessment({
+      evaluationContractDigest: plan.steps.find(step => step.id === "blocked")!.executionBinding.evaluationContract!.digest,
       id: "assessment-blocked",
       planId: plan.id,
       stepId: "blocked",
@@ -1337,10 +1338,11 @@ test("Step result publication is fenced once its Run is terminal", async () => {
         }],
       },
       availableSkills: [],
-      availableToolNames: new Set(),
+      availableToolNames: new Set(), availableTools: registeredTestTools(new Set()),
     }));
     plan = await plans.startStep(plan.id, "publish");
     await plans.saveAssessment({
+      evaluationContractDigest: plan.steps.find(step => step.id === "publish")!.executionBinding.evaluationContract!.digest,
       id: "terminal-step-assessment",
       planId: plan.id,
       stepId: "publish",
@@ -1378,7 +1380,7 @@ test("Result history views read exact old exchanges from the existing ledger wit
     const results = new RuntimeResultRepository(database);
     const actions = new RuntimeActionRepository(database);
     let anchor: RuntimeResultRef | undefined;
-    await actions.execute({ runId, planId, stepId, kind: "tool_call", replayPolicy: "safe", deadlineMs: 1000,
+    await actions.execute({ runId, planId, stepId, kind: "tool_call",  deadlineMs: 1000,
       metadata: { toolCallId: "source-old", toolName: "inspect" },
       prepareResult: async (value, action) => {
         const result = createRuntimeResult({ kind: "tool", producer: { runId, planId, stepId, actionId: action.id,

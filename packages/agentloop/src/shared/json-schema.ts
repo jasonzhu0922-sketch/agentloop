@@ -7,3 +7,10 @@
 export function nullableJsonSchema<const Schema extends Readonly<Record<string, unknown>>>(schema: Schema) {
   return { anyOf: [schema, { type: "null" }] } as const;
 }
+
+/** Native tool argument objects share one structural contract. Keep field
+ * semantics and constraints at their owning producer; never rewrite an MCP
+ * schema, infer defaults or silently enable provider strict mode here. */
+export function objectJsonSchema(required: readonly string[], properties: Record<string, unknown>): Record<string, unknown> {
+  return { type: "object", additionalProperties: false, required, properties };
+}

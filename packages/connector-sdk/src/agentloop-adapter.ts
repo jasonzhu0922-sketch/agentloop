@@ -9,7 +9,7 @@ import type {
 } from "./types.ts";
 import type {
   RuntimeTool,
-  ToolSourceCapability,
+  ToolCapability,
   ToolSourceDescriptor,
 } from "@zhujun/agentloop";
 
@@ -29,14 +29,6 @@ export function connectorSourceDescriptor(
   instance: ConnectorInstance,
 ): ToolSourceDescriptor {
   const manifest = instance.definition.manifest;
-  const capabilities: ToolSourceCapability[] = instance.definition.capabilities.map((capability) => ({
-    id: capability.id,
-    category: capability.category,
-    label: capability.label,
-    description: capability.description,
-    producesEvidenceKinds: capability.producesEvidenceKinds,
-    sourceKinds: capability.sourceKinds,
-  }));
   return {
     id: `connector.${manifest.key}.${instance.connection.id}`,
     displayName: manifest.displayName,
@@ -44,7 +36,6 @@ export function connectorSourceDescriptor(
     aliases: [...new Set([manifest.key, manifest.displayName, ...(manifest.aliases ?? []),
       instance.connection.id, instance.connection.displayName].filter((name): name is string =>
       typeof name === "string" && name.trim().length > 0).map((name) => name.trim()))],
-    capabilities,
   };
 }
 
@@ -52,7 +43,8 @@ export function connectorPlanningCapabilities(
   instance: ConnectorInstance,
 ): readonly PlanningCapabilityProjection[] {
   const sourceId = `connector.${instance.definition.manifest.key}.${instance.connection.id}`;
-  return instance.definition.capabilities.map((capability) => ({
+  const selected = new Set(instance.operations.map(operation => operation.capabilityId));
+  return instance.definition.capabilities.filter(capability => selected.has(capability.id)).map((capability) => ({
     id: capability.id,
     category: capability.category,
     label: capability.label,
@@ -72,6 +64,7 @@ export function connectorOperationTools(
   const source = connectorSourceDescriptor(instance);
   return instance.operations.map((operation) => ({
     name: operationToolName(instance, operation),
+    capabilities: [operationCapability(instance, operation)],
     description: operationDescription(instance.definition.capabilities, operation),
     source,
     inputSchema: operation.inputSchema,
@@ -93,6 +86,13 @@ export function connectorOperationTools(
       };
     },
   }));
+}
+
+function operationCapability(instance: ConnectorInstance, operation: ConnectorOperation): ToolCapability {
+  const capability = instance.definition.capabilities.find(item => item.id === operation.capabilityId);
+  if (!capability) throw new TypeError(`Connector operation ${operation.id} has no declared capability definition`);
+  return { id: capability.id, category: capability.category, label: capability.label, description: capability.description,
+    producesEvidenceKinds: capability.producesEvidenceKinds, sourceKinds: capability.sourceKinds };
 }
 
 /** Same neutral receipt boundary as MCP. Inventory alone is not proof: only

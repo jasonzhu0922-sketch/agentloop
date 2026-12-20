@@ -1,3 +1,5 @@
+import { registeredTestTools } from "./registered-runtime-tools.ts";
+import { ModelRecoveryPlanner } from "../src/runtime/recovery-planning.ts";
 import { readLoopStepFrame } from "./fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -18,7 +20,7 @@ import { approvingTestAssessor, TEST_MODEL_LIMITS } from "./runtime-test-helpers
 
 function conversationDeliverables(count: number) {
   return Array.from({ length: count }, (_, index) => ({
-    targetId: `answer-${index}`, purpose: `独立结果 ${index + 1}`, expectedArtifactCount: 1,
+    targetId: count === 1 ? "answer" : `answer-${index}`, purpose: `独立结果 ${index + 1}`, expectedArtifactCount: 1,
     action: "none" as const, kind: "none" as const, surface: "conversation" as const,
   }));
 }
@@ -30,7 +32,7 @@ function outputFixture(outputs: readonly (string | undefined)[]) {
     understanding: understandTask({ objective: goal, resolvedTaskIntent: {
       schema: "agentloop.conversationTaskIntent/v1", operation: "analysis", requiresExecution: true, deliverables,
     } }) });
-  const admitted = admitPlan({ runId: state.runId, canonicalState: state, availableSkills: [], availableToolNames: new Set(),
+  const admitted = admitPlan({ runId: state.runId, canonicalState: state, availableSkills: [], availableToolNames: new Set(), availableTools: registeredTestTools(new Set()),
     proposal: { goal, selectedSkillIds: [], steps: outputs.map((_output, index) => ({
       id: `terminal-${index}`, objective: deliverables[index].purpose, dependencies: [], skillIds: [],
       requiredCapabilities: ["conversation_delivery"], targetIds: [deliverables[index].targetId],
@@ -92,7 +94,7 @@ for (const outputs of [["结果 A", "结果 B"], ["相同结果", "相同结果"
               mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
               evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
               userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-              taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "analysis", requiresExecution: true, deliverables },
+              taskIntent: { operation: "analysis", conversationOutputs: deliverables.map(d => d.purpose) },
             },
           }] };
           const frame = readLoopStepFrame(request.runtimeContext?.content)!;
@@ -157,33 +159,33 @@ for (const recovery of [false, true]) {
           recoveries += 1;
           acceptedBefore = artifacts.map(target => input.canonicalState.targets[target.targetId]);
           assert.ok(artifacts.every(target => acceptedCanonicalDelivery(input.canonicalState.targets[target.targetId]) !== undefined));
-          return { actionId: input.action.id, expectedActionRevision: input.action.revision, decision: "revise_plan" as const,
-            rationale: "只替换未完成的说明，文件归 Run 所有。", evidenceRefs: [], planRevision: {
-              shape: "recovery_patch" as const, goal, selectedSkillIds: [], retainedStepIds: [],
-              steps: steps.map((step, index) => ({ ...step, id: `${step.id}-repair`, targetIds: [`answer-${index}`],
-                requiredCapabilities: ["conversation_delivery"] })),
-            } };
+          return new ModelRecoveryPlanner({ limits: TEST_MODEL_LIMITS, complete: async () => ({ content: "", finishReason: "tool_calls", toolCalls: [{
+            id: "replan", name: "submit_recovery_replan", arguments: { rationale: "Preserve accepted files and complete only the outstanding explanations.", evidenceRefs: [],
+              plan: { schema: "agentloop.planDraft/v2", leaves: steps.map((step, index) => ({ key: `${step.id}-explanation`, objective: step.objective,
+                targetIds: [`answer-${index}`], execution: { kind: "conversation" } })) } },
+          }] }) }).decide(input);
         } }),
-        planRevisionAssessorFactory: () => ({ assess: async () => ({ approved: true, feedback: "", evidenceRefs: [] }) }),
         modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
           if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{
             id: "resolve", name: "resolve_conversation_turn", arguments: {
               mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
               evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
               userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-              taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "analysis", requiresExecution: true, deliverables },
+              taskIntent: { deliverables: artifacts.map(({ targetId, purpose, kind }) => ({ targetId, purpose, kind })),
+                conversationOutputs: conversationDeliverables(2).map(d => d.purpose) },
             },
           }] };
           const frame = readLoopStepFrame(request.runtimeContext?.content)!;
           const stepId = frame.currentDecisionView.identity.stepId;
-          const fileIds = stepId === "mixed" ? ["first", "second"] : stepId.endsWith("-repair") ? [] : [stepId];
+          const current = (await new PlanRepository(database).getByRun(request.runId)).steps.find(step => step.id === stepId)!;
+          const fileIds = current.executionBinding.targetIds.filter(targetId => targetId === "first" || targetId === "second");
           const fileId = fileIds.find(id => !written.has(id));
           if (fileId !== undefined) {
             written.add(fileId);
             return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `write-${fileId}`, name: "computer_write_file",
               arguments: { path: `${fileId}.html`, content: html, deliveryTargetId: fileId } }] };
           }
-          return { content: stepId === "mixed" ? "已淘汰步骤的旧正文" : outputs[stepId.startsWith("first") ? 0 : 1], finishReason: "stop", toolCalls: [] };
+          return { content: stepId === "mixed" ? "已淘汰步骤的旧正文" : outputs[current.executionBinding.targetIds.includes("answer-0") ? 0 : 1], finishReason: "stop", toolCalls: [] };
         } }),
       });
       const run = await runs.executeConversation("owner", goal, { allowDangerousTools: true });
@@ -220,3 +222,35 @@ for (const recovery of [false, true]) {
     } finally { database.close(); await rm(root, { recursive: true, force: true }); }
   });
 }
+
+test("multiple accepted files use version-matched registration titles and reject stale labels", () => {
+  const { plan, state } = outputFixture(["done"]);
+  const files = ["a.docx", "b.docx", "c.docx"].map(path => ({ path, versionId: path,
+    bytes: 10, sha256: "a".repeat(64), observedByToolCallId: "observed", acceptanceToolCallId: "accepted" }));
+  const updated = { ...state, targets: { file: { targetId: "file", status: "accepted",
+    surface: "workspace_artifact", expectedCount: 1, purpose: "documents",
+    artifactBindings: files.map(f => ({ ...f, targetId: "file" })),
+    claims: [{ assessmentId: "review", artifacts: files }],
+  } } } as unknown as typeof state;
+  const registered = files.map(f => ({ ...f, runId: state.runId, title: "stale" }));
+  assert.equal(finalPlanOutput(plan, updated, [
+    { ...registered[0]!, title: "Primary" },
+    { ...registered[1]!, title: "Appendix [A]" },
+    { ...registered[2]!, runId: "other" }, { ...registered[2]!, bytes: 11 }, { ...registered[2]!, sha256: "b".repeat(64) },
+  ]), "done\n\n[Primary](a.docx)\n\n[Appendix A](b.docx)\n\n[c.docx](c.docx)");
+});
+
+test("a plain filename never suppresses the accepted download, existing links are retained once", () => {
+  const { plan, state } = outputFixture(["已生成 a.docx 和 b.docx，另见 [附件](b.docx)"]);
+  const files = ["a.docx", "b.docx", "folder/A #1(中).docx"].map(path => ({ path, versionId: path,
+    bytes: 10, sha256: "a".repeat(64), observedByToolCallId: "observed", acceptanceToolCallId: "accepted" }));
+  const updated = { ...state, targets: { file: { targetId: "file", status: "accepted",
+    surface: "workspace_artifact", expectedCount: 3, purpose: "documents",
+    artifactBindings: files.map((f, index) => ({ ...f, targetId: "file." + (index+1) })),
+    claims: [{ assessmentId: "review", artifacts: files }],
+  } } } as unknown as typeof state;
+  const output = finalPlanOutput(plan, updated);
+  assert.equal(output.split("](a.docx)").length, 2);
+  assert.equal(output.split("](b.docx)").length, 2);
+  assert.ok(output.includes("](folder/A%20%231%28%E4%B8%AD%29.docx)"));
+});

@@ -1,3 +1,4 @@
+import { activeTestAssessmentInput } from "./runtime-test-helpers.ts";
 import { readDecisionWorkingSet } from "./fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -37,13 +38,13 @@ function replay(through = 159) {
   return {events, transcript, evidence, view};
 }
 
-test("production accepted boundary enters candidate preparation before budget end without hiding tools", () => {
+test("production accepted boundary permits candidate submission before budget end without hiding tools", () => {
   const {evidence, view, transcript} = replay();
   assert.equal(view.candidateReadiness.readyForAssessment, true);
   const decision = new DefaultStepExecutionStrategy().prepareModelStep({modelStep: 5, maxSteps: 20, hardLimit: 20,
     convergenceOnly: false, availableTools: tools, priorToolEvidence: transcript.toolEvidence, stepEvidenceState: evidence, currentDecisionView: projectCurrentDecisionView(view)});
-  assert.equal((decision.loopStepFrame.currentStage as any).phase, "candidate_preparation");
-  assert.match(decision.loopStepFrame.currentStage.objective, /completion candidate/i);
+  assert.equal((decision.loopStepFrame.currentStage as any).phase, "execution");
+  assert.equal(decision.loopStepFrame.currentDecisionView?.candidateReadiness.readyForAssessment, true);
   assert.deepEqual(decision.toolCatalog.availableToolNames, tools.map(t => t.name));
   assert.equal(decision.loopStepFrame.mode, "current_to_next", "legacy mode and budget strategy remain compatible");
 });
@@ -96,25 +97,32 @@ test("trusted cross-Run input citations have their own scope and never become lo
   assert.ok(derive().rejections.some(r=>r.reason==="invalid_action_decision"));
 });
 
-test("assessment and recovery prompts use the same historical interpretation and committed outcome boundary",async()=>{
-  const {events,view}=replay();
-  const working=deriveDecisionWorkingSet({runId:fixture.runId,messages:[],records:committedDecisionRecords(events),currentView:view}).view;
-  const canonicalState={...createCanonicalRunState({runId:fixture.runId,userInput:fixture.step.objective,understanding:understandTask({objective:fixture.step.objective})}),
-    plan:{id:view.identity.planId!,version:view.identity.planVersion!}};
-  const assessed=assessmentView({runId:fixture.runId,planId:view.identity.planId,canonicalState,step:fixture.step,
-    skills:[],evidence:{candidateOutput:"Orders=7200",toolCalls:[]},decisionWorkingSet:working} as any) as any;
-  assert.equal(assessed.decisionWorkingSet.currentDecision,undefined);
-  assert.equal(assessed.decisionWorkingSet.actionHistory[0].beforeExecution.remaining,"完成产物验收");
-  assert.equal(assessed.decisionWorkingSet.actionHistory[0].afterExecution.outcome.operationStatus,"succeeded");
-  await new ModelRecoveryPlanner({limits:{contextWindowTokens:1000000,maxOutputTokens:8192},complete:async request=>{
-    const context=JSON.parse(request.runtimeContext!.content);
-    assert.equal(context.decisionWorkingSet.currentDecision,undefined);
-    assert.equal(context.decisionWorkingSet.actionHistory[0].beforeExecution.remaining,"完成产物验收");
-    assert.equal(context.decisionWorkingSet.actionHistory[0].afterExecution.outcome.operationStatus,"succeeded");
-    return {content:"",finishReason:"tool_calls",toolCalls:[{id:"recover",name:"submit_recovery_decision",arguments:{actionId:"interrupted",expectedActionRevision:1,decision:"fail",rationale:"Preserve evidence and unknown effects",evidenceRefs:[]}}]};
-  }}).decide({runId:fixture.runId,userInput:fixture.step.objective,canonicalState,events,
-    plan:{id:view.identity.planId!,runId:fixture.runId,version:view.identity.planVersion!,steps:[fixture.step]} as any,
-    action:{id:"interrupted",revision:1,stepId:fixture.step.id,kind:"tool_call",state:"failed",replayPolicy:"unsafe"} as any,userResponses:[]});
+test("assessment receives results while Recovery preserves recorded strategy and unknown effects", async () => {
+  const { events, view } = replay();
+  const working = deriveDecisionWorkingSet({ runId: fixture.runId, messages: [], records: committedDecisionRecords(events), currentView: view }).view;
+  const canonicalState = createCanonicalRunState({ runId: fixture.runId, userInput: fixture.step.objective,
+    understanding: understandTask({ objective: fixture.step.objective, resolvedTaskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "create_artifact", requiresExecution: true,
+      deliverables: fixture.step.executionBinding.targetIds.map((targetId: string) => ({ targetId, purpose: fixture.step.objective, expectedArtifactCount: 1, action: "create", kind: "image", format: "png", surface: "workspace_artifact" })) } }) });
+  const input = activeTestAssessmentInput({ runId: fixture.runId, planId: view.identity.planId, canonicalState, step: fixture.step,
+    skills: [], evidence: { candidateOutput: "Orders=7200", toolCalls: [] }, decisionWorkingSet: working } as any);
+  const assessed = assessmentView(input) as any;
+  assert.equal(assessed.decisionWorkingSet, undefined);
+  assert.equal(assessed.evidenceTimeline, undefined);
+  assert.equal(assessed.resultContext.result.output, "Orders=7200");
+  const unknown = { actionId: "interrupted", stepId: fixture.step.id, kind: "tool_call", toolName: "publish_archive", };
+  await new ModelRecoveryPlanner({ limits: { contextWindowTokens: 1000000, maxOutputTokens: 8192 }, complete: async request => {
+    const context = JSON.parse(request.runtimeContext!.content);
+    assert.equal(context.currentPlan, undefined);
+    assert.equal(context.recoveryAction.stepId, fixture.step.id);
+    assert.equal(context.unresolvedActionEffects, undefined);
+    assert.equal(context.decisionWorkingSet, undefined, "the bounded replan view is not a second copy of execution history");
+    return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "recover", name: "submit_recovery_decision", arguments: {
+      decision: "fail", rationale: "Preserve the unknown effect without replay.", evidenceRefs: [],
+    } }] };
+  } }).decide({ runId: fixture.runId, userInput: fixture.step.objective, canonicalState: input.canonicalState, events,
+    plan: { id: view.identity.planId!, runId: fixture.runId, version: view.identity.planVersion!, steps: [fixture.step] } as any,
+    action: { id: "interrupted", revision: 1, stepId: fixture.step.id, kind: "tool_call", state: "failed", } as any,
+    userResponses: [] });
 });
 
 test("live loop prepares candidates early, permits a new read and independently rejects wrong values", async () => {
@@ -129,7 +137,7 @@ test("live loop prepares candidates early, permits a new read and independently 
     model:{limits:{contextWindowTokens:1000000,maxOutputTokens:8192},complete:async request=>{
       turns++;
       if(turns>1){
-        assert.match(request.runtimeContext!.content,/"phase":"candidate_preparation"/);
+        assert.match(request.runtimeContext!.content,/"phase":"execution"/);
         assert.equal(request.maxOutputTokens,8192);
         assert.deepEqual(request.tools.map(t=>t.name),names);
       }

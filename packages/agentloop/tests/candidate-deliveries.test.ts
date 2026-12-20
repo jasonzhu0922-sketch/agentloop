@@ -11,6 +11,8 @@ import { CanonicalRunStateRepository } from '../src/runtime/canonical-run-state-
 import { acceptedCanonicalDelivery } from '../src/runtime/canonical-run-state.ts';
 import { TEST_MODEL_LIMITS, approvingTestAssessor } from './runtime-test-helpers.ts';
 import { WorkProductContext } from '../src/runtime/work-product-context.ts';
+import { groundDeliveryFormats, resolveTaskIntent } from '../src/runtime/conversation-task-intent.ts';
+import { requestedArtifactTargets } from '../src/runtime/task-intent.ts';
 import { resolveCandidateDeliveries } from '../src/runtime/candidate-deliveries.ts';
 import { reconstructRecoveryTranscript } from '../src/runtime/recovery-transcript.ts';
 
@@ -19,19 +21,20 @@ const paths = ['red.txt', 'green.txt', 'blue.txt'];
 const goal = 'Create three independent text documents, one for each requested part.';
 const calls = (id: string, name: string, args: any) => ({ content: '', finishReason: 'tool_calls' as const, toolCalls: [{id, name, arguments: args}] });
 
-for (const assessmentMode of ['auto_approve','model'] as const) for (const repair of ['none','missing','unknown','duplicate','text','assessment_retry','extra_context'] as const) test(`RunService closes three independent same-format targets in one round (${assessmentMode}, ${repair})`, async () => {
+for (const method of ['open','fixed'] as const) for (const assessmentMode of ['auto_approve','model'] as const) for (const repair of ['none','missing','unknown','duplicate','text','assessment_retry','extra_context'] as const) test(`RunService closes three independent same-format targets in one round (${method}, ${assessmentMode}, ${repair})`, async () => {
   const root = await mkdtemp(join(tmpdir(), 'candidate-delivery-'));
   let database = new AppDatabase(join(root,'state.sqlite')); let turns = 0, plans = 0, assessments = 0;
   let selectedRefs: string[] = [];
+  let initialCandidate: unknown;
   try {
     const options = () => ({ database, workspaceRoot: root, skills: new SkillService(database),
       allowDirectWorkspaceCommands: true, assessmentMode, stepCandidateControl: true, maxSteps: 12,
       
-      plannerFactory: () => ({ plan: async () => {
-        assert.equal(++plans, 1, 'missing associations must never cause another production round');
+      ...(method === 'fixed' ? { plannerFactory: () => ({ plan: async () => {
+        plans++;
         return { goal, selectedSkillIds: [], steps: [{ id: 'produce', objective: goal, dependencies: [], skillIds: [], targetIds: targets.map(t=>t.targetId),
           requiredCapabilities: ['workspace_artifact_write'], successCriteria: targets.map(t=>({ id: `result-${t.targetId}`, targetId: t.targetId, description: t.purpose, source: 'task' as const, verification: 'model_judged' as const })) }] };
-      } }),
+      } }) } : {}),
       assessorFactory: () => ({ assess: async input => {
         assessments++;
         if(repair==='assessment_retry'&&assessments===1)throw new AppError('MODEL_ERROR','fixture assessment unavailable',502);
@@ -44,9 +47,14 @@ for (const assessmentMode of ['auto_approve','model'] as const) for (const repai
         if (request.runId.startsWith('conversation-turn:')) return calls('resolve','resolve_conversation_turn', {
           mode: 'execute', relation: 'new_goal', inputMode: 'none', effectiveGoal: goal, evidenceStrategy: 'none',
           sourceBinding: {mode:'none', visibleDirectoryIds:[]}, userConstraints:[], memoryAction:'none',memoryIntents:[],requiredCapabilityReferences:[],
-          taskIntent: {schema:'agentloop.conversationTaskIntent/v1', operation:'create_artifact', requiresExecution:true,
-            deliverables: targets.map(t=>({targetId:t.targetId,purpose:t.purpose,expectedArtifactCount:1,action:'create',kind:'document',format:'txt',surface:'workspace_artifact'}))},
+          taskIntent: {operation:'create_artifact',
+            deliverables: targets.map(t=>({targetId:t.targetId,purpose:t.purpose,kind:'document',format:'txt'}))},
         });
+        const currentCandidate = request.tools.find(t=>t.name==='submit_step_candidate');
+        assert.ok(currentCandidate, 'the candidate interface must be visible before any output exists');
+        if (turns === 0) initialCandidate = currentCandidate;
+        else assert.deepEqual(currentCandidate, initialCandidate, 'file creation and registration must leave the schema unchanged');
+        assert.equal(new Set(request.tools.map(tool => tool.name)).size, request.tools.length);
         if (++turns === 1) return calls('write','computer_run_command',{command:'node',args:['-e',`for(const p of ${JSON.stringify(paths)})require('node:fs').writeFileSync(p,'Content '+p)`], outputBindings:[]});
         if (turns === 2) return calls('register','register_artifacts',{files:[...paths].reverse().map(path=>({path}))});
         const registration = request.messages.filter(m=>m.role==='tool'&&m.name==='register_artifacts').at(-1);
@@ -57,6 +65,7 @@ for (const assessmentMode of ['auto_approve','model'] as const) for (const repai
         const control = request.tools.find(t=>t.name==='submit_step_candidate');
         assert.ok(control, 'registration with ambiguous targets must still expose the candidate control');
         assert.ok((control.inputSchema as any).properties.deliveries);
+        assert.deepEqual((control.inputSchema as any).properties.deliveries.items.properties.targetId.enum, targets.map(t=>t.targetId));
         let deliveries = targets.map((t,i)=>({targetId:t.targetId,artifactRefs:[selectedRefs[i]]}));
         if (turns===3 && repair==='text') return {content:'Three files are ready.',finishReason:'stop',toolCalls:[]};
         if (turns===3 && repair==='missing') deliveries=deliveries.slice(0,2);
@@ -68,7 +77,11 @@ for (const assessmentMode of ['auto_approve','model'] as const) for (const repai
       } }),
     });
     let runs = new RunService(options() as any);
-    let run = await runs.executeConversation('owner',goal,{allowDangerousTools:true});
+    let run = await runs.executeConversation('owner',goal,{allowDangerousTools:true}).catch(async error => {
+      const rows = await database.prepare('SELECT id FROM runs ORDER BY created_at DESC LIMIT 1').all() as any[];
+      const events = rows[0] ? await runs.events('owner', rows[0].id) : [];
+      throw new Error(JSON.stringify(events.filter(e => /failed|rejected|error/.test(e.type))), { cause: error });
+    });
     if(repair==='assessment_retry'&&assessmentMode==='model'){
       assert.equal(run.status,'running');assert.ok(run.assessment);
       const open = await new CanonicalRunStateRepository(database).get(run.id);
@@ -78,7 +91,7 @@ for (const assessmentMode of ['auto_approve','model'] as const) for (const repai
     }
     const events = await runs.events('owner',run.id);
     assert.equal(run.status,'completed', JSON.stringify(events.filter(e=>/failed|rejected/.test(e.type))));
-    assert.equal(turns,repair==='none'||repair==='assessment_retry'?3:4); assert.equal(plans,1); assert.equal(assessments,assessmentMode==='model'?(repair==='assessment_retry'?2:1):0);
+    assert.equal(turns,repair==='none'||repair==='assessment_retry'?3:4); assert.equal(plans,method === 'fixed' ? 1 : 0); assert.equal(assessments,assessmentMode==='model'?(repair==='assessment_retry'?2:1):0);
     assert.equal(events.some(e=>e.type==='round.next.started'),false);
     assert.equal(events.filter(e=>e.type==='tool.completed'&&e.data.toolName==='computer_run_command').length,1);
     assert.equal(events.filter(e=>e.type==='tool.completed'&&e.data.toolName==='register_artifacts').length,1);
@@ -147,7 +160,7 @@ test('accepted registered candidates keep their snapshot identity after workspac
     const state=createCanonicalRunState({runId:'run',userInput:'Deliver first part',
       ...(enabled?{executionProtocol:{planningDraft:'v2',stepCandidateControl:true,candidateDeliveries:'artifact-ref-v1'}}:{}),
       understanding:understandTask({objective:'Deliver first part',resolvedTaskIntent:{schema:'agentloop.conversationTaskIntent/v1',operation:'create_artifact',requiresExecution:true,
-        deliverables:[{targetId:'part-1',purpose:'First part',expectedArtifactCount:1,action:'create',kind:'document',format:'txt',surface:'workspace_artifact'}]}})});
+        deliverables:[{targetId:'part-1',purpose:'First part',kind:'document',format:'txt',expectedArtifactCount:1,action:'create',surface:'workspace_artifact'}]}})});
     const step:any={id:'produce',targetIds:['part-1'],dependencies:[],executionBinding:{targetIds:['part-1']},status:'running'};
     const planned=bindCanonicalPlan(state,{id:'plan',runId:'run',version:1,steps:[step]} as any);
     const selected=reconcileCanonicalDeliveryTargetBindings(planned,{stepId:'produce',bindings});
@@ -196,4 +209,18 @@ for (const responses of [false,true]) for (const promptLayout of ['stable-prefix
     assert.ok(['system','developer'].includes(items.at(-1).role));
     assert.match(JSON.stringify(items.at(-1)),/unknown or unavailable registered artifactRef/);
   }
+});
+
+test('a registered DOCX satisfies an advisory HTML preference but not a user HTML requirement', () => {
+  const raw = resolveTaskIntent({deliverables: [{kind:'document',format:'html',purpose:'报告',expectedArtifactCount:1}]},'execute','报告').intent!;
+  const bind = (user: string) => {
+    const [target] = requestedArtifactTargets(groundDeliveryFormats(raw,[user]).deliverables);
+    const deliveryTargets = [{...target,targetId:target.id}];
+    const products = new WorkProductContext('run',{workspaceId:'workspace',goalId:'goal',goal:user,deliveryTargets,storeSnapshot:async()=>{throw Error('unused');}});
+    products.capture({type:'tool.completed',data:{toolName:'register_artifacts',toolCallId:'registered',invocationStatus:'completed',operationStatus:'succeeded',
+      result:JSON.stringify({schema:'agentloop.artifactRegistration/v1',artifacts:[{path:'report.docx',bytes:100,sha256:'1'.repeat(64),artifactRef:'ar_doc',registration:{status:'registered'}}]})}});
+    return resolveCandidateDeliveries(products.derive().observations,deliveryTargets,[{targetId:target.id,artifactRefs:['ar_doc']}]);
+  };
+  assert.equal(bind('生成报告')[0].path,'report.docx');
+  assert.throws(()=>bind('生成 HTML 报告'),/format/);
 });

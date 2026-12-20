@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createHash } from "node:crypto";
 import { mkdtemp, mkdir, rm, writeFile, unlink, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,6 +17,8 @@ import { SqliteConnection } from "../src/storage/sqlite-connection.ts";
 import { RuntimeHistoryView } from "../src/storage/runtime-history-view.ts";
 import { WorkProductContext } from "../src/runtime/work-product-context.ts";
 import { buildRuntimeDeliveryCandidate } from "../src/runtime/delivery-candidate.ts";
+import type { ModelInvocation } from "../src/runtime/contracts.ts";
+import { OpenAICompatibleModel, ResponsesModel } from "../src/runtime/models.ts";
 import { RunService } from "../src/runtime/run-service.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
 import { TEST_MODEL_LIMITS, approvingTestAssessor } from "./runtime-test-helpers.ts";
@@ -165,13 +168,17 @@ test("registration can support file-task assessment without binding or pretendin
   assert.equal(candidate.deliveryReceipt, undefined, "registration must not forge content approval");
 });
 
-test("real RunService injects registration for a conversation-only leaf and persists after model failure", async t => {
+test("real RunService injects registration for an admitted file-producing leaf and persists after model failure", async t => {
   const f = await fixture(t);
   let calls = 0; let registeredRun: string | undefined;
   const runs = new RunService({ database: f.database, workspaceRoot: f.workspaceRoot, artifactArchiveStore: f.archive, skills: new SkillService(f.database),
-    plannerFactory: () => ({ plan: async task => ({ goal: task.canonicalState.intent.userInput, selectedSkillIds: [], steps: [{ id: "answer", objective: "Answer using supplied data", dependencies: [], skillIds: [], requiredCapabilities: ["conversation_delivery"], successCriteria: [{ id: "answer", description: "Answer the user", source: "task" }] }] }) }),
+    plannerFactory: () => ({ plan: async task => ({ goal: task.canonicalState.intent.userInput, selectedSkillIds: [], steps: [{ id: "answer", objective: "Save the supplied counts", dependencies: [], skillIds: [], targetIds: ["counts"], requiredCapabilities: ["workspace_artifact_write"], successCriteria: [{ id: "answer", description: "Answer the user", source: "task" }] }] }) }),
     assessorFactory: approvingTestAssessor,
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+      if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
+        mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: "Save the organization counts as CSV", evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+        taskIntent: { operation: "create_artifact", deliverables: [{ targetId: "counts", purpose: "Organization counts", kind: "spreadsheet", format: "csv" }] },
+      } }] };
       registeredRun = request.runId;
       assert.ok(request.tools?.some(tool => tool.name === "register_artifacts"));
       if (++calls === 1) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "write", name: "computer_write_file", arguments: { path: "detail.csv", content: "organization,count\nA,35\n" } }] };
@@ -179,7 +186,7 @@ test("real RunService injects registration for a conversation-only leaf and pers
       throw new Error("intentional model failure after delivery");
     } }), maxSteps: 4,
   });
-  await runs.execute("owner", "Give the organization counts").catch(() => {});
+  await runs.executeConversation("owner", "Save the organization counts as CSV").catch(() => {});
   assert.ok(registeredRun);
   const artifacts = await runs.processArtifacts("owner", registeredRun!);
   assert.equal(artifacts.filter(item => item.registration).length, 1, JSON.stringify(await runs.events("owner", registeredRun!)));
@@ -188,39 +195,164 @@ test("real RunService injects registration for a conversation-only leaf and pers
   assert.equal(events.some(event => event.data.toolName === "bind_delivery_target" || event.data.toolName === "verify_artifact_acceptance"), false);
 });
 
-test('an explicitly requested file completes through registration and independent semantic assessment', async t => {
+test("a changed member prevents automatic registration of the whole batch, including equal-length replacements", async t => {
+  const f = await fixture(t);
+  const files = [{ path: "one.txt" }, { path: "two.txt" }];
+  const expectedArtifactVersions = files.map(({ path }) => ({
+    path, sha256: createHash("sha256").update("original").digest("hex"), bytes: 8,
+  }));
+  await writeFile(join(f.workspaceRoot, files[0]!.path), "original");
+  await writeFile(join(f.workspaceRoot, files[1]!.path), "replaced");
+  assert.throws(() => f.tool.parse({ files, expectedArtifactVersions }));
+  await assert.rejects(f.tool.execute({ grant: f.grant, expectedArtifactVersions }, f.tool.parse({ files })), /version changed/);
+  assert.deepEqual(await f.service.list("owner", "run"), []);
+  await f.register([files[1]!]);
+  await writeFile(join(f.workspaceRoot, files[1]!.path), "original");
+  await assert.rejects(f.tool.execute({ grant: f.grant, expectedArtifactVersions }, f.tool.parse({ files })), /earlier version/);
+  assert.deepEqual((await f.service.list("owner", "run")).map(file => file.path), ["two.txt"]);
+});
+
+for (const mode of ["manual", "automatic", "inspect", "denied", "changed", "alternatives", "versions"] as const)
+test(`explicitly requested file with independent semantic assessment (${mode})`, async t => {
   const f = await fixture(t); let turn = 0;
   const goal = 'Create a plain text report';
+  const automatic = mode === "automatic" || mode === "inspect";
+  const fallback = mode === "denied" || mode === "changed";
+  let policyCalls = 0;
+  let fallbackReceipt: string | undefined;
+  let registeredRequest: ModelInvocation | undefined;
   const runs = new RunService({ assessmentMode: "model", database: f.database, workspaceRoot: f.workspaceRoot, artifactArchiveStore: f.archive,
     skills: new SkillService(f.database),
+    stepCandidateControl: mode !== "manual",
+    toolExecutionPlugins: [{ id: "test.registration", version: "1", evaluate: async ({ tool, context }) => {
+      if (tool.name === "register_artifacts" && ++policyCalls === 1) {
+        if (mode === "denied") return { decision: "deny", code: "REVOKED", reason: "Registration denied" };
+        if (mode === "changed") await writeFile(join(context.grant.workspaceRoot!, "report.txt"), "Organization A: 36 employees");
+      }
+      return { decision: "allow" };
+    } }],
     plannerFactory: () => ({ plan: async () => ({ goal, selectedSkillIds: [], steps: [{ id: 'report', objective: goal, dependencies: [], skillIds: [], targetIds: ['report'],
       requiredCapabilities: ['workspace_artifact_write'], successCriteria: [{ id: 'content', description: 'The report states organization A has 35 employees', source: 'task', verification: 'model_judged' }] }] }) }),
     assessorFactory: approvingTestAssessor,
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       if (request.runId.startsWith('conversation-turn:')) return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'resolve', name: 'resolve_conversation_turn', arguments: {
         mode: 'execute', relation: 'new_goal', inputMode: 'none', effectiveGoal: goal, evidenceStrategy: 'none', sourceBinding: { mode: 'none', visibleDirectoryIds: [] }, userConstraints: [], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
-        taskIntent: { schema: 'agentloop.conversationTaskIntent/v1', operation: 'analysis', requiresExecution: true, deliverables: [{ targetId: 'report', purpose: goal, expectedArtifactCount: 1, action: 'create', kind: 'document', format: 'txt', surface: 'workspace_artifact' }] },
+        taskIntent: { deliverables: [{ targetId: 'report', purpose: goal, kind: 'document', format: 'txt' }] },
       } }] };
-      if (++turn === 1) return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'write', name: 'computer_write_file', arguments: { path: 'report.txt', content: 'Organization A: 35 employees' } }] };
-      if (turn === 2) return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'register', name: 'register_artifacts', arguments: { files: [{ path: 'report.txt' }] } }] };
+      turn++;
+      if (turn === 1) {
+        const write = (id: string, path: string, content: string, overwrite = false) => ({ id, name: 'computer_write_file',
+          arguments: { path, content, ...(overwrite ? { mode: 'overwrite' } : {}), ...(mode === "manual" ? {} : { deliveryTargetId: "report" }) } });
+        const calls = [write("write", "report.txt", "Organization A: 35 employees", mode === "versions")];
+        if (mode === "alternatives") calls.push(write("second", "other.txt", "second option"));
+        if (mode === "versions") calls.unshift(write("first", "report.txt", "first version"));
+        return { content: '', finishReason: 'tool_calls', toolCalls: calls };
+      }
+      if (turn === 2 && (automatic || fallback)) {
+        const receipt = request.messages.find(message => message.role === "tool" && message.name === "register_artifacts");
+        assert.ok(receipt);
+        if (fallback) {
+          fallbackReceipt = receipt.content;
+          throw new Error("fixture stops at the manual decision");
+        }
+        assert.match(receipt.content, /artifactRef/);
+        registeredRequest = request;
+        for (const name of ["request_work_transition", "submit_step_candidate", "computer_write_file", "read_result"])
+          assert.ok(request.tools.some(tool => tool.name === name), name);
+        assert.doesNotMatch(JSON.stringify(request.tools), /expand_methods/);
+        assert.match(request.runtimeContext!.content, /Organization A has 35 employees|organization A has 35 employees/);
+      }
+      if (mode === "inspect" && turn === 2) {
+        const event = (await runs.events("owner", request.runId)).find(e => e.type === "tool.result_committed" && e.data.toolCallId === "write")!;
+        const resultId = (event.data.resultRef as { resultId: string }).resultId;
+        return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "inspect", name: "read_result", arguments: { resultId } }] };
+      }
+      if (mode === "inspect" && turn === 3) {
+        assert.ok(request.messages.some(m => m.role === "tool" && m.name === "read_result" && m.content.includes("report.txt")));
+        assert.ok(request.tools.some(t => t.name === "submit_step_candidate"));
+      }
+      if (turn === 2 && !automatic) return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'register', name: 'register_artifacts', arguments: { files: [{ path: 'report.txt' }] } }] };
       const state = JSON.parse((await f.state.records.find('canonical_run_states', { run_id: request.runId }))[0]!.state_json);
       assert.notEqual(state.targets.report.status, 'accepted', 'file registration cannot accept the business target');
       const run = await runs.get('owner', request.runId);
       await rm(join(f.workspaceRoot, 'conversations', run.conversationId!, 'report.txt'), { force: true });
-      return { content: 'The report states organization A has 35 employees.', finishReason: 'stop', toolCalls: [] };
+      const output = 'The report states organization A has 35 employees.';
+      if (mode !== "manual") {
+        const receipt = request.messages.find(item => item.role === "tool" && item.name === "register_artifacts");
+        assert.ok(receipt);
+        return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "submit", name: "submit_step_candidate",
+          arguments: { output, deliveries: [{ targetId: "report", artifactRefs: [JSON.parse(receipt.content).artifacts[0].artifactRef] }] } }] };
+      }
+      return { content: output, finishReason: 'stop', toolCalls: [] };
     } }), maxSteps: 5,
   });
-  const run = await runs.executeConversation('owner', goal, { allowDangerousTools: true });
+  const started = await runs.startConversation('owner', goal, { allowDangerousTools: true });
+  await runs.whenRunIdle(started.id);
+  const run = await runs.get("owner", started.id);
   const events = await runs.events('owner', run.id);
+  const registrations = events.filter(e => e.type === "tool.planned" && e.data.toolName === "register_artifacts");
+  assert.equal(registrations.length, 1);
+  assert.equal(!!registrations[0]!.data.runtimeOwned, automatic || fallback);
+  assert.equal(policyCalls, 1);
+  if (mode === "automatic") {
+    const producer = events.find(e => e.type === "tool.result_committed" && e.data.toolCallId === "write")!;
+    const commit = events.find(e => e.type === "tool.result_committed" && e.data.toolName === "register_artifacts")!;
+    const next = events.find(e => e.type === "model.request.started" && e.seq > producer.seq)!;
+    assert.ok(producer.seq < registrations[0]!.seq && registrations[0]!.seq < commit.seq && commit.seq < next.seq);
+    assert.ok(registeredRequest);
+    await assertRegistrationWire(t, registeredRequest, String(commit.data.toolCallId));
+  }
+  if (fallback) {
+    assert.equal(events.filter(e => e.type === "tool.failed" && e.data.toolName === "register_artifacts").length, 1);
+    assert.equal((await runs.processArtifacts("owner", run.id)).filter(item => item.registration).length, 0);
+    assert.match(fallbackReceipt ?? "", mode === "denied" ? /REVOKED|Registration denied/ : /version changed/);
+    return;
+  }
+  if (mode === "inspect") {
+    assert.equal(events.filter(e => e.type === "step_execution.methods_requested").length, 0);
+    assert.equal(events.filter(e => e.type === "tool.completed" && e.data.toolName === "read_result").length, 1);
+    assert.equal(events.filter(e => e.type === "tool.completed" && e.data.toolName === "computer_write_file").length, 1);
+    assert.ok(!events.some(e => ["tool.rejected", "tool.failed", "work.transition.applied"].includes(e.type)));
+  }
+  assert.equal(turn, mode === "automatic" ? 2 : 3);
   assert.equal(run.status, 'completed', JSON.stringify(events.filter(e => /failed|rejected/.test(e.type))));
   assert.equal(events.some(e => ['bind_delivery_target', 'verify_artifact_acceptance'].includes(String(e.data.toolName))), false, JSON.stringify(events.filter(e => ['tool.completed','runtime.artifact_acceptance.scheduled'].includes(e.type))));
   const artifacts = await runs.processArtifacts('owner', run.id);
   assert.equal(artifacts.filter(item => item.registration).length, 1);
 });
 
+async function assertRegistrationWire(t: test.TestContext, request: ModelInvocation, callId: string) {
+  const sent: any[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+    const wire = JSON.parse(String(init.body));
+    sent.push(wire);
+    const body = wire.input ? { id: "resp_fixture", status: "completed", output_text: "done" }
+      : { choices: [{ finish_reason: "stop", message: { role: "assistant", content: "done" } }] };
+    return new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+  });
+  for (const Model of [OpenAICompatibleModel, ResponsesModel]) {
+    const provider = new Model({ baseUrl: "https://fixture.invalid/v1", apiKey: "fixture-only-key", model: "fixture-model",
+      maxAttempts: 1, contextWindowTokens: 128000, maxOutputTokens: 4096 });
+    await provider.complete(request);
+    const wire = sent.at(-1);
+    assert.deepEqual(wire.tools.map((t: any) => t.name ?? t.function.name), request.tools.map(t => t.name));
+    assert.doesNotMatch(JSON.stringify(wire.tools), /expand_methods/);
+    const calls = wire.input ? wire.input.filter((x: any) => x.type === "function_call" && x.call_id === callId)
+      : wire.messages.flatMap((x: any) => x.tool_calls ?? []).filter((x: any) => x.id === callId).map((x: any) => x.function);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].name, "register_artifacts");
+    assert.deepEqual(JSON.parse(calls[0].arguments), { files: [{ path: "report.txt" }] });
+    const results = wire.input ? wire.input.filter((x: any) => x.type === "function_call_output" && x.call_id === callId)
+      : wire.messages.filter((x: any) => x.role === "tool" && x.tool_call_id === callId);
+    assert.equal(results.length, 1);
+    assert.match(JSON.stringify(results), /artifactRef/);
+    assert.doesNotMatch(JSON.stringify(wire), /expectedArtifactVersions/);
+  }
+  assert.equal(sent.length, 2);
+}
+
 test('legacy convergence preserves the exact historical archive descriptor and download identity', async t => {
   const f = await fixture(t); await writeFile(join(f.workspaceRoot, 'old.txt'), 'legacy');
-  const { createHash } = await import('node:crypto');
   const sha256 = createHash('sha256').update('legacy').digest('hex');
   const legacy = { runId: 'run', id: 'old-id', path: 'old.txt', name: 'old.txt', bytes: 6, sha256, mimeType: 'text/plain; charset=utf-8', role: 'final' as const,
     sourceTool: 'computer_write_file' as const, previewable: true,

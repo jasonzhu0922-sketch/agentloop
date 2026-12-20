@@ -5,6 +5,13 @@
 .msg.user .msg-bubble { border:0; border-radius:22px; padding:14px 19px; background:var(--bg-3); }
 .msg.user .msg-role { display:none; }
 .msg.user .msg-text { color:var(--text); font-size:15px; line-height:1.65; }
+.msg.user:not(.user-input-expanded) .msg-text { max-height:24.75em; max-height:15lh; overflow:hidden; }
+.user-message-toggle { display:flex; align-items:center; gap:8px; margin-top:10px; padding:2px 0; border:0; background:transparent; color:var(--text); font:inherit; cursor:pointer; }
+.user-message-toggle[hidden] { display:none; }
+.user-message-toggle::after { content:'⌄'; }
+.user-message-toggle[aria-expanded="true"]::after { content:'⌃'; }
+.user-message-toggle:hover { color:var(--brand); }
+.user-message-toggle:focus-visible { outline:2px solid var(--brand); outline-offset:3px; border-radius:4px; }
 .msg.user .message-footer { margin-top:4px; }
 .msg.assistant > .msg-avatar { display:none; }
 .msg.assistant .live-card,
@@ -15,7 +22,7 @@
 .process-toggle:hover { color:var(--text); }
 .process-toggle span { font-size:16px; line-height:1; }
 .execution-process { display:grid; gap:16px; min-width:0; }
-.process-text { color:var(--text); font-size:15px; line-height:1.8; overflow-wrap:anywhere; }
+.process-text { min-width:0; color:var(--text); font-size:15px; line-height:1.8; overflow-wrap:anywhere; }
 .process-progress { display:flex; align-items:baseline; gap:10px; color:var(--text-3); font-size:13px; line-height:1.6; }
 .process-tool-group { min-width:0; color:var(--text-2); font-size:13px; }
 .process-tool-group > summary,
@@ -122,6 +129,11 @@
 .human-loop small, .human-loop-hint { color: var(--text-2); font-size: 12px; }
 .human-loop-hint { flex: none; }
 .human-loop-fields input, .human-loop textarea { width: 100%; min-width: 0; box-sizing: border-box; border: 1px solid var(--border); border-radius: 7px; padding: 7px 9px; background: var(--bg-2); color: var(--text); font: inherit; }
+.human-loop-fields input[type="file"] { padding: 6px; cursor: pointer; }
+.human-loop-fields input[type="file"]::file-selector-button { margin-inline-end: 12px; padding: 8px 14px; border: 1px solid color-mix(in srgb, var(--brand) 25%, transparent); border-radius: 7px; background: var(--brand-soft); color: var(--brand); font: inherit; font-weight: 600; cursor: pointer; transition: background .15s ease, border-color .15s ease; }
+.human-loop-fields input[type="file"]:not(:disabled)::file-selector-button:hover { background: color-mix(in srgb, var(--brand) 16%, var(--bg-2)); border-color: var(--brand); }
+.human-loop-fields input[type="file"]:disabled { cursor: default; opacity: .6; }
+.human-loop-fields input[type="file"]:disabled::file-selector-button { cursor: default; }
 .human-loop textarea { resize: vertical; }
 .human-loop :is(input,textarea,button,summary):focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 .human-loop-submit { justify-self: start; padding: 7px 12px; border: 0; border-radius: 7px; background: var(--brand); color: white; cursor: pointer; font: inherit; }
@@ -137,17 +149,12 @@
 .artifact-summary > span:last-child { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 8px; min-width:0; }
 .artifact-summary strong { font-size:13px; font-weight:600; }
 .artifact-summary small { color:var(--text-3); font-size:11px; }
-.artifact-groups { padding:4px 0; }
-.inline-artifacts-head { display:flex; justify-content:space-between; gap:8px; padding:3px 12px 2px; color:var(--text-2); font-size:11px; font-weight:600; }
-.inline-artifacts-head small { color:var(--text-3); }
 .artifact-list-toggle { display:flex; align-items:center; gap:8px; width:100%; border:0; border-radius:0; padding:7px 12px; background:transparent; color:var(--text-2); font:inherit; font-size:12px; text-align:left; cursor:pointer; }
 .artifact-list-toggle:hover { background:var(--bg-3); color:var(--text); }
 .artifact-list-toggle span { color:var(--text-3); }
 .artifact-list-toggle[aria-expanded="true"] span { transform:rotate(180deg); }
 
 .desktop-artifact-list { display:grid; grid-template-columns:minmax(0,1fr); min-width:0; }
-.stage-artifact-list { align-content:start; }
-.stage-artifact-list:focus-visible { outline:2px solid var(--brand); outline-offset:-2px; }
 .desktop-artifact-row { display:flex; align-items:center; min-width:0; }
 .desktop-artifact-row .desktop-artifact { flex:1 1 0; width:auto; }
 .desktop-artifact-download { flex:none; margin-right:16px; padding:6px 4px; color:var(--brand); font-size:12px; text-decoration:none; }

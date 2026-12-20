@@ -68,7 +68,7 @@ export function committedToolHandoffs(input: {
       ...(operation.status === 'failed' ? { failurePhase: 'operation' } : {}),
       handoffRecovery: { schema: 'agentloop.toolResultHandoff/v1', sourceActionId: p.actionId, sourceSha256: result.payload.sha256 } };
     data.toolReceipt = { ...toolEventReceipt('tool.completed', data), execution: { actionId: action.id, attempt: action.attempt,
-      fence: action.fence, effectState: action.effectState, replayPolicy: action.replayPolicy } };
+      fence: action.fence,  } };
     repairs.push({ type: 'tool.completed', data });
   }
   return repairs;

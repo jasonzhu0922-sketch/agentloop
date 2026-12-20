@@ -257,7 +257,9 @@ function derivePhaseRole(
     || completionBoundary.includes("record_counts")
     || completionBoundary.includes("structured_extraction_artifact")
   ) return "analysis";
-  return "artifact_production";
+  // Tool availability is not an artifact-delivery requirement. A producer
+  // without a file contract may publish a computed or interpreted result.
+  return "analysis";
 }
 
 function deriveEvidenceSources(

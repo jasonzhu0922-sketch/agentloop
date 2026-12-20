@@ -1,4 +1,4 @@
-const SERVER_FIELDS = ['id', 'displayName', 'key', 'transport', 'url', 'protocolVersion', 'timeoutMs', 'auth', 'toolAllowlist', 'toolBlocklist', 'trust', 'aliases', 'capabilities'];
+const SERVER_FIELDS = ['id', 'displayName', 'key', 'transport', 'url', 'protocolVersion', 'timeoutMs', 'auth', 'toolAllowlist', 'toolBlocklist', 'trust', 'aliases', 'operationCapabilities'];
 const AUTH_FIELDS = { none: [], bearer: ['token'], api_key_header: ['headerName', 'value'], basic: ['username', 'password'], query_parameter: ['parameterName', 'value'], custom_headers: ['headers', 'headerNames'] };
 const CAPABILITY_FIELDS = ['id', 'category', 'label', 'description', 'producesEvidenceKinds', 'sourceKinds'];
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -72,11 +72,16 @@ export function createMcpServerForm({ document, config, onDirty = () => {} }) {
     for (const name of AUTH_FIELDS[value.auth.kind].filter(name => !['headers', 'headerNames'].includes(name))) if (value.auth[name] !== undefined && typeof value.auth[name] !== 'string') fail('认证名称和凭据必须是文本。');
     if (value.auth.headerNames !== undefined && (!Array.isArray(value.auth.headerNames) || value.auth.headerNames.some(name => typeof name !== 'string'))) fail('请求头名称必须是文本数组。');
     if (value.auth.headers !== undefined && (!record(value.auth.headers) || Object.values(value.auth.headers).some(item => typeof item !== 'string'))) fail('请求头必须是名称与文本值的对应关系。');
-    if (value.capabilities !== undefined && (!Array.isArray(value.capabilities) || value.capabilities.length > 30)) fail('能力声明必须是数组，最多 30 项。');
-    for (const capability of value.capabilities ?? []) {
+    if (value.operationCapabilities !== undefined && (!Array.isArray(value.operationCapabilities) || value.operationCapabilities.length > 30)) fail('操作声明必须是数组，最多 30 项。');
+    const operationNames = new Set();
+    for (const operation of value.operationCapabilities ?? []) {
+      if (!record(operation) || Object.keys(operation).some(key => !['toolName', 'capabilities'].includes(key)) || typeof operation.toolName !== 'string' || !operation.toolName.trim() || !Array.isArray(operation.capabilities)) fail('每项操作需要原始工具名称 toolName 和 capabilities 数组。');
+      if (operationNames.has(operation.toolName)) fail('操作名称不能重复。'); operationNames.add(operation.toolName);
+      for (const capability of operation.capabilities) {
       if (!record(capability) || Object.keys(capability).some(key => !CAPABILITY_FIELDS.includes(key))) fail('能力声明包含不支持的字段。');
       for (const name of ['id', 'category', 'label', 'description']) if (capability[name] !== undefined && typeof capability[name] !== 'string') fail('能力标识、类别、名称和描述必须是文本。');
       for (const name of ['producesEvidenceKinds', 'sourceKinds']) if (capability[name] !== undefined && (!Array.isArray(capability[name]) || capability[name].some(item => typeof item !== 'string'))) fail('证据类型和来源类型必须是文本数组。');
+      }
     }
     return value;
   }
@@ -182,14 +187,15 @@ export function createMcpServerForm({ document, config, onDirty = () => {} }) {
     const blocklist = control('toolBlocklist', (value.toolBlocklist ?? []).join('\n'), 'textarea');
     policy.append(field('服务别名', aliases), field('允许调用的工具', allowlist, '留空不设置允许列表；填写后仅允许列出的工具。'), field('禁止调用的工具', blocklist, '禁止列表中的工具不会被加载。'));
 
-    const capabilities = section(form, '能力声明', '描述此服务的用途，以及可产出的证据和数据来源。', true);
+    const capabilities = section(form, '操作能力声明', '为工具发现返回的具体操作声明用途和证据类型。未填写的操作不继承其他操作的能力。', true);
     const cards = el('div', undefined, 'mcp-capability-list'); capabilities.append(cards); let capabilityEntries = [];
-    function addCapability(capability = {}) {
+    function addCapability(capability = {}, toolName = '') {
       const card = el('section', undefined, 'mcp-capability-card'); const inputs = {};
       const heading = el('div', undefined, 'mcp-capability-heading');
       const entry = { inputs }; capabilityEntries.push(entry);
       heading.append(el('strong', '能力项'), button('移除能力', () => { capabilityEntries = capabilityEntries.filter(item => item !== entry); card.remove(); onDirty(); })); card.append(heading);
       const grid = el('div', undefined, 'mcp-form-grid'); card.append(grid);
+      inputs.toolName = control('operation.toolName', toolName); grid.append(field('原始操作名称', inputs.toolName, '与 MCP 工具发现返回的名称完全一致。'));
       for (const [name, title, multiline] of [['id', '能力标识'], ['category', '能力类别'], ['label', '能力名称'], ['description', '能力描述', true], ['producesEvidenceKinds', '产出证据类型', true], ['sourceKinds', '来源类型', true]]) {
         const list = ['producesEvidenceKinds', 'sourceKinds'].includes(name);
         inputs[name] = control(`capability.${name}`, list ? (capability[name] ?? []).join('\n') : capability[name] ?? '', multiline ? 'textarea' : 'text');
@@ -197,7 +203,7 @@ export function createMcpServerForm({ document, config, onDirty = () => {} }) {
       }
       cards.append(card);
     }
-    for (const capability of value.capabilities ?? []) addCapability(capability);
+    for (const operation of value.operationCapabilities ?? []) for (const capability of operation.capabilities) addCapability(capability, operation.toolName);
     capabilities.append(button('＋ 添加能力', () => { addCapability(); onDirty(); }));
     readForm = () => {
       const server = { displayName: name.value.trim(), key: key.value.trim(), transport: 'http', url: url.value.trim(), auth: readAuth() };
@@ -207,12 +213,16 @@ export function createMcpServerForm({ document, config, onDirty = () => {} }) {
       for (const [name, node] of [['aliases', aliases], ['toolAllowlist', allowlist], ['toolBlocklist', blocklist]]) {
         const values = lines(node.value); if (values.length) server[name] = values;
       }
-      if (capabilityEntries.length) server.capabilities = capabilityEntries.map(({ inputs }) => {
+      const operations = new Map();
+      for (const { inputs } of capabilityEntries) {
+        const toolName = inputs.toolName.value.trim();
         const result = { id: inputs.id.value.trim(), category: inputs.category.value.trim() };
         for (const name of ['label', 'description']) if (inputs[name].value.trim()) result[name] = inputs[name].value.trim();
         for (const name of ['producesEvidenceKinds', 'sourceKinds']) { const values = lines(inputs[name].value); if (values.length) result[name] = values; }
-        return result;
-      });
+        const operation = operations.get(toolName) ?? { toolName, capabilities: [] };
+        operation.capabilities.push(result); operations.set(toolName, operation);
+      }
+      server.operationCapabilities = [...operations.values()];
       return server;
     };
     focusForm = () => name.focus();
@@ -235,10 +245,12 @@ export function createMcpServerForm({ document, config, onDirty = () => {} }) {
         if (!names.length || names.some(name => !/^[A-Za-z][A-Za-z0-9_-]*$/.test(name))) fail('请填写有效的请求头名称。');
         if (auth.headers && (!Object.keys(auth.headers).length || Object.values(auth.headers).some(value => !value.trim()))) fail('请填写所有请求头的凭据。');
       }
-      const ids = new Set();
-      for (const capability of server.capabilities ?? []) {
+      for (const operation of server.operationCapabilities ?? []) {
+        const ids = new Set();
+        for (const capability of operation.capabilities) {
         if (!capability.id?.trim() || !capability.category?.trim()) fail('每个能力项都需要填写能力标识和类别。');
         if (ids.has(capability.id)) fail('能力标识不能重复。'); ids.add(capability.id);
+        }
       }
       return sanitize(server);
     },

@@ -38,7 +38,7 @@ export async function prepareLocalReportHosts({ appRoot, tempRoot, hostPaths, pl
     for (const [index, item] of reportHostRows.entries()) {
       const config = item.raw;
       const release = platform.releases.find(value => value.agentId === "report-agent" && value.releaseId === config.release?.releaseId);
-      const refreshedRelease = { ...release, module: { ...release.module, sha256: packaged.inventorySha256 }, skills: packaged.inventorySha256 };
+      const refreshedRelease = { ...release, packagedAt: packaged.packagedAt, module: { ...release.module, sha256: packaged.inventorySha256 }, skills: packaged.inventorySha256 };
       Object.assign(config, { release: refreshedRelease, modulePath: join(packageRoot, "module-inventory.json") });
       platform.releases = platform.releases.map(value => value.agentId === "report-agent" && value.releaseId === release.releaseId ? refreshedRelease : value);
       const configPath = join(tempRoot, `report-host-${index}.json`);

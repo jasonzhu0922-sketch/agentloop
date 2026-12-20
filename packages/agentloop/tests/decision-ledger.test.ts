@@ -1,3 +1,4 @@
+import { activeTestAssessmentInput } from "./runtime-test-helpers.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -167,9 +168,9 @@ test("a non-blocking model-judged criterion is retained as unverified without re
           id: "assessment-call",
           name: "submit_assessment",
           arguments: {
-            criteria: [{ criterionId: "visual-quality", satisfied: false, rationale: "Cannot objectively verify aesthetic quality.", evidenceRefs: [],
+            criteria: [{ satisfied: false, rationale: "Cannot objectively verify aesthetic quality.",
               contractCheck: { status: "valid", rationale: "Visual quality is a requested result property." } }],
-            skills: [], feedback: "Visual quality should be reviewed by the user.", failedBoundary: null,
+            feedback: "Visual quality should be reviewed by the user.", repairPrerequisite: "existing_evidence",
           },
         }],
       };
@@ -198,7 +199,7 @@ test("a non-blocking model-judged criterion is retained as unverified without re
     },
     skills: [], evidence: { candidateOutput: "A PNG was delivered.", toolCalls: [], modelSteps: 1 },
   } as unknown as StepAssessmentInput;
-  const assessment = await new ModelStepAssessor(model).assess(input);
+  const assessment = await new ModelStepAssessor(model).assess(activeTestAssessmentInput(input));
   assert.equal(assessment.approved, true);
   assert.deepEqual(assessment.criteria.map((criterion) => ({ status: criterion.status, blocking: criterion.blocking })), [
     { status: "unverified", blocking: false },

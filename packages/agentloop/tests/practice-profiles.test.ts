@@ -58,7 +58,7 @@ test("practice profiles select deterministic, bounded guidance from Runtime task
     contractLines: ["Runtime retains authority."],
     taskProfile: buildTaskProfile({ phase: "execution", intent: "execute", practices: selected }),
   });
-  assert.match(prompt, /<dynamic_prompt_profile source="server" semantics="classification-only">/);
+  assert.match(prompt, /<dynamic_prompt_profile source="server" semantics="guidance-only">/);
   assert.match(prompt, /Identify sheets, headers, ranges, and coverage before analysis/);
   assert.match(prompt, /Do not mistake a partial workbook preview for complete coverage/);
   assert.match(prompt, /Runtime owns authorization, evidence, assessment, Plan progression, and terminal completion/);

@@ -39,6 +39,8 @@ export interface WorkProductObservation {
   readonly sha256?: string;
   /** Immutable registration handle; never replaces the live observation version. */
   readonly artifactRef?: string;
+  /** Identifier returned beside artifactRef in the same Runtime registration receipt. */
+  readonly artifactId?: string;
   readonly operationStatus: "succeeded" | "failed" | "unknown";
   /** Optional model selection of an already-admitted delivery target, echoed by the producing Tool receipt. */
   readonly deliveryTargetId?: string;
@@ -167,6 +169,8 @@ export function normalizeWorkProductObservations(event: WorkProductToolEvent): {
       ...(deliveryTargetId(value) === undefined ? {} : { deliveryTargetId: deliveryTargetId(value) }),
       ...(deliveryBindingStatus(root) === undefined ? {} : { deliveryBindingStatus: deliveryBindingStatus(root) }),
       ...(evidence.toolName === "register_artifacts" && status === "succeeded" && typeof value.artifactRef === "string" ? { artifactRef: value.artifactRef } : {}),
+      ...(evidence.toolName === "register_artifacts" && status === "succeeded" && (typeof value.id === "string" || typeof record(value.access)?.artifactId === "string")
+        ? { artifactId: typeof value.id === "string" ? value.id : record(value.access)!.artifactId as string } : {}),
       operationStatus: status, source: location, checks,
     });
   };
@@ -220,7 +224,8 @@ export function normalizeWorkProductObservations(event: WorkProductToolEvent): {
     }
   }
 
-  if (status === "succeeded" && ["computer_inspect_table", "computer_compute_table"].includes(evidence.toolName)) {
+  if (status === "succeeded" && (evidence.toolName === "computer_compute_table"
+    || evidence.toolName === "computer_read_file" && root.schema === "agentloop.tableInspection/v1")) {
     const source = record(root.source);
     if (source !== undefined) add(source, "/source", "observed", "file_metadata");
     const resultArtifact = record(root.resultArtifact);

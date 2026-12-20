@@ -14,7 +14,7 @@ export async function handleUserRoutes(context: UserRouterHttpContext): Promise<
     return json(response, 204, undefined);
   }
   if (request.method === "GET" && url.pathname === "/v1/auth/me") {
-    return json(response, 200, { user: { id: principal.userId, email: principal.email, ...(principal.displayName ? { displayName: principal.displayName } : {}) }, tenant: { id: principal.tenantId } });
+    return json(response, 200, { user: { id: principal.userId, email: principal.email, ...(principal.displayName ? { displayName: principal.displayName } : {}), ...(principal.userNumber === undefined ? {} : { userNumber: principal.userNumber }) }, tenant: { id: principal.tenantId } });
   }
   if (request.method === "GET" && url.pathname === "/v1/agents") return json(response, 200, { agents: await router.agents?.(principal.tenantId, principal.userId) ?? [] });
   if (request.method === "GET" && url.pathname === "/v1/models") {
@@ -39,7 +39,7 @@ export async function handleUserRoutes(context: UserRouterHttpContext): Promise<
     const body = record(await readJson(request), "request body");
     if (Object.keys(body).some(key => key !== "displayName")) return json(response, 400, { error: "invalid_profile_fields" });
     const updated = await options.identity.updateProfile(request.headers.authorization, body.displayName);
-    return json(response, 200, { user: { id: updated.userId, email: updated.email, displayName: updated.displayName }, tenant: { id: updated.tenantId } });
+    return json(response, 200, { user: { id: updated.userId, email: updated.email, displayName: updated.displayName, ...(updated.userNumber === undefined ? {} : { userNumber: updated.userNumber }) }, tenant: { id: updated.tenantId } });
   }
   if (request.method === "GET" && url.pathname === "/v1/conversations") {
     if (router.conversations === undefined) return json(response, 501, { error: "conversations_not_configured" });
@@ -218,7 +218,27 @@ export async function handleUserRoutes(context: UserRouterHttpContext): Promise<
     if (router.respondHumanLoop === undefined) return json(response, 501, { error: "human_loop_not_configured" });
     const identity = identityFromHeaders(request.headers["x-tenant-id"], request.headers["x-user-id"]);
     const body = record(await readJson(request), "request body");
-    const projection = await router.respondHumanLoop(decodeURIComponent(humanLoopRespondMatch[1]), decodeURIComponent(humanLoopRespondMatch[2]), { value: body.value, expectedRevision: positiveInteger(body.expectedRevision, "expectedRevision") });
+    const id = decodeURIComponent(humanLoopRespondMatch[1]), requestId = decodeURIComponent(humanLoopRespondMatch[2]);
+    const current = await router.assignment(id);
+    if (!current || current.assignment.tenantId !== principal.tenantId || current.assignment.ownerUserId !== principal.userId) return json(response, 404, { error: "assignment_not_found" });
+    const pending = (await router.currentHumanLoop?.(id))?.request;
+    if (!pending || pending.id !== requestId || pending.revision !== body.expectedRevision) return json(response, 409, { error: "human_loop_request_changed" });
+    const schema = pending.responseSchema as { type?: string; fields?: { id: string; valueType: string }[] };
+    const answers = body.value && typeof body.value === "object" && !Array.isArray(body.value) ? body.value as Record<string, unknown> : {};
+    const attachmentIds = schema.type === "form" ? (schema.fields ?? []).filter(field => field.valueType === "source_files").flatMap(field => {
+      const refs = answers[field.id];
+      if (!Array.isArray(refs) || refs.some(id => typeof id !== "string")) throw new TypeError("invalid source file references");
+      return refs as string[];
+    }) : [];
+    let supplementalResources;
+    if (attachmentIds.length) {
+      const conversationId = current.assignment.conversationId;
+      if (!options.attachments || !conversationId) return json(response, 501, { error: "planning_attachments_not_available" });
+      supplementalResources = { subject: { tenantId: principal.tenantId, userId: principal.userId }, conversationId,
+        refs: await options.attachments.resolveForTask({ tenantId: principal.tenantId, ownerUserId: principal.userId, conversationId, attachmentIds: [...new Set(attachmentIds)] }) };
+    }
+    const projection = await router.respondHumanLoop(id, requestId, { value: body.value,
+      expectedRevision: positiveInteger(body.expectedRevision, "expectedRevision"), ...(supplementalResources ? { supplementalResources } : {}) });
     if (projection === undefined || projection.assignment.tenantId !== identity.tenantId || projection.assignment.ownerUserId !== identity.ownerUserId) return json(response, 404, { error: "assignment_not_found" });
     return json(response, 200, { response: projection.response });
   }

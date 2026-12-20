@@ -274,7 +274,7 @@ def main():
                          "用户提问“xx地区情况”时自动识别")
     # 批量参数
     ap.add_argument("--accounts-csv", "--accounts", dest="accounts",
-                    help="批量：本地账套清单 CSV/JSON 短名（connector 取数后必填）")
+                    help="批量：本地账套清单 CSV/JSON 短名（client 取数后必填）")
     ap.add_argument("--accounts-json",
                     help="批量：本地 RPT02 账套清单 JSON 短名；数据仍需按工作目录准备 data.csv")
     ap.add_argument("--input-manifest",

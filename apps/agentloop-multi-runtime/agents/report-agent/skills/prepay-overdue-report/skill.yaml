@@ -2,7 +2,7 @@ id: prepay-overdue-report
 name: prepay-overdue-report
 display_name: 预付账款超期报告生成
 version: 1.0.9
-description: 生成预付账款超期提示函；账套代码必须由用户明确提供或经指定期间目录查询确认，禁止按公司名称或简称猜测；业务明细经固定 Connector 取数，多个账套按账套分别交付 DOCX。
+description: 生成预付账款超期提示函；账套代码必须由用户明确提供或经指定期间目录查询确认，禁止按公司名称或简称猜测；业务明细经平台选择的 report-data MCP 取数，多个账套按账套分别交付 DOCX。
 owner:
   team: 财务智能团队
   contact: 财务智能团队
@@ -100,15 +100,9 @@ runtime:
 tools:
   - skill.execute
 
-connectors:
-  - connector_id: report-eplat-connector
-    ctools:
-      - YFZK_RPT01
-      - YFZK_RPT02
-
 scripts:
   - scripts/main.py
-  - scripts/fetch_connector_inputs.py
+  - scripts/fetch_mcp_inputs.py
 
 artifacts:
   produces: ["*.docx", "*.zip", "summary.csv", "rankings.md"]
@@ -123,7 +117,7 @@ sandbox_contract:
     - _meta
 
 security:
-  credential_policy: connector-runtime
+  credential_policy: platform-managed-mcp
   pii: false
   audit_required: true
   approval_required: false

@@ -1,3 +1,5 @@
+import { builtinToolCapabilities } from "../planning/capability-catalog.ts";
+import { objectJsonSchema as objectSchema } from "../shared/json-schema.ts";
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
@@ -12,9 +14,27 @@ const VISIBLE_SEARCH_AUTO_COMPACT_CHARACTERS = 8_000;
 const VISIBLE_SEARCH_SUMMARY_SAMPLE_LIMIT = 12;
 const VISIBLE_SEARCH_SUMMARY_TEXT_GROUP_LIMIT = 30;
 const VISIBLE_SEARCH_SUMMARY_PATH_GROUP_LIMIT = 30;
+import { MAX_OBSERVATION_SELECTIONS } from "../runtime/observation-identity.ts";
+
 const TABLE_EXTRACTION_MANIFEST_TABLE_LIMIT = 200;
 const TABLE_EXTRACTION_MANIFEST_FIELD_LIMIT = 80;
 const TABLE_EXTRACTION_MANIFEST_SAMPLE_RECORD_LIMIT = 3;
+
+export function tableExtractionAssessment(value: unknown): import("../runtime/result-assessment.ts").ResultAssessmentDefinition {
+  const files = (value as { files?: readonly { sheets?: readonly { records?: unknown }[] }[] } | null)?.files;
+  const records = (Array.isArray(files) ? files : []).flatMap((file, i) =>
+    (file.sheets ?? []).flatMap((sheet: { records?: unknown }, j: number) => Array.isArray(sheet.records)
+      ? [{ role: "value" as const, pointer: `/files/${i}/sheets/${j}/records` }] : []));
+  const metadata = [
+    { role: "scope", pointer: "/artifact/manifest" }, { role: "scope", pointer: "/artifact/sha256" },
+    { role: "completeness", pointer: "/truncated" }, { role: "caveats", pointer: "/caveats" },
+  ] as const;
+  // Prefer one original representation of each sheet. For a wide workbook
+  // retain the complete source through its root selector instead of dropping sheets.
+  const values = records.length && records.length + metadata.length <= MAX_OBSERVATION_SELECTIONS
+    ? records : [{ role: "value" as const, pointer: "/files" }];
+  return { kind: "result", selections: [...metadata, ...values] };
+}
 
 type VisibleSearchResultMode = "auto" | "matches" | "compact";
 
@@ -62,6 +82,7 @@ export const VISIBLE_DIRECTORY_TOOL_NAMES = new Set([
 export function createVisibleDirectoryTools(): RuntimeTool<unknown>[] {
   return [
     {
+      capabilities: builtinToolCapabilities("visible_directory_read"),
       name: "visible_list_directory",
       effect: "read",
       description: [
@@ -92,6 +113,7 @@ export function createVisibleDirectoryTools(): RuntimeTool<unknown>[] {
       },
     },
     {
+      capabilities: builtinToolCapabilities("visible_directory_read"),
       name: "visible_find_files",
       effect: "read",
       description: [
@@ -130,6 +152,7 @@ export function createVisibleDirectoryTools(): RuntimeTool<unknown>[] {
       },
     },
     {
+      capabilities: builtinToolCapabilities("visible_directory_read"),
       name: "visible_index_directory",
       effect: "read",
       description: [
@@ -188,7 +211,10 @@ export function createVisibleDirectoryTools(): RuntimeTool<unknown>[] {
       },
     },
     {
+      capabilities: builtinToolCapabilities("visible_table_extraction"),
       name: "visible_extract_tables",
+      workspaceOutput: "visible_table",
+      assessmentResult: tableExtractionAssessment,
       effect: "write",
       description: [
         "Extract bounded generic table records from spreadsheet-like files in a user-authorized visible directory.",
@@ -250,6 +276,7 @@ export function createVisibleDirectoryTools(): RuntimeTool<unknown>[] {
       },
     },
     {
+      capabilities: builtinToolCapabilities("visible_directory_read"),
       name: "visible_search_text",
       effect: "read",
       description: [
@@ -317,6 +344,7 @@ export function createVisibleDirectoryTools(): RuntimeTool<unknown>[] {
       },
     },
     {
+      capabilities: builtinToolCapabilities("visible_directory_read"),
       name: "visible_read_file",
       effect: "read",
       description: [
@@ -391,6 +419,7 @@ export function createVisibleDirectoryTools(): RuntimeTool<unknown>[] {
       },
     },
     {
+      capabilities: builtinToolCapabilities("visible_directory_read"),
       name: "visible_read_files",
       effect: "read",
       description: [
@@ -674,6 +703,8 @@ interface TableExtractionManifestTable {
     readonly index: number;
     readonly sourceAddress?: string;
     readonly nonEmptyCellCount: number;
+    readonly missingKeyCount: number;
+    readonly distinctNonNullCount: number;
     readonly valueKinds: Record<string, number>;
   }[];
   readonly sampleRecords: readonly {
@@ -1171,6 +1202,11 @@ function buildTableExtractionArtifactManifest(
       if (sheet.records.length > TABLE_EXTRACTION_MANIFEST_SAMPLE_RECORD_LIMIT) {
         caveats.push(`${file.path}:${sheet.name} manifest includes ${TABLE_EXTRACTION_MANIFEST_SAMPLE_RECORD_LIMIT} sample records; use recordsPointer for the full records.`);
       }
+      // Show the actual record shape even when all leading rows are dense.
+      // Keep the sample bounded and in source order, with its own lineage.
+      const samples = sheet.records.slice(0, TABLE_EXTRACTION_MANIFEST_SAMPLE_RECORD_LIMIT);
+      const sparse = sheet.records.find(record => Object.keys(record.values).length < sheet.columns.length);
+      if (sparse && !samples.includes(sparse)) samples[samples.length - 1] = sparse;
       tables.push({
         tableId: `file:${fileIndex}:sheet:${sheet.index}`,
         filePath: file.path,
@@ -1187,15 +1223,20 @@ function buildTableExtractionArtifactManifest(
         recordCount: sheet.recordCount,
         cellCount: sheet.cellCount,
         ...(recordRows === undefined ? {} : { recordRows }),
-        fields: sheet.columns.slice(0, TABLE_EXTRACTION_MANIFEST_FIELD_LIMIT).map((column) => ({
-          name: column.name,
-          address: column.address,
-          index: column.index,
-          sourceAddress: column.sourceAddress,
-          nonEmptyCellCount: column.nonEmptyCellCount,
-          valueKinds: column.valueKinds,
-        })),
-        sampleRecords: sheet.records.slice(0, TABLE_EXTRACTION_MANIFEST_SAMPLE_RECORD_LIMIT).map((record) => ({
+        fields: sheet.columns.slice(0, TABLE_EXTRACTION_MANIFEST_FIELD_LIMIT).map((column) => {
+          let missingKeyCount = 0;
+          const distinct = new Set<string | number | boolean>();
+          for (const { values } of sheet.records) {
+            if (!Object.hasOwn(values, column.name)) missingKeyCount++;
+            else if (values[column.name] != null) distinct.add(values[column.name]);
+          }
+          return {
+            name: column.name, address: column.address, index: column.index, sourceAddress: column.sourceAddress,
+            nonEmptyCellCount: column.nonEmptyCellCount, missingKeyCount,
+            distinctNonNullCount: distinct.size, valueKinds: column.valueKinds,
+          };
+        }),
+        sampleRecords: samples.map((record) => ({
           row: record.row,
           sourceRange: record.sourceRange,
           values: record.values,
@@ -1203,7 +1244,7 @@ function buildTableExtractionArtifactManifest(
         sourceRanges: uniqueStrings([
           sheet.sourceRange,
           sheet.header?.range,
-          ...sheet.records.slice(0, TABLE_EXTRACTION_MANIFEST_SAMPLE_RECORD_LIMIT).map((record) => record.sourceRange),
+          ...samples.map((record) => record.sourceRange),
         ].filter((item): item is string => item !== undefined && item.length > 0)),
         truncated: sheet.truncated,
       });
@@ -1239,9 +1280,6 @@ function requireBoundedInteger(value: unknown, field: string, min: number, max: 
   return value as number;
 }
 
-function objectSchema(required: readonly string[], properties: Record<string, unknown>): Record<string, unknown> {
-  return { type: "object", additionalProperties: false, required, properties };
-}
 
 function readFileInputSchema(required: readonly string[], properties: Record<string, unknown>): Record<string, unknown> {
   return {

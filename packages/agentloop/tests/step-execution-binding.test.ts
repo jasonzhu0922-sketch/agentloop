@@ -1,9 +1,10 @@
+import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
+import { registeredTestTools } from "./registered-runtime-tools.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { admitPlan } from "../src/planning/admission.ts";
 import {
   planningCapabilitiesFromSkills,
-  planningCapabilitiesFromToolNames,
   planningCapabilitiesFromTools,
   skillSourceProviderCapabilityId,
   requiredToolSourceIdsForConversationTurn,
@@ -21,21 +22,21 @@ const tools: readonly PlanningToolSummary[] = [
   {
     name: "mcp_ontoflow_jtbc_call_rdb_sql_api_query",
     description: "Read ODS metadata",
-    source: {
-      id: "ontoflow-jtbc",
-      transport: "mcp",
-      capabilities: [{
+    capabilities: [{
         id: "data_asset.ods_read",
         category: "data_asset",
         producesEvidenceKinds: ["source_summary", "schema_summary", "record_counts", "explicit_caveats"],
         sourceKinds: ["database"],
-      }],
+      }], source: {
+      id: "ontoflow-jtbc",
+      transport: "mcp",
+      
     },
   },
-  { name: "load_skill", description: "Load the selected Skill" },
-  { name: "computer_write_file", description: "Write an artifact" },
-  { name: "verify_artifact_acceptance", description: "Verify artifact structure" },
-  { name: "materialize_result_json", description: "Materialize an authorized JSON Runtime Result" },
+  { capabilities: builtinToolCapabilities("skill_instruction_load"),  name: "load_skill", description: "Load the selected Skill" },
+  { capabilities: builtinToolCapabilities("workspace_artifact_write"),  name: "computer_write_file", description: "Write an artifact" },
+  { capabilities: builtinToolCapabilities("artifact_acceptance"),  name: "verify_artifact_acceptance", description: "Verify artifact structure" },
+  { capabilities: builtinToolCapabilities("runtime_result_json_materialization"),  name: "materialize_result_json", description: "Materialize an authorized JSON Runtime Result" },
 ];
 
 for (const declaredRole of ["source_provider", "primary_builder", "support", "qa"] as const) {
@@ -56,8 +57,8 @@ test(`a local-script source contract executes independently of its ${declaredRol
   } as PrivateSkill;
   const capabilityId = `skill_source_provider.api.${skill.id}`;
   const localTools = [
-    { name: "load_skill", description: "Load the selected Skill" },
-    { name: "computer_run_command", description: "Run a selected Skill script" },
+    { capabilities: builtinToolCapabilities("skill_instruction_load"),  name: "load_skill", description: "Load the selected Skill" },
+    { capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"),  name: "computer_run_command", description: "Run a selected Skill script" },
   ];
   const understanding = understandTask({
     objective: "What kind of company is Example Industrial Supply?",
@@ -165,9 +166,9 @@ test("Admission rejects a Skill source capability whose declaring Skill is not b
       }],
     },
     availableSkills: [selectedSource, unboundSource],
-    availableToolNames: new Set(["load_skill", "computer_run_command"]),
+    availableToolNames: new Set(["load_skill", "computer_run_command"]), availableTools: registeredTestTools(new Set(["load_skill", "computer_run_command"])),
     availableCapabilities: [
-      ...planningCapabilitiesFromToolNames(["load_skill", "computer_run_command"]),
+      ...planningCapabilitiesFromTools(registeredTestTools(["load_skill", "computer_run_command"])),
       ...planningCapabilitiesFromSkills([selectedSource, unboundSource]),
     ],
     canonicalState: createCanonicalRunState({
@@ -324,7 +325,7 @@ test("Admission rejects an evidence capability that resolves to no producer Tool
       }],
     },
     availableSkills: [],
-    availableToolNames: new Set(),
+    availableToolNames: new Set(), availableTools: registeredTestTools(new Set()),
     availableCapabilities: [{
       id: "declared_without_tool",
       produces: ["table_coverage"],
@@ -338,7 +339,7 @@ test("Admission rejects an evidence capability that resolves to no producer Tool
       understanding: understandTask({ objective: "Compute the required total." }),
       now: 1,
     }),
-  }), /bound capabilities cannot produce: table_coverage/);
+  }), /capabilities that cannot be satisfied by this Run: declared_without_tool/);
 });
 
 test("Admission derives a user-required ToolSource only for leaves that demand its capability", () => {
@@ -475,7 +476,7 @@ test("Admission rejects an incomplete structured artifact binding before executi
     runId: "run-structured-artifact-binding",
     proposal,
     availableSkills: [],
-    availableToolNames: new Set(tools.map((tool) => tool.name)),
+    availableToolNames: new Set(tools.map((tool) => tool.name)), availableTools: tools,
     canonicalState: createCanonicalRunState({ runId: "run-structured-artifact-binding", userInput: "Produce the requested ODS reports.", understanding: taskSemantics, now: 1 }),
   });
   assert.throws(admission, /must cover canonical delivery targets exactly once: missing ods-quality/);
@@ -487,7 +488,7 @@ test("Admission rejects an incomplete structured artifact binding before executi
       steps: [{ ...proposal.steps[0]!, targetIds: ["ods-analysis", "ods-quality"] }],
     },
     availableSkills: [],
-    availableToolNames: new Set(tools.map((tool) => tool.name)),
+    availableToolNames: new Set(tools.map((tool) => tool.name)), availableTools: tools,
     canonicalState: createCanonicalRunState({ runId: "run-structured-artifact-binding-complete", userInput: "Produce the requested ODS reports.", understanding: taskSemantics, now: 1 }),
   });
   assert.deepEqual(plan.steps[0]?.executionBinding.artifactTargets, [
@@ -505,7 +506,7 @@ test("Admission rejects an incomplete structured artifact binding before executi
       ],
     },
     availableSkills: [],
-    availableToolNames: new Set(tools.map((tool) => tool.name)),
+    availableToolNames: new Set(tools.map((tool) => tool.name)), availableTools: tools,
     canonicalState: createCanonicalRunState({ runId: "run-duplicate-delivery-owner", userInput: "Produce the requested ODS reports.", understanding: taskSemantics, now: 1 }),
   }), /multiply owned ods-analysis/);
 });
@@ -554,7 +555,7 @@ test("one semantic deliverable family expands into the exact canonical artifact 
       }],
     },
     availableSkills: [],
-    availableToolNames: new Set(tools.map((tool) => tool.name)),
+    availableToolNames: new Set(tools.map((tool) => tool.name)), availableTools: tools,
     canonicalState: createCanonicalRunState({
       runId: "run-four-artifacts-one-target",
       userInput: "Split the source document into four PDF files.",

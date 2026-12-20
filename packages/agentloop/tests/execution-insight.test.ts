@@ -19,7 +19,7 @@ test("execution insights bind committed current-step Results without copying the
   const actions = new RuntimeActionRepository(db), repository = new RuntimeResultRepository(db);
   const refs: string[] = [];
   for (const [stepId, toolName] of [["s", "source.search"], ["other", "source.search"], ["s", "record_execution_insight"], ["s", "recall_task_knowledge"]]) {
-    await actions.execute({ runId: "r", planId: "p", stepId, kind: "tool_call", replayPolicy: "safe", deadlineMs: 1000,
+    await actions.execute({ runId: "r", planId: "p", stepId, kind: "tool_call",  deadlineMs: 1000,
       metadata: { toolName }, prepareResult: async (value, action) => {
         const result = createRuntimeResult({ kind: "tool", producer: { runId: "r", planId: "p", stepId, actionId: action.id, toolName },
           value, publication: { status: "committed" } }); refs.push(result.ref.resultId); return result;

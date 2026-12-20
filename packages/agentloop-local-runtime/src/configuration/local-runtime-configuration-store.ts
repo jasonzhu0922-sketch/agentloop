@@ -15,7 +15,6 @@ import {
   type AppDatabase,
   type McpServersConfig,
   type McpServerRegistration,
-  type ToolSourceCapability,
   type SkillLoadDiagnostic,
 } from "@zhujun/agentloop";
 import type { WebToolsOptions } from "@zhujun/agentloop";
@@ -105,7 +104,7 @@ export interface LocalRuntimeMcpServerConfiguration {
   readonly toolBlocklist?: readonly string[];
   readonly trust?: "trusted" | "untrusted";
   readonly aliases?: readonly string[];
-  readonly capabilities?: readonly ToolSourceCapability[];
+  readonly operationCapabilities?: NonNullable<McpServerRegistration["operationCapabilities"]>;
 }
 
 export interface LocalRuntimeMcpServerWrite {
@@ -127,7 +126,7 @@ export interface LocalRuntimeMcpServerWrite {
   readonly toolBlocklist?: readonly string[];
   readonly trust?: "trusted" | "untrusted";
   readonly aliases?: readonly string[];
-  readonly capabilities?: readonly ToolSourceCapability[];
+  readonly operationCapabilities?: NonNullable<McpServerRegistration["operationCapabilities"]>;
 }
 
 export interface LocalRuntimeMcpServerInput {
@@ -149,7 +148,7 @@ export interface LocalRuntimeMcpServerInput {
   readonly toolBlocklist?: readonly string[];
   readonly trust?: "trusted" | "untrusted";
   readonly aliases?: readonly string[];
-  readonly capabilities?: readonly ToolSourceCapability[];
+  readonly operationCapabilities?: NonNullable<McpServerRegistration["operationCapabilities"]>;
 }
 
 export interface LocalRuntimeConfigurationInput {
@@ -1150,7 +1149,7 @@ export class LocalRuntimeConfigurationStore {
         ...(server.toolBlocklist === undefined ? {} : { toolBlocklist: server.toolBlocklist }),
         ...((server.trust ?? defaultTrust) === undefined ? {} : { trust: server.trust ?? defaultTrust }),
         ...(server.aliases === undefined ? {} : { aliases: server.aliases }),
-        ...(server.capabilities === undefined ? {} : { capabilities: server.capabilities }),
+        ...(server.operationCapabilities === undefined ? {} : { operationCapabilities: server.operationCapabilities }),
       },
       credentialConfigured: auth.credentialConfigured,
     };
@@ -1542,7 +1541,7 @@ export class LocalRuntimeConfigurationStore {
         ...(server.toolBlocklist === undefined ? {} : { toolBlocklist: server.toolBlocklist }),
         ...(server.trust === undefined ? {} : { trust: server.trust }),
         ...(server.aliases === undefined ? {} : { aliases: server.aliases }),
-        ...(server.capabilities === undefined ? {} : { capabilities: server.capabilities }),
+        ...(server.operationCapabilities === undefined ? {} : { operationCapabilities: server.operationCapabilities }),
       }),
       now,
       now,
@@ -1596,6 +1595,7 @@ export class LocalRuntimeConfigurationStore {
   private async resolveMcpServer(row: McpServerRow, environment: Record<string, string | undefined>): Promise<McpServerRegistration> {
     const authConfig = parseRecord(row.auth_config_json, "stored MCP auth config");
     const policy = parseRecord(row.tool_policy_json, "stored MCP tool policy");
+    if (Object.hasOwn(policy, "capabilities")) throw new LocalRuntimeConfigurationStoreError(409, "mcp_operation_capability_migration_required");
     const toolAllowlist = optionalNonEmptyStringArray(policy.toolAllowlist, "stored MCP tool allowlist");
     const toolBlocklist = optionalNonEmptyStringArray(policy.toolBlocklist, "stored MCP tool blocklist");
     const registration: Record<string, unknown> = {
@@ -1609,7 +1609,7 @@ export class LocalRuntimeConfigurationStore {
       ...(toolBlocklist === undefined ? {} : { toolBlocklist }),
       ...(policy.trust === undefined ? {} : { trust: policy.trust }),
       ...(policy.aliases === undefined ? {} : { aliases: policy.aliases }),
-      ...(policy.capabilities === undefined ? {} : { capabilities: policy.capabilities }),
+      ...(policy.operationCapabilities === undefined ? {} : { operationCapabilities: policy.operationCapabilities }),
     };
     if (row.auth_kind === "none") registration.auth = { kind: "none" };
     else {
@@ -1657,6 +1657,7 @@ function validateMcpServers(servers: readonly LocalRuntimeMcpServerWrite[], allo
   const namespaces = new Set<string>();
   const normalized: LocalRuntimeMcpServerWrite[] = [];
   for (const server of servers) {
+    if (Object.hasOwn(server, "capabilities")) throw new LocalRuntimeConfigurationStoreError(400, "mcp_source_capabilities_retired");
     if (server.displayName.trim().length < 1 || server.displayName.trim().length > 100) throw new LocalRuntimeConfigurationStoreError(400, "mcp_configuration_invalid");
     let endpoint: URL;
     try { endpoint = new URL(server.url); } catch { throw new LocalRuntimeConfigurationStoreError(400, "mcp_configuration_invalid"); }
@@ -1677,7 +1678,7 @@ function validateMcpServers(servers: readonly LocalRuntimeMcpServerWrite[], allo
       ...(server.toolBlocklist === undefined ? {} : { toolBlocklist: server.toolBlocklist }),
       ...(server.trust === undefined ? {} : { trust: server.trust }),
       ...(server.aliases === undefined ? {} : { aliases: server.aliases }),
-      ...(server.capabilities === undefined ? {} : { capabilities: server.capabilities }),
+      ...(server.operationCapabilities === undefined ? {} : { operationCapabilities: server.operationCapabilities }),
       auth: { kind: "none" },
     }] }, "Runtime MCP configuration").servers[0]!;
     if (keys.has(parsed.key)) throw new LocalRuntimeConfigurationStoreError(409, "mcp_source_key_conflict");
@@ -1783,6 +1784,7 @@ function userMetadataFields(): Readonly<Record<string, LocalSkillMetadataField>>
 function toPublicMcpServer(row: McpServerRow): LocalRuntimeMcpServerConfiguration {
   const authConfig = parseRecord(row.auth_config_json, "stored MCP auth config");
   const policy = parseRecord(row.tool_policy_json, "stored MCP tool policy");
+    if (Object.hasOwn(policy, "capabilities")) throw new LocalRuntimeConfigurationStoreError(409, "mcp_operation_capability_migration_required");
   const toolAllowlist = optionalNonEmptyStringArray(policy.toolAllowlist, "stored MCP tool allowlist");
   const toolBlocklist = optionalNonEmptyStringArray(policy.toolBlocklist, "stored MCP tool blocklist");
   const credentialConfigured = row.secret_storage_key !== null;
@@ -1810,7 +1812,7 @@ function toPublicMcpServer(row: McpServerRow): LocalRuntimeMcpServerConfiguratio
     ...(toolBlocklist === undefined ? {} : { toolBlocklist }),
     ...(policy.trust === undefined ? {} : { trust: policy.trust === "trusted" ? "trusted" as const : "untrusted" as const }),
     ...(policy.aliases === undefined ? {} : { aliases: requiredStringArray(policy.aliases, "stored MCP aliases") }),
-    ...(policy.capabilities === undefined ? {} : { capabilities: policy.capabilities as readonly ToolSourceCapability[] }),
+    ...(policy.operationCapabilities === undefined ? {} : { operationCapabilities: policy.operationCapabilities as NonNullable<McpServerRegistration["operationCapabilities"]> }),
   };
 }
 

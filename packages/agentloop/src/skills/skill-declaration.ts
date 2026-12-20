@@ -45,6 +45,8 @@ export const SKILL_DECLARATION_EDITOR_SCHEMA = {
       { path: "workflow.sourceKinds", type: "choices", values: SKILL_AGENT_LOOP_SOURCE_KIND_VALUES },
       { path: "workflow.qaKinds", type: "choices", values: SKILL_AGENT_LOOP_QA_KIND_VALUES },
       { path: "workflow.requiredSkills", type: "skills", maxItems: 32, maxLength: 80, pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+      { path: "workflow.requiredToolCapabilities", type: "list", maxItems: 32, maxLength: 200 },
+      { path: "workflow.optionalToolCapabilities", type: "list", maxItems: 32, maxLength: 200 },
     ] },
     { id: "requirements", fields: [
       { path: "requirements.python.version", type: "text", maxLength: 120, pattern: "^[0-9.*<>=!~, \\t]+$", optional: true },
@@ -78,6 +80,8 @@ export interface SkillDeclaration {
     readonly sourceKinds: readonly SkillAgentLoopSourceKind[];
     readonly qaKinds: readonly SkillAgentLoopQaKind[];
     readonly requiredSkills: readonly string[];
+    readonly requiredToolCapabilities?: readonly string[];
+    readonly optionalToolCapabilities?: readonly string[];
   };
   readonly execution?: {
     readonly manifest: "agentloop.executors.json";
@@ -118,6 +122,13 @@ export function parseSkillDeclaration(value: unknown): SkillDeclaration {
   const sourceKinds = enumList(workflow.sourceKinds, "skill_declaration_source_kinds", SOURCE_VALUES) as SkillAgentLoopSourceKind[];
   const qaKinds = enumList(workflow.qaKinds, "skill_declaration_qa_kinds", QA_VALUES) as SkillAgentLoopQaKind[];
   const requiredSkills = stringList(workflow.requiredSkills, "skill_declaration_required_skills", NAME_PATTERN, 32, 80);
+  const requiredToolCapabilities = workflow.requiredToolCapabilities === undefined ? []
+    : stringList(workflow.requiredToolCapabilities, "skill_declaration_required_tool_capabilities", /^[A-Za-z0-9][A-Za-z0-9_.:-]*$/, 32, 200);
+  const optionalToolCapabilities = workflow.optionalToolCapabilities === undefined ? []
+    : stringList(workflow.optionalToolCapabilities, "skill_declaration_optional_tool_capabilities", /^[A-Za-z0-9][A-Za-z0-9_.:-]*$/, 32, 200);
+  if (optionalToolCapabilities.some(id => id === "authorized_tool_use" || requiredToolCapabilities.includes(id))) {
+    throw invalid("skill_declaration_optional_tool_capabilities_invalid");
+  }
   const execution = root.execution === undefined ? undefined : record(root.execution, "Skill declaration execution");
   if (execution !== undefined && execution.manifest !== "agentloop.executors.json") throw invalid("skill_declaration_manifest_invalid");
   const compatibility = root.compatibility === undefined ? undefined : record(root.compatibility, "Skill declaration compatibility");
@@ -128,7 +139,9 @@ export function parseSkillDeclaration(value: unknown): SkillDeclaration {
     schema: SKILL_DECLARATION_SCHEMA,
     identity: { name, description },
     activation: { semanticTags, intentExamples },
-    workflow: { roles, artifactKinds, sourceKinds, qaKinds, requiredSkills },
+    workflow: { roles, artifactKinds, sourceKinds, qaKinds, requiredSkills,
+      ...(requiredToolCapabilities.length ? { requiredToolCapabilities } : {}),
+      ...(optionalToolCapabilities.length ? { optionalToolCapabilities } : {}) },
     ...(requirements === undefined ? {} : { requirements }),
     ...(execution === undefined ? {} : { execution: { manifest: "agentloop.executors.json" as const } }),
     ...(compatibility === undefined || (executionProfiles.length === 0 && producesEvidenceKinds.length === 0) ? {} : {
@@ -194,6 +207,8 @@ export function declarationFromLegacyMetadata(
       sourceKinds: metadata.sourceKinds,
       qaKinds: metadata.qaKinds,
       requiredSkills: metadata.requiredSkillNames ?? [],
+      ...(metadata.requiredToolCapabilities?.length ? { requiredToolCapabilities: metadata.requiredToolCapabilities } : {}),
+      ...(metadata.optionalToolCapabilities?.length ? { optionalToolCapabilities: metadata.optionalToolCapabilities } : {}),
     },
     ...(hasExecutorManifest ? { execution: { manifest: "agentloop.executors.json" } } : {}),
     compatibility: {
@@ -242,6 +257,8 @@ export function projectSkillAgentLoopMetadata(declaration: SkillDeclaration): Sk
     ...(declaration.activation.semanticTags.length === 0 ? {} : { semanticTags: declaration.activation.semanticTags }),
     ...(declaration.activation.intentExamples.length === 0 ? {} : { intentExamples: declaration.activation.intentExamples }),
     ...(declaration.workflow.requiredSkills.length === 0 ? {} : { requiredSkillNames: declaration.workflow.requiredSkills }),
+    ...(declaration.workflow.requiredToolCapabilities?.length ? { requiredToolCapabilities: declaration.workflow.requiredToolCapabilities } : {}),
+    ...(declaration.workflow.optionalToolCapabilities?.length ? { optionalToolCapabilities: declaration.workflow.optionalToolCapabilities } : {}),
     ...(declaration.compatibility?.executionProfiles === undefined ? {} : { executionProfiles: declaration.compatibility.executionProfiles }),
     ...(declaration.compatibility?.producesEvidenceKinds === undefined ? {} : { producesEvidenceKinds: declaration.compatibility.producesEvidenceKinds }),
   };

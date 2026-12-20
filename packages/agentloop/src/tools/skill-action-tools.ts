@@ -1,3 +1,4 @@
+import { inspectToolOutput, type ToolOutput } from "../runtime/tool-output-protocol.ts";
 import { createHash } from "node:crypto";
 import { isAbsolute, relative } from "node:path";
 import type { CapabilityGrant, JsonSchema } from "../runtime/contracts.ts";
@@ -13,9 +14,35 @@ export function skillActionToolName(skill: Pick<PrivateSkill, "id" | "package">,
   return `skill_${createHash("sha256").update(JSON.stringify([skill.id, skill.package?.packageHash, executorId, actionId])).digest("hex").slice(0, 40)}`;
 }
 
+/** Only an installed application can interpret its own named action result.
+ * The returned continuation is advisory and never dispatches an operation. */
+export type SkillActionContinuation = ((input: {
+  skillName: string; executorId: string; actionId: string; stdout: string;
+  methods: readonly { name: string; sourceId: string; operation: string; capabilityIds: readonly string[] }[];
+}) => ToolOutput | undefined) & {
+  /** Application-owned assessment projection for the committed named action. */
+  readonly assessmentResult?: (method: {skillName: string; executorId: string; actionId: string}) =>
+    import("../runtime/result-assessment.ts").ResultAssessmentDefinition | undefined;
+  /** Interpret a named action only after commit. Supply the application's
+   * original installation for verification and the exact consumed sources. */
+  readonly emptyResult?: (input: {
+    skillName: string; executorId: string; actionId: string; stdout: string;
+    evidence: readonly import("../runtime/contracts.ts").AgentLoopToolEvidence[];
+    target: import("../runtime/task-intent.ts").ConversationTaskIntent["deliverables"][number];
+  }) => { packageRoot: string; sourceResultIds: readonly string[] } | undefined;
+  /** Only a host-owned method may declare ALL advised reads mandatory.
+   * The package identity, invocation and normalized output are rechecked. */
+  readonly requiredInput?: (input: {
+    skillName: string; executorId: string; actionId: string;
+    parameters: Readonly<Record<string, unknown>>; stdout: string;
+  }) => { readonly parameter: string; readonly packageRoot: string; readonly inputSha256?: string } | undefined;
+};
+
 /** Package interfaces lower to the existing command Tool, never to a second executor. */
 export function createSkillActionTools(input: {
   readonly commandTool: RuntimeTool<unknown> | undefined;
+  readonly continuation?: SkillActionContinuation;
+  readonly admittedTools?: readonly RuntimeTool[];
   readonly skills: readonly PrivateSkill[];
   readonly manifests: ReadonlyMap<string, readonly SkillExecutionEntrypoint[]>;
   readonly scope: Pick<CapabilityGrant, "actorUserId" | "runId" | "planId" | "stepId">;
@@ -37,10 +64,11 @@ export function createSkillActionTools(input: {
       const observationParameters = new WeakMap<object, Readonly<Record<string, unknown>>>();
       const schema: JsonSchema = {
         type: "object", additionalProperties: false,
-        properties: { ...Object.fromEntries(action.inputs.map(entry => [entry.name, { ...materializeSkillInputSchema(entry.schema, entry.name), description: entry.description }])),
+        properties: { ...Object.fromEntries(action.inputs.map(entry => [entry.name, { ...materializeSkillInputSchema(entry.schema, entry.name), description: entry.evidenceInput === undefined
+          ? entry.description : entry.description + " Workspace-relative file path from the receipt (optional @workspace/ prefix)." }])),
           ...(action.deliveryOutputs === undefined ? {} : { deliveryBindings: {
             type: "array", maxItems: action.deliveryOutputs.length,
-            description: "Select admitted target and formal output slot before execution. Runtime binds the complete file set using observed identities. Use [] for support-only execution.",
+            description: `Select an admitted target and formal output slot before execution. Slot IDs and their complete file path inputs: ${JSON.stringify(action.deliveryOutputs.map(slot => ({ outputId: slot.id, pathInputs: slot.pathInputs })))}. Runtime can register a fully determined selection after commit. Registration does not approve delivery. Omit or use [] for support-only execution.`,
             items: { type: "object", additionalProperties: false, required: ["targetId", "outputId"], properties: {
               targetId: { type: "string", ...(input.deliveryTargetIds?.length ? { enum: input.deliveryTargetIds } : {}) },
               outputId: { type: "string", enum: action.deliveryOutputs.map(slot => slot.id) },
@@ -59,8 +87,43 @@ export function createSkillActionTools(input: {
           throw forbidden(`Skill action ${name} is not bound to this execution scope`);
         }
       };
+      const availableMethods = (grant: CapabilityGrant) => {
+        const declared = new Set([...(skill.agentLoop?.requiredToolCapabilities ?? []), ...(skill.agentLoop?.optionalToolCapabilities ?? [])]);
+        return (input.admittedTools ?? []).flatMap(tool => {
+          if (tool.source?.transport !== "mcp" || !tool.source.toolName || !grant.allowedToolNames.has(tool.name)
+            || grant.directToolNames?.has(tool.name) === false || tool.isAvailableInGrant?.(grant) === false) return [];
+          const capabilityIds = (tool.capabilities ?? []).map(c => c.id).filter(id => declared.has(id));
+          return capabilityIds.length ? [{ name: tool.name, sourceId: tool.source.id, operation: tool.source.toolName, capabilityIds }] : [];
+        });
+      };
+      const host = input.continuation;
+      const assessmentResult = host?.assessmentResult?.({ skillName: skill.name, executorId: executor.id, actionId: action.id });
       tools.push({
         name,
+        ...(assessmentResult ? { assessmentResult } : {}),
+        ...(host?.requiredInput && action.effect === "read" && !action.deliveryOutputs?.length ? {
+          requiredResultInputs: async ({ grant, parameters, result }) => {
+            if (!isBound(grant) || !result || typeof result !== "object") return;
+            const record = result as Record<string, unknown>;
+            if (record.exitCode !== 0 || record.signal || record.truncated || record.timedOut || record.cancelled
+                || record.actionInputDiagnostic || typeof record.stdout !== "string") return;
+            const method = { skillName: skill.name, executorId: executor.id, actionId: action.id, stdout: record.stdout };
+            const binding = host.requiredInput!({ ...method, parameters });
+            if (!binding || !action.inputs.some(i => i.name === binding.parameter && !i.required)) return;
+            const { parameter } = binding;
+            const methods = availableMethods(grant);
+            const expected = host({ ...method, methods });
+            if (expected?.operation.status !== "succeeded" || expected.continuation?.state !== "ready"
+                || !expected.continuation.actions.every(item => methods.some(m => m.name === item.name))
+                || JSON.stringify(expected) !== JSON.stringify(record.toolOutput)) return;
+            // Discovery may install a read-only copy at a different path.
+            const [source, execution] = await Promise.all([binding.packageRoot, packageRoot].map(path => inspectSkillPackage(path)));
+            if (source.packageHash !== packageHash || execution.packageHash !== packageHash) return;
+            return { parameter, reads: expected.continuation.actions,
+              ...(binding.inputSha256 && action.inputs.some(i => i.name === parameter && i.evidenceInput === "immutable_workspace_artifact")
+                ? { inputSha256: binding.inputSha256 } : {}) };
+          },
+        } : {}),
         ...(action.observation === undefined ? {} : { observation: {
           selections: action.observation.selections,
           acquisition: action.observation.acquisition,
@@ -102,7 +165,8 @@ export function createSkillActionTools(input: {
         skillActionIdentity: identity,
         schemaVersion: executor.schemaVersion,
         description: `${skill.name}/${executor.id}/${action.id}: ${action.description} Result: ${action.result}`,
-        source: { id: `skill:${skill.id}:${packageHash}`, toolName: action.id, transport: "command", capabilities: [] },
+        capabilities: commandTool.capabilities,
+        source: { id: `skill:${skill.id}:${packageHash}`, toolName: action.id, transport: "command" },
         inputSchema: schema,
         // A package cannot weaken the command transport's audited effect or replay boundary.
         effect: commandTool.effect,
@@ -114,21 +178,17 @@ export function createSkillActionTools(input: {
         parse: value => {
           try {
             validateSkillInput(value, schema);
-            const parameters = value as Record<string, unknown>;
+            const parameters = { ...value as Record<string, unknown> };
             const selections = (parameters.deliveryBindings ?? []) as { targetId: string; outputId: string }[];
             if (new Set(selections.map(item => item.targetId)).size !== selections.length
               || new Set(selections.map(item => item.outputId)).size !== selections.length) throw badRequest("Select each target and complete output slot at most once");
             const outputBindings = selections.flatMap(selection => action.deliveryOutputs!.find(slot => slot.id === selection.outputId)!.pathInputs.map(name => {
-              const path = parameters[name] as string;
-              const relative = path.startsWith("@workspace/") ? path.slice("@workspace/".length) : path;
-              if (!relative || relative.startsWith("/") || relative.startsWith("@") || relative.includes("\\")
-                || relative.split("/").some(part => !part || part === "." || part === "..")) throw badRequest("Formal outputs require a workspace-relative path");
+              const relative = workspaceFilePath(parameters[name] as string, name);
               return { targetId: selection.targetId, path: relative };
             }));
-            for (const entry of action.inputs.filter(entry => entry.evidenceInput !== undefined)) {
-              if (!(parameters[entry.name] as string).startsWith("@workspace/")) throw badRequest("Evidence inputs require an explicit @workspace/<relative-path> reference", {
-                code: "invalid_tool_argument", path: `/${entry.name}`, keyword: "workspace_reference_required", expectedType: "string",
-              });
+            for (const entry of action.inputs) {
+              if (entry.evidenceInput === undefined || !Object.hasOwn(parameters, entry.name)) continue;
+              parameters[entry.name] = "@workspace/" + workspaceFilePath(parameters[entry.name] as string, entry.name);
             }
             for (const name of action.observation?.dependencyInputs ?? []) {
               if (!(parameters[name] as string).startsWith("@workspace/")) throw badRequest("Observation dependencies require an explicit @workspace reference");
@@ -152,9 +212,11 @@ export function createSkillActionTools(input: {
             throw badRequest(error.message, {
               code: "invalid_tool_argument", phase: "prepare", ...identity,
               schemaVersion: executor.schemaVersion,
+        capabilities: commandTool.capabilities,
               actionInputDiagnostic: {
                 schema: "agentloop.actionInputDiagnostic/v1", stage: "prepare", action: identity,
                 schemaVersion: executor.schemaVersion,
+        capabilities: commandTool.capabilities,
                 ...(inputDigest(value) === undefined ? {} : { inputDigest: inputDigest(value) }),
                 jsonPointer: typeof error.details?.path === "string" && error.details.path.startsWith("/") ? error.details.path : "/",
                 category: typeof error.details?.keyword === "string" ? error.details.keyword : "contract_validation",
@@ -196,7 +258,22 @@ export function createSkillActionTools(input: {
             identity, schemaVersion: executor.schemaVersion, action,
             inputDigest: value !== null && typeof value === "object" ? inputDigest(observationParameters.get(value) ?? value) : undefined,
           });
-          return { ...record,
+          let output: ToolOutput | undefined;
+          if (input.continuation && record.exitCode === 0 && typeof record.stdout === "string"
+            && !record.timedOut && !record.cancelled && !record.toolOutput && !actionInputDiagnostic) {
+            const methods = availableMethods(context.grant);
+            const names = new Set(methods.map(method => method.name));
+            const suggestion = input.continuation({ skillName: skill.name, executorId: executor.id, actionId: action.id,
+              stdout: record.stdout, methods });
+            if (suggestion) {
+              const checked = inspectToolOutput({ toolOutput: suggestion });
+              if (checked.kind === "valid" && checked.output.continuation?.actions.every(item => names.has(item.name))) output = checked.output;
+              else output = { schema: "agentloop.toolOutput/v1", operation: { status: "failed" },
+                continuation: { state: "blocked", actions: [] },
+                error: { code: "invalid_skill_continuation", message: "Named action returned an invalid or unavailable continuation.", retry: "never" } };
+            }
+          }
+          return { ...record, ...(output ? { toolOutput: output } : {}),
             ...(actionInputDiagnostic === undefined ? {} : { actionInputDiagnostic }),
             ...(repairProgress === undefined ? {} : { repairProgress }),
             ...(binding === undefined || outputs.length === 0 ? {} : { deliveryBinding: { ...binding,
@@ -318,6 +395,17 @@ async function bindSkillRepairProgress(command: RuntimeTool<unknown>, context: T
     if (captured.length !== sources.length || captured.some((source, index) => source.sha256 !== sources[index]!.sha256)) return undefined;
     return { schema: "agentloop.skillRepairProgress/v1", skill: identity, sourceRefs: captured, checks };
   } catch { return undefined; /* Unverified progress never changes the operation's original outcome. */ }
+}
+
+function workspaceFilePath(path: string, name: string): string {
+  const relative = path.startsWith("@workspace/") ? path.slice("@workspace/".length) : path;
+  if (!relative || relative.startsWith("@") || relative.includes("\\") || relative.includes("\0")
+    || /^[A-Za-z]:/u.test(relative) || relative.split("/").some(part => !part || part === "." || part === "..")) {
+    throw badRequest("Expected a workspace-relative file path", {
+      code: "invalid_tool_argument", path: '/'+name, keyword: "workspace_reference_required", expectedType: "string",
+    });
+  }
+  return relative;
 }
 
 export function renderSkillActionArguments(executor: SkillExecutionEntrypoint, action: SkillExecutionAction, parameters: Readonly<Record<string, unknown>>): string[] {

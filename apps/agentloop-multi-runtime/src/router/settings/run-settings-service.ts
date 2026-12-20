@@ -9,7 +9,7 @@ export class RunSettingsService {
   private readonly registry: AgentRegistry;
   private readonly defaults: RuntimeRunSettings;
   constructor(database: SqlConnection, registry: AgentRegistry,
-    defaults: RuntimeRunSettings = { assessmentMode: "auto_approve", promptLayout: "legacy" }) {
+    defaults: RuntimeRunSettings = { assessmentMode: "model", promptLayout: "legacy" }) {
     this.database = database; this.registry = registry; this.defaults = parseRunSettings(defaults);
   }
   async snapshot(): Promise<RunSettingsSnapshot> {

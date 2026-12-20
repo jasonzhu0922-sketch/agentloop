@@ -174,7 +174,7 @@ test("changing progress envelopes and argument order cannot evade repeated prepa
 test("full RunService recovery reuses an accepted PNG, reads the bound producing Result and never regenerates", async t => {
   const root = await workspace(t); const db = new AppDatabase(join(root, "service.db")); t.after(() => db.close());
   let produced = 0, phase = 0, repairRead = false, boundResultId = "", repairAssessed = false, recovering = false;
-  const { approvingTestAssessor } = await import("./runtime-test-helpers.ts");
+  const { approvingTestAssessor, replanTestRecovery } = await import("./runtime-test-helpers.ts");
   const runs = new RunService({ database: db, workspaceRoot: root, skills: new SkillService(db), maxSteps: 20,
     computerCommandRunner: async request => {
       produced++; await fs.mkdir(join(request.cwd, "artifacts"), { recursive: true });
@@ -190,7 +190,7 @@ test("full RunService recovery reuses an accepted PNG, reads the bound producing
         repairAssessed = true;
         const calls = input.evidence.toolCalls;
         assert.ok(calls.some(call => call.toolName === "read_result"));
-        assert.ok(calls.some(call => call.toolName === "verify_artifact_acceptance"));
+        assert.ok(input.resultSet!.entries.some(entry => entry.result.resultId === boundResultId));
         return assessment;
       }
       const result = input.evidence.toolCalls.find(call => call.toolName === "computer_run_command")!;
@@ -200,23 +200,17 @@ test("full RunService recovery reuses an accepted PNG, reads the bound producing
         failedBoundary: { stepId: "produce", missingEvidenceKinds: [], violatedSkillRequirements: [], reusableEvidenceRefs: [boundResultId],
           suggestedRepairShape: "repair_leaf", repairPrerequisite: "existing_evidence" } };
     } }),
-    planRevisionAssessorFactory: () => ({ assess: async () => ({ approved: true, feedback: "reuse existing version", evidenceRefs: [] }) }),
     recoveryPlannerFactory: () => ({ decide: async input => {
       recovering = true;
-      const { repairLeafForFailedBoundary } = await import("../src/runtime/run-service.ts");
-      const repair = repairLeafForFailedBoundary(input.plan!.steps.find(step => step.id === "produce")!, input.failedBoundary!, input.plan!.version);
-      return { actionId: input.action.id, expectedActionRevision: input.action.revision, decision: "revise_plan" as const,
-        rationale: "Reuse PNG and consume original producing Result", evidenceRefs: [boundResultId], planRevision: {
-          schema: "agentloop.outcomePlan/v2" as const, shape: "recovery_patch" as const, goal: input.plan!.goal, selectedSkillIds: [],
-          steps: [{ ...repair, id: "repair" }],
-        } };
+      return replanTestRecovery(input, { schema: "agentloop.planDraft/v2", leaves: [{ key: "remaining", objective: "Explain and deliver the already generated chart without regeneration.",
+        role: "produce", targetIds: [targetId], execution: { kind: "capabilities", capabilityIds: ["workspace_file_read", "workspace_artifact_write"] },
+        inputs: [{ kind: "result", id: boundResultId }] }] }, [boundResultId]);
     } }),
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
         mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: "Create chart", evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
         userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-        taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "create_artifact", requiresExecution: true,
-          deliverables: [{ targetId, purpose: "Chart", expectedArtifactCount: 1, action: "create", kind: "image", surface: "workspace_artifact" }] },
+        taskIntent: { operation: "create_artifact", deliverables: [{ targetId, purpose: "Chart", kind: "image" }] },
       } }] };
       if ((request.runtimeContext?.content ?? "").includes("<runtime_failure_report>")) return { content: "Stopped", finishReason: "stop", toolCalls: [] };
       if (recovering && !repairRead) {
@@ -226,6 +220,7 @@ test("full RunService recovery reuses an accepted PNG, reads the bound producing
       }
       if (phase++ === 0) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "produce-once", name: "computer_run_command",
         arguments: { command: "host", args: [], outputBindings: [{ targetId, path }] } }] };
+      if (recovering && !request.messages.some(message => message.role === "tool" && message.name === "register_artifacts")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "register-existing", name: "register_artifacts", arguments: { files: [{ path }] } }] };
       return { content: "The chart uses the recorded distribution.", finishReason: "stop", toolCalls: [] };
     } }),
   });

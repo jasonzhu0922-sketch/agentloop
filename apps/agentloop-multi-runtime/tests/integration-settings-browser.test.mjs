@@ -40,12 +40,23 @@ test('admin registers and edits MCP, selects it for Agent, configures search, re
   await page.locator('#mcp-protocol-version').selectOption('2025-03-26');
   await page.locator('#mcp-timeout').fill('15000'); await page.locator('#mcp-aliases').fill(aliases.join('\n'));
   await page.locator('#mcp-capabilities').fill(JSON.stringify(capabilities, null, 2));
+  await page.locator('#add-mcp-request-header').click();
+  await page.locator('[data-header-binding]').nth(0).locator('[data-header-name]').fill('X-XAgent-Employee-No');
+  await page.locator('[data-header-binding]').nth(0).locator('[data-header-source]').selectOption('userAttribute');
+  await page.locator('[data-header-binding]').nth(0).locator('[data-header-attribute]').selectOption('userNumber');
+  await page.locator('#add-mcp-request-header').click();
+  await page.locator('[data-header-binding]').nth(1).locator('[data-header-name]').fill('X-Static-Region');
+  await page.locator('[data-header-binding]').nth(1).locator('[data-header-value]').fill('baowu');
   await page.locator('#mcp-trust').selectOption('trusted');
   await page.locator('#mcp-auth').selectOption('query_parameter'); await page.locator('#mcp-auth-name').fill('key'); await page.locator('#mcp-secret').fill('synthetic-map-secret');
   await page.screenshot({ path: evidence + 'mcp-metadata-form.png', fullPage: true });
   await page.locator('#action-form button[type=submit]').click(); await page.locator('#form-dialog').waitFor({ state: 'hidden' });
   await page.getByText('高德地图', { exact: true }).waitFor();
   assert.equal((await integrations.adminSnapshot()).mcpServers[0].credentialConfigured, true);
+  assert.deepEqual((await integrations.adminSnapshot()).mcpServers[0].requestHeaders, [
+    { name: 'X-XAgent-Employee-No', source: 'userAttribute', attribute: 'userNumber' },
+    { name: 'X-Static-Region', source: 'static', value: 'baowu' },
+  ]);
   assert.ok(!(await page.content()).includes('synthetic-map-secret'));
   await page.screenshot({ path: evidence + 'mcp-desktop.png', fullPage: true });
   await page.getByRole('button', { name: '编辑', exact: true }).click(); assert.equal(await page.locator('#mcp-secret').inputValue(), '');
@@ -53,15 +64,19 @@ test('admin registers and edits MCP, selects it for Agent, configures search, re
   assert.equal(await page.locator('#mcp-timeout').inputValue(), '15000');
   assert.equal(await page.locator('#mcp-aliases').inputValue(), aliases.join('\n'));
   assert.deepEqual(JSON.parse(await page.locator('#mcp-capabilities').inputValue()), capabilities);
+  assert.equal(await page.locator('[data-header-binding]').count(), 2);
+  assert.equal(await page.locator('[data-header-binding]').nth(0).locator('[data-header-source]').inputValue(), 'userAttribute');
+  assert.equal(await page.locator('[data-header-binding]').nth(0).locator('[data-header-attribute]').inputValue(), 'userNumber');
+  assert.equal(await page.locator('[data-header-binding]').nth(1).locator('[data-header-value]').inputValue(), 'baowu');
   await page.locator('#mcp-capabilities').fill('{broken'); await page.locator('#action-form button[type=submit]').click();
   await page.locator('#form-error').getByText('能力声明必须是有效的 JSON 数组。', { exact: true }).waitFor();
   await page.locator('#mcp-capabilities').fill(JSON.stringify(capabilities, null, 2));
   await page.locator('#mcp-name').fill('高德地图服务'); await page.locator('#action-form button[type=submit]').click(); await page.locator('#form-dialog').waitFor({ state: 'hidden' });
-  await page.goto(origin + '/admin/agents?agent=example'); await page.locator('#agent-dialog').waitFor({ state: 'visible' });
+  await page.goto(origin + '/admin/agents?agent=example'); await page.locator('#agent-dialog').waitFor({ state: 'visible' }); await page.getByRole('tab', { name: '配置', exact: true }).click();
   await page.locator('[data-mcp-key="amap-maps"]').check(); await page.getByRole('button', { name: '保存 Agent 配置', exact: true }).click();
   await page.waitForFunction(() => document.querySelector('#toast')?.textContent.includes('Agent 配置已保存'));
   assert.deepEqual((await registry.agentSettings('example')).mcpServerKeys, ['amap-maps']);
-  const hostServer = (await integrations.forHost('example')).mcpServers[0];
+  const hostServer = (await integrations.forHost('example', false, true)).mcpServers[0];
   assert.equal(hostServer.auth.value, 'synthetic-map-secret');
   assert.deepEqual(hostServer.aliases, aliases); assert.deepEqual(hostServer.capabilities, capabilities); assert.equal(hostServer.timeoutMs, 15000); assert.equal(hostServer.protocolVersion, '2025-03-26');
   await page.screenshot({ path: evidence + 'agent-selection.png', fullPage: true });

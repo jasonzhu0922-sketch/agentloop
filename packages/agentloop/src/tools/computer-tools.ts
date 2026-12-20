@@ -1,7 +1,9 @@
+import { builtinToolCapabilities } from "../planning/capability-catalog.ts";
+import { objectJsonSchema as objectSchema } from "../shared/json-schema.ts";
 import { delegatedSkillAction, revalidateDelegatedSkillAction } from "./tool-registry.ts";
 import { jsonQueryReadState } from "../runtime/json-read-state.ts";
 import { jsonSourceRead, projectJsonQueryNavigation, type JsonSourceQuery } from "../runtime/json-read-continuation.ts";
-import { createTableTools } from "./table-tools.ts";
+import { createTableTools, tableReadSchema, parseTableRead, readTables } from "./table-tools.ts";
 import { createHash } from "node:crypto";
 import { badRequest } from "../shared/errors.ts";
 import { requireRecord, requireString } from "../shared/validation.ts";
@@ -28,18 +30,20 @@ const DEFAULT_COMMAND_TIMEOUT_MS = 30_000;
 const MIN_COMMAND_TIMEOUT_MS = 100;
 const MAX_COMMAND_TIMEOUT_MS = 300_000;
 const COMMAND_INPUT_SCHEMA = objectSchema(["command", "args"], {
-  command: { type: "string", maxLength: 200 },
+  command: { type: "string", maxLength: 200, description: "Bare executable name, without a path or shell syntax." },
   args: {
     type: "array",
     maxItems: MAX_COMMAND_ARGUMENTS,
+    description: "Separate argv values; no shell expansion. Use @workspace task paths and Runtime-provided AGENTLOOP_SKILL_ROOT_* for Skill assets, never @skills/@visible file arguments. Write scripts first instead of passing a large inline program; data artifacts are not interpreter entrypoints.",
     items: { type: "string", maxLength: MAX_COMMAND_ARGUMENT_CHARACTERS },
   },
-  cwd: { type: "string" },
-  timeoutMs: { type: "integer", minimum: MIN_COMMAND_TIMEOUT_MS, maximum: MAX_COMMAND_TIMEOUT_MS },
+  cwd: { type: "string", description: "Relative authorized workspace/Skill/visible command root; defaults to ." },
+  timeoutMs: { type: "integer", minimum: MIN_COMMAND_TIMEOUT_MS, maximum: MAX_COMMAND_TIMEOUT_MS, description: `Milliseconds; defaults to ${DEFAULT_COMMAND_TIMEOUT_MS}.` },
   computationInputs: {
     type: "array",
     minItems: 1,
     maxItems: 32,
+    description: "Exact immutable workspace data dependencies in order; exclude executable source, interpreter entrypoint and package scripts. Stdout must be one agentloop.commandComputation/v1 object with matching inputRefs and nonempty facts. Omit for file generation/modification and external-source actions with their own receipt unless they also consume workspace data.",
     items: objectSchema(["path"], {
       path: { type: "string", maxLength: 4_000 },
     }),
@@ -47,6 +51,7 @@ const COMMAND_INPUT_SCHEMA = objectSchema(["command", "args"], {
   outputBindings: {
     type: "array",
     maxItems: 64,
+    description: "Exact possible final paths bound to existing admitted targets; paths for one target form its complete atomic set. Use [] for support-only work. Stdout cannot create targets.",
     items: objectSchema(["targetId", "path"], {
       targetId: { type: "string", minLength: 1, maxLength: 128 },
       path: { type: "string", maxLength: 4_000 },
@@ -63,7 +68,8 @@ const MAX_WRITE_CONTENT_CHARACTERS = 48_000;
 
 interface FileReadInput {
   path: string;
-  kind: "text" | "lines" | "characters" | "json" | "metadata";
+  kind: "text" | "lines" | "characters" | "json" | "metadata" | "tables";
+  tableRead?: ReturnType<typeof parseTableRead>;
   expectedSha256?: string;
   offset?: number;
   limit?: number;
@@ -83,9 +89,9 @@ const JSON_QUERY_SCHEMA = objectSchema(["pointer"], {
 });
 
 const FILE_READ_SCHEMA = objectSchema(["path"], {
-  path: { type: "string", minLength: 1, maxLength: 4_000 },
-  expectedSha256: { type: "string", pattern: "^[a-f0-9]{64}$" },
-  select: { oneOf: [
+  path: { type: "string", minLength: 1, maxLength: 4_000, description: "Relative workspace or authorized @skills/<name> path." },
+  expectedSha256: { type: "string", pattern: "^[a-f0-9]{64}$", description: "Pin the exact file version; not a patch revision handle." },
+  select: { description: "Omit for text. metadata reads physical bytes/hash without binary decoding; lines use 1-based startLine, characters use 0-based offsets. json without queries profiles structure, with queries selects exact values.", oneOf: [
     objectSchema(["kind", "startLine"], {
       kind: { const: "lines" }, startLine: { type: "integer", minimum: 1 }, lineCount: { type: "integer", minimum: 1, maximum: 2_000 },
     }),
@@ -100,6 +106,7 @@ const FILE_READ_SCHEMA = objectSchema(["path"], {
         description: "Copy from nextRead to resume the same pinned file after its current omitted value. Each selector is reauthorized; this is not a grant." },
     }),
     objectSchema(["kind"], { kind: { const: "metadata" } }),
+    tableReadSchema,
   ] },
 });
 FILE_READ_SCHEMA.$defs = { jsonReadQuery: JSON_QUERY_SCHEMA };
@@ -120,6 +127,7 @@ function parseFileRead(value: unknown): FileReadInput {
   if (record.select !== undefined) {
     if (legacy) throw badRequest("select cannot be combined with legacy line or character windows");
     const select = requireRecord(record.select, "select");
+    if (select.kind === "tables") return { ...base, kind: "tables", tableRead: parseTableRead({ path, sha256: expectedSha256 }, select) };
     if (select.kind === "metadata") {
       assertReadKeys(select, ["kind"], "select");
       return { ...base, kind: "metadata" };
@@ -147,7 +155,7 @@ function parseFileRead(value: unknown): FileReadInput {
       return { ...base, kind: "json", queries: parseJsonReadQueries(queries),
         resumeQueries: resume?.length ? parseJsonReadQueries(resume, 64) : undefined };
     }
-    throw badRequest("select.kind must be metadata, lines, characters, or json");
+    throw badRequest("select.kind must be metadata, lines, characters, json or tables");
   }
   // Historical calls remain executable; only the canonical select schema is advertised.
   if (record.characterOffset !== undefined || record.characterLimit !== undefined) {
@@ -158,6 +166,16 @@ function parseFileRead(value: unknown): FileReadInput {
   if (record.ranges !== undefined && (record.offset !== undefined || record.limit !== undefined)) throw badRequest("ranges cannot be combined with offset or limit");
   return { ...base, kind: legacy ? "lines" : "text", offset: optionalPositiveInteger(record.offset, "offset"),
     limit: optionalPositiveInteger(record.limit, "limit"), ranges: parseReadRanges(record.ranges) };
+}
+
+function fileReadAssessment(value: unknown): import("../runtime/result-assessment.ts").ResultAssessmentDefinition | undefined {
+  const record = value as Record<string, unknown>;
+  if (record.schema !== "agentloop.jsonRead/v1" || !Array.isArray(record.queries) || !record.queries.length) return undefined;
+  return { kind: "result", selections: [
+    { role: "scope", pointer: "/path" }, { role: "scope", pointer: "/sha256" },
+    // The selector and continuation describe the actual provided data range.
+    { role: "value", pointer: "/queries" }, { role: "caveats", pointer: "/caveats" },
+  ] };
 }
 
 function fileReadCall(path: string, expectedSha256: string, select: Record<string, unknown>) {
@@ -258,6 +276,8 @@ export function createComputerTools(
 ): RuntimeTool<unknown>[] {
   const tools: RuntimeTool<unknown>[] = [
     {
+      scopeRole: "base",
+      capabilities: builtinToolCapabilities("workspace_file_read"),
       name: "computer_list_directory",
       effect: "read",
       description: "List entries under the configured workspace root or an authorized read-only @skills/<skill-name> root. path must be relative to an authorized root; absolute paths are rejected.",
@@ -268,16 +288,20 @@ export function createComputerTools(
       execute: async (context, value) => executorForContext(executor, context).listDirectory((value as { path: string }).path),
     },
     {
+      scopeRole: "base",
+      capabilities: builtinToolCapabilities("workspace_file_read", "workspace_structured_artifact_read"),
       name: "computer_read_file",
+      workspaceOutput: "table_inspection",
       effect: "read",
       // A verified 12000-character window can expand sixfold in JSON escaping.
       // Keep serialization from corrupting a window already bounded by the reader.
       maxResultCharacters: CONTENT_REFERENCE_WINDOW_CHARACTERS * 6 + 32_000,
-      description: "Read UTF-8 workspace or @skills/<name>/ files using a relative path. Omit select for text; select.kind=metadata observes physical bytes/sha256 without decoding binary files; other selectors choose lines (1-based), characters (0-based, max 12000), or json (profile without queries; JSON Pointer queries with 0-based itemOffset/itemCount for arrays, propertyOffset/propertyCount for objects, characterOffset/characterCount for strings). Empty pointer selects the JSON root. Copy the complete nextRead for continuation: it fills omitted current values before later pages. Select other relevant pointers directly when sufficient. expectedSha256 pins that file version. Keep revisionId as baseRevisionId for later patches. Use read_result for committed Runtime evidence.",
+      description: "Read exact workspace or authorized Skill file windows with version pinning. Use read_result for committed evidence; uploads and visible directories have separate readers. Copy nextRead for omitted values and continuation; preserve revisionId for patches." ,
       inputSchema: FILE_READ_SCHEMA,
       executionMode: "parallel",
       replaySafe: true,
       parse: parseFileRead,
+      assessmentResult: fileReadAssessment,
       observation: {
         capture: async (context, value) => {
           const input = value as FileReadInput;
@@ -293,7 +317,7 @@ export function createComputerTools(
           const record = result as Record<string, unknown>;
           // This reader owns its protocol: operation/revision/receipt IDs stay
           // in the saved Result, outside observation equivalence.
-          const keys = ["queries", "content", "root", "sheets", "bytes", "decoding", "truncated", "totalLines", "offset", "returnedLines", "characterOffset", "returnedCharacters", "nextOffset", "nextCharacterOffset"];
+          const keys = ["tables", "tableCount", "coverage", "queries", "content", "root", "sheets", "bytes", "decoding", "truncated", "totalLines", "offset", "returnedLines", "characterOffset", "returnedCharacters", "nextOffset", "nextCharacterOffset"];
           return keys.filter(key => record[key] !== undefined).map(key => ({ pointer: `/${key}`,
             role: ["truncated", "nextOffset", "nextCharacterOffset", "totalLines"].includes(key) ? "completeness" : "value" } as ObservationSelection));
         },
@@ -301,6 +325,15 @@ export function createComputerTools(
       execute: async (context, value) => {
         const input = value as FileReadInput;
         const scoped = executorForContext(executor, context);
+        if (input.kind === "tables") {
+          const result = await readTables(scoped, input.tableRead!);
+          const receipt = JSON.stringify(result);
+          const budget = context.readAdmission;
+          if (budget && (budget.fits && !budget.fits(receipt) || budget.commit && !budget.commit(receipt)
+            || !budget.commit && budget.take(receipt.length) < receipt.length))
+            throw badRequest("Table window exceeds read capacity. Reduce tableCount or sampleRecords", { reason: "read_capacity_insufficient" });
+          return result;
+        }
         if (input.kind === "json") return readJsonFile(scoped, input, context.readAdmission);
         if (input.kind === "metadata") {
           const result = await scoped.inspectFile(input.path);
@@ -350,17 +383,15 @@ export function createComputerTools(
       },
     },
     {
+      scopeRole: "base",
+      capabilities: builtinToolCapabilities("workspace_file_read"),
       name: "computer_find_files",
       effect: "read",
-      description: [
-        "Find files under the configured workspace root or an authorized read-only @skills/<skill-name> root using a glob pattern; respects root containment and skips .git and node_modules.",
-        "Use this for low-noise discovery before reading files or running commands.",
-        "path is optional and relative to an authorized root; pattern supports *, **, and ?; limit defaults to 1000.",
-      ].join(" "),
+      description: "Find workspace or authorized read-only Skill files by glob before reading them. Enforces root containment and skips .git and node_modules.",
       inputSchema: objectSchema(["pattern"], {
-        pattern: { type: "string" },
-        path: { type: "string" },
-        limit: { type: "integer", minimum: 1, maximum: 10_000 },
+        pattern: { type: "string", description: "Glob supporting *, ** and ?." },
+        path: { type: "string", description: "Authorized-root-relative directory; omitted or empty means ." },
+        limit: { type: "integer", minimum: 1, maximum: 10_000, description: "Maximum returned matches; defaults to 1000." },
       }),
       executionMode: "parallel",
       replaySafe: true,
@@ -378,6 +409,8 @@ export function createComputerTools(
       },
     },
     {
+      scopeRole: "delivery",
+      capabilities: builtinToolCapabilities("artifact_acceptance"),
       name: "verify_artifact_acceptance",
       artifactVerification: acceptanceService.capabilities(),
       effect: "read",
@@ -438,15 +471,17 @@ export function createComputerTools(
       },
     },
     {
+      scopeRole: "base",
+      capabilities: builtinToolCapabilities("workspace_file_read"),
       name: "computer_search_text",
       effect: "read",
-      description: "Use this pure-text search tool for literal text under workspace or authorized read-only @skills roots; path is relative. Use it when a plain-text location is unknown. For JSON use computer_read_file; for committed evidence use read_result. contextBefore/contextAfter are line counts from 0 through 20, never character counts, offsets, or tokens; maxMatches is 1 through 200.",
+      description: "Pure-text search in workspace or authorized read-only Skill files. For structured JSON use computer_read_file; for committed Runtime evidence use read_result.",
       inputSchema: objectSchema(["path", "query"], {
-        path: { type: "string" },
-        query: { type: "string" },
+        path: { type: "string", description: "Path relative to an authorized workspace or Skill root." },
+        query: { type: "string", description: "Literal text; not a regular expression." },
         maxMatches: { type: "integer", minimum: 1, maximum: 200 },
-        contextBefore: { type: "integer", minimum: 0, maximum: 20 },
-        contextAfter: { type: "integer", minimum: 0, maximum: 20 },
+        contextBefore: { type: "integer", minimum: 0, maximum: 20, description: "Context lines before each match." },
+        contextAfter: { type: "integer", minimum: 0, maximum: 20, description: "Context lines after each match." },
       }),
       executionMode: "parallel",
       replaySafe: true,
@@ -471,21 +506,20 @@ export function createComputerTools(
     },
     ...createTableTools(executor, executorForContext),
     {
+      scopeRole: "base",
+      capabilities: builtinToolCapabilities("workspace_artifact_write"),
       name: "computer_write_file",
+      createsArtifactsFromContent: true,
       effect: "write",
       boundedContent: {
         field: "content", targetField: "path",
       },
-      description: [
-        "Create, overwrite, or append a UTF-8 workspace file; requires dangerous-tool consent. path is relative to the workspace root. Use only mode for write behavior: create (default), overwrite, or append; append requires an existing file and adds no separator or newline.",
-        "Keep content within the schema character bound. The current output budget is in Runtime context: allow room for JSON escaping, write a fitting file in one call, and proactively split long or uncertain content after each successful receipt. Chunks form ONE final file and may have incomplete syntax. Never repeat committed chunks; append preserves boundary bytes exactly. Use computer_patch_file with the current revisionId for insertion before the tail.",
-        "This Tool can author HTML/CSS/JS and complete files such as paginated pages or dashboards. deliveryTargetId selects an existing admitted final target; omit for support files. The result revisionId, not sha256, is the baseRevisionId for a patch. The receipt gives bytes/hash and bounded write-after-inspection evidence; that proves file state, not semantic completion. Run verify_artifact_acceptance for generic file checks, required Skill content/render checks separately, and register intended user deliverables.",
-      ].join(" "),
-      inputSchema: objectSchema(["path", "content"], {
+      description: "Write UTF-8 workspace files. Receipts prove file state; semantic acceptance and delivery registration are separate." ,
+      inputSchema: objectSchema(["path", "mode", "content"], {
         path: { type: "string" },
-        content: { type: "string", maxLength: MAX_WRITE_CONTENT_CHARACTERS },
-        mode: { type: "string", enum: ["create", "overwrite", "append"] },
-        deliveryTargetId: { type: "string", minLength: 1, maxLength: 128 },
+        mode: { type: "string", enum: ["create", "overwrite", "append"], description: "create requires a new path; overwrite replaces the whole file; append requires an existing file and adds the exact tail with no separator or newline. After a successful chunk, append only new content; never repeat committed bytes." },
+        content: { type: "string", maxLength: MAX_WRITE_CONTENT_CHARACTERS, description: "UTF-8 text within the current output budget including JSON escaping. Split large content after each successful receipt; chunks form one file and may have incomplete syntax. Never repeat committed chunks." },
+        deliveryTargetId: { type: "string", minLength: 1, maxLength: 128, description: "Existing admitted final target; omit for support files." },
       }),
       executionMode: "exclusive",
       replaySafe: false,
@@ -533,42 +567,35 @@ export function createComputerTools(
       },
     },
     {
+      scopeRole: "base",
+      capabilities: builtinToolCapabilities("workspace_artifact_write"),
       name: "computer_patch_file",
       effect: "write",
-      description: [
-        "Patch an existing UTF-8 text file under the workspace root as one validated transaction of exact, revision-bound line hunks; requires dangerous-tool consent.",
-        "Use this for local repairs to an existing artifact or generated source file instead of rewriting the whole file with computer_write_file.",
-        "path must be relative to the workspace root; absolute paths and read-only virtual roots are rejected.",
-        "baseRevisionId is required. Obtain it by reading or writing this exact workspace file in the current Run; it is an opaque server handle, never a content hash.",
-        "Each hunk has exact expectedLines copied from that read and exact replacementLines. Normally provide a 1-indexed startLine; for a non-empty expectedLines block whose location may have shifted, use match=\"unique\" and the Runtime will apply it only when that block occurs exactly once.",
-        "Line strings are preserved byte-for-byte, including indentation, trailing spaces, and empty strings. Do not include newline characters inside a line string.",
-        "All hunks are validated against the same revision before any write; they must be ordered by strictly increasing startLine and must not overlap. Any mismatch rejects the entire patch without changing the file.",
-        "This is a surgical edit: at most 64 hunks and 50000 total expected/replacement characters are accepted. For a larger new file body, use computer_write_file with the complete intended replacement or a purpose-built materialization Tool.",
-        "Do not pass a hash or derive a version from any tool-result hash. If the revision is stale, reread the file and use its new revisionId.",
-        "A failed patch may return patchRecovery with bounded current content, exact anchor candidates, and current.revisionId. Review that content and form new hunks; do not replay old hunks by swapping their revision. Read only missing target ranges if recovery content is insufficient. Successful patches return the next revisionId.",
-        "When this patch advances the final instance of one Runtime-admitted delivery target, pass its deliveryTargetId; omit it for process/support files.",
-        "The result includes schema agentloop.filePatch/v2, before/after sha256 and byte counts, hunk line metadata, final inspection, and a standard artifactReceipt. Run verify_artifact_acceptance for generic file checks and required content/render checks independently. To deliver the patched version, call register_artifacts.",
-      ].join(" "),
+      description: "Repair an existing workspace text file atomically with exact revision-bound line hunks. Validation failure leaves the file unchanged. Successful patches return the next revisionId; delivery registration is separate." ,
       inputSchema: objectSchema(["path", "hunks", "baseRevisionId"], {
         path: { type: "string" },
         hunks: {
           type: "array",
           minItems: 1,
           maxItems: 64,
+          description: "At most 50000 total expected/replacement characters. Ordered nonoverlapping hunks reference the same pinned revision. Lines preserve exact bytes and contain no newline characters. After failure, review returned patchRecovery before forming new hunks; never swap only the revision handle.",
           items: {
-            type: "object",
-            additionalProperties: false,
-            required: ["expectedLines", "replacementLines"],
-            properties: {
-              startLine: { type: "integer", minimum: 1 },
-              match: { type: "string", enum: ["unique"] },
-              expectedLines: { type: "array", maxItems: 2_000, items: { type: "string", maxLength: 50_000 } },
-              replacementLines: { type: "array", maxItems: 2_000, items: { type: "string", maxLength: 50_000 } },
-            },
+            // Complete branches survive SDK JSON-Schema -> Zod -> provider conversion.
+            oneOf: (["startLine", "match"] as const).map(locator => ({
+              type: "object", additionalProperties: false,
+              required: [locator, "expectedLines", "replacementLines"],
+              properties: {
+                ...(locator === "startLine"
+                  ? { startLine: { type: "integer", minimum: 1, description: "1-based line in the pinned revision; omit match." } }
+                  : { match: { type: "string", enum: ["unique"], description: "Find a non-empty expectedLines block occurring exactly once; omit startLine." } }),
+                expectedLines: { type: "array", maxItems: 2_000, ...(locator === "match" ? { minItems: 1 } : {}), items: { type: "string", maxLength: 50_000 } },
+                replacementLines: { type: "array", maxItems: 2_000, items: { type: "string", maxLength: 50_000 } },
+              },
+            })),
           },
         },
-        baseRevisionId: { type: "string", pattern: "^rev_[a-f0-9]{32}$" },
-        deliveryTargetId: { type: "string", minLength: 1, maxLength: 128 },
+        baseRevisionId: { type: "string", pattern: "^rev_[a-f0-9]{32}$", description: "Opaque revisionId from reading/writing this exact workspace file in the current Run, never sha256. After stale revision, inspect current content and form new hunks." },
+        deliveryTargetId: { type: "string", minLength: 1, maxLength: 128, description: "Existing admitted final target; omit for support files." },
       }),
       executionMode: "exclusive",
       replaySafe: false,
@@ -614,14 +641,19 @@ export function createComputerTools(
       },
     },
     {
+      scopeRole: "base",
+      capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"),
       name: "computer_run_command",
+      createsArtifactsFromContent: true,
       effect: "write",
-      description: `Run a bare executable with args as a separate argv array, without a shell; requires dangerous-tool consent. command has no path or shell syntax. cwd is relative to an authorized workspace, directly executable Skill, or visible-directory root. Use @workspace/... for task paths; Skill assets use the Runtime-provided AGENTLOOP_SKILL_ROOT_* environment variable. Never access paths outside listed roots or pass @skills/@visible aliases as file arguments. Do not run a structured data artifact as an interpreter entrypoint or pass a large inline program; write scripts with computer_write_file first.
-
-For computations over immutable workspace data, declare each exact data path in computationInputs; never include the interpreter entrypoint, executable source file, or package-owned Skill script. Stdout must be one agentloop.commandComputation/v1 JSON object with matching inputRefs in the same order and non-empty facts. Do not infer source identity from stdout. An external-source Skill action with its own evidenceReceipt omits computationInputs unless it also consumes declared workspace data. File generation or modification is not an immutable-input computation: omit computationInputs and inspect exitCode/fileChanges before retrying an operation with a computationEvidenceFailure.
-
-For possible final deliverables, declare outputBindings for every exact path; paths for one target form its complete atomic file set. Pass [] for support-only work. Runtime selects existing targets and records omitted/partial bindings; stdout cannot create targets. Use fileChanges from the result instead of inferring files from stdout. Exact stdout/stderr remains in the committed Result; retrieve it using the same resultRef with read_result and /stdout or /stderr windows. Do not rerun solely to recover omitted output. timeoutMs is optional (default ${DEFAULT_COMMAND_TIMEOUT_MS}; range ${MIN_COMMAND_TIMEOUT_MS}-${MAX_COMMAND_TIMEOUT_MS}).`,
+      description: "Run an executable without a shell in the authorized standard executor. Inspect exitCode and fileChanges; recover omitted stdout/stderr from its committed Result instead of replaying an action. Unknown effects require reconciliation before retry." ,
       inputSchema: COMMAND_INPUT_SCHEMA,
+      assessmentResult: value => (value as { computationReceipt?: { schema?: string } }).computationReceipt?.schema === "agentloop.commandComputationReceipt/v1"
+        ? { kind: "result", selections: [
+          { role: "value", pointer: "/computationReceipt/facts" },
+          { role: "scope", pointer: "/computationReceipt/sourceRefs" },
+          { role: "caveats", pointer: "/computationReceipt/caveats" },
+        ] } : undefined,
       executionMode: "exclusive",
       replaySafe: false,
       executionTimeoutMs: (value) => (value as { timeoutMs: number }).timeoutMs,
@@ -1104,6 +1136,7 @@ function argumentPath(field: string): string {
 function createDriverTools(driver: ComputerDriver): RuntimeTool<unknown>[] {
   return [
     {
+      capabilities: builtinToolCapabilities("custom_tool_call"),
       name: "computer_snapshot",
       effect: "read",
       description: "Capture the current computer screen", inputSchema: objectSchema([], {}),
@@ -1111,6 +1144,7 @@ function createDriverTools(driver: ComputerDriver): RuntimeTool<unknown>[] {
       execute: async (context) => driver.snapshot(context.signal),
     },
     {
+      capabilities: builtinToolCapabilities("custom_tool_call"),
       name: "computer_click",
       effect: "write",
       description: "Click screen coordinates", inputSchema: objectSchema(["x", "y"], { x: { type: "number" }, y: { type: "number" } }),
@@ -1215,8 +1249,4 @@ function requireExactPatchLines(value: unknown, field: string): string[] {
     if (/[\r\n]/u.test(line)) throw badRequest(`${field}[${index}] must not contain line terminators`);
     return line;
   });
-}
-
-function objectSchema(required: readonly string[], properties: Record<string, unknown>): Record<string, unknown> {
-  return { type: "object", additionalProperties: false, required, properties };
 }

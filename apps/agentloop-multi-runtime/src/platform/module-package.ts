@@ -10,7 +10,7 @@ function inside(root: string, path: string): string {
   const result = resolve(root, path); if (!result.startsWith(root + sep)) throw new PlatformError("invalid_module_path", 400); return result;
 }
 /** Explicit reviewed source allowlist only. Never bundles config/secrets/state or a whole business app. */
-export async function materializeExternalModule(input: { sourceRoot: string; destination: string; files: readonly string[]; entry: { path: string; content: string }; generatedFiles?: readonly { path: string; content: string }[] }): Promise<{ inventorySha256: string; inventoryPath: string; entryPath: string }> {
+export async function materializeExternalModule(input: { sourceRoot: string; destination: string; files: readonly string[]; entry: { path: string; content: string }; generatedFiles?: readonly { path: string; content: string }[] }): Promise<{ inventorySha256: string; inventoryPath: string; entryPath: string; packagedAt: number }> {
   const sourceRoot = await realpath(input.sourceRoot); let destination = resolve(input.destination);
   await mkdir(destination, { mode: 0o700 }); // exclusive destination: no overwrite of previous releases
   destination = await realpath(destination);
@@ -34,7 +34,7 @@ export async function materializeExternalModule(input: { sourceRoot: string; des
   const document: ModuleInventory = { schema: "agentloop.moduleInventory/v1", entry: input.entry.path, files: inventory.sort((a, b) => a.path.localeCompare(b.path)) };
   const raw = canonicalJson(document); const inventoryPath = resolve(destination, "module-inventory.json");
   await writeFile(inventoryPath, raw, { flag: "wx", mode: 0o600 });
-  return { inventorySha256: digest(raw), inventoryPath, entryPath };
+  return { inventorySha256: digest(raw), inventoryPath, entryPath, packagedAt: Date.now() };
 }
 export async function verifyExternalModule(inventoryPath: string, expectedSha256: string): Promise<string> {
   const path = await realpath(inventoryPath); const root = dirname(path); const raw = await readFile(path);

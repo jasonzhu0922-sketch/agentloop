@@ -44,7 +44,7 @@ contract:
 
 1. 确定期间：完整起止月直接使用；否则按服务器时间推导，无时间信息用上月。
 2. 不传公司参数，执行批量取数并附加 `--insights-only`：
-   `python banned-supplier-report/scripts/fetch_connector_inputs.py --period-start <YYYYMM> --period-end <YYYYMM> --workers 32 --insights-only`
+   `python banned-supplier-report/scripts/fetch_mcp_inputs.py --period-start <YYYYMM> --period-end <YYYYMM> --workers 32 --insights-only`
 3. 原样执行取数结果中的 `next_command`，生成批量洞察 JSON。
 4. 读取生成时间最新的 `insights_batch_<期间>.json`，严格按字段回答。
 5. 有数据时只交付关键结论，并在结尾问：`是否需要生成对应的报告？（是/否）`。
@@ -57,7 +57,7 @@ contract:
 
 1. 确定期间：完整起止月直接使用；否则按服务器时间推导，无时间信息用上月。
 2. 执行批量取数，不要附加 `--insights-only`：
-   - 未指定公司：`python banned-supplier-report/scripts/fetch_connector_inputs.py --period-start <YYYYMM> --period-end <YYYYMM> --workers 32`
+   - 未指定公司：`python banned-supplier-report/scripts/fetch_mcp_inputs.py --period-start <YYYYMM> --period-end <YYYYMM> --workers 32`
    - 指定多个公司：在上述命令中增加 `--company-code <CODE1>,<CODE2>`
 3. 原样执行取数结果中的 `next_command`，生成批量报告和交付 ZIP。
 4. 读取本次生成的批量洞察 JSON，原样引用其中的 `conclusion` 字段作为简要结论。
@@ -72,8 +72,8 @@ contract:
 1. 确定期间：完整起止月直接使用；否则按服务器时间推导，无时间信息用上月。
 2. 公司简称必须通过 `--company-name` 交给取数脚本解析；唯一命中后自动解析公司代码。多个命中时请用户补充公司代码。
 3. 执行单公司取数，不要附加 `--insights-only`：
-   `python banned-supplier-report/scripts/fetch_connector_inputs.py --company-name <简称> --period-start <YYYYMM> --period-end <YYYYMM>`
-   明确代码时使用：`python banned-supplier-report/scripts/fetch_connector_inputs.py --company-code <COMPANY_CODE> --period-start <YYYYMM> --period-end <YYYYMM>`
+   `python banned-supplier-report/scripts/fetch_mcp_inputs.py --company-name <简称> --period-start <YYYYMM> --period-end <YYYYMM>`
+   明确代码时使用：`python banned-supplier-report/scripts/fetch_mcp_inputs.py --company-code <COMPANY_CODE> --period-start <YYYYMM> --period-end <YYYYMM>`
 4. 原样执行取数结果中的 `next_command`，生成单家报告和交付 ZIP。ZIP 内部 DOCX 文件名使用 UTF-8（ZIP EFS 标志，bit 11）写入。
 5. 读取该报告工作目录下的 insight JSON，原样引用其中的 `conclusion` 字段作为简要结论。
 6. 最终交付 `OUTPUT_FILE:<单家报告ZIP路径>`，不再询问是否需要报告。
@@ -89,7 +89,7 @@ contract:
 - insight JSON 已有专用统计字段时必须原样采用（如 `vendor_count`、`bill_count`、`data_missing_bill_count`），不得重算；当且仅当字段缺失时可基于 `bills`、`vendor_summary` 或 `company_summary` 推测。回答时无需透露具体字段名称。
 - 分析提问只交付 JSON 和关键结论；报告请求必须交付 `OUTPUT_FILE:<zip>`。
 - 只要查询到数据且最终未交付报告（没有 `OUTPUT_FILE:`），结果最后必须问：`是否需要生成对应的报告？（是/否）`；已交付报告则不再追问。
-- Connector 调用成功但业务结果为空时，突出回答：`**结论：该期间对应报表无数据**`；不得表述为“查询失败”或“接口异常”，也不必再询问是否需要生成报告。
+- MCP 调用成功但业务结果为空时，突出回答：`**结论：该期间对应报表无数据**`；不得表述为“查询失败”或“接口异常”，也不必再询问是否需要生成报告。
 
 ## 文档
 

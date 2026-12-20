@@ -22,9 +22,25 @@ function node(tag, className, text) {
   if (text !== undefined) result.textContent = text;
   return result;
 }
+let modelDisplayNames = new Map();
 const artifactWorkspace = createArtifactWorkspace({ element, api, onOpen: () => details(true) });
 const view = createConversationView({ container: element('transcript'), scroll: element('conversation-scroll'), status,
+  modelDisplayName: key => modelDisplayNames.get(key),
   onHumanLoopResponse: respondHumanLoop,
+  onHumanLoopUpload: async (id, files) => {
+    const run = turns.get(id)?.run;
+    if (!run) throw new Error('任务已变化，请重新打开对话');
+    const refs = [];
+    for (const file of files) {
+      if (!file.size || file.size > 4 * 1024 * 1024) throw new Error('附件必须为 1 字节至 4 MiB。');
+      const bytes = new Uint8Array(await file.arrayBuffer()); let binary = '';
+      for (const byte of bytes) binary += String.fromCharCode(byte);
+      const { source } = await api(`/api/sources?runtimeId=${encodeURIComponent(run.runtimeId || 'desktop-default')}`,
+        { conversationId: run.conversationId, originalName: file.name, contentBase64: btoa(binary) });
+      refs.push(source.id);
+    }
+    return refs;
+  },
   onArtifact(id, artifactId) { selectedRunId = id; renderTurns(); renderDetails(); artifactWorkspace.select(artifactId); } });
 function renderTurns(forceBottom = false) {
   element('empty-state').hidden = orderedRunIds.length > 0 || Boolean(pending);
@@ -32,13 +48,11 @@ function renderTurns(forceBottom = false) {
 }
 function renderDetails() {
   const turn = turns.get(selectedRunId);
-  element('events').textContent = turn?.events.slice(-200).map(event => `${event.seq} ${event.type} ${JSON.stringify(event.data)}`).join('\n') || '尚无事件';
   artifactWorkspace.render(turn && !artifactsVisible(turn) ? { ...turn, artifacts: [] } : turn, runtimeId || 'desktop-default');
 }
 function details(open) {
   element('details').hidden = !open; element('workspace').classList.toggle('artifact-open', open);
   if (open) artifactWorkspace.activate(); else artifactWorkspace.collapse();
-  element('details-toggle').setAttribute('aria-expanded', String(open));
 }
 function navigation(open) {
   element('sidebar').classList.toggle('navigation-open', open);
@@ -168,7 +182,10 @@ async function conversations() {
     const isCurrent = item.id === conversationId && (!item.runtimeId || item.runtimeId === runtimeId);
     const row = node('div', `session-wrap${isCurrent ? ' active' : ''}`);
     const button = node('button', `session${isCurrent ? ' active' : ''}`); button.type = 'button'; button.disabled = operationLocked;
-    const body = node('span', 'session-body'); body.append(node('span', 'session-title', item.title), node('span', 'session-runtime', item.runtimeName || item.runtimeId || '本机 Runtime'));
+    const meta = node('span', 'session-meta');
+    meta.append(node('span', 'session-runtime', item.runtimeName || item.runtimeId || '本机 Runtime'));
+    if (Number.isSafeInteger(item.runCount) && item.runCount >= 0) meta.append(node('span', 'session-turn-count', `${item.runCount} 轮`));
+    const body = node('span', 'session-body'); body.append(node('span', 'session-title', item.title), meta);
     const dot = node('span', 'session-dot'); dot.setAttribute('aria-hidden', 'true');
     button.append(dot, body);
     if (isCurrent) element('conversation-title').textContent = item.title;
@@ -262,7 +279,8 @@ async function respondHumanLoop(id, request, value) {
 }
 async function selectConversation(id, conversationScope) {
   if (operationLocked) return;
-  if (conversationScope && conversationScope !== runtimeId) {
+  const runtimeChanged = conversationScope && conversationScope !== runtimeId;
+  if (runtimeChanged) {
     runtimeId = conversationScope; element('runtime-select').value = runtimeId; updateRuntimePicker();
   }
   conversationRuntimeLocked = true; conversationPersisted = true; busy(true); navigation(false);
@@ -273,6 +291,8 @@ async function selectConversation(id, conversationScope) {
   restoreConnectors();
   resetAttachments(); turns.clear(); orderedRunIds = []; selectedRunId = undefined; view.clear(); renderDetails();
   try {
+    if (runtimeChanged) await refreshModels();
+    if (token !== generation) return;
     const runs = await transcript(token); if (token !== generation) return; await conversations();
     const last = runs?.at(-1);
     if (last) {
@@ -384,7 +404,6 @@ element('file').onchange = async event => {
   finally { busy(false); event.target.value = ''; }
 };
 element('upload-file').onclick = () => element('file').click();
-element('details-toggle').onclick = () => details(element('details').hidden);
 element('details-close').onclick = () => details(false);
 element('navigation-toggle').onclick = () => navigation(!element('sidebar').classList.contains('navigation-open'));
 const themeButton = element('theme-toggle');
@@ -430,10 +449,19 @@ element('message').oninput = () => autoResizeComposerInput(element('message'));
 for (const button of document.querySelectorAll('.suggestion')) button.onclick = () => { if (!locked) { element('message').value = button.textContent; autoResizeComposerInput(element('message')); element('message').focus(); } };
 document.addEventListener('keydown', event => { if (event.key === 'Escape') { details(false); navigation(false); } });
 async function refreshModels() {
-  const { models } = await api('/api/models'); const selection = preferences?.model() || element('model').value;
+  const scope = runtimeId;
+  const { models, displayNames = {} } = await api('/api/models');
+  if (runtimeId !== scope) return models;
+  modelDisplayNames = new Map(Object.entries(displayNames));
+  const selection = preferences?.model() || element('model').value;
   element('model').replaceChildren(node('option', '', '请选择模型')); element('model').firstChild.value = '';
-  for (const model of models) { const option = node('option', '', model); option.value = model; element('model').append(option); }
+  for (const model of models) {
+    const option = node('option', '', displayNames[model] ?? model.replace(/^local:/, ''));
+    option.value = model;
+    element('model').append(option);
+  }
   element('model').value = models.includes(selection) ? selection : '';
+  if (turns.size) renderTurns();
   return models;
 }
 installCapabilitySettings({ api, element, refreshModels, status, currentRuntime: () => runtimeId, refreshCapabilities: async () => { await loadRuntimes(); await loadConnectors(); } });

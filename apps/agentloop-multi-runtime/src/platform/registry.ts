@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { SqlConnection } from "@zhujun/agentloop";
 import type { BuiltinAgentRegistration } from "./contracts.ts";
-import { canonicalJson, assertScope, PlatformError, LEGACY_GENERAL_SCOPE, executionScope, type AgentDeployment, type AgentExecutionScope, type AgentGrant, type AgentManifest, type AgentRelease, type AgentSummary, type AgentAuthorizationOptions, type AgentSkillSummary, type AgentExecutionBinding, type AgentSettings, type UserAgentAccess } from "./contracts.ts";
+import { canonicalJson, assertScope, PlatformError, LEGACY_GENERAL_SCOPE, executionScope, type AgentDeployment, type AgentExecutionScope, type AgentManifest, type AgentRelease, type AgentSummary, type AgentAuthorizationOptions, type AgentSkillSummary, type AgentExecutionBinding, type AgentSettings, type UserAgentAccess } from "./contracts.ts";
 
 /** Deployment registration is trusted administration, never a browser-selected module/path. */
 export class AgentRegistry {
@@ -104,11 +104,15 @@ export class AgentRegistry {
     if (!release) throw new PlatformError("unknown_release", 404);
     return release;
   }
-  async activate(agentId: string, releaseId: string, actor: string): Promise<void> {
+  async activate(agentId: string, releaseId: string, actor: string, mode?: "enable-current" | "deploy"): Promise<void> {
     await this.release(agentId, releaseId);
     await this.db.transaction(async () => {
-      const before = await this.get("active", agentId);
-      await this.put("active", agentId, { agentId, releaseId, enabled: true });
+      const before = await this.get<{ releaseId: string; enabled: boolean }>("active", agentId);
+      if (mode === "enable-current" && before && before.releaseId !== releaseId) {
+        throw new PlatformError("release_managed_by_deployment", 409);
+      }
+      if (mode === "deploy" && before?.releaseId === releaseId) return;
+      await this.put("active", agentId, { agentId, releaseId, enabled: mode === "deploy" ? before?.enabled ?? true : true });
       await this.audit(actor, "release.activate", agentId, { before, releaseId });
     });
   }
@@ -119,10 +123,6 @@ export class AgentRegistry {
       await this.put("active", agentId, { ...prior, agentId, enabled: false });
       await this.audit(actor, "agent.disable", agentId, {});
     });
-  }
-  async initializeGrant(grant: AgentGrant): Promise<void> {
-    const key = grantKey(grant.tenantId, grant.userId, grant.agentId);
-    if (!await this.get("grant", key) && !await this.get("agent-access", key)) await this.grant(grant, "deployment-bootstrap");
   }
   private async configuredStorageDomain(agentId: string, release: AgentRelease): Promise<string> {
     const domains = new Set((await this.list<AgentDeployment>("deployment")).filter(d => d.agentId === agentId && d.releaseId === release.releaseId).map(d => d.storageDomainId));
@@ -169,10 +169,7 @@ export class AgentRegistry {
     });
   }
   async userAgentAccess(): Promise<UserAgentAccess[]> {
-    const merged = new Map<string, UserAgentAccess>();
-    for (const grant of await this.list<AgentGrant>("grant")) merged.set(grantKey(grant.tenantId, grant.userId, grant.agentId), { tenantId: grant.tenantId, userId: grant.userId, agentId: grant.agentId, enabled: grant.enabled });
-    for (const access of await this.list<UserAgentAccess>("agent-access")) merged.set(grantKey(access.tenantId, access.userId, access.agentId), access);
-    return [...merged.values()];
+    return this.list<UserAgentAccess>("agent-access");
   }
   async setUserAgents(input: { tenantId: string; userId: string; agentIds: readonly string[]; expectedAgentIds?: readonly string[] }, actor: string): Promise<void> {
     const agents = await this.list<AgentManifest>("manifest"), ids = new Set(agents.map(agent => agent.agentId));
@@ -184,7 +181,7 @@ export class AgentRegistry {
       const selected = new Set(input.agentIds), previous = new Set(before);
       for (const agentId of ids) {
         if (selected.has(agentId) === previous.has(agentId)) continue;
-        await this.put("agent-access", grantKey(input.tenantId, input.userId, agentId), { tenantId: input.tenantId, userId: input.userId, agentId, enabled: selected.has(agentId) });
+        await this.put("agent-access", accessKey(input.tenantId, input.userId, agentId), { tenantId: input.tenantId, userId: input.userId, agentId, enabled: selected.has(agentId) });
       }
       await this.audit(actor, "user.agents.update", "platform", { tenantId: input.tenantId, userId: input.userId, before, agentIds: input.agentIds });
     });
@@ -217,66 +214,25 @@ export class AgentRegistry {
     const catalog = { agentId: binding.agentId, releaseId: binding.releaseId, skills: [...skills].sort((a, b) => a.name.localeCompare(b.name, "en")) };
     await this.put("skill-catalog", releaseKey(binding.agentId, binding.releaseId), catalog, true);
   }
-  /** Browser authorizes capabilities; deployment owns data placement. Never move an existing grant implicitly. */
-  async grantConfigured(grant: Omit<AgentGrant, "storageDomainId">, actor: string, catalogReleaseId?: string): Promise<void> {
-    if (!await this.get("manifest", grant.agentId)) throw new PlatformError("unknown_agent", 404);
-    const prior = await this.get<AgentGrant>("grant", grantKey(grant.tenantId, grant.userId, grant.agentId));
-    const names = grant.skillNames ?? [];
-    if (!Array.isArray(names) || names.some(name => typeof name !== "string" || !name)) throw new PlatformError("invalid_skill_grant", 400);
-    const options = await this.authorizationOptions(grant.agentId);
-    if (catalogReleaseId !== undefined && catalogReleaseId !== options.releaseId) throw new PlatformError("agent_skill_catalog_changed");
-    // A stale catalog must never prevent revocation or removal of existing permissions.
-    const retained = new Set(prior?.skillNames ?? []);
-    const available = new Set(options.skills?.map(skill => skill.name) ?? []);
-    if (names.some(name => !retained.has(name) && (options.skills === undefined || (name !== "*" && !available.has(name))))) {
-      throw new PlatformError(options.skills === undefined ? "agent_skill_catalog_unavailable" : "unknown_agent_skill", 400);
-    }
-    if (grant.enabled && !prior && options.skills === undefined) throw new PlatformError("agent_skill_catalog_unavailable");
-    let storageDomainId = prior?.storageDomainId;
-    if (!storageDomainId) {
-      if (options.configurationIssue) throw new PlatformError(options.configurationIssue);
-      storageDomainId = await this.configuredStorageDomain(grant.agentId, await this.release(grant.agentId, options.releaseId!));
-    }
-    await this.grant({ ...grant, skillNames: [...new Set(names)], storageDomainId }, actor);
-  }
-  async grant(grant: AgentGrant, actor: string): Promise<void> {
-    assertScope({ ...grant, releaseId: "check" });
-    if (grant.skillNames !== undefined && (!Array.isArray(grant.skillNames) || grant.skillNames.some(name => typeof name !== "string" || !name))) throw new PlatformError("invalid_skill_grant", 400);
-    if (!await this.get("manifest", grant.agentId)) throw new PlatformError("unknown_agent", 404);
-    await this.db.transaction(async () => {
-      // An explicit legacy API update keeps its fixed-domain / granular contract. Bootstrap never overrides new access.
-      await this.db.prepare("DELETE FROM mr_platform_records WHERE kind = ? AND id = ?").run("agent-access", grantKey(grant.tenantId, grant.userId, grant.agentId));
-      await this.put("grant", grantKey(grant.tenantId, grant.userId, grant.agentId), grant);
-      await this.audit(actor, "grant.update", grant.agentId, { tenantId: grant.tenantId, userId: grant.userId, enabled: grant.enabled, storageDomainId: grant.storageDomainId, skillNames: grant.skillNames ?? [] });
-    });
-  }
   async authorize(tenantId: string, userId: string, scope: AgentExecutionScope): Promise<void> {
     if (this.legacyGeneral && canonicalJson(executionScope(scope)) === canonicalJson(LEGACY_GENERAL_SCOPE)) {
       const builtin = await this.builtinAgent(scope.agentId);
       if (builtin) {
-        const access = await this.get<UserAgentAccess>("agent-access", grantKey(tenantId, userId, scope.agentId));
-        const grant = await this.get<AgentGrant>("grant", grantKey(tenantId, userId, scope.agentId));
-        if (!(access?.enabled ?? grant?.enabled ?? builtin.defaultAccess)) throw new PlatformError("agent_not_authorized", 403);
+        const access = await this.get<UserAgentAccess>("agent-access", accessKey(tenantId, userId, scope.agentId));
+        if (!(access?.enabled ?? builtin.defaultAccess)) throw new PlatformError("agent_not_authorized", 403);
         return;
       }
       if (!await this.get("manifest", "general-agent")) return;
     }
     const active = await this.get<{ releaseId: string; enabled: boolean }>("active", scope.agentId);
-    const grant = await this.get<AgentGrant>("grant", grantKey(tenantId, userId, scope.agentId));
-    const access = await this.get<UserAgentAccess>("agent-access", grantKey(tenantId, userId, scope.agentId));
-    if (!active?.enabled || !(access?.enabled ?? grant?.enabled)) throw new PlatformError("agent_not_authorized", 403);
-    if (access) {
-      if (!(await this.list<AgentDeployment>("deployment")).some(d => d.agentId === scope.agentId && d.releaseId === scope.releaseId && d.storageDomainId === scope.storageDomainId)) throw new PlatformError("agent_not_authorized", 403);
-    } else if (grant?.storageDomainId !== scope.storageDomainId) throw new PlatformError("agent_not_authorized", 403);
+    const access = await this.get<UserAgentAccess>("agent-access", accessKey(tenantId, userId, scope.agentId));
+    if (!active?.enabled || !access?.enabled) throw new PlatformError("agent_not_authorized", 403);
+    if (!(await this.list<AgentDeployment>("deployment")).some(d => d.agentId === scope.agentId && d.releaseId === scope.releaseId && d.storageDomainId === scope.storageDomainId)) throw new PlatformError("agent_not_authorized", 403);
     await this.release(scope.agentId, scope.releaseId); // Existing sessions may retain a prior immutable Release.
   }
   async moduleAccess(tenantId: string, userId: string, scope: AgentExecutionScope): Promise<{ skillNames: readonly string[] }> {
     await this.authorize(tenantId, userId, scope);
-    const grant = await this.get<AgentGrant>("grant", grantKey(tenantId, userId, scope.agentId));
-    const access = await this.get<UserAgentAccess>("agent-access", grantKey(tenantId, userId, scope.agentId));
-    const policy = (await this.agentSettings(scope.agentId)).skillNames;
-    const names = access ? policy : grant?.skillNames ?? [];
-    return { skillNames: policy.includes("*") ? names : names.includes("*") ? policy : names.filter(name => policy.includes(name)) };
+    return { skillNames: (await this.agentSettings(scope.agentId)).skillNames };
   }
 
   async resolve(tenantId: string, userId: string, agentId: string): Promise<AgentExecutionScope> {
@@ -285,12 +241,10 @@ export class AgentRegistry {
       return LEGACY_GENERAL_SCOPE;
     }
     const active = await this.get<{ releaseId: string; enabled: boolean }>("active", agentId);
-    const grant = await this.get<AgentGrant>("grant", grantKey(tenantId, userId, agentId));
     if (!active) throw new PlatformError("unknown_agent", 404);
-    const access = await this.get<UserAgentAccess>("agent-access", grantKey(tenantId, userId, agentId));
-    if (access && (!access.enabled || !active.enabled)) throw new PlatformError("agent_not_authorized", 403);
-    const scope = { agentId, releaseId: active.releaseId, storageDomainId: access
-      ? await this.configuredStorageDomain(agentId, await this.release(agentId, active.releaseId)) : grant?.storageDomainId ?? "denied" };
+    const access = await this.get<UserAgentAccess>("agent-access", accessKey(tenantId, userId, agentId));
+    if (!access?.enabled || !active.enabled) throw new PlatformError("agent_not_authorized", 403);
+    const scope = { agentId, releaseId: active.releaseId, storageDomainId: await this.configuredStorageDomain(agentId, await this.release(agentId, active.releaseId)) };
     await this.authorize(tenantId, userId, scope);
     return scope;
   }
@@ -313,7 +267,7 @@ export class AgentRegistry {
   }
 }
 function releaseKey(agentId: string, releaseId: string): string { return createHash("sha256").update(canonicalJson([agentId, releaseId])).digest("hex"); }
-function grantKey(tenant: string, user: string, agent: string): string { return createHash("sha256").update(canonicalJson([tenant, user, agent])).digest("hex"); }
+function accessKey(tenant: string, user: string, agent: string): string { return createHash("sha256").update(canonicalJson([tenant, user, agent])).digest("hex"); }
 
 export async function installPlatformSchema(db: SqlConnection): Promise<void> {
   const key = db.dialect === "tidb" ? "VARCHAR(191)" : "TEXT";

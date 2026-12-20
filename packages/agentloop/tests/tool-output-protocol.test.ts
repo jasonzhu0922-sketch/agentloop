@@ -108,7 +108,7 @@ for (const mcp of [false, true]) for (const promptLayout of ["stable-prefix-v1",
         tools: registry, maxSteps: 8, emit: event => { events.push({ ...event, seq: events.length }); },
         actionTracker: { executeToolCall: async (input, operation) => {
           let resultRef: any;
-          const value = await actions.execute({ runId, planId, stepId, kind: "tool_call", replayPolicy: "safe", deadlineMs: 5000,
+          const value = await actions.execute({ runId, planId, stepId, kind: "tool_call",  deadlineMs: 5000,
             metadata: { toolCallId: input.toolCallId, toolName: input.toolName }, resultFailureCode: toolOperationFailureCode,
             ...(input.publishesRuntimeResult ? { prepareResult: async (value: unknown, action: any) => {
               canonical = createRuntimeResult({ kind: "tool", producer: { runId, planId, stepId, actionId: action.id,
@@ -288,7 +288,7 @@ for (const scenario of ['failed', 'unknown', 'preview', 'prepared'] as const) {
    let turns=0,effects=0;
    await runAgentLoop({runId,systemPrompt:'Audit committed output',input:'Audit',grant,tools:registry,maxSteps:3,
     emit:event=>{events.push({...event,seq:events.length});},actionTracker:{executeToolCall:async(input,operation)=>{
-     let ref:any;const value=await actions.execute({runId,planId,stepId,kind:'tool_call',replayPolicy:'unsafe',deadlineMs:5000,
+     let ref:any;const value=await actions.execute({runId,planId,stepId,kind:'tool_call',deadlineMs:5000,
       metadata:{toolCallId:input.toolCallId,toolName:input.toolName},resultFailureCode:toolOperationFailureCode,
       prepareResult:async(value,action)=>{const result=createRuntimeResult({kind:'tool',producer:{runId,planId,stepId,actionId:action.id,
        toolCallId:input.toolCallId,toolName:input.toolName},value,publication:{status:'committed'}});ref=result.ref;return result;}},

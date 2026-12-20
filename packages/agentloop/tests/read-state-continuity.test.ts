@@ -113,13 +113,11 @@ for (const layout of ["stable-prefix-v1", "history-prefix-v1"] as const) test(`r
     let sawRecovery = false;
     await new ModelRecoveryPlanner({ limits: TEST_MODEL_LIMITS, complete: async request => {
       const context = JSON.parse(request.runtimeContext!.content);
-      const states = context.decisionWorkingSet.jsonReadState.flatMap((s: any) => s.selections);
-      assert.equal(states.find((s: any) => s.sourcePointer === "/definitions/4").status, "absent_in_version");
-      assert.ok(states.some((s: any) => s.status === "values_omitted"));
-      assert.ok(states.some((s: any) => s.propertyRange && s.nextRead));
+      assert.equal(context.decisionWorkingSet, undefined, "Recovery does not duplicate the execution read frontier");
+      assert.equal(context.currentGoal.originalUserInput, state.intent.userInput);
+      assert.match(context.instruction, /No admitted Plan/);
       sawRecovery = true;
-      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "stop", name: "submit_recovery_decision", arguments: { actionId: "recovery", expectedActionRevision: 1,
-        decision: "fail", rationale: "Missing task prerequisites remain unresolved; preparation is not evidence sufficiency.", evidenceRefs: [] } }] };
+      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "stop", name: "submit_recovery_decision", arguments: { decision: "fail", rationale: "Missing task prerequisites remain unresolved; preparation is not evidence sufficiency.", evidenceRefs: [] } }] };
     } }).decide({ runId: grant.runId, userInput: state.intent.userInput, canonicalState: state, events, userResponses: [], action: { id: "recovery", revision: 1, stepId: "facts", metadata: {} } as any });
     assert.equal(sawRecovery, true);
     await fs.writeFile(join(root, "neutral.json"), JSON.stringify({ definitions: [1, 2, 3, 4, 5] }));
@@ -159,7 +157,9 @@ test("explicit Result handoff preserves negative navigation through second recon
     ];
     const records = committedDecisionRecords(original);
     const baseView: any = { identity: { runId: grant.runId, planId: "plan", stepId: "replacement", planVersion: 2 },
-      contract: { resultBindings: [] }, workProducts: { objects: [] }, currentGap: { receipts: { missingToolEvidenceKinds: [] } } };
+      contract: { resultBindings: [] }, workProducts: { objects: [] }, currentGap: { assessmentGaps: [], repairInProgressGapIds: [],
+        unreadResultRefs: [], receipts: { missingRequiredEvidenceKinds: [], missingToolEvidenceKinds: [] } },
+      candidateReadiness: { blockedBy: [], readyForAssessment: false } };
     const derive = (view: any, r = records) => deriveDecisionWorkingSet({ runId: grant.runId, messages: [], records: r, currentView: view });
     assert.equal(derive(baseView).view.jsonReadState, undefined);
     baseView.contract.resultBindings = [{ schema: "agentloop.resultBinding/v1", result: ref, relation: "continue_prior" }];

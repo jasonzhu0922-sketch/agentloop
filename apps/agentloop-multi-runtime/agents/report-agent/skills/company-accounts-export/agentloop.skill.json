@@ -1,0 +1,48 @@
+{
+  "schema": "agentloop.skillDeclaration/v1",
+  "identity": {
+    "name": "company-accounts-export",
+    "description": "按指定月份将全部或指定共享中心的报支账套清单导出为 Excel（XLSX），保留代码、名称、本位币和共享中心。"
+  },
+  "activation": {
+    "semanticTags": [
+      "company-accounts-export",
+      "spreadsheet"
+    ],
+    "intentExamples": [
+      "把本期所有企业账套导出到 Excel",
+      "将指定月份的地区账套清单保存为 XLSX"
+    ]
+  },
+  "workflow": {
+    "roles": [
+      "primary_builder"
+    ],
+    "sourceKinds": [
+      "api"
+    ],
+    "artifactKinds": [
+      "spreadsheet"
+    ],
+    "qaKinds": [],
+    "requiredSkills": [],
+    "requiredToolCapabilities": [
+      "company_accounts.list",
+      "runtime_result_json_materialization"
+    ],
+    "optionalToolCapabilities": []
+  },
+  "execution": {
+    "manifest": "agentloop.executors.json"
+  },
+  "compatibility": {
+    "executionProfiles": [
+      "local_script",
+      "runtime_tool_use"
+    ],
+    "producesEvidenceKinds": [
+      "source_summary",
+      "record_counts"
+    ]
+  }
+}

@@ -15,7 +15,7 @@ import { ComputerExecutor, type ComputerExecutorOptions } from "../src/computer/
 import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
 import { resolveSkillWorkflowEvidenceBindings, resolveOperationBindings } from "../src/runtime/decision-binding.ts";
 import { createDecisionCommit } from "../src/runtime/decision-ledger.ts";
-import { failureEffectState } from "../src/runtime/action-effect.ts";
+import { actionFailedBeforeExecution } from "../src/runtime/action-effect.ts";
 import { readSkillExecutionManifest } from "../src/skills/skill-execution-manifest.ts";
 import { inspectSkillPackage } from "../src/skills/skill-package.ts";
 import { projectCommandResult } from "../src/runtime/command-result-projection.ts";
@@ -41,7 +41,7 @@ function manifest(producesEvidenceKinds = ["source_summary"], readSafe = false) 
       ], args: ["execute", "{{request}}", "{{text}}", "{{source}}", "{{optional}}"], result: "Exact producer arguments with source evidence", producesEvidenceKinds }],
   }] };
 }
-async function setup(t: test.TestContext, options: ComputerExecutorOptions = {}, plugins: ToolExecutionPlugin[] = [], fixture: { script?: string; timeoutMs?: number; delivery?: boolean; bundle?: boolean; partialEvidence?: boolean; computation?: boolean; readSafe?: boolean } = {}) {
+async function setup(t: test.TestContext, options: ComputerExecutorOptions = {}, plugins: ToolExecutionPlugin[] = [], fixture: { optionalSource?: boolean; script?: string; timeoutMs?: number; delivery?: boolean; bundle?: boolean; partialEvidence?: boolean; computation?: boolean; readSafe?: boolean } = {}) {
   const root = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "skill-actions-")));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const workspace = join(root, "workspace"); await fs.mkdir(workspace);
@@ -52,6 +52,11 @@ async function setup(t: test.TestContext, options: ComputerExecutorOptions = {},
     await fs.writeFile(join(packageRoot, "SKILL.md"), `---\nname: ${name}\ndescription: A package for ${name}\n---\nUse the declared execute action.\n`);
     const declared = manifest(fixture.partialEvidence
       ? ["source_summary", "record_counts", "explicit_caveats"] : ["source_summary"], fixture.readSafe);
+    if (fixture.optionalSource) {
+      const action = declared.executors[0]!.actions[0]!;
+      action.inputs[2]!.required = false;
+      Reflect.deleteProperty(action, "producesEvidenceKinds");
+    }
     if (fixture.delivery) (declared.executors[0]!.actions[0] as any).deliveryOutputs = [{ id: "report", pathInputs: ["text"] }];
     if (fixture.bundle) {
       declared.executors[0]!.actions[0]!.inputs[3]!.required = true;
@@ -82,6 +87,37 @@ process.stdout.write(JSON.stringify({domainReceipt:{argv, fixtureKind:'${name}'}
   return { root, workspace, skills, manifests, base, actions, grant, registry, activations, tools: registry.materialize(grant, { skillActivations: activations }) };
 }
 const parameters = () => ({ request: { tags: ["中文", "", 'quote" and \\ slash', "$(no-shell);`literal`"], limit: Number.MAX_SAFE_INTEGER, enabled: false }, text: "", source: "@workspace/source.txt" });
+
+test("workspace receipt paths and explicit references resolve to identical inputs without rewriting literals", async t => {
+  const f = await setup(t);
+  const invoke = async (source: string) => {
+    const args = { ...parameters(), source, text: "source.txt" };
+    const prepared = f.tools.prepare({ id: "source", name: f.actions[0]!.name, arguments: args });
+    assert.equal(args.source, source);
+    const result = await prepared.execute({ grant: f.grant }) as Record<string, any>;
+    assert.equal(result.exitCode, 0);
+    assert.deepEqual(JSON.parse(result.stdout).domainReceipt.argv.slice(-2), ["source.txt", join(f.workspace, "source.txt")]);
+    return result.workflowEvidenceReceipt.sourceRefs;
+  };
+  assert.deepEqual(await invoke("source.txt"), await invoke("@workspace/source.txt"));
+});
+
+test("preparation can start without a bundle and consume a receipt path on the next invocation", async t => {
+  const f = await setup(t, {}, [], { optionalSource: true, script: `import fs from "node:fs";
+    const source = process.argv[5]; process.stdout.write(source ? fs.readFileSync(source, "utf8") : "select");` });
+  const { source, ...args } = parameters();
+  const prepare = (path?: string) => f.tools.prepare({ id: "prepare", name: f.actions[0]!.name,
+    arguments: path === undefined ? args : { ...args, source: path } });
+  for (const path of [undefined, "source.txt", source]) {
+    const result = await prepare(path).execute({ grant: f.grant }) as Record<string, any>;
+    assert.equal(result.exitCode, 0);
+    assert.equal(result.stdout, path ? "immutable input bytes" : "select");
+    assert.equal(result.workflowEvidenceReceipt, undefined);
+  }
+  for (const path of ["@workspace/../secret.txt", "@skills/other/file", "/etc/passwd", "C:/file", "../source.txt", "a\\b", "", "a//b"]) {
+    assert.throws(() => prepare(path), /workspace-relative/);
+  }
+});
 
 test("ordinary evidence-input actions preserve byte lineage without opting into computation", async t => {
   const f = await setup(t);
@@ -191,7 +227,7 @@ test("invalid parameters report precise pointers and not_started before any comm
   ];
   for (const [arguments_, path, keyword] of invalid) assert.throws(() => f.tools.prepare({ id: "bad", name: f.actions[0]!.name, arguments: arguments_ }), (error: unknown) => {
     assert.ok(error instanceof AppError); assert.equal(error.details?.path, path); assert.equal(error.details?.keyword, keyword);
-    assert.equal(error.details?.packageHash, f.skills[0]!.package!.packageHash); assert.equal(failureEffectState(error), "not_started");
+    assert.equal(error.details?.packageHash, f.skills[0]!.package!.packageHash); assert.equal(actionFailedBeforeExecution(error), true);
     const diagnostic = error.details?.actionInputDiagnostic as any;
     assert.equal(diagnostic.schemaVersion, "agentloop.skillExecutors/v2");
     assert.match(diagnostic.inputDigest, /^[a-f0-9]{64}$/u);
@@ -201,7 +237,7 @@ test("invalid parameters report precise pointers and not_started before any comm
     assert.equal(diagnostic.safeToRetry, true);
     return true;
   });
-  assert.throws(() => f.tools.prepare({ id: "old-missing-command", name: "computer_run_command", arguments: { args: [] } }), (error: any) => error.details.path === "/command" && failureEffectState(error) === "not_started");
+  assert.throws(() => f.tools.prepare({ id: "old-missing-command", name: "computer_run_command", arguments: { args: [] } }), (error: any) => error.details.path === "/command" && actionFailedBeforeExecution(error));
   assert.equal(calls, 0);
 });
 
@@ -237,13 +273,13 @@ test("Skill tools cannot bypass canonical command policy or Run, step, Skill and
   } }]);
   const call = { id: "invoke", name: f.actions[0]!.name, arguments: parameters() };
   const prepared = f.tools.prepare(call);
-  await assert.rejects(() => prepared.execute({ grant: f.grant }), (error: any) => error.code === "TOOL_POLICY_DENIED" && failureEffectState(error) === "not_started");
+  await assert.rejects(() => prepared.execute({ grant: f.grant }), (error: any) => error.code === "TOOL_POLICY_DENIED" && actionFailedBeforeExecution(error));
   assert.deepEqual(seen, [call.name, "computer_run_command"]);
   for (const patch of [ { runId: "other" }, { stepId: "other" }, { actorUserId: "other" }, { allowedSkillIds: new Set<string>() }, { skillExecutionRoots: [] } ]) {
     assert.equal(f.registry.materialize({ ...f.grant, ...patch }, { skillActivations: f.activations }).definitions.some(tool => tool.name === call.name), false);
     const other = await setup(t);
     const invocation = other.tools.prepare({ ...call, name: other.actions[0]!.name });
-    await assert.rejects(() => invocation.execute({ grant: { ...other.grant, ...patch } }), (error: any) => error.code === "FORBIDDEN" && failureEffectState(error) === "not_started");
+    await assert.rejects(() => invocation.execute({ grant: { ...other.grant, ...patch } }), (error: any) => error.code === "FORBIDDEN" && actionFailedBeforeExecution(error));
   }
   assert.equal(f.registry.materialize({ ...f.grant, allowedToolNames: new Set([call.name]) }).definitions.length, 0);
   assert.throws(() => f.registry.materialize({ ...f.grant, allowedToolNames: new Set(["computer_run_command"]) }).prepare(call), /not available/);
@@ -254,14 +290,14 @@ test("mutated packages, traversal and symlink escapes are rejected before effect
   const call = { id: "invoke", name: f.actions[0]!.name, arguments: parameters() };
   const prepared = f.tools.prepare(call);
   await fs.appendFile(join(f.skills[0]!.package!.root, "scripts/task.mjs"), "\n// mutated");
-  await assert.rejects(() => prepared.execute({ grant: f.grant }), (error: any) => error.code === "SKILL_PACKAGE_MUTATED" && failureEffectState(error) === "not_started");
+  await assert.rejects(() => prepared.execute({ grant: f.grant }), (error: any) => error.code === "SKILL_PACKAGE_MUTATED" && actionFailedBeforeExecution(error));
   const other = await setup(t);
   await fs.writeFile(join(other.root, "secret.txt"), "private");
   await fs.symlink(join(other.root, "secret.txt"), join(other.workspace, "escape.txt"));
   await fs.mkdir(join(other.workspace, "directory-input"));
-  for (const source of ["@workspace/../secret.txt", "@workspace/escape.txt", "@workspace/directory-input"]) {
+  for (const source of ["@workspace/escape.txt", "@workspace/directory-input"]) {
     const invocation = other.tools.prepare({ ...call, name: other.actions[0]!.name, arguments: { ...parameters(), source } });
-    await assert.rejects(() => invocation.execute({ grant: other.grant }), (error: any) => failureEffectState(error) === "not_started");
+    await assert.rejects(() => invocation.execute({ grant: other.grant }), (error: any) => actionFailedBeforeExecution(error));
   }
 });
 
@@ -293,6 +329,8 @@ test("strict manifests reject legacy declarations, invalid schemas, placeholders
     [value => { value.executors[0].actions[0].deliveryOutputs = [{ id: "report", pathInputs: ["source"] }]; }, /distinct from evidence inputs/],
     [value => { value.executors[0].actions[0].deliveryOutputs = [{ id: "report", pathInputs: ["optional"] }]; }, /required text inputs/],
     [value => { value.executors[0].actions[0].deliveryOutputs = [{ id: "report", pathInputs: ["text"] }, { id: "other", pathInputs: ["text"] }]; }, /disjoint/],
+    [value => { value.executors[0].actions[0].inputs[2].required = false; }, /requires every evidenceInput/],
+    [value => { const action = value.executors[0].actions[0]; delete action.producesEvidenceKinds; action.inputs[2].required = false; action.computationInputs = ["source"]; }, /declared evidenceInput names/],
     [value => { value.executors[0].actions[0].computationInputs = ["text"]; }, /declared evidenceInput names/],
     [value => { value.executors[0].actions[0].computationInputs = ["source", "source"]; }, /must be unique/],
   ];
@@ -373,7 +411,7 @@ test("structured actions retain native timeout, cancellation, unsafe replay and 
   let executions = 0;
   const crashed = await setup(t, { commandRunner: async () => { executions++; throw new AppError("TOOL_EXECUTION_ERROR", "Host worker disconnected", 500); } });
   const invoke = crashed.tools.prepare({ id: "crash", name: crashed.actions[0]!.name, arguments: parameters() });
-  await assert.rejects(() => invoke.execute({ grant: crashed.grant }), (error: any) => failureEffectState(error) === "unknown");
+  await assert.rejects(() => invoke.execute({ grant: crashed.grant }), (error: any) => !actionFailedBeforeExecution(error));
   assert.equal(executions, 1);
 });
 
@@ -423,7 +461,7 @@ test("explicit package action identity disambiguates equivalent argv without pub
   assert.equal(result.skillAction.actionId, "alternative");
   const { skillActionBinding, ...commandInput } = prepared.input as Record<string, unknown>;
   const ambiguous = tools.prepare({ id: "raw-ambiguous", name: "computer_run_command", arguments: commandInput });
-  await assert.rejects(() => ambiguous.execute({ grant }), (error: any) => error.details.keyword === "ambiguous_package_action" && failureEffectState(error) === "not_started");
+  await assert.rejects(() => ambiguous.execute({ grant }), (error: any) => error.details.keyword === "ambiguous_package_action" && actionFailedBeforeExecution(error));
 });
 
 test("cancelled-before-launch actions prove not_started and never enter Host transport", async t => {
@@ -431,7 +469,7 @@ test("cancelled-before-launch actions prove not_started and never enter Host tra
   const f = await setup(t, { commandRunner: () => { hosted++; throw new Error("must not launch"); } });
   const controller = new AbortController(); controller.abort();
   const prepared = f.tools.prepare({ id: "pre-abort", name: f.actions[0]!.name, arguments: parameters() });
-  await assert.rejects(() => prepared.execute({ grant: f.grant, signal: controller.signal }), (error: any) => error.code === "CANCELLED" && failureEffectState(error) === "not_started");
+  await assert.rejects(() => prepared.execute({ grant: f.grant, signal: controller.signal }), (error: any) => error.code === "CANCELLED" && actionFailedBeforeExecution(error));
   assert.equal(hosted, 0);
 });
 
@@ -440,6 +478,9 @@ test("a formal Skill output binds the real version in one execution, leaving sup
   const f = await setup(t, {}, [], { delivery: true, script: `import fs from 'node:fs';import path from 'node:path';
 fs.writeFileSync(path.join(process.env.AGENTLOOP_WORKSPACE_ROOT,'generated.txt'),'same artifact');
 fs.writeFileSync(path.join(process.env.AGENTLOOP_WORKSPACE_ROOT,'support.txt'),'support material');` });
+  const schema = f.actions[0]!.inputSchema as any;
+  assert.match(schema.properties.deliveryBindings.description, /"outputId":"report","pathInputs":\["text"\]/);
+  assert.match(schema.properties.deliveryBindings.description, /Registration does not approve delivery/);
   const prepared = f.tools.prepare({ id: "publish", name: f.actions[0]!.name, arguments: { ...parameters(), text: "generated.txt", deliveryBindings: [{ targetId: "report", outputId: "report" }] } });
   const result = await prepared.execute({ grant: f.grant }) as any;
   assert.deepEqual(result.outputBindings, [{ targetId: "report", path: "generated.txt" }]);
@@ -577,7 +618,7 @@ for (const streaming of [true, false]) test(`named Skill -> command -> persisted
     actionTracker: { executeToolCall: async (input, operation) => {
       let resultRef: any;
       const value = await actions.execute({ runId: "run", planId: "plan", stepId: "step", kind: "tool_call",
-        replayPolicy: input.replaySafe ? "safe" : "unsafe", deadlineMs: 5000,
+        deadlineMs: 5000,
         metadata: { toolCallId: input.toolCallId, toolName: input.toolName, modelStep: input.step },
         prepareResult: async (value, action) => {
           const result = createRuntimeResult({ kind: "tool", producer: { ...scope, actionId: action.id, toolCallId: input.toolCallId, toolName: input.toolName }, value, publication: { status: "committed" } });

@@ -111,7 +111,7 @@ export function createWebServer({ routerUpstreamUrl = routerUrl, desktopUpdateDi
       }
       return;
     }
-    if (/^\/packages\/agentloop-conversation-ui\/(process\.js|human-loop\.js|conversation\.css)$/.test(pathname)) {
+    if (/^\/packages\/agentloop-conversation-ui\/(process\.js|human-loop\.js|user-message\.js|conversation\.css)$/.test(pathname)) {
       const file = fileURLToPath(new URL(`../../../${pathname.slice(1)}`, import.meta.url));
       try {
         const content = await readFile(file);

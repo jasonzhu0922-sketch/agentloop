@@ -145,7 +145,7 @@ export class AgentLoopRuntimeRunPort implements RuntimeHostRunPort {
 
 /** Count only request lifecycle receipts; phase events repeat the same usage. */
 export function summarizeRunUsage(events: readonly RuntimeRunEvent[]): RuntimeRunUsage {
-  let started = 0, completed = 0, failed = 0, reported = 0, cacheReported = 0;
+  let started = 0, completed = 0, failed = 0, reported = 0, cacheReported = 0, cacheReadCovered = 0;
   const sums: Record<string, number> = {};
   const seen = new Set<number>();
   const number = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -168,8 +168,13 @@ export function summarizeRunUsage(events: readonly RuntimeRunEvent[]): RuntimeRu
     if (event.data.cacheUsageReporting === "reported") {
       cacheReported++;
       for (const key of ["cacheReadInputTokens", "cacheWriteInputTokens"]) if (number(usage[key])) sums[key] = (sums[key] ?? 0) + usage[key];
+      if (number(usage.inputTokens) && number(usage.cacheReadInputTokens) && usage.cacheReadInputTokens <= usage.inputTokens) {
+        cacheReadCovered++;
+        sums.cacheReadCoveredInputTokens = (sums.cacheReadCoveredInputTokens ?? 0) + usage.inputTokens;
+        sums.cacheReadCoveredTokens = (sums.cacheReadCoveredTokens ?? 0) + usage.cacheReadInputTokens;
+      }
     }
   }
   return { requestCount: Math.max(started, completed + failed), completedRequests: completed, failedRequests: failed,
-    reportedRequests: reported, cacheReportedRequests: cacheReported, ...sums };
+    reportedRequests: reported, cacheReportedRequests: cacheReported, cacheReadCoveredRequests: cacheReadCovered, ...sums };
 }

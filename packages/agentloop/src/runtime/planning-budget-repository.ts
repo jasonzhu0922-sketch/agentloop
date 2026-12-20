@@ -27,6 +27,15 @@ export class PlanningBudgetRepository {
     if (changes !== 1) throw new AppError("CONFLICT", "Planning recovery budget is unavailable", 409);
   }
 
+  /** A newly accepted user prerequisite starts a bounded continuation on a
+   * changed input basis. Worker restarts and automatic retries do not call this. */
+  async grantInputContinuation(runId: string, now: number, phase: "plan" | "intent", maxTurns: number): Promise<void> {
+    if (!Number.isSafeInteger(maxTurns) || maxTurns < 1) throw new TypeError("Invalid planning budget");
+    const changes = await this.database.records.update(phase === "intent" ? "run_intent_budgets" : "run_planning_budgets",
+      { run_id: runId }, row => ({ max_turns: Math.max(row.max_turns, row.used_turns + maxTurns), updated_at: now }));
+    if (changes !== 1) throw new AppError("CONFLICT", "Planning input budget is unavailable", 409);
+  }
+
   async grantNextRound(runId: string, now: number, defaultMaxTurns = 4): Promise<void> {
     await this.database.transaction(async () => {
       const changes = await this.database.records.update("run_planning_budgets", { run_id: runId }, row => ({

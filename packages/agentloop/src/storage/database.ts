@@ -1,3 +1,5 @@
+import { removeActionPolicyColumns } from "./action-record-schema.ts";
+import { installHistorySearchSchema } from "./history-search-schema.ts";
 import type { SqlConnection, SqlDialect, SqlStatement } from "./connection.ts";
 import { SqliteConnection } from "./sqlite-connection.ts";
 import { installAssessmentProfileSchema } from "./assessment-profile-schema.ts";
@@ -84,6 +86,11 @@ export class AppDatabase implements SqlConnection {
     await installAssessmentProfileSchema(this.connection);
   }
 
+  async installActionRecordSchema(): Promise<void> {
+    await this.migrated;
+    await removeActionPolicyColumns(this.connection);
+  }
+
   async installRunRoundSchema(): Promise<void> {
     await this.migrated;
     await installRunRoundSchema(this.connection);
@@ -92,6 +99,11 @@ export class AppDatabase implements SqlConnection {
   async installPlanningBudgetSchema(): Promise<void> {
     await this.migrated;
     await installPlanningBudgetSchema(this.connection);
+  }
+
+  async installHistorySearchSchema(): Promise<void> {
+    await this.migrated;
+    await installHistorySearchSchema(this.connection);
   }
 
   async installIntentBudgetSchema(): Promise<void> {
@@ -385,7 +397,6 @@ export class AppDatabase implements SqlConnection {
         state TEXT NOT NULL CHECK(state IN ('dispatched', 'succeeded', 'failed', 'recovery_required')),
         attempt INTEGER NOT NULL,
         max_attempts INTEGER NOT NULL,
-        replay_policy TEXT NOT NULL CHECK(replay_policy IN ('safe', 'idempotent', 'unsafe')),
         deadline_at INTEGER,
         lease_until INTEGER,
         fence INTEGER NOT NULL,
@@ -393,7 +404,6 @@ export class AppDatabase implements SqlConnection {
         metadata_json TEXT NOT NULL,
         result_ref TEXT,
         error_code TEXT,
-        effect_state TEXT NOT NULL DEFAULT 'unknown' CHECK(effect_state IN ('not_started', 'unknown', 'applied')),
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL,
         closed_at INTEGER
@@ -700,6 +710,7 @@ export class AppDatabase implements SqlConnection {
     await this.dropUnsupportedTiDbCompositeForeignKeys();
     await this.connection.exec(this.dialect === "tidb" ? TIDB_KERNEL_SCHEMA_SQL : canonicalSchema);
     await installRunRoundSchema(this.connection);
+    await installHistorySearchSchema(this.connection);
     await installPlanningBudgetSchema(this.connection);
     await installPlanningRecoverySchema(this.connection);
     await installRoundResultSchema(this.connection);
@@ -785,7 +796,6 @@ export class AppDatabase implements SqlConnection {
       await this.ensureColumn("skill_compliance_assessments", "claim_dependencies_json", "TEXT NOT NULL DEFAULT '[]'");
       await this.ensureColumn("skill_compliance_assessments", "binding_json", "TEXT");
       await this.ensureColumn("skill_compliance_assessments", "inspection_json", "TEXT");
-      await this.ensureColumn("runtime_actions", "effect_state", "TEXT NOT NULL DEFAULT 'unknown'");
       await this.ensureColumn("run_recovery_states", "resume_token", "TEXT");
       await this.ensureColumn("run_recovery_states", "resume_lease_until", "INTEGER");
       await this.ensureColumn("run_recovery_states", "resume_fence", "INTEGER");
@@ -797,6 +807,7 @@ export class AppDatabase implements SqlConnection {
       await this.ensureColumn("run_outcomes", "result_json", "TEXT");
       await this.ensureColumn("run_outcomes", "delivery_receipt_json", "TEXT");
     }
+    await removeActionPolicyColumns(this.connection);
     await this.ensureSkillAssessmentProfileConstraint();
     await this.connection.exec("CREATE INDEX IF NOT EXISTS runs_conversation_idx ON runs(conversation_id, created_at)");
     await this.connection.exec(`

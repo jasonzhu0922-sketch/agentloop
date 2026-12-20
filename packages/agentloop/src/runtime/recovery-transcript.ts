@@ -25,6 +25,7 @@ export interface RecoveryEvent {
 export interface RecoveryTranscript {
   /** Same-leaf committed observations/declarations; selectively inherited through an admitted recovery carry record. */
   readonly workProductEvents?: readonly RuntimeEvent[];
+  readonly toolCallUsage?: readonly Pick<AgentLoopToolEvidence, "toolCallId" | "toolName">[];
   readonly messages: readonly ModelMessage[];
   readonly toolEvidence: readonly AgentLoopToolEvidence[];
   readonly facts: Readonly<{
@@ -119,7 +120,7 @@ export function reconstructRecoveryTranscript(input: {
       activeStepId = event.data.stepId;
       return false;
     }
-    return activeStepId === input.stepId;
+    return event.type === "recovery.work_products_carried" ? event.data.stepId === input.stepId : activeStepId === input.stepId;
   });
   const outcomes = new Map<string, ToolOutcome>();
   let outputBudgetState: OutputBudgetState | undefined;
@@ -420,6 +421,7 @@ export function reconstructRecoveryTranscript(input: {
   const carriedMessages = Array.isArray(carry?.data.messages) ? carry.data.messages as ModelMessage[] : [];
   const carriedEvidence = Array.isArray(carry?.data.toolEvidence) ? carry.data.toolEvidence as AgentLoopToolEvidence[] : [];
   return {
+    ...(Array.isArray(carry?.data.toolCallUsage) ? { toolCallUsage: carry.data.toolCallUsage as Pick<AgentLoopToolEvidence, "toolCallId" | "toolName">[] } : {}),
     messages: carriedMessages.length ? [...carriedMessages, ...messages.slice(1)] : messages,
     toolEvidence: [...new Map([...carriedEvidence, ...toolEvidence].map(item => [item.toolCallId, item])).values()]
       .map(item => ({ ...item, ...(admittedFacts.has(item.toolCallId) ? { admittedEvidenceKinds: admittedFacts.get(item.toolCallId)! } : {}) })),
@@ -432,7 +434,7 @@ export function reconstructRecoveryTranscript(input: {
       candidateOutputs,
       candidateRejections,
       decisionLedger: decisionCommitsFromEvents(scope),
-      ...(outputBudgetState === undefined ? {} : { outputBudgetState }),
+      ...(outputBudgetState === undefined && parseOutputBudgetState(carry?.data.outputBudgetState) === undefined ? {} : { outputBudgetState: outputBudgetState ?? parseOutputBudgetState(carry?.data.outputBudgetState) }),
     },
   };
 }

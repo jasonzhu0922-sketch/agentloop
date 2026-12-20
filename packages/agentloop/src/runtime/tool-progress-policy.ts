@@ -1,8 +1,9 @@
 import { canonicalArtifactFormatFamily, isSourceArtifactPath, semanticArtifactFamily } from "../shared/artifact-format.ts";
+import { SKILL_AGENT_LOOP_ARTIFACT_KIND_VALUES } from "../skills/agentloop-metadata.ts";
 import type { ArtifactTarget, StepEvidenceProducerBinding } from "../planning/contracts.ts";
-import type { AgentLoopToolEvidence, ModelToolCall } from "./contracts.ts";
+import type { AgentLoopToolEvidence } from "./contracts.ts";
 import type { UploadedSourceSummary } from "./contracts.ts";
-import { matchesCurrentUploadedSource } from "./source-evidence.ts";
+import { matchesCurrentUploadedSource, currentUploadObservation, uploadTextCoverage } from "./source-evidence.ts";
 import {
   parseJsonRecord,
   canonicalArtifactAcceptanceVerdict,
@@ -30,14 +31,10 @@ export interface RuntimeToolProgressPolicy {
   readonly artifactDeliveryRequired?: boolean;
   /** Explicitly step/decision-bound actions whose outputs are prerequisite evidence for this leaf. */
   readonly workflowEvidenceActions: readonly RuntimeWorkflowEvidenceAction[];
+  readonly continuationToolNames?: readonly string[];
   readonly autoCompleteFromEvidence?: boolean;
-  readonly maxExploratoryPrimarySteps: number;
-  readonly maxExploratoryGraceSteps: number;
-  readonly exploratoryToolNames: readonly string[];
-  readonly setupToolNames: readonly string[];
   readonly evidenceProducingToolNames: readonly string[];
-  readonly repairDirective: string;
-  readonly diagnosticRepairDirective: string;
+
 }
 
 export interface RuntimeWorkflowEvidenceAction {
@@ -48,21 +45,6 @@ export interface RuntimeWorkflowEvidenceAction {
   readonly script: string;
   readonly args: readonly string[];
   readonly producesEvidenceKinds: readonly string[];
-}
-
-export interface RuntimeToolProgressState {
-  readonly exploratoryOnlyPrimarySteps: number;
-  readonly exploratoryOnlyPrimaryRejections: number;
-  readonly exploratoryOnlyGraceSteps: number;
-  readonly exploratoryOnlyRejections: number;
-  readonly diagnosticExploratoryRejections: number;
-  readonly nonDeliverableSourceMutationRejections: number;
-}
-
-export interface RuntimeToolProgressDecision {
-  readonly state: RuntimeToolProgressState;
-  /** Advice to include with the next execution feedback, not a tool veto. */
-  readonly progressHint?: string;
 }
 
 /**
@@ -97,17 +79,13 @@ export function candidateRejectionProgressHint(input: {
   ].join("\n");
 }
 
-export type RuntimeStepNextAction =
-  | "acquire_source_evidence"
-  | "materialize_runtime_result_evidence"
-  | "produce_artifact"
-  | "verify_existing_artifact"
-  | "repair_artifact_source"
-  | "repair_computation_binding"
-  | "execute_repaired_computation"
-  | "repair_command_contract"
-  | "submit_completion_candidate"
-  | "produce_required_evidence";
+/** An outstanding physical check is an execution fact, independent of semantic completion. */
+export function requiresArtifactCheck(state: RuntimeStepEvidenceState): boolean {
+  return state.workProduct.status === "deliverable_available" &&
+    (state.evidenceDecision?.assessmentBlockers.some(item => item.kind === "artifact_acceptance") ||
+      state.missingRequiredEvidenceKinds.some(kind =>
+        ["artifact_acceptance", "artifact_openable", "format_matches_request"].includes(kind)));
+}
 
 export type RuntimeStepWorkProductStatus =
   | "none"
@@ -140,6 +118,7 @@ export interface RuntimeStepEvidenceState {
   readonly sourceEvidence?: readonly {
     readonly sourceId: string;
     readonly status: "observed" | "missing" | "version_mismatch";
+    readonly extractedText?: ReturnType<typeof uploadTextCoverage>;
     readonly evidenceToolCallIds: readonly string[];
     readonly reason: string;
   }[];
@@ -164,15 +143,12 @@ export interface RuntimeStepEvidenceState {
     readonly diagnostics: readonly RuntimeComputationDiagnostic[];
     readonly assessmentBlockers: readonly { readonly kind: string; readonly targetIds: readonly string[];
       readonly sourceToolCallIds: readonly string[]; readonly sources: readonly RuntimeStepArtifactRef[];
-      readonly producers: readonly StepEvidenceProducerBinding[]; readonly missing: string; readonly reason: string;
-      readonly expectedAction: RuntimeStepNextAction }[];
+      readonly producers: readonly StepEvidenceProducerBinding[]; readonly missing: string; readonly reason: string }[];
   };
   /** Only an explicitly requested computation can create an execution obligation. */
   readonly pendingComputation?: { readonly toolCallId: string; readonly sourceMutationCount: number };
-  readonly nextAction: RuntimeStepNextAction;
   readonly requiredWorkflowAction?: RuntimeWorkflowEvidenceAction;
   readonly evidenceProducingToolNames: readonly string[];
-  readonly exploratoryToolNames: readonly string[];
   readonly instruction: string;
 }
 
@@ -233,17 +209,6 @@ export interface RuntimeEvidenceCompletionCandidate {
   readonly artifacts: readonly RuntimeStepArtifactRef[];
 }
 
-export function initialRuntimeToolProgressState(): RuntimeToolProgressState {
-  return {
-    exploratoryOnlyPrimarySteps: 0,
-    exploratoryOnlyPrimaryRejections: 0,
-    exploratoryOnlyGraceSteps: 0,
-    exploratoryOnlyRejections: 0,
-    diagnosticExploratoryRejections: 0,
-    nonDeliverableSourceMutationRejections: 0,
-  };
-}
-
 export function deriveEvidenceCompletionCandidate(input: {
   readonly policy?: RuntimeToolProgressPolicy;
   readonly evidence: readonly AgentLoopToolEvidence[];
@@ -282,8 +247,22 @@ export function deriveEvidenceCompletionCandidate(input: {
   };
 }
 
+function registrationCoversDelivery(evidence: readonly AgentLoopToolEvidence[], product: RuntimeStepWorkProductState,
+  targets?: import("./current-decision-view.ts").CurrentDecisionView["workProducts"]["deliveryTargets"]): boolean {
+  const files = evidence.filter(item => !item.isError && item.toolName === "register_artifacts")
+    .flatMap(item => runtimeEvidenceRecordsFromToolResult(item.result))
+    .flatMap(record => record.schema === "agentloop.artifactRegistration/v1" && Array.isArray(record.artifacts)
+      ? record.artifacts.map(asRecord) : []);
+  if (targets?.length && targets.every(target => target.registeredArtifactRef && target.versionId && target.bytes > 0
+      && target.sha256 && files.some(file => file && file.artifactRef === target.registeredArtifactRef
+        && file.path === target.path && file.sha256 === target.sha256 && file.bytes === target.bytes))) return true;
+  // Without a complete selection use the existing all-output requirement.
+  return product.deliverableArtifacts.every(artifact => files.some(file => file && file.path === artifact.path && file.sha256 === artifact.sha256));
+}
+
 export function deriveRuntimeStepEvidenceState(input: {
   readonly policy?: RuntimeToolProgressPolicy;
+  readonly deliveryTargets?: import("./current-decision-view.ts").CurrentDecisionView["workProducts"]["deliveryTargets"];
   readonly evidence: readonly AgentLoopToolEvidence[];
 }): RuntimeStepEvidenceState | undefined {
   const policy = input.policy;
@@ -297,28 +276,27 @@ export function deriveRuntimeStepEvidenceState(input: {
     .filter((kind) => !CANDIDATE_CONTAINED_EVIDENCE_KINDS.has(kind));
   const workProduct = classifyWorkProduct(input.evidence, policy, evidenceKinds);
   const pendingComputation = pendingComputationExecution(input.evidence);
+  // Only current, fully registered target versions discharge the implicit
+  // physical check. Explicit QA obligations below remain independent.
   const physicalCheckMissing = policy.artifactDeliveryRequired === true
     && workProduct.status === "deliverable_available" && hasAnyTool(policy, ["verify_artifact_acceptance"])
-    && !workProduct.deliverableArtifacts.every(artifact => input.evidence.some(item => !item.isError && item.toolName === "register_artifacts"
-      && runtimeEvidenceRecordsFromToolResult(item.result).some(record => record.schema === "agentloop.artifactRegistration/v1"
-        && Array.isArray(record.artifacts) && record.artifacts.some(value => asRecord(value)?.path === artifact.path && asRecord(value)?.sha256 === artifact.sha256))));
+    && !registrationCoversDelivery(input.evidence, workProduct, input.deliveryTargets);
   const currentMissing = physicalCheckMissing ? uniqueStrings([...missingRequiredEvidenceKinds, "artifact_acceptance"]) : missingRequiredEvidenceKinds;
   const recentActionableDiagnostic = (currentMissing.some(kind => !CANDIDATE_CONTAINED_EVIDENCE_KINDS.has(kind)) || pendingComputation !== undefined)
     && hasRecentActionableDiagnostic(input.evidence);
   const recentComputationBindingMismatch = pendingComputation !== undefined && hasRecentComputationBindingMismatch(input.evidence);
   const diagnostics = computationDiagnostics(input.evidence);
   const recentPatchPreconditionFailure = recentActionableDiagnostic && hasRecentPatchPreconditionFailure(input.evidence);
-  const nextAction = nextActionForEvidenceGap({
-    missingRequiredEvidenceKinds: currentMissing,
-    satisfiedEvidenceKinds: [...evidenceKinds.satisfied],
-    failedEvidenceKinds: [...evidenceKinds.failed],
-    recentActionableDiagnostic,
-    recentComputationBindingMismatch,
-    pendingComputation,
-    workProduct,
-    policy,
-  });
-  const evidenceProducingToolNames = evidenceProducingToolsForAction(nextAction, policy);
+  // A committed, named preparation can expose a concrete successor even
+  // after a different source has satisfied a generic evidence kind. This
+  // recommendation expires with the next receipt and grants no invocation.
+  const latest = input.evidence.at(-1);
+  const continuation = latest?.invokedToolName && latest.resultRef && !latest.isError
+    && latest.toolReceipt?.result?.ref.resultId === latest.resultRef.resultId
+    && latest.toolReceipt?.operation.status === "succeeded" ? latest.toolReceipt.output?.continuation : undefined;
+  const methods = continuation?.state === "ready" ? uniqueStrings(continuation.actions.map(action => action.name))
+    .filter(name => policy.continuationToolNames?.includes(name)) : [];
+  const evidenceProducingToolNames = methods;
   const requiredWorkflowAction = pendingWorkflowEvidenceAction(policy, new Set(missingRequiredEvidenceKinds));
   const assessmentBlockers = uniqueStrings([...missingToolEvidenceKinds, ...(physicalCheckMissing ? ["artifact_acceptance"] : []),
     ...(pendingComputation === undefined ? [] : ["pending_computation"])])
@@ -328,17 +306,22 @@ export function deriveRuntimeStepEvidenceState(input: {
       sources: workProduct.deliverableArtifacts,
       producers: policy.evidenceProducers?.filter(producer => producer.evidenceKind === kind) ?? [],
       missing: kind, reason: kind === "pending_computation" ? "The declared computation has no authenticated successful result."
-        : "The current admitted step evidence obligation is not satisfied by current receipts.", expectedAction: nextAction }));
+        : "The current admitted step evidence obligation is not satisfied by current receipts." }));
   return {
     schema: "agentloop.runtimeStepEvidenceState/v1",
     ...(!policy.requiredUploadedSourceIds?.length ? {} : { sourceEvidence: policy.requiredUploadedSourceIds.map(sourceId => {
       const matching = input.evidence.filter(item => !item.isError
         && ["read_source", "materialize_source_file", "extract_source_tables"].includes(item.toolName)
         && parseJsonRecord(item.result)?.sourceId === sourceId);
-      const current = matching.filter(item => matchesCurrentUploadedSource(item.toolName, item.result, policy.uploadedSources ?? []));
-      return { sourceId, status: current.length > 0 ? "observed" as const : matching.length > 0 ? "version_mismatch" as const : "missing" as const,
+      const source = policy.uploadedSources?.find(source => source.id === sourceId);
+      const current = matching.flatMap(item => {
+        const observation = currentUploadObservation(item.toolName, item.result, policy.uploadedSources ?? []);
+        return observation ? [{ ...observation, toolCallId: item.toolCallId }] : [];
+      });
+      return { sourceId, ...(source ? { extractedText: uploadTextCoverage(source, current) } : {}),
+        status: current.length > 0 ? "observed" as const : matching.length > 0 ? "version_mismatch" as const : "missing" as const,
         evidenceToolCallIds: current.map(item => item.toolCallId),
-        reason: current.length > 0 ? "Current upload windows were acquired; semantic sufficiency is assessed separately."
+        reason: current.length > 0 ? "Current source receipt recorded. Check representation and coverage against the goal."
           : matching.length > 0 ? "The recorded read does not match the current upload identity or integrity."
           : "No current upload observation is recorded; use an authorized source observation or bound Result." };
     }) }),
@@ -360,16 +343,11 @@ export function deriveRuntimeStepEvidenceState(input: {
     ...(diagnostics.length === 0 && pendingComputation === undefined && !physicalCheckMissing
       ? {} : { evidenceDecision: { diagnostics, assessmentBlockers } }),
     ...(pendingComputation === undefined ? {} : { pendingComputation }),
-    nextAction,
     ...(requiredWorkflowAction === undefined ? {} : { requiredWorkflowAction }),
     evidenceProducingToolNames,
-    exploratoryToolNames: recentPatchPreconditionFailure
-      ? policy.exploratoryToolNames.filter((name) => PATCH_REBASE_READ_TOOL_NAMES.has(name))
-      : recentActionableDiagnostic || nextAction === "verify_existing_artifact" || nextAction === "repair_computation_binding"
-        || nextAction === "execute_repaired_computation" || nextAction === "repair_command_contract" ? [] : policy.exploratoryToolNames,
     instruction: instructionForStepState({
       workProduct,
-      nextAction,
+      physicalCheckMissing,
       recentActionableDiagnostic,
       recentComputationBindingMismatch,
       diagnostics,
@@ -394,7 +372,6 @@ export function runtimeStepToolProgressPolicy(
     readonly uploadedSources?: readonly UploadedSourceSummary[];
     readonly requiredUploadedSourceIds?: readonly string[];
     readonly scope?: "artifact" | "source" | "generic";
-    readonly additionalExploratoryToolNames?: readonly string[];
     readonly additionalEvidenceProducingToolNames?: readonly string[];
   } = {},
 ): RuntimeToolProgressPolicy {
@@ -439,69 +416,20 @@ export function runtimeStepToolProgressPolicy(
     // may still complete directly from their authenticated receipts.
     autoCompleteFromEvidence: scope !== "artifact"
       && observableRequiredEvidenceKinds.some((kind) => AUTO_COMPLETABLE_EVIDENCE_KINDS.has(kind)),
-    maxExploratoryPrimarySteps: scope === "source" ? 8 : 3,
-    maxExploratoryGraceSteps: scope === "source" ? 3 : 2,
-    exploratoryToolNames: uniqueStrings([
-      "computer_find_files",
-      "computer_list_directory",
-      "computer_read_file",
-      "computer_read_files",
-      "computer_read_json",
-      "computer_search_text",
-      "extract_source_tables",
-      "read_source",
-      "visible_find_files",
-      "visible_index_directory",
-      "visible_read_file",
-      "visible_read_files",
-      "visible_extract_tables",
-      "visible_list_directory",
-      "webfetch",
-      "websearch",
-      ...(options.additionalExploratoryToolNames ?? []),
-    ]),
-    setupToolNames: ["load_skill"],
     evidenceProducingToolNames: uniqueStrings([
       "materialize_result_json",
       "computer_patch_file",
       "computer_write_file",
       "computer_run_command",
-      "computer_inspect_table",
       "computer_compute_table",
       "convert_artifact",
       "extract_source_tables",
       "visible_extract_tables",
       "verify_artifact_acceptance",
+      ...(options.evidenceProducers ?? []).flatMap(producer =>
+        observableRequiredEvidenceKinds.includes(producer.evidenceKind) ? producer.resolvedToolNames : []),
       ...(options.additionalEvidenceProducingToolNames ?? []),
     ]),
-    repairDirective: [
-      "<runtime_tool_progress_repair>",
-      scope === "source"
-        ? "Read-only exploration has exceeded the bounded exploration budget for this source-evidence step."
-        : "Read-only exploration has exceeded the bounded exploration budget for this artifact-producing step.",
-      `Required observable evidence kinds: ${observableRequiredEvidenceKinds.length === 0 ? "unspecified" : observableRequiredEvidenceKinds.join(", ")}.`,
-      scope === "source"
-        ? "Use one focused evidence-producing action next: emit a durable structured extraction artifact, run a source parser, summarize an extracted table artifact, or return a completion candidate with explicit caveats when the remaining evidence cannot be produced locally."
-        : "Use an evidence-producing tool next: write or update the artifact source, run the Skill validator/build/render command, or verify artifact acceptance.",
-      "Do not keep listing, searching, or reading references unless a validator, build, render, or acceptance diagnostic names a concrete missing field or contract.",
-      "Treat this as a benefit decision, not a mandatory next Tool call: act only when the next action can materially improve an unmet current-step success criterion; otherwise submit the bounded summary or completion candidate now.",
-      scope === "source"
-        ? "If the source evidence cannot be completed with the current grants, return a truthful incomplete completion candidate instead of spending more read-only tool turns."
-        : "If the artifact cannot be produced with the current evidence, return a truthful incomplete completion candidate instead of spending more read-only tool turns.",
-      "</runtime_tool_progress_repair>",
-    ].join("\n"),
-    diagnosticRepairDirective: [
-      "<runtime_validation_diagnostic_repair>",
-      scope === "source"
-        ? "A recent parser, extraction, validator, or source tool result already named a concrete source-evidence diagnostic."
-        : "A recent validator, build, render, parser, or acceptance tool result already named a concrete artifact diagnostic.",
-      `Required observable evidence kinds: ${observableRequiredEvidenceKinds.length === 0 ? "unspecified" : observableRequiredEvidenceKinds.join(", ")}.`,
-      scope === "source"
-        ? "Use an evidence-producing tool next: repair the named extraction/source artifact, rerun the parser, or produce a bounded source evidence receipt."
-        : "Use an evidence-producing tool next: patch the named source file, rerun the validator/build/render command, or call verify_artifact_acceptance for the produced artifact.",
-      "Do not spend additional turns listing, searching, or rereading references when the diagnostic already includes a concrete path, line/column, rule, missing field, suggested fix, or artifact path.",
-      "</runtime_validation_diagnostic_repair>",
-    ].join("\n"),
   };
 }
 
@@ -913,11 +841,17 @@ function collectKnownArtifacts(evidence: readonly AgentLoopToolEvidence[]): Runt
         if (path === undefined) continue;
         const previous = byPath.get(path);
         const observedSha256 = stringField(parsed, "sha256") ?? stringField(artifact, "sha256");
-        if (["computer_read_file", "kernel_recovery_observe_file"].includes(item.toolName) && observedSha256 === undefined) continue;
+        // A read can invalidate an earlier version, but can never become
+        // its producer or replace the producer call with a reader call.
+        if (WORKSPACE_READ_TOOL_NAMES.has(item.toolName) || item.toolName === "kernel_recovery_observe_file") {
+          if (!observedSha256 || previous?.sha256 === observedSha256) continue;
+          byPath.set(path, { path, sha256: observedSha256, sourceTool: item.toolName, toolCallId: item.toolCallId,
+            bytes: numberField(parsed, "bytes") ?? numberField(artifact, "bytes") });
+          continue;
+        }
         byPath.set(path, {
           path,
-          sourceTool: ["computer_read_file", "kernel_recovery_observe_file"].includes(item.toolName)
-            && previous !== undefined && previous.sha256 === observedSha256 ? previous.sourceTool : item.toolName,
+          sourceTool: item.toolName,
           toolCallId: item.toolCallId,
           bytes: numberField(parsed, "bytes") ?? numberField(artifact, "bytes") ?? previous?.bytes,
           // A new materializing action without a digest starts a revision with
@@ -1201,133 +1135,6 @@ function artifactRecordsFromResult(record: Record<string, unknown>): readonly Re
   return records;
 }
 
-function nextActionForEvidenceGap(input: {
-  readonly missingRequiredEvidenceKinds: readonly string[];
-  readonly satisfiedEvidenceKinds: readonly string[];
-  readonly failedEvidenceKinds: readonly string[];
-  readonly recentActionableDiagnostic?: boolean;
-  readonly recentComputationBindingMismatch?: boolean;
-  readonly pendingComputation?: RuntimeStepEvidenceState["pendingComputation"];
-  readonly workProduct: RuntimeStepWorkProductState;
-  readonly policy: RuntimeToolProgressPolicy;
-}): RuntimeStepNextAction {
-  const missing = new Set(input.missingRequiredEvidenceKinds);
-  const satisfied = new Set(input.satisfiedEvidenceKinds);
-  const prerequisiteAction = pendingWorkflowEvidenceAction(input.policy, missing);
-  if (prerequisiteAction !== undefined) return "produce_required_evidence";
-  if (input.recentComputationBindingMismatch === true && hasAnyTool(input.policy, ["computer_run_command"])) {
-    return "repair_computation_binding";
-  }
-  if (input.pendingComputation !== undefined && hasAnyTool(input.policy, ["computer_run_command"])
-    && (!input.recentActionableDiagnostic || input.pendingComputation.sourceMutationCount > 0)) {
-    return "execute_repaired_computation";
-  }
-  if (input.recentActionableDiagnostic === true && hasAnyTool(input.policy, ["computer_patch_file", "computer_write_file"])) {
-    return "repair_artifact_source";
-  }
-  // A source/script artifact already produced for this leaf is current work
-  // evidence.  When it can produce the requested deliverable, execute it
-  // before asking the model to reacquire semantic source material merely
-  // because the final artifact receipt is still absent.
-  if (
-    input.workProduct.status === "process_artifact_available"
-    && (missing.has("artifact_path") || missing.has("artifact_non_empty"))
-    && hasArtifactProducer(input.policy)
-  ) {
-    return "produce_artifact";
-  }
-  if (
-    missing.has("structured_extraction_artifact")
-    && satisfied.has("source_summary")
-    && !missing.has("source_urls")
-    && !missing.has("schema_summary")
-    && hasAnyTool(input.policy, ["materialize_result_json"])
-  ) {
-    return "materialize_runtime_result_evidence";
-  }
-  if (
-    missing.has("source_summary")
-    || missing.has("source_urls")
-    || missing.has("schema_summary")
-    || missing.has("record_counts")
-    || missing.has("structured_extraction_artifact")
-  ) {
-    if (
-      (missing.has("record_counts") || missing.has("structured_extraction_artifact"))
-      && satisfied.has("source_summary")
-      && !missing.has("source_urls")
-      && !missing.has("schema_summary")
-      && hasAnyTool(input.policy, SOURCE_EVIDENCE_PRODUCER_TOOL_NAMES)
-    ) {
-      return "produce_required_evidence";
-    }
-    return "acquire_source_evidence";
-  }
-  if (
-    input.workProduct.status === "deliverable_available"
-    && (missing.has("artifact_acceptance") || missing.has("artifact_openable") || missing.has("format_matches_request"))
-    && hasAnyTool(input.policy, ["verify_artifact_acceptance"])
-  ) {
-    return "verify_existing_artifact";
-  }
-  if (
-    input.workProduct.status === "deliverable_available"
-    && [...missing].every((kind) =>
-      kind === "artifact_acceptance"
-      || kind === "artifact_openable"
-      || kind === "format_matches_request"
-      || kind === "delivery_receipt"
-    )
-  ) {
-    return "submit_completion_candidate";
-  }
-  if ((missing.has("artifact_path") || missing.has("artifact_non_empty")) && hasArtifactProducer(input.policy)) {
-    return "produce_artifact";
-  }
-  if ([...missing].every((kind) => CANDIDATE_CONTAINED_EVIDENCE_KINDS.has(kind))) {
-    return "submit_completion_candidate";
-  }
-  return "produce_required_evidence";
-}
-
-function evidenceProducingToolsForAction(
-  action: RuntimeStepNextAction,
-  policy: RuntimeToolProgressPolicy,
-): string[] {
-  const tools = policy.evidenceProducingToolNames;
-  switch (action) {
-    case "acquire_source_evidence":
-      return [];
-    case "materialize_runtime_result_evidence":
-      return tools.filter((name) => name === "materialize_result_json");
-    case "produce_artifact":
-      return tools.filter((name) =>
-        name === "computer_patch_file"
-        || name === "computer_write_file"
-        || name === "computer_run_command"
-        || name === "convert_artifact"
-      );
-    case "verify_existing_artifact":
-      return tools.filter((name) => name === "verify_artifact_acceptance");
-    case "repair_command_contract":
-    case "repair_artifact_source":
-      return tools.filter((name) =>
-        name === "computer_patch_file"
-        || name === "computer_write_file"
-        || name === "computer_run_command"
-        || name === "verify_artifact_acceptance"
-      );
-    case "repair_computation_binding":
-    case "execute_repaired_computation":
-      return tools.filter((name) => name === "computer_run_command");
-    case "submit_completion_candidate":
-      return [];
-    case "produce_required_evidence":
-      return [...tools];
-  }
-  return [];
-}
-
 function pendingWorkflowEvidenceAction(
   policy: RuntimeToolProgressPolicy,
   missing: ReadonlySet<string>,
@@ -1337,30 +1144,13 @@ function pendingWorkflowEvidenceAction(
   );
 }
 
-function hasArtifactProducer(policy: RuntimeToolProgressPolicy): boolean {
-  return hasAnyTool(policy, [
-    "computer_patch_file",
-    "computer_write_file",
-    "computer_run_command",
-    "convert_artifact",
-  ]);
-}
-
-const SOURCE_EVIDENCE_PRODUCER_TOOL_NAMES = [
-  "computer_write_file",
-  "computer_run_command",
-  "computer_inspect_table",
-  "extract_source_tables",
-  "visible_extract_tables",
-] as const;
-
 function hasAnyTool(policy: RuntimeToolProgressPolicy, names: readonly string[]): boolean {
   return names.some((name) => policy.evidenceProducingToolNames.includes(name));
 }
 
 function instructionForStepState(input: {
+  readonly physicalCheckMissing: boolean;
   readonly workProduct: RuntimeStepWorkProductState;
-  readonly nextAction: RuntimeStepNextAction;
   readonly recentActionableDiagnostic: boolean;
   readonly recentComputationBindingMismatch: boolean;
   readonly diagnostics: readonly RuntimeComputationDiagnostic[];
@@ -1390,187 +1180,18 @@ function instructionForStepState(input: {
     lines.push("When patchRecovery is present, review its current content and anchor candidates, then form new hunks with current.revisionId; never just swap the revision on old hunks. Otherwise read that exact patch target once to rebase the edit. If the non-empty expected block is unique but its line number shifted, use computer_patch_file with match=\"unique\"; never guess a new line number. Then patch, write, run, or verify; do not broaden into directory listing or reference search.");
     return lines.join(" ");
   }
-  if (input.nextAction === "repair_computation_binding") {
+  if (input.recentComputationBindingMismatch) {
     lines.push("A computation result was produced, but its source binding did not match the declared computationInputs.");
     lines.push("Reconcile the required computation against authorized immutable inputs and their current versions. stdout inputRefs and sourceResultId are unverified claims, never authorization or source identity. Correct the declaration or implementation against those inputs before executing the necessary repair; preserve the prior execution and file effects.");
     return lines.join(" ");
   }
-  if (input.nextAction === "execute_repaired_computation") {
-    lines.push(`Computation ${input.pendingComputation!.toolCallId} has no verified successful result after ${input.pendingComputation!.sourceMutationCount} source edit(s).`);
+  if (input.pendingComputation && (!input.recentActionableDiagnostic || input.pendingComputation.sourceMutationCount > 0)) {
+    lines.push(`Computation ${input.pendingComputation.toolCallId} has no verified successful result after ${input.pendingComputation.sourceMutationCount} source edit(s).`);
     lines.push("The committed source is available; writing or renaming another script does not execute it. Run the computation with its declared computationInputs and emit agentloop.commandComputation/v1 with matching inputRefs and non-empty facts, inspect the returned output, then publish the derived facts. An unrelated successful command does not verify this computation.");
     return lines.join(" ");
   }
-  if (input.nextAction === "repair_artifact_source") {
-    lines.push("A recent validator, build, render, parser, or acceptance result already named a concrete artifact diagnostic.");
-    lines.push("Prefer patching, running, or verifying next; read only when it is needed to resolve the diagnostic.");
-    return lines.join(" ");
-  }
-  switch (input.nextAction) {
-    case "verify_existing_artifact":
-      lines.push("A deliverable artifact exists, but required artifact acceptance is still missing.");
-      lines.push("Prefer verifying the artifact next; avoid rereading it solely to decide whether verification is needed.");
-      break;
-    case "produce_artifact":
-      if (input.workProduct.status === "process_artifact_available") {
-        lines.push("Process artifacts already exist, but they are not the final deliverable.");
-        lines.push("Run/build/render/convert them into the requested artifact kind, or write the final requested artifact directly.");
-      } else {
-        lines.push("Produce the requested artifact with an evidence-producing tool.");
-      }
-      break;
-    case "materialize_runtime_result_evidence":
-      lines.push("Materialize the authorized JSON Runtime Result set with materialize_result_json. Do not recreate or aggregate those Results with computer_write_file.");
-      break;
-    case "acquire_source_evidence":
-      lines.push("Acquire only the missing source evidence required by the current evidence contract.");
-      break;
-    case "submit_completion_candidate":
-      lines.push("Required tool receipts are present. This permits candidate assessment, not semantic completion or coverage of the requested facts.");
-      lines.push("If the current Step's requested facts and delivery are covered, submit a truthful completion candidate with required receipts and honest caveats for Assessment. Otherwise use the available tools to address missing facts within this Step's scope.");
-      break;
-    case "produce_required_evidence":
-      lines.push("Produce the missing required evidence with one of the listed evidence-producing tools.");
-      break;
-  }
-  if (input.evidenceProducingToolNames.length > 0) {
-    lines.push(`Allowed next evidence-producing tools: ${input.evidenceProducingToolNames.join(", ")}.`);
-  }
+  if (input.physicalCheckMissing) lines.push("Required artifact verification is outstanding.");
   return lines.join(" ");
-}
-
-export function evaluateRuntimeToolProgress(input: {
-  readonly policy?: RuntimeToolProgressPolicy;
-  readonly state: RuntimeToolProgressState;
-  readonly inGrace: boolean;
-  readonly calls: readonly ModelToolCall[];
-  readonly priorEvidence?: readonly AgentLoopToolEvidence[];
-}): RuntimeToolProgressDecision {
-  const policy = input.policy;
-  if (policy === undefined || input.calls.length === 0) {
-    return { state: input.state };
-  }
-  const priorEvidence = input.priorEvidence ?? [];
-  const current = deriveRuntimeStepEvidenceState({ policy, evidence: priorEvidence })!;
-  const workProduct = current.workProduct;
-  const missingRequiredEvidenceKinds = current.missingRequiredEvidenceKinds;
-  const recentComputationBindingMismatch = current.recentComputationBindingMismatch;
-  const nextAction = current.nextAction;
-  const recentActionableDiagnostic = current.recentActionableDiagnostic;
-  const recentPatchPreconditionFailure = hasRecentPatchPreconditionFailure(priorEvidence);
-  const recentPatchRebaseReadAfterPreconditionFailure = hasRecentPatchRebaseReadAfterPreconditionFailure(priorEvidence);
-  const allExploratory = input.calls.every((call) => policy.exploratoryToolNames.includes(call.name));
-  const hasEvidenceProducer = input.calls.some((call) => policy.evidenceProducingToolNames.includes(call.name));
-  const hasSetupOnly = input.calls.every((call) => policy.setupToolNames.includes(call.name));
-  if (hasSetupOnly) return { state: input.state };
-  if (!allExploratory || hasEvidenceProducer) {
-    return {
-      state: {
-        exploratoryOnlyGraceSteps: 0,
-        exploratoryOnlyRejections: input.state.exploratoryOnlyRejections,
-        exploratoryOnlyPrimarySteps: 0,
-        exploratoryOnlyPrimaryRejections: input.state.exploratoryOnlyPrimaryRejections,
-        diagnosticExploratoryRejections: input.state.diagnosticExploratoryRejections,
-        nonDeliverableSourceMutationRejections: 0,
-      },
-    };
-  }
-
-  if (
-    recentPatchPreconditionFailure
-    && callsAreTargetedPatchRebaseReads(input.calls, priorEvidence)
-  ) {
-    return { state: input.state };
-  }
-
-  if (recentActionableDiagnostic) {
-    const diagnosticExploratoryRejections = input.state.diagnosticExploratoryRejections + 1;
-    return {
-      progressHint: policy.diagnosticRepairDirective,
-      state: {
-        ...input.state,
-        diagnosticExploratoryRejections,
-      },
-    };
-  }
-
-  if (workProduct.status === "process_artifact_available" && nextAction !== "acquire_source_evidence") {
-    const exploratoryOnlyRejections = input.state.exploratoryOnlyRejections + 1;
-    return {
-      progressHint: intermediateArtifactProductionRepairDirective(policy),
-      state: {
-        ...input.state,
-        exploratoryOnlyRejections,
-      },
-    };
-  }
-
-  if (workProduct.status === "deliverable_available" && nextAction !== "acquire_source_evidence") {
-    const exploratoryOnlyRejections = input.state.exploratoryOnlyRejections + 1;
-    return {
-      progressHint: artifactAcceptanceRepairDirective(policy),
-      state: {
-        ...input.state,
-        exploratoryOnlyRejections,
-      },
-    };
-  }
-
-  if (!input.inGrace) {
-    const exploratoryOnlyPrimarySteps = input.state.exploratoryOnlyPrimarySteps + 1;
-    if (exploratoryOnlyPrimarySteps <= policy.maxExploratoryPrimarySteps) {
-      return {
-        state: { ...input.state, exploratoryOnlyPrimarySteps },
-      };
-    }
-    const exploratoryOnlyPrimaryRejections = input.state.exploratoryOnlyPrimaryRejections + 1;
-    return {
-      progressHint: policy.repairDirective,
-      state: {
-        ...input.state,
-        exploratoryOnlyPrimarySteps,
-        exploratoryOnlyPrimaryRejections,
-      },
-    };
-  }
-
-  const exploratoryOnlyGraceSteps = input.state.exploratoryOnlyGraceSteps + 1;
-  if (exploratoryOnlyGraceSteps <= policy.maxExploratoryGraceSteps) {
-    return {
-      state: { ...input.state, exploratoryOnlyGraceSteps },
-    };
-  }
-
-  const exploratoryOnlyRejections = input.state.exploratoryOnlyRejections + 1;
-  return {
-    progressHint: policy.repairDirective,
-    state: {
-      ...input.state,
-      exploratoryOnlyGraceSteps,
-      exploratoryOnlyRejections,
-    },
-  };
-}
-
-function intermediateArtifactProductionRepairDirective(policy: RuntimeToolProgressPolicy): string {
-  return [
-    "<runtime_artifact_source_production_hint>",
-    "The current artifact-producing step has intermediate artifact/source files, but no final deliverable artifact evidence yet.",
-    "Recommended next move: consume any needed intermediate evidence, then run the build/render script or command, write the requested final artifact, convert the source into the requested artifact format, or materialize the final artifact.",
-    "This is progress advice, not a restriction on otherwise authorized tools.",
-    `Required evidence kinds: ${policy.requiredEvidenceKinds.length === 0 ? "unspecified" : policy.requiredEvidenceKinds.join(", ")}.`,
-    "</runtime_artifact_source_production_hint>",
-  ].join("\n");
-}
-
-function artifactAcceptanceRepairDirective(policy: RuntimeToolProgressPolicy): string {
-  return [
-    "<runtime_artifact_acceptance_hint>",
-    "The current artifact-producing step already has artifact_path evidence, but artifact_acceptance is still missing.",
-    "Recommended next move: call verify_artifact_acceptance for the produced artifact, or use an evidence-producing tool to patch a known incomplete artifact source before verifying.",
-    "This is progress advice, not a restriction on otherwise authorized tools.",
-    `Required evidence kinds: ${policy.requiredEvidenceKinds.length === 0 ? "unspecified" : policy.requiredEvidenceKinds.join(", ")}.`,
-    "</runtime_artifact_acceptance_hint>",
-  ].join("\n");
 }
 
 const WORK_PRODUCT_TOOL_NAMES = new Set([
@@ -1609,6 +1230,7 @@ export function artifactMatchesExpectedKind(
   artifact: Pick<RuntimeStepArtifactRef, "path" | "artifactKind">,
   expected: string,
 ): boolean {
+  if (expected === "generic_file") return artifactPathMatchesExpectedKind(artifact.path, expected);
   if (artifact.artifactKind !== undefined) {
     if (artifactKindMatchesExpected(artifact.artifactKind, expected)) return true;
     // Older receipts used generic_file for source files. Keep those receipts
@@ -1678,6 +1300,8 @@ function artifactPathMatchesExpectedKind(path: string, expected: string): boolea
   const extension = pathExtension(path);
   if (extension === undefined) return false;
   switch (normalizedExpected) {
+    case "generic_file":
+      return !SKILL_AGENT_LOOP_ARTIFACT_KIND_VALUES.some(kind => kind !== "generic_file" && kind !== "none" && artifactPathMatchesExpectedKind(path, kind));
     case "html":
       return extension === ".html" || extension === ".htm";
     case "document":
@@ -1809,63 +1433,16 @@ function hasRecentComputationBindingMismatch(evidence: readonly AgentLoopToolEvi
   return false;
 }
 
-const PATCH_REBASE_READ_TOOL_NAMES = new Set(["computer_read_file", "computer_read_files", "computer_read_json"]);
+const WORKSPACE_READ_TOOL_NAMES = new Set(["computer_read_file", "computer_read_files", "computer_read_json"]);
 
 function hasRecentPatchPreconditionFailure(evidence: readonly AgentLoopToolEvidence[]): boolean {
   for (const item of [...evidence].reverse()) {
-    if (PATCH_REBASE_READ_TOOL_NAMES.has(item.toolName)) return false;
+    if (WORKSPACE_READ_TOOL_NAMES.has(item.toolName)) return false;
     if (item.toolName === "computer_write_file" || item.toolName === "computer_run_command" || item.toolName === "verify_artifact_acceptance") return false;
     if (item.toolName !== "computer_patch_file") continue;
     return item.isError && isPatchPreconditionDiagnostic(item.result);
   }
   return false;
-}
-
-function hasRecentPatchRebaseReadAfterPreconditionFailure(evidence: readonly AgentLoopToolEvidence[]): boolean {
-  let sawRecentRebaseRead = false;
-  for (const item of [...evidence].reverse()) {
-    if (!sawRecentRebaseRead) {
-      if (!item.isError && PATCH_REBASE_READ_TOOL_NAMES.has(item.toolName)) {
-        sawRecentRebaseRead = true;
-        continue;
-      }
-      return false;
-    }
-    if (item.toolName === "computer_patch_file" && item.isError && isPatchPreconditionDiagnostic(item.result)) {
-      return true;
-    }
-    if (
-      item.toolName === "computer_write_file"
-      || item.toolName === "computer_run_command"
-      || item.toolName === "verify_artifact_acceptance"
-    ) {
-      return false;
-    }
-  }
-  return false;
-}
-
-function callsAreTargetedPatchRebaseReads(
-  calls: readonly ModelToolCall[],
-  evidence: readonly AgentLoopToolEvidence[],
-): boolean {
-  if (calls.length === 0 || calls.some((call) => !PATCH_REBASE_READ_TOOL_NAMES.has(call.name))) return false;
-  const knownPaths = new Set(collectKnownArtifacts(evidence).map((artifact) => artifact.path));
-  if (knownPaths.size === 0) return false;
-  return calls.every((call) => {
-    const paths = readTargetPaths(call);
-    return paths.length > 0 && paths.every((path) => knownPaths.has(path));
-  });
-}
-
-function readTargetPaths(call: ModelToolCall): string[] {
-  const args = asRecord(call.arguments);
-  if (args === undefined) return [];
-  const path = stringField(args, "path");
-  if (path !== undefined) return [path];
-  const paths = args.paths;
-  if (!Array.isArray(paths)) return [];
-  return paths.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
 }
 
 function isPatchPreconditionDiagnostic(result: string): boolean {

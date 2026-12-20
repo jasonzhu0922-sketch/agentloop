@@ -1,4 +1,4 @@
-import type { RuntimeTool, ToolSourceCapability } from "../tools/tool-registry.ts";
+import type { RuntimeTool, ToolCapability } from "../tools/tool-registry.ts";
 
 /** The authority boundary represented by a capability inventory. */
 export type RuntimeCapabilitySnapshotScope =
@@ -48,6 +48,7 @@ export interface RuntimeCapabilitySnapshotCapability {
 export interface RuntimeCapabilitySnapshotOperation {
   readonly label: string;
   readonly description: string;
+  readonly capabilities?: readonly RuntimeCapabilitySnapshotCapability[];
 }
 
 /** A host-owned, already-safe projection. `identityValues` are redacted, never emitted. */
@@ -56,7 +57,6 @@ export interface RuntimeCapabilitySnapshotSourceInput {
   readonly transport?: string;
   readonly state: RuntimeCapabilitySourceState;
   readonly unavailableReason?: string;
-  readonly capabilities?: readonly ToolSourceCapability[];
   readonly operations?: readonly RuntimeCapabilitySnapshotOperation[];
   readonly identityValues?: readonly string[];
 }
@@ -75,8 +75,7 @@ export function createRuntimeCapabilitySnapshot(
         label: source.displayName ?? neutralSourceLabel(source.transport),
         ...(source.transport === undefined ? {} : { transport: source.transport }),
         state: "selected_for_run" as const,
-        capabilities: source.capabilities,
-        operations: [{ label: source.toolName ?? tool.name, description: tool.description }],
+        operations: [{ label: source.toolName ?? tool.name, description: tool.description, capabilities: tool.capabilities ?? [] }],
         identityValues: [source.id, ...(source.aliases ?? [])],
       };
     }),
@@ -112,7 +111,7 @@ export function createRuntimeCapabilitySnapshotFromSources(input: {
       capabilities: new Map(),
       operations: new Map(),
     };
-    for (const capability of item.capabilities ?? []) {
+    for (const capability of (item.operations ?? []).flatMap(operation => operation.capabilities ?? [])) {
       const projected = projectCapability(capability, identities);
       source.capabilities.set(capabilityKey(projected), projected);
     }
@@ -120,6 +119,7 @@ export function createRuntimeCapabilitySnapshotFromSources(input: {
       const projected: RuntimeCapabilitySnapshotOperation = Object.freeze({
         label: redactUnsafeMetadata(redactSourceIdentity(operation.label, identities)),
         description: redactUnsafeMetadata(redactSourceIdentity(operation.description, identities)),
+        capabilities: Object.freeze((operation.capabilities ?? []).map(capability => projectCapability(capability, identities))),
       });
       source.operations.set(`${projected.label}\u0000${projected.description}`, projected);
     }
@@ -155,7 +155,6 @@ export function freezeRuntimeCapabilitySnapshot(
       ...(source.transport === undefined ? {} : { transport: source.transport }),
       state: source.state,
       ...(source.unavailableReason === undefined ? {} : { unavailableReason: source.unavailableReason }),
-      capabilities: source.capabilities,
       operations: source.operations,
     })),
   });
@@ -186,7 +185,7 @@ function neutralSourceLabel(transport: string | undefined): string {
   return "Authorized service";
 }
 
-function projectCapability(capability: ToolSourceCapability, prohibitedIdentityValues: readonly string[]): RuntimeCapabilitySnapshotCapability {
+function projectCapability(capability: ToolCapability, prohibitedIdentityValues: readonly string[]): RuntimeCapabilitySnapshotCapability {
   return Object.freeze({
     id: capability.id,
     category: capability.category,

@@ -66,6 +66,7 @@ export function deriveCurrentEvidence(input: {
   readonly nativeToolCallIds?: ReadonlySet<string>;
   /** Capacity projection only, with an authorized durable history reader. */
   readonly releaseConsumedReads?: boolean;
+  readonly domainCovered?: ReadonlySet<string>;
 }) {
   const entries = new Map<string, CurrentEvidence>();
   const owners = new Map<string, CommittedDecisionRecords["checkpoints"][number]>();
@@ -88,8 +89,7 @@ export function deriveCurrentEvidence(input: {
     if (input.carried.has(observation.toolCallId) && !observation.isError
       && observation.executionOutcome?.operationStatus === 'succeeded'
       && !observation.toolReceipt?.output?.continuation
-      && !['partial', 'unknown'].includes(observation.toolReceipt?.output?.content?.completeness ?? '')
-      && observation.toolReceipt?.execution?.effectState !== 'unknown') continue;
+      && !['partial', 'unknown'].includes(observation.toolReceipt?.output?.content?.completeness ?? '')) continue;
     const checkpoint = owners.get(observation.toolCallId)!;
     if (!checkpoint.toolCalls.every(call => {
       const result = observations.get(call.id);
@@ -149,6 +149,7 @@ export function deriveCurrentEvidence(input: {
       historical.add(observation.toolCallId);
     }
     if (retireBody) retired.add(observation.toolCallId);
+    if (input.domainCovered?.has(observation.toolCallId)) retired.add(observation.toolCallId);
   }
   const inventory: CurrentEvidenceInventoryEntry[] = [...entries.values()].map((entry) => ({
     ...(retired.has(entry.toolCallId) && entry.toolReceipt ? { toolReceipt: entry.toolReceipt } : {}),

@@ -1,9 +1,10 @@
+import { applyPlanFieldEdits } from "../src/planning/plan-diagnostics.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { assertNoInferredCalendarDates, createRuntimeClock, parseRecurringTimeCondition, resolveTemporalScope, TemporalScopeFieldError, withRuntimeClock } from "../src/runtime/runtime-clock.ts";
+import { createRuntimeClock, parseRecurringTimeCondition, resolveTemporalScope, TemporalScopeFieldError, withRuntimeClock } from "../src/runtime/runtime-clock.ts";
 import { temporalEvidenceGap } from "../src/runtime/temporal-evidence.ts";
 import { RunService } from "../src/runtime/run-service.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
@@ -12,12 +13,61 @@ import { approvingTestAssessor, singleStepTestPlanner, TEST_MODEL_LIMITS } from 
 import type { ModelInvocation } from "../src/runtime/contracts.ts";
 import { AppError } from "../src/shared/errors.ts";
 
+test("explicit month stays fixed across reference months and rejects mixed relative fields", () => {
+  const expression = "2026年12月";
+  const fixed = { expression, basis: "user_explicit", startInclusive: "2026-12-01T00:00:00+08:00", endExclusive: "2027-01-01T00:00:00+08:00" };
+  for (const date of ["2026-12-12", "2027-01-12"]) {
+    const clock = createRuntimeClock(Date.parse(date), "Asia/Shanghai");
+    const scope = resolveTemporalScope(fixed, clock, [expression]);
+    assert.equal(scope.startInclusive, "2026-11-30T16:00:00.000Z");
+    assert.equal(scope.endExclusive, "2026-12-31T16:00:00.000Z");
+    assert.throws(() => resolveTemporalScope({ ...fixed, startMonthOffset: 0 }, clock, [expression]), TemporalScopeFieldError);
+    const literal = resolveTemporalScope({ expression, basis: "user_explicit", periodShape: "single" }, clock, [expression]);
+    assert.equal(literal.startInclusive, scope.startInclusive);
+    assert.equal(literal.endExclusive, scope.endExclusive);
+    assert.throws(() => resolveTemporalScope({ ...fixed, periodShape: "single", endExclusive: fixed.startInclusive }, clock, [expression]));
+    assert.throws(() => resolveTemporalScope({ expression: "2026-02-30", basis: "user_explicit", periodShape: "single" }, clock, ["2026-02-30"]));
+    const relative = resolveTemporalScope({ expression: "本月", basis: "runtime_clock", periodShape: "single", alignment: "calendar_month", startMonthOffset: 0 }, clock, ["本月"]);
+    assert.equal(relative.startInclusive === scope.startInclusive, date === "2026-12-12");
+  }
+});
+
+test("all diagnosed explicit fields can be corrected together without changing unrelated intent", () => {
+  const clock = createRuntimeClock(Date.UTC(2027, 1, 1), "Asia/Shanghai");
+  for (const { expression, fields, edits } of [
+    { expression: "2026年12月", fields: { basis: "user_explicit", startMonthOffset: 0, endMonthOffset: 1 },
+      edits: { startMonthOffset: null, endMonthOffset: null } },
+    { expression: "2026年12月", fields: { basis: "runtime_clock", alignment: "calendar_month", startMonthOffset: 0 },
+      edits: { basis: "user_explicit", startMonthOffset: null } },
+    { expression: "2026年12月", fields: { basis: "user_explicit", startInclusive: "bad", endExclusive: "bad" },
+      edits: { startInclusive: null, endExclusive: null } },
+    { expression: "12月3日至5日", fields: { basis: "user_explicit", endMonthOffset: 1 },
+      edits: { endMonthOffset: null, periodShape: null, startInclusive: "2026-12-03T00:00:00+08:00", endExclusive: "2026-12-06T00:00:00+08:00" } },
+  ]) {
+    const candidate = { goal: "preserve", temporalScope: { expression, periodShape: "single", ...fields } };
+    const patch = Object.entries(edits).map(([key, value]) => ({
+      pointer: "/temporalScope/" + key, ...(value === null ? { remove: true } : { value }),
+    }));
+    assert.throws(() => resolveTemporalScope(candidate.temporalScope, clock, [expression]), (error: unknown) => {
+      assert.ok(error instanceof TemporalScopeFieldError);
+      assert.deepEqual(error.diagnostics.map(d => d.pointer).sort(), patch.map(e => e.pointer).sort());
+      const apply = (expectedRevision: number, edits: unknown[]) => applyPlanFieldEdits(candidate, 2, error.diagnostics, { expectedRevision, edits });
+      assert.throws(() => apply(1, patch));
+      assert.throws(() => apply(2, [...patch, { pointer: "/goal", value: "changed" }]));
+      const corrected = apply(2, patch) as typeof candidate;
+      assert.equal(corrected.goal, candidate.goal);
+      assert.equal(resolveTemporalScope(corrected.temporalScope, clock, [expression]).expression, expression);
+      return true;
+    });
+  }
+});
+
 test("natural calendar periods report the exact missing offset field and accept a complete year", () => {
   const clock = createRuntimeClock(Date.parse("2026-12-07T06:21:00.095Z"), "Asia/Shanghai");
-  const input = "查询2026年销售情况";
+  const input = "查询今年销售情况，以及2026年销售情况";
   for (const [spec, pointer] of [
-    [{ expression: "2026年", basis: "runtime_clock", alignment: "calendar_year" }, "/temporalScope/startPeriodOffset"],
-    [{ expression: "2026年", basis: "runtime_clock", alignment: "calendar_year", startPeriodOffset: 0 }, "/temporalScope/endPeriodOffset"],
+    [{ expression: "今年", basis: "runtime_clock", alignment: "calendar_year" }, "/temporalScope/startPeriodOffset"],
+    [{ expression: "今年", basis: "runtime_clock", alignment: "calendar_year", startPeriodOffset: 0 }, "/temporalScope/endPeriodOffset"],
   ] as const) {
     assert.throws(() => resolveTemporalScope(spec, clock, [input]), (error: unknown) => {
       assert.ok(error instanceof TemporalScopeFieldError);
@@ -40,7 +90,7 @@ for (const fixture of [
   test(`prior time provenance repairs binding (${relation}, prior=${priorStatus}, invalidQuote=${invalidQuote})`, async () => {
     const root = await mkdtemp(join(tmpdir(), "agentloop-prior-clock-repair-"));
     const database = new AppDatabase(":memory:");
-    const priorInput = "我最近一周收到了哪些邮件？";
+    const priorInput = "我昨天收到了哪些邮件？";
     const followup = "根据邮件内容生成一份 html 格式的信息汇总";
     let attempts = 0;
     let reachedPlanner = false;
@@ -51,8 +101,16 @@ for (const fixture of [
         modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
           if (!request.runId.startsWith("conversation-turn:")) return { content: "已有邮件内容。", finishReason: "stop", toolCalls: [] };
           attempts += 1;
+          const draftSection = request.runtimeContext?.promptSections?.sections.find(section => section.key === "resolver.correction");
+          if (draftSection) {
+            const draft = JSON.parse(draftSection.content);
+            assert.ok(invalidQuote);
+            assert.equal(draft.diagnostics[0].pointer, "/timeRequirements/0");
+            return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "repair-time", name: "submit_conversation_turn_correction",
+              arguments: { edits: [{ pointer: "/timeRequirements/0", value: { kind: "interval", expression: "昨天", window: { kind: "calendar", unit: "day", count: 1, offset: -1, end: "period_end" } } }] } }] };
+          }
           const context = JSON.parse(request.runtimeContext!.content.split("\n")[1]);
-          const candidate = context.conversationWorkingSet.priorGoalCandidates.find((item: { input?: string; status?: string }) => item.input === priorInput && item.status === priorStatus);
+          const candidate = context.priorGoalCandidates.find((item: { input?: string; status?: string }) => item.input === priorInput && item.status === priorStatus);
           assert.ok(candidate);
           const repaired = attempts > 2 || request.systemPrompt.includes(`relation=${relation} requires targetGoalCandidateId`)
             || request.messages.some((message) => message.role === "tool" && message.content.includes(`relation=${relation} requires targetGoalCandidateId`));
@@ -63,20 +121,21 @@ for (const fixture of [
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `intent-${attempts}`, name: "resolve_conversation_turn", arguments: {
             mode: "execute", relation, inputMode: "refresh_sources", effectiveGoal: followup,
             ...(repaired ? { targetGoalCandidateId: candidate.candidateId } : {}),
-            taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "create_artifact", requiresExecution: true,
-              deliverables: [{ targetId: "mail-summary", purpose: followup, expectedArtifactCount: 1, action: "create", kind: "html", format: "html", surface: "workspace_artifact" }] },
+            taskIntent: { operation: "create_artifact", deliverables: [{ targetId: "mail-summary", purpose: followup, kind: "html", format: "html" }] },
             evidenceStrategy: "source_grounded", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
             memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-            temporalScope: { expression: invalidQuote ? "上个月" : "最近一周", basis: "runtime_clock", startDayOffset: -6, endAtReferenceInstant: true },
+            timeRequirements: [{ kind: 'interval', expression: "昨天", window: { kind: "calendar", unit: "day", count: invalidQuote ? 0 : 1, offset: -1, end: "period_end" } }],
           } }] };
         } }),
         plannerFactory: () => ({ plan: async (task) => {
           if (task.canonicalState.intent.userInput !== followup) return singleStepTestPlanner().plan(task);
           const resolution = task.canonicalState.intent.turnResolution!;
           assert.equal(resolution.targetRunId, priorRunId);
-          assert.equal(resolution.temporalScope?.expression, "最近一周");
-          assert.equal(resolution.temporalScope?.startInclusive, "2026-10-28T16:00:00.000Z");
-          assert.equal(resolution.temporalScope?.endExclusive, "2026-11-04T10:46:08.000Z");
+          {
+            assert.equal(resolution.temporalScope?.expression, "昨天");
+            assert.equal(resolution.temporalScope?.startInclusive, "2026-11-02T16:00:00.000Z");
+            assert.equal(resolution.temporalScope?.endExclusive, "2026-11-03T16:00:00.000Z");
+          }
           assert.equal(resolution.taskIntent?.deliverables[0]?.kind, "html");
           reachedPlanner = true;
           throw new AppError("PLANNING_ERROR", "verified follow-up reached Planner", 422);
@@ -96,21 +155,13 @@ for (const fixture of [
       // provenance for the selected mail query.
       await database.prepare("INSERT INTO runs (id, owner_user_id, conversation_id, depth, status, input, created_at) VALUES ('unrelated', 'owner', 'mail-conversation', 0, 'completed', '解释上个月这个时间范围', 3)").run();
       priorRunId = priorStatus === "failed" ? "failed-mail" : "completed-mail";
-      if (invalidQuote) {
-        const paused = await service.executeConversation("owner", followup, { conversationId: "mail-conversation" });
-        assert.equal(paused.status, "running");
-        assert.equal((await service.currentHumanLoop("owner", paused.id))?.origin, "planner");
-        const events = await service.events("owner", paused.id);
-        assert.equal(events.some((event) => event.type === "canonical_run_state.initialized"), false);
-      } else {
-        await assert.rejects(() => service.executeConversation("owner", followup, { conversationId: "mail-conversation" }), (error: unknown) => {
-          assert.ok(error instanceof AppError);
-          assert.match(error.message, /verified follow-up reached Planner/);
-          return true;
-        });
-      }
+      await assert.rejects(() => service.executeConversation("owner", followup, { conversationId: "mail-conversation" }), (error: unknown) => {
+        assert.ok(error instanceof AppError);
+        assert.match(error.message, /verified follow-up reached Planner/);
+        return true;
+      });
       assert.equal(attempts, invalidQuote ? 3 : 2);
-      assert.equal(reachedPlanner, !invalidQuote);
+      assert.equal(reachedPlanner, true);
     } finally { database.close(); await rm(root, { recursive: true, force: true }); }
   });
 }
@@ -151,7 +202,7 @@ test("calendar-month scopes preserve exact month buckets across year, leap day a
   assert.throws(() => resolveTemporalScope({ expression: "上个月", basis: "runtime_clock", alignment: "elapsed_seconds",
     startMonthOffset: -1, startSecondOffset: -3600, endSecondOffset: 0 }, leap, ["上个月"]), /calendar_month alignment/);
   const invocation = withRuntimeClock({ runId: "months", phase: "execution", systemPrompt: "Test", messages: [], tools: [] }, clock, current);
-  assert.match(invocation.systemPrompt, /Derive query filters and display buckets from the same/);
+  assert.match(invocation.systemPrompt, /actual query filters and returned coverage/);
   assert.match(invocation.systemPrompt, /2025-11-30T16:00:00.000Z/);
 });
 
@@ -183,6 +234,21 @@ test("calendar days preserve DST boundaries and historical references do not mut
   assert.throws(() => resolveTemporalScope(wrongZone, clock, ["today"]), /explicitly requested/);
 });
 
+test("Planner receives a whole local date derived from the adopted interval, including across DST and Result reuse", () => {
+  const origin = createRuntimeClock(Date.parse("2026-11-02T17:00:00Z"), "America/New_York");
+  const current = createRuntimeClock(Date.parse("2026-12-15T01:00:00Z"), "Asia/Shanghai");
+  const interval = resolveTemporalScope({ expression: "yesterday" }, origin, ["Get yesterday's cost"]);
+  const original = { runId: "followup", phase: "planning" as const, systemPrompt: "Planner", messages: [], tools: [] };
+  const scopeFrom = (prompt: string) => JSON.parse(prompt.split('<resolved_temporal_scope source="server" semantics="derived-not-user-quote">\n')[1]!.split("\n")[0]!);
+  assert.equal(Date.parse(interval.endExclusive) - Date.parse(interval.startInclusive), 25 * 3_600_000);
+  assert.deepEqual(scopeFrom(withRuntimeClock(original, current, interval).systemPrompt), {
+    ...interval, localCalendarDate: "2026-11-01",
+  });
+  const partialInterval = { ...interval, endExclusive: "2026-11-01T12:00:00Z" };
+  assert.deepEqual(scopeFrom(withRuntimeClock(original, current, partialInterval).systemPrompt), partialInterval);
+  assert.deepEqual(scopeFrom(withRuntimeClock({ ...original, phase: "execution" }, current, interval).systemPrompt), interval);
+});
+
 test("calendar windows through now include the current partial day without guessed exclusive-midnight offsets", () => {
   const clock = createRuntimeClock(Date.parse("2026-11-01T05:01:56.649Z"), "Asia/Shanghai");
   const spec = { expression: "最近5天要包含今天", basis: "runtime_clock", startDayOffset: -4, endAtReferenceInstant: true };
@@ -190,9 +256,6 @@ test("calendar windows through now include the current partial day without guess
   assert.equal(scope.startInclusive, "2026-10-27T16:00:00.000Z");
   assert.equal(scope.endExclusive, clock.anchorDateTimeIso);
   assert.throws(() => resolveTemporalScope({ ...spec, endDayOffset: 0 }, clock, [spec.expression]), /not both/);
-  assert.throws(() => assertNoInferredCalendarDates(["最近5天包含今天（2026-11-01）"], [spec.expression]), /runtime-derived ISO dates/);
-  assert.doesNotThrow(() => assertNoInferredCalendarDates(["最近5天包含今天"], [spec.expression]));
-  assert.doesNotThrow(() => assertNoInferredCalendarDates(["统计2024-02-29"], ["查询2024-02-29"]));
 });
 
 test("coverage is interval-based for arbitrary ranges and unions; text-only and truncated receipts cannot prove zero", () => {
@@ -218,7 +281,7 @@ test("all model phases use one persisted clock across midnight; derived bounds r
   const anchor = Date.parse("2026-10-31T15:59:59Z");
   let now = anchor;
   const calls: ModelInvocation[] = [];
-  const goal = "解释最近 5 天这个时间范围";
+  const goal = "解释昨天这个时间范围";
   try {
     const service = new RunService({ database, skills: new SkillService(database), workspaceRoot: root,
       clock: () => now, timeZone: "Asia/Shanghai", assessmentMode: "model",
@@ -230,18 +293,17 @@ test("all model phases use one persisted clock across midnight; derived bounds r
           now = anchor + 120_000; // cross midnight before planning/execution
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
             mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
-            taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "answer", requiresExecution: true,
-              deliverables: [{ targetId: "answer", purpose: goal, expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] },
-            evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: ["最近 5 天"],
+            taskIntent: { operation: "answer" },
+            evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: ["昨天"],
             memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-            temporalScope: { expression: "最近 5 天", basis: "runtime_clock", startDayOffset: -4, endDayOffset: 1 },
+            timeRequirements: [{ kind: 'interval', expression: "昨天", window: { kind: "calendar", unit: "day", count: 1, offset: -1, end: "period_end" } }],
           } }] };
         }
         return { content: "按本轮开始时的日期解释，范围包含今天这个尚未结束的自然日。", finishReason: "stop", toolCalls: [] };
       } }),
       plannerFactory: (model) => ({ plan: async (task) => {
-        assert.deepEqual(task.canonicalState.intent.turnResolution?.userConstraints, ["最近 5 天"]);
-        assert.equal(task.canonicalState.intent.turnResolution?.temporalScope?.startInclusive, "2026-10-26T16:00:00.000Z");
+        assert.deepEqual(task.canonicalState.intent.turnResolution?.userConstraints, ["昨天"]);
+        assert.equal(task.canonicalState.intent.turnResolution?.temporalScope?.startInclusive, "2026-10-29T16:00:00.000Z");
         await model.complete({ runId: "clock-planner-probe", phase: "planning", systemPrompt: "planner", messages: [], tools: [] });
         return singleStepTestPlanner().plan(task);
       } }),
@@ -273,17 +335,16 @@ test("the frozen clock is also projected into compaction invocations", () => {
   assert.match(request.systemPrompt, /2026-11-01T04:00:00.000Z/);
 });
 
-test("recurring time condition must be grounded in the user's exact words", () => {
-  assert.deepEqual(parseRecurringTimeCondition({ kind: "recurring", expression: "每天23:00到次日05:00" }, ["统计每天23:00到次日05:00的记录"]),
+test("recurring time condition round-trips the adopted meaning and rejects extra fields", () => {
+  assert.deepEqual(parseRecurringTimeCondition({ kind: "recurring", expression: "每天23:00到次日05:00" }),
     { kind: "recurring", expression: "每天23:00到次日05:00" });
-  assert.equal(parseRecurringTimeCondition({ kind: "recurring", expression: "23:00-05:00" }, ["半夜打车"]), undefined);
-  assert.equal(parseRecurringTimeCondition({ kind: "recurring", expression: "半夜", startLocalTime: "23:00" }, ["半夜打车"]), undefined);
+  assert.equal(parseRecurringTimeCondition({ kind: "recurring", expression: "半夜", startLocalTime: "23:00" }), undefined);
 });
 
 for (const withDateRange of [false, true]) test(`recurring condition survives resolver repair, persistence and model phases (date range=${withDateRange})`, async () => {
   const root = await mkdtemp(join(tmpdir(), "agentloop-recurring-time-"));
   const database = new AppDatabase(":memory:");
-  const goal = withDateRange ? "查询最近 5 天半夜打车记录" : "查询半夜打车记录";
+  const goal = withDateRange ? "查询2026年10月半夜打车记录" : "查询半夜打车记录";
   let attempts = 0;
   const calls: ModelInvocation[] = [];
   try {
@@ -293,17 +354,19 @@ for (const withDateRange of [false, true]) test(`recurring condition survives re
         calls.push(request);
         if (!request.runId.startsWith("conversation-turn:")) return { content: "结果。", finishReason: "stop", toolCalls: [] };
         attempts++;
-        if (attempts === 2) assert.match(request.systemPrompt, /recurring conditions in recurringTime/);
+        if (attempts === 2) {
+          const draft = JSON.parse(request.runtimeContext!.promptSections!.sections.find(item => item.key === "resolver.correction")!.content);
+          assert.deepEqual(draft.diagnostics.map((item: any) => item.pointer), ["/timeRequirements/0"]);
+          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "fix", name: request.tools[0].name,
+            arguments: { edits: [{ pointer: "/timeRequirements/0", value: { kind: "recurring", expression: "半夜" } }] } }] };
+        }
         return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `intent-${attempts}`, name: "resolve_conversation_turn", arguments: {
           mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
-          taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "lookup", requiresExecution: true,
-            deliverables: [{ targetId: "answer", purpose: goal, expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] },
+          taskIntent: { operation: "lookup" },
           evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-          ...(attempts === 1 ? { temporalScope: { expression: "半夜", basis: "runtime_clock" } } : {
-            recurringTime: { kind: "recurring", expression: "半夜" },
-            ...(withDateRange ? { temporalScope: { expression: "最近 5 天", basis: "runtime_clock", startDayOffset: -4, endDayOffset: 1 } } : {}),
-          }),
+          timeRequirements: [{ kind: "none", expression: "半夜" },
+            ...(withDateRange ? [{ kind: "interval", expression: "2026年10月", period: "2026-10" }] : [])],
         } }] };
       } }),
       plannerFactory: (model) => ({ plan: async (task) => {
@@ -318,15 +381,15 @@ for (const withDateRange of [false, true]) test(`recurring condition survives re
     assert.equal(attempts, 2);
     const events = await service.events("owner", run.id);
     const rejection = events.find((event) => event.type === "conversation.turn.resolution_rejected")!;
-    assert.deepEqual(rejection.data.temporalScopeFields, ["expression", "basis"]);
+    assert.deepEqual(rejection.data.timeRequirementKinds, withDateRange ? ["invalid", "interval"] : ["invalid"]);
     assert.equal(rejection.data.capabilityReferenceShape, "array");
     assert.equal(rejection.data.capabilityReferenceCount, 0);
-    assert.equal(rejection.data.recurringTimePresent, false);
+    
     const state = await database.prepare("SELECT state_json FROM canonical_run_states WHERE run_id=?").get(run.id) as { state_json: string };
     assert.deepEqual(JSON.parse(state.state_json).intent.turnResolution.recurringTime, { kind: "recurring", expression: "半夜" });
     const projected = calls.filter((request) => !request.runId.startsWith("conversation-turn:"));
     assert.ok(projected.some((request) => request.phase === "execution"));
-    assert.ok(projected.every((request) => request.systemPrompt.includes('<recurring_time_condition source="user-quote">')));
+    assert.ok(projected.every((request) => request.systemPrompt.includes('<recurring_time_condition source="interpretation">')));
   } finally { database.close(); await rm(root, { recursive: true, force: true }); }
 });
 
@@ -334,44 +397,45 @@ for (const simultaneous of [false, true]) test(`bounded resolver repair preserve
   const root = await mkdtemp(join(tmpdir(), "agentloop-clock-repair-"));
   const database = new AppDatabase(":memory:");
   let attempts = 0;
-  const goal = "解释最近 5 天这个时间范围";
+  const goal = "解释昨天这个时间范围";
+  const value = (validCapabilities: boolean, validTime: boolean, validConstraints = true) => ({
+    mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
+    taskIntent: { operation: "answer" },
+    evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
+    userConstraints: [validConstraints ? "昨天" : "昨天是2026-11-09"], memoryAction: "none", memoryIntents: [],
+    requiredCapabilityReferences: validCapabilities ? [] : [{ kind: "tool", reference: "invented-tool" }],
+    timeRequirements: [{ kind: validTime ? "interval" : "invalid", expression: "昨天", window: { kind: "calendar", unit: "day", count: 1, offset: -1, end: "period_end" } }],
+  });
   try {
     const service = new RunService({ database, skills: new SkillService(database), workspaceRoot: root,
       timeZone: "Asia/Shanghai", clock: () => Date.parse("2026-11-01T04:00:00Z"),
-      modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
-        if (!request.runId.startsWith("conversation-turn:")) return { content: "范围包含今天这个尚未结束的自然日。", finishReason: "stop", toolCalls: [] };
-        attempts += 1;
-        if (attempts === 3) {
-          assert.doesNotMatch(request.systemPrompt, /requiredCapabilityReferences must be/);
-          assert.match(request.systemPrompt, /temporalScope.expression must quote/);
-          const rejectedCalls = request.messages.filter((message) => message.role === "assistant" && message.toolCalls?.length);
-          const rejections = request.messages.filter((message) => message.role === "user" && message.content.includes("agentloop.resolverRejection/v1"));
-          assert.equal(rejectedCalls.length, 0);
-          assert.equal(rejections.length, 2);
-          assert.ok(rejections.every((message) => JSON.parse(message.content).operationExecuted === false));
+      modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+        if (!request.runId.startsWith("conversation-turn:")) return { content: "已解释昨天的自然日范围。", finishReason: "stop", toolCalls: [] };
+        attempts++;
+        if (attempts === 1) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "first", name: "resolve_conversation_turn",
+          arguments: value(false, !simultaneous) }] };
+        if (request.tools[0].name === "submit_conversation_turn_correction") {
+          const draft = JSON.parse(request.runtimeContext!.promptSections!.sections.find(section => section.key === "resolver.correction")!.content);
+          assert.ok(draft.diagnostics.some((item: any) => item.pointer === "/requiredCapabilityReferences/0"));
+          assert.equal(draft.diagnostics.some((item: any) => item.pointer === "/timeRequirements/0"), simultaneous);
+          assert.equal(draft.candidate.effectiveGoal, goal);
+          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "fix", name: request.tools[0].name,
+            arguments: { edits: [
+              { pointer: "/requiredCapabilityReferences/0", remove: true },
+              ...(simultaneous ? [{ pointer: "/timeRequirements/0", value: value(true, true).timeRequirements[0] }] : []),
+            ] } }] };
         }
-        if (simultaneous && attempts === 2) {
-          assert.match(request.systemPrompt, /requiredCapabilityReferences must be/);
-          assert.match(request.systemPrompt, /userConstraints\[0\]: Keep runtime-derived ISO dates/);
-          assert.match(request.systemPrompt, /temporalScope.expression must quote/);
-          assert.equal(request.messages.filter((message) => message.role === "user" && message.content.includes("agentloop.resolverRejection/v1")).length, 1);
-        }
-        return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `intent-${attempts}`, name: "resolve_conversation_turn", arguments: {
-          mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
-          taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "answer", requiresExecution: true,
-            deliverables: [{ targetId: "answer", purpose: goal, expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] },
-          evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [simultaneous && attempts === 1 ? "最近5天含今天2026-11-01" : "最近 5 天"],
-          memoryAction: "none", memoryIntents: [],
-          requiredCapabilityReferences: attempts === 1 ? [{ kind: "tool", reference: "invented-tool" }] : [],
-          temporalScope: { expression: attempts === (simultaneous ? 1 : 2) ? "最近5天，含今天" : "最近 5 天", basis: "runtime_clock", startDayOffset: -4, endDayOffset: 1 },
-        } }] };
-      } }),
-      plannerFactory: () => singleStepTestPlanner(), assessorFactory: () => approvingTestAssessor(),
+        const rejections = request.messages.filter(message => message.role === "user" && message.content.includes("agentloop.resolverRejection/v1"));
+        assert.equal(rejections.length, 1);
+        assert.equal(JSON.parse(rejections[0].content).operationExecuted, false);
+        assert.equal(request.messages.filter(message => message.role === "assistant" && message.toolCalls?.length).length, 0);
+        return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "second", name: request.tools[0].name, arguments: value(true, false) }] };
+      } }), plannerFactory: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
     });
     const run = await service.executeConversation("owner", goal);
-    assert.equal(run.status, "completed", run.output);
-    assert.equal(attempts, simultaneous ? 2 : 3);
+    assert.equal(run.status, "completed");
+    assert.equal(attempts, 2);
     const events = await service.events("owner", run.id);
-    assert.equal(events.filter((event) => event.type === "conversation.turn.resolution_rejected").length, simultaneous ? 1 : 2);
-  } finally { database.close(); await rm(root, { recursive: true, force: true }); }
+    assert.equal(events.filter(event => event.type === "conversation.turn.resolution_rejected").length, 1);
+  } finally { await database.close(); await rm(root, { recursive: true, force: true }); }
 });

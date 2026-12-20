@@ -1,8 +1,10 @@
+import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
 import { readLoopStepFrame } from "./fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { AppDatabase } from "../src/storage/database.ts";
-import { RunService, repairLeafForFailedBoundary } from "../src/runtime/run-service.ts";
+import { RunService } from "../src/runtime/run-service.ts";
+import { ModelRecoveryPlanner, type RecoveryPlannerInput } from "../src/runtime/recovery-planning.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
 import { removeSkillPackage } from "../src/skills/skill-package.ts";
 import { singleStepTestPlanner, TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
@@ -16,6 +18,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ModelInvocation } from "../src/runtime/contracts.ts";
 
+function replanFromCurrentGoal(input: RecoveryPlannerInput, capabilities: string[], results: string[] = []) {
+  return new ModelRecoveryPlanner({ limits: TEST_MODEL_LIMITS, complete: async () => ({ content: "", finishReason: "tool_calls", toolCalls: [{
+    id: "replan", name: "submit_recovery_replan", arguments: { rationale: "Resolve the current result gap under the original user requirements.", evidenceRefs: results,
+      plan: { schema: "agentloop.planDraft/v2", leaves: [{ key: "resolve-result", objective: input.userInput, role: "produce",
+        targetIds: Object.values(input.canonicalState.targets).filter(target => target.status !== "accepted").map(target => target.targetId),
+        execution: { kind: "capabilities", capabilityIds: capabilities }, inputs: results.map(id => ({ kind: "result", id })) }] } },
+  }] }) }).decide(input);
+}
+
 function currentRepairView(request: ModelInvocation) {
   const view = readLoopStepFrame(request.runtimeContext?.content)?.currentDecisionView;
   return view?.currentGap.repairInProgressGapIds.length > 0 ? view : undefined;
@@ -27,8 +38,8 @@ test("same-Run recovery preserves an evidence conflict until a repaired observat
   let oldRef = "";
   let sawRepairContext = false;
   try {
-    const runs = new RunService({ database, skills: new SkillService(database), plannerFactory: singleStepTestPlanner,
-      tools: [{ name: "inspect_filter", description: "Inspect a recorded filter", inputSchema: { type: "object" },
+    const runs = new RunService({ assessmentMode: "model", database, skills: new SkillService(database), plannerFactory: singleStepTestPlanner,
+      tools: [{ name: "inspect_filter", capabilities: builtinToolCapabilities("custom_tool_call"), description: "Inspect a recorded filter", inputSchema: { type: "object" },
         executionMode: "parallel", replaySafe: true, parse: (value) => value,
         execute: async () => ({ predicate: ++reads === 1 ? "time >= 00 OR time <= 06" : "time >= 00 AND time <= 06" }) }],
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
@@ -43,17 +54,11 @@ test("same-Run recovery preserves an evidence conflict until a repaired observat
       } }),
       recoveryPlannerFactory: () => ({ decide: async (input) => {
         assert.equal(input.canonicalGap?.evidenceConcerns?.[0]?.observation, "daytime observation conflicts");
-        const repair = repairLeafForFailedBoundary(input.plan!.steps.find((step) => step.id === input.failedBoundary!.stepId)!, input.failedBoundary!, input.plan!.version);
-        assert.match(repair.objective, /unverified/);
-        return { actionId: input.action.id, expectedActionRevision: input.action.revision, decision: "revise_plan" as const,
-          rationale: "Inspect and correct the shared premise.", evidenceRefs: [oldRef],
-          planRevision: { schema: "agentloop.outcomePlan/v2" as const, shape: "recovery_patch" as const,
-            goal: input.plan!.goal, selectedSkillIds: [], steps: [repair] } };
+        return replanFromCurrentGoal(input, ["custom_tool_call", "conversation_delivery"]);
       } }),
-      planRevisionAssessorFactory: () => ({ assess: async () => ({ approved: true, feedback: "", evidenceRefs: [] }) }),
       assessorFactory: () => ({ assess: async (input) => {
         const base = await approvingTestAssessor().assess(input);
-        if (input.step.role === "repair") {
+        if (reads === 2) {
           const gap = input.canonicalState.gaps.find((item) => item.stepId !== undefined && item.status === "open")!;
           const newRef = input.evidence.toolCalls.find((call) => call.toolCallId === "corrected")?.resultRef?.resultId;
           assert.ok(newRef);
@@ -134,7 +139,7 @@ test(`${transport} ${scenario.name} delivers the user goal after exact Result co
     await skills.refreshSkillDirectory();
     const sourceSkill = (await skills.resolveForConversation("owner"))[0];
     const base = singleStepTestPlanner();
-    const runs = new RunService({
+    const runs = new RunService({ assessmentMode: "model",
       database, skills, workspaceRoot,
       computerExecutableAliases: { "fixture-node": process.execPath },
       plannerFactory: () => ({ plan: async (task) => {
@@ -151,8 +156,8 @@ test(`${transport} ${scenario.name} delivers the user goal after exact Result co
         })) };
       } }),
       tools: [{ name: "lookup_records", description: "Read source records", inputSchema: { type: "object" },
-        source: { id: "records-api", transport: "api", capabilities: [{ id: "records.lookup", category: "source_acquisition",
-          producesEvidenceKinds: ["source_summary"], sourceKinds: ["api"] }] },
+        capabilities: [{ id: "records.lookup", category: "source_acquisition",
+          producesEvidenceKinds: ["source_summary"], sourceKinds: ["api"] }], source: { id: "records-api", transport: "api",  },
         executionMode: "parallel", replaySafe: true, parse: (value) => value, execute: async () => {
           reads += 1;
           return sourcePayload;
@@ -224,7 +229,7 @@ test("partial source observations keep complementary acquisition available until
   let turns = 0;
   const base = singleStepTestPlanner();
   try {
-    const runs = new RunService({ database, skills: new SkillService(database),
+    const runs = new RunService({ assessmentMode: "model", database, skills: new SkillService(database),
       plannerFactory: () => ({ plan: async (task) => {
         const proposal = await base.plan(task);
         return { ...proposal, steps: proposal.steps.map((step) => ({ ...step,
@@ -232,7 +237,7 @@ test("partial source observations keep complementary acquisition available until
           evidenceContract: { requiredKinds: ["source_summary"], caveatPolicy: "mark_unverified_facts" as const },
         })) };
       } }),
-      tools: [{ name: "webfetch", description: "Read registry or current leadership source", inputSchema: { type: "object" },
+      tools: [{ capabilities: builtinToolCapabilities("web_research"),  name: "webfetch", description: "Read registry or current leadership source", inputSchema: { type: "object" },
         executionMode: "parallel", replaySafe: true, parse: (value: unknown) => value as { url: string }, execute: async (_context, input) => ({
           schema: "agentloop.webFetch/v1", content: input.url === "registry" ? "登记：张甲，董事长；李乙，总经理。没有总裁字段。" : answer,
           ...(input.url === "registry" ? { deliveryCandidate: { output: "| 张甲 | 董事长 |\n| 李乙 | 总经理 |" } } : {}),
@@ -269,7 +274,7 @@ test("fact acquisition synthesizes its owned facts before a delivery Step consum
   let consumedResultId = "";
   const scopes: string[] = [];
   try {
-    const runs = new RunService({ database, skills: new SkillService(database), maxSteps: 6,
+    const runs = new RunService({ assessmentMode: "model", database, skills: new SkillService(database), maxSteps: 6,
       plannerFactory: () => ({ plan: async () => ({
         schema: "agentloop.outcomePlan/v2", shape: "fact_then_produce", goal, selectedSkillIds: [], selectedSkillRoles: [], steps: [
           { id: "acquire", role: "fact_acquisition", objective: "取得两个仓库的库存事实。", dependencies: [], skillIds: [],
@@ -280,7 +285,7 @@ test("fact acquisition synthesizes its owned facts before a delivery Step consum
             successCriteria: [{ id: "comparison", description: "回答用户的库存比较问题。", source: "task" }] },
         ],
       }) }),
-      tools: [{ name: "webfetch", description: "Read warehouse inventory", inputSchema: { type: "object" },
+      tools: [{ capabilities: builtinToolCapabilities("web_research"),  name: "webfetch", description: "Read warehouse inventory", inputSchema: { type: "object" },
         executionMode: "parallel", replaySafe: true, parse: value => value,
         execute: async () => {
           fetches += 1;
@@ -351,7 +356,7 @@ test("source receipts and non-empty fabricated claims cannot bypass semantic ass
         return { actionId: input.action.id, expectedActionRevision: input.action.revision, decision: "fail" as const,
           rationale: "The only available source has no requested name; stop without inventing facts.", evidenceRefs: ["fetch-source"] };
       } }),
-      tools: [{ name: "webfetch", description: "Read a source", inputSchema: { type: "object" }, executionMode: "parallel", replaySafe: true,
+      tools: [{ capabilities: builtinToolCapabilities("web_research"),  name: "webfetch", assessmentResult: { kind: "result", selections: [{ role: "value", pointer: "/content" }] }, description: "Read a source", inputSchema: { type: "object" }, executionMode: "parallel", replaySafe: true,
         parse: (value) => value, execute: async () => {
           fetches += 1;
           return { schema: "agentloop.webFetch/v1", content: "公告仅说明会议召开，没有披露负责人姓名。", truncated: false,
@@ -363,22 +368,20 @@ test("source receipts and non-empty fabricated claims cannot bypass semantic ass
         if (request.phase === "assessment") {
           assessments += 1;
           const context = request.runtimeContext?.content ?? "";
-          assert.match(context, /user_request_match/);
-          assert.match(context, /没有披露负责人姓名/);
           const match = context.match(/<assessment_context source="server">\n([^\n]+)\n/);
           assert.ok(match);
           const view = JSON.parse(match[1]);
-          const sourceResult = view.evidence.toolCalls.find((call: { toolCallId: string }) => call.toolCallId === "fetch-source").result;
-          const source = typeof sourceResult === "string" ? JSON.parse(sourceResult) : sourceResult;
-          assert.equal(source.content, "公告仅说明会议召开，没有披露负责人姓名。");
-          assert.equal(source.truncated, false, "assessment consumes the exact selected source rather than execution's preview encoding");
+          assert.equal(view.step, undefined); assert.equal(view.evidenceTimeline, undefined);
+          const source = view.resultContext.observations.resultSet.entries.find((entry: any) => entry.source?.toolName === "webfetch");
+          assert.equal(source.availability, "provided");
+          const value = source.values.find((item: any) => item.selection.pointer === "/content");
+          assert.equal(value.complete, true);
+          assert.equal(JSON.parse(value.content), "公告仅说明会议召开，没有披露负责人姓名。");
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `assessment-${assessments}`, name: "submit_assessment", arguments: {
-            criteria: view.step.successCriteria.map((criterion: { id: string }) => ({ criterionId: criterion.id, satisfied: false,
-              rationale: "The readable source does not name the requested person.", evidenceRefs: ["fetch-source"],
+            criteria: view.resultContext.semanticRequirements.map(() => ({ satisfied: false,
+              rationale: "The supplied result does not establish the requested name.",
               contractCheck: { status: "valid", rationale: "The user requested the person's name." } })),
-            skills: [], feedback: "负责人姓名缺少原文支持。",
-            failedBoundary: { stepId: view.step.id, missingEvidenceKinds: ["source_summary"], violatedSkillRequirements: [],
-              reusableEvidenceRefs: ["fetch-source"], suggestedRepairShape: "repair_leaf" },
+            feedback: "负责人姓名缺少原文支持。", repairPrerequisite: "new_observation",
           } }] };
         }
         if ((request.runtimeContext?.content ?? "").includes("<runtime_failure_report>")) {
@@ -414,7 +417,7 @@ for (const approveRepair of [true, false]) {
     const answer = "周丁、赵丙";
     try {
       const base = singleStepTestPlanner();
-      const runs = new RunService({
+      const runs = new RunService({ assessmentMode: "model",
         database, skills: new SkillService(database),
         plannerFactory: () => ({ plan: async (task) => {
           const proposal = await base.plan(task);
@@ -432,14 +435,9 @@ for (const approveRepair of [true, false]) {
           assert.equal(input.canonicalGap.status, "open");
           if (!approveRepair) return { actionId: input.action.id, expectedActionRevision: input.action.revision,
             decision: "fail" as const, rationale: "No readable source confirms the requested facts.", evidenceRefs: ["lookup-1"] };
-          const repair = repairLeafForFailedBoundary(input.plan!.steps.find((step) => step.id === input.failedBoundary!.stepId)!, input.failedBoundary!, input.plan!.version);
-          return { actionId: input.action.id, expectedActionRevision: input.action.revision, decision: "revise_plan" as const,
-            rationale: "Read an alternative source and close the same fact gap.", evidenceRefs: ["lookup-1"],
-            planRevision: { schema: "agentloop.outcomePlan/v2" as const, shape: "recovery_patch" as const,
-              goal: input.plan!.goal, selectedSkillIds: [], steps: [repair] } };
+          return replanFromCurrentGoal(input, ["web_research", "conversation_delivery"]);
         } }),
-        planRevisionAssessorFactory: () => ({ assess: async () => ({ approved: true, feedback: "", evidenceRefs: [] }) }),
-        tools: [{ name: "webfetch", description: "Read source text", inputSchema: { type: "object" }, executionMode: "parallel", replaySafe: true,
+        tools: [{ capabilities: builtinToolCapabilities("web_research"),  name: "webfetch", description: "Read source text", inputSchema: { type: "object" }, executionMode: "parallel", replaySafe: true,
           parse: (value) => value, execute: async () => {
             fetches += 1;
             if (fetches === 2) throw new Error("HTTP 403: source unavailable");
@@ -460,7 +458,7 @@ for (const approveRepair of [true, false]) {
         assessorFactory: () => ({ assess: async (input) => {
           assessments += 1;
           const approved = await approvingTestAssessor().assess(input);
-          if (input.step.role === "repair" && fetches === 3) return approved;
+          if (fetches === 3) return approved;
           return { ...approved, approved: false,
             criteria: approved.criteria.map((criterion) => ({ ...criterion, satisfied: false, blocking: true, status: "unverified" as const,
               rationale: "No names were delivered. The full text remains unverified and the source is unavailable." })),
@@ -474,7 +472,7 @@ for (const approveRepair of [true, false]) {
       assert.equal(run.status, approveRepair ? "completed" : "failed", JSON.stringify(events.filter((event) => /failed|recovery/.test(event.type))));
       assert.equal(recoveryCalls, 1);
       assert.equal(fetches, approveRepair ? 3 : 2);
-      assert.ok(assessments >= 2);
+      assert.equal(assessments, approveRepair ? 2 : 1, "failed invocations do not create a second semantic result to assess");
       assert.equal(events.some((event) => event.type === "candidate.evidence_boundary_accepted" || event.type === "candidate.validation_deferred"), false);
       assert.ok(events.some((event) => event.type === "run.repairing"));
       assert.equal(events.some((event) => event.type === "run.failed" && event.data.code === "CONFLICT"), false);
@@ -497,37 +495,34 @@ for (const approveRepair of [true, false]) {
     const database = new AppDatabase(":memory:");
     let reads = 0;
     let repairTurns = 0;
+    let recoveryCalls = 0;
     let sourceResultId: string | undefined;
     try {
-      const runs = new RunService({
+      const runs = new RunService({ assessmentMode: "model",
         database, skills: new SkillService(database), plannerFactory: singleStepTestPlanner,
         recoveryPlannerFactory: () => ({ decide: async (input) => {
           assert.ok(input.canonicalGap);
           assert.equal(input.action.metadata.localRepairExhausted, true);
-          const target = input.plan!.steps.find((step) => step.id === input.failedBoundary!.stepId)!;
-          const repair = repairLeafForFailedBoundary(target, input.failedBoundary!, input.plan!.version);
-          return { actionId: input.action.id, expectedActionRevision: input.action.revision, decision: "revise_plan" as const,
-            rationale: "Reconcile the result against already committed evidence.", evidenceRefs: ["read-1"],
-            planRevision: { schema: "agentloop.outcomePlan/v2" as const, shape: "recovery_patch" as const, goal: input.plan!.goal, selectedSkillIds: input.plan!.selectedSkillIds,
-              steps: [{ ...repair, inputResultRefs: input.availableResults!.filter(result => result.producer.toolCallId === "read-1").map(result => result.result) }] } };
+          recoveryCalls++;
+          if (recoveryCalls > 1) return { actionId: input.action.id, expectedActionRevision: input.action.revision,
+            decision: "fail" as const, rationale: "The bounded result correction did not meet the request.", evidenceRefs: [sourceResultId!] };
+          return replanFromCurrentGoal(input, ["conversation_delivery"], [sourceResultId!]);
         } }),
         tools: [{ name: "read_probe", description: "Read immutable evidence", inputSchema: { type: "object" }, executionMode: "parallel", replaySafe: true,
           parse: (value) => value, execute: async () => { reads += 1; return { observedValue: "SOURCE_VALUE" }; } }],
-        planRevisionAssessorFactory: () => ({ assess: async () => ({ approved: true, feedback: "", evidenceRefs: [] }) }),
         modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
           const repair = currentRepairView(request);
           if (repair) {
             repairTurns += 1;
-            const result = request.messages.find((message) => message.role === "tool" && message.name === "read_probe");
-            assert.ok(result);
-            const value = JSON.parse(result.content);
-            assert.equal(value.observedValue, "SOURCE_VALUE");
-            assert.equal(value.resultRef.resultId, sourceResultId);
             assert.doesNotMatch(JSON.stringify(request.messages), /REJECTED_DRAFT/);
             assert.doesNotMatch(request.runtimeContext?.content ?? "", /REJECTED_DRAFT/);
             if (repair.currentGap.unreadResultRefs.length > 0) return { content: "", finishReason: "tool_calls", toolCalls: [{
               id: `consume-${repairTurns}`, name: "read_result", arguments: { resultId: repair.currentGap.unreadResultRefs[0].resultId },
             }] };
+            const supplied = request.runtimeContext!.boundResults!.entries.find(entry => entry.result.resultId === sourceResultId)!;
+            assert.equal(supplied.integrity, "verified"); assert.equal(supplied.complete, true); assert.equal(supplied.truncated, false);
+            assert.equal(JSON.parse(supplied.windows.map(window => window.content).join("")).observedValue, "SOURCE_VALUE",
+              "use the exact authorized input supplied by Runtime; no redundant tool read is required");
             return { content: "Repair using SOURCE_VALUE", finishReason: "stop", toolCalls: [] };
           }
           const result = request.messages.find((message) => message.role === "tool" && message.name === "read_probe");
@@ -537,25 +532,27 @@ for (const approveRepair of [true, false]) {
         } }),
         assessorFactory: () => ({ assess: async (input) => {
           const approved = await approvingTestAssessor().assess(input);
-          if (input.step.role === "repair" && approveRepair) return approved;
+          if (recoveryCalls > 0 && approveRepair) return approved;
           return { ...approved, approved: false,
             criteria: approved.criteria.map((criterion) => ({ ...criterion, satisfied: false })),
             feedback: "Repair the acceptance boundary using the existing evidence.",
-            failedBoundary: { stepId: input.step.id, missingEvidenceKinds: ["artifact_acceptance"], violatedSkillRequirements: [],
+            failedBoundary: { stepId: input.step.id, missingEvidenceKinds: [], violatedSkillRequirements: [],
               reusableEvidenceRefs: ["read-1"], suggestedRepairShape: "repair_leaf" as const } };
         } }),
       });
       const run = await runs.execute("owner", "Produce a recoverable result");
-      assert.equal(run.status, approveRepair ? "completed" : "failed", JSON.stringify((await runs.events("owner", run.id)).filter((event) => /failed|recovery/.test(event.type))));
+      assert.equal(run.status, approveRepair ? "completed" : "failed", JSON.stringify((await runs.events("owner", run.id)).filter((event) => /failed|rejected|recovery/.test(event.type)).slice(-3)));
       assert.equal(reads, 1);
-      assert.ok(repairTurns > 0, JSON.stringify((await runs.events("owner", run.id)).filter((event) => /failed|recovery/.test(event.type))));
+      assert.ok(repairTurns > 0, JSON.stringify((await runs.events("owner", run.id)).filter((event) => /failed|rejected|recovery/.test(event.type)).slice(-3)));
       const state = await new CanonicalRunStateRepository(database).get(run.id);
       const gaps = state.gaps.filter((gap) => gap.targetId === undefined);
       assert.equal(gaps.length, 1);
       assert.equal(gaps[0]?.status, approveRepair ? "resolved" : "open");
-      assert.equal(gaps[0]?.repairStepIds?.length, approveRepair ? 2 : 3);
+      assert.equal(recoveryCalls, approveRepair ? 1 : 2);
+      assert.equal(gaps[0]?.repairAttempts, 1);
       const events = await runs.events("owner", run.id);
-      assert.equal(events.filter((event) => event.type === "recovery.repair_leaf_created").length, approveRepair ? 1 : 2);
+      assert.equal(events.filter((event) => event.type === "recovery.plan_revision_applied").length, 1);
+      assert.equal(events.some(event => event.type === "recovery.repair_leaf_created"), false);
       assert.equal(events.some((event) => event.type === "terminal.delivery_committed"), approveRepair);
     } finally { database.close(); }
   });

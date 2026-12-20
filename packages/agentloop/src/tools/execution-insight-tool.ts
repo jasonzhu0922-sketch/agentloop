@@ -17,26 +17,20 @@ interface ExecutionInsight {
 export function createExecutionInsightTool(results: RuntimeResultRepository): RuntimeTool<ExecutionInsight> {
   const boundedText = { type: "string", minLength: 1, maxLength: 600 };
   return {
-    name: "record_execution_insight", effect: "read", executionMode: "exclusive", replaySafe: true,
-    description: [
-      "Record a concise public finding from this step's already committed Tool Results when it changes the execution path or establishes a reusable method or boundary.",
-      "Use after meaningful discoveries, empty results, changed approaches or verification; do not call for every operation.",
-      "Record one bounded claim per finding, preserving prerequisites and uncertainty. State the information need, finding, whether that need was fulfilled, and any next action. Cite exact resultIds from this Run and step.",
-      "A failed operation can still provide useful evidence. When a prerequisite blocks progress, select a small structured error/diagnostic value using evidence, distinguish the observed failure from a suspected cause, and state what authorized alternative or changed condition could make progress possible. Do not generalize a single failure into permanent resource unavailability or repeat unchanged calls just to create more evidence.",
-      "For reusable resource/interface/schema knowledge, optionally select up to four small exact JSON values using evidence [{resultId,pointer}]. Pointers address the persisted Result envelope (as in read_result). Runtime copies these values, not your paraphrase; each selected value must fit 600 characters. Select metadata or method definitions, never data rows or logs.",
-      "Do not copy rows, logs, prompts, credentials or private reasoning. Necessary source/schema/version identifiers and short method descriptions may be included.",
-      "This records your interpretation with provenance. It does not verify the finding, create a user preference, satisfy Assessment or prove task completion.",
-    ].join(" "),
+    name: "record_execution_insight",
+    scopeRole: "context",
+    effect: "read", executionMode: "exclusive", replaySafe: true,
+    description: "Record a bounded public finding when committed current-Step Results change the execution path or establish a reusable method. Skip routine operations. This is interpretation with provenance, not verification, user preference or completion proof. Do not copy rows, logs, prompts, credentials or private reasoning; necessary source/schema/version identifiers may be retained.",
     inputSchema: {
       type: "object", additionalProperties: false,
       required: ["resultIds", "purpose", "finding", "informationStatus"],
       properties: {
-        resultIds: { type: "array", minItems: 1, maxItems: 4, uniqueItems: true,
+        resultIds: { type: "array", minItems: 1, maxItems: 4, uniqueItems: true, description: "Exact committed Result IDs from the current Run and Step.",
           items: { type: "string", pattern: RUNTIME_RESULT_ID_PATTERN } },
-        purpose: boundedText, finding: boundedText,
-        informationStatus: { enum: ["fulfilled", "partial", "unfulfilled", "unknown"] },
-        nextAction: boundedText,
-        evidence: { type: "array", minItems: 1, maxItems: 4, items: { type: "object", additionalProperties: false,
+        purpose: { ...boundedText, description: "The information need being evaluated." }, finding: { ...boundedText, description: "One claim with prerequisites and uncertainty. Distinguish an observed failure from its suspected cause; one failure does not prove permanent unavailability." },
+        informationStatus: { type: "string", enum: ["fulfilled", "partial", "unfulfilled", "unknown"], description: "Whether the information need was fulfilled; a failed operation may still provide useful evidence." },
+        nextAction: { ...boundedText, description: "Authorized alternative or changed prerequisite; do not repeat unchanged calls merely to collect evidence." },
+        evidence: { type: "array", minItems: 1, maxItems: 4, description: "Optional exact metadata/method/error values in the cited Result envelopes, using read_result pointers. Runtime copies each value verbatim, up to 600 characters; never select rows or logs.", items: { type: "object", additionalProperties: false,
           required: ["resultId", "pointer"], properties: { resultId: { type: "string", pattern: RUNTIME_RESULT_ID_PATTERN }, pointer: { type: "string", minLength: 1, maxLength: 600 } } } },
       },
     },

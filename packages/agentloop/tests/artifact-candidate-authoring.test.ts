@@ -1,3 +1,4 @@
+import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
 import { artifactProgressPolicyForTest } from "./runtime-test-helpers.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -27,11 +28,11 @@ const call = (id: string, name: string, args: unknown): ModelResponse => ({ cont
 test("multi-chunk authoring and explicit intermediate checks keep full budgets; semantic rejection repairs the current version", async () => {
   let revision = 0, turn = 0, checks = 0, assessments = 0;
   const events: RuntimeEvent[] = [];
-  const tools: RuntimeTool<unknown>[] = [{ name: "computer_write_file", description: "Author report", executionMode: "exclusive", replaySafe: false,
+  const tools: RuntimeTool<unknown>[] = [{ capabilities: builtinToolCapabilities("workspace_artifact_write"),  name: "computer_write_file", description: "Author report", executionMode: "exclusive", replaySafe: false,
     inputSchema: { type: "object", properties: { content: { type: "string" } } },
     boundedContent: { field: "content", targetField: "path" },
     parse: value => value, execute: async () => receipt(++revision),
-  }, { name: "verify_artifact_acceptance", description: "Check physical HTML", executionMode: "parallel", replaySafe: true,
+  }, { capabilities: builtinToolCapabilities("artifact_acceptance"),  name: "verify_artifact_acceptance", description: "Check physical HTML", executionMode: "parallel", replaySafe: true,
     inputSchema: { type: "object" }, parse: value => value, execute: async () => {
       checks++;
       return { schema: "agentloop.artifactAcceptance/v1", artifact: { path: "forecast.html", bytes: revision * 2000, sha256: String(revision).repeat(64) },
@@ -76,7 +77,7 @@ test("same-leaf recovery restores explicit versioned selection; replacement leav
   const committed: RuntimeEvent[] = [before.capture({ type: "tool.completed", data: { toolCallId: "draft", toolName: "computer_write_file", operationStatus: "succeeded", result: JSON.stringify(receipt(1, false)) } })];
   const unbound = deriveCurrentDecisionView({ runId: "run", workProducts: before.derive() });
   assert.deepEqual(unbound.currentGap.unboundDeliveryTargetIds, ["report"]);
-  assert.equal(unbound.nextAction, "bind_delivery_target");
+  assert.equal(Object.hasOwn(unbound!, "nextAction"), false);
   assert.ok(unbound.candidateReadiness.blockedBy.includes("unbound_delivery_target"));
   const versionId = before.derive().observations.objects[0]!.currentVersionId;
   committed.push(before.capture({ type: "assistant.committed", data: { step: 2, finishReason: "tool_calls", toolCalls: [{ id: "inspect", name: "computer_read_file", arguments: {} }],
@@ -101,7 +102,7 @@ test("same-leaf recovery restores explicit versioned selection; replacement leav
     initialWorkProductEvents: transcript.workProductEvents, initialToolEvidence: transcript.toolEvidence,
     workProductContext: contextOptions, maxSteps: 2,
     model: { limits: { contextWindowTokens: 100000, maxOutputTokens: 16384 }, complete: async () => stop() },
-    tools: new ToolRegistry([{ name: "verify_artifact_acceptance", description: "Check restored bytes", inputSchema: { type: "object" },
+    tools: new ToolRegistry([{ capabilities: builtinToolCapabilities("artifact_acceptance"),  name: "verify_artifact_acceptance", description: "Check restored bytes", inputSchema: { type: "object" },
       executionMode: "parallel", replaySafe: true, parse: value => value, execute: async () => {
         restoredChecks++;
         return { schema: "agentloop.artifactAcceptance/v1", artifact: { path: "forecast.html", bytes: 2000, sha256: "1".repeat(64) },

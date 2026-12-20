@@ -2,6 +2,19 @@
 name: hr-report
 description: 读取并分析人力资源法人汇总报表，默认将员工人数、人员结构、员工画像、占比、组织比较和月度变化分析生成自包含 HTML 人力资源报告；可把用户明确提供的业务背景转成带事实依据、明确标注为推断的解读章节。仅原始数据、目录或组织匹配请求不生成 HTML。数据只来自受控 Eplat 查询，只有回执明确 dataMode=mock 时才标记模拟数据。
 ---
+## Runtime MCP 取数与结果承接
+
+本 Skill 复用管理端注册、Agent 绑定和 Runtime 原生 MCP 工具链路；脚本不连接 MCP，不接收 MCP URL 或令牌。
+
+1. 先调用 `prepare-latest-period`、`prepare-resolve-organizations` 或 `prepare-query-report`；query-report 的 `request-json` 继续传领域对象。参数必须来自本次已确认请求；prepare 只声明领域参数，不证明已经取数。
+2. 按 prepare 回执的 `calls` 调用当前 Runtime 目录中同一已绑定 Report Data MCP 的对应工具（按来源和原始 `report_data_call` / `report_data_read` 能力匹配，不能硬编码管理端注册 key）。原样传入 `calls[].arguments`，不要自行改写底层参数。
+3. 用 `materialize_result_json` 将本批正式 Result（含明确失败）保存到新的 `sources/*.json`。再次取数后，将上一轮完整输入的物化回执 Result 和本批物化回执 Result 一起物化成新索引。每次最多 32 项，可分层。不得只传最后一批、从预览重建数据或读取 Runtime 私有文件。
+4. 将累计输入文件或索引的 `@workspace/...json` 路径作为 `input-file` 交回 prepare。按 `calls_required` 只补缺项，分块用 `report_data_read` 读齐并核对 SHA-256。不得重取已提交的调用。
+5. 调用对应的 `latest-period`、`resolve-organizations` 或 `query-report` 动作，并显式传入 `input-file`，输入保持同一组正式 Results。仅在 `ready` 时正常生成。若为 `ready_with_source_failures`，只按原工作流允许的部分失败规则处理，保留失败范围和 requestId，不把失败视为零行。
+
+未授权、来源冲突或失败回执无法核对原请求时，报告具体缺口并停止。不得自动重试失败调用、绕过平台直连或使用模拟数据。
+
+
 
 # 人力资源报告
 
@@ -9,7 +22,7 @@ description: 读取并分析人力资源法人汇总报表，默认将员工人�
 本 Skill 同时拥有 HR 汇总报表的取数、分析和 HTML 渲染职责。HR 工作流只能选择并加载一个 Skill：`hr-report`；`hr-report-data`、`hr-report-analysis`、`hr-report-html` 只是本包 `agentloop.executors.json` 中的执行器 ID，不是可选择、可加载或可委派的 Skill。凡用户请求员工人数、人员结构、员工画像、占比、排名、跨月变化或其他 HR 分析，默认终端产物都是自包含 HTML 报告：在同一交付叶中先取数，再原样承接 query-report 的正式 Result，随后对 materialized bundle 运行 `analyze-report`，用户要求业务背景时由模型撰写绑定分析事实的解读 JSON，经机器解析成功后运行 `render-report-with-interpretation`；无业务背景时运行 `render-report`。两种动作生成后都必须选择新的 `.html` 当前版本并绑定终端目标；即使用户没有重复写“HTML”“文件”或“报告”，对话文字也不能替代这个 HTML 产物。只有用户明确只要原始记录、组织匹配、可用月份或指标目录时，才不渲染 HTML。禁止通用 SQL、猜测组织代码、手工或用临时脚本重建中间回执、从 stdout 预览拼接分析输入，或把取数概况当作分析结论。
 <!-- report-agent:planning-contract:end -->
 
-本 Skill 面向人力资源月度汇总报告。`hr_report_data.py` 负责只读取数，`analyze_hr_report.py` 负责人数、占比、排名与变化的确定性计算，模型负责结合用户业务背景形成有依据的解释和建议，`render_hr_report.py` 负责合并展示。数据只服从当前源回执的 `dataMode`：只有 `mock` 才写“模拟数据，仅供演示”；`live` 不添加模拟标记；模式缺失时保留实际来源说明，不擅自归类。
+本 Skill 面向人力资源月度汇总报告。Runtime 通过平台选择的 `report-data` MCP 只读取数，`hr_report_data.py` 消费其正式 Result 并保留来源回执，`analyze_hr_report.py` 负责人数、占比、排名与变化的确定性计算，模型负责结合用户业务背景形成有依据的解释和建议，`render_hr_report.py` 负责合并展示。上游 API 和凭据只保存在 MCP 服务部署侧；没有平台绑定时取数明确失败。数据只服从 MCP 源回执的 `dataMode`：只有 `mock` 才写“模拟数据，仅供演示”；`live` 不添加模拟标记；模式缺失时保留实际来源说明，不擅自归类。
 
 ## 适用范围
 
@@ -70,8 +83,8 @@ HTML 渲染调用 `hr-report-html/render-report`，参数为 `{"input-file":"@wo
 
 ## 配置与安全
 
-数据脚本从运行时私有配置或环境变量读取 `HR_REPORT_EPLAT_URL`、`HR_REPORT_EPLAT_CLIENT_ID`、`HR_REPORT_EPLAT_CLIENT_SECRET` 和可选的 `HR_REPORT_EPLAT_MODEL_ID`。凭据不写入 Skill、请求 JSON、SQL 或最终回答。脚本只编译固定表和固定指标目录的查询，不接受模型提供的 SQL。
+Runtime 原生 MCP 工具调用平台绑定的 `report-data` 服务，数据脚本只消费物化后的正式 Result。HR Eplat 地址、凭据、固定 SQL 和分页均由 MCP 服务处理。Skill 不携带 API 连接配置，也不发送 SQL。
 
-指标、字段粒度和组织口径见 [数据语义](references/data-semantics.md)；需要选择分析方式时读取 [分析方法](references/analysis-methodology.md)；组织名称映射见 [组织层级映射](references/org-hierarchy.json)。
+指标、字段粒度和组织口径见 [数据语义](references/data-semantics.md)；需要选择分析方式时读取 [分析方法](references/analysis-methodology.md)；组织名称与代码以 MCP 的组织匹配回执为准。
 
 合并前两个外部 Skill 的原始说明保存在 [合并来源说明](references/upstream-skill.md)，仅用于追溯，不是当前宿主的执行入口。HTML 版式参考企业信息查询 Skill 的自包含报告模式，但不复制其企业字段或业务口径。

@@ -1,3 +1,6 @@
+import { toolPurpose } from "./tool-catalog-view.ts";
+import { builtinToolCapabilities } from "../planning/capability-catalog.ts";
+import { objectJsonSchema as objectSchema } from "../shared/json-schema.ts";
 import { createHash } from "node:crypto";
 import { AppError, badRequest, forbidden } from "../shared/errors.ts";
 import { ComputerExecutor } from "../computer/computer-executor.ts";
@@ -120,9 +123,15 @@ export interface WebToolsOptions {
   readonly searchApiKey?: string;
 }
 
+/** A registered research method is available for selection on any host. */
 export function createWebTools(options: WebToolsOptions = {}): RuntimeTool<unknown>[] {
   const timeoutMs = boundTimeout(options.fetchTimeoutMs);
-  return [createFetchTool(options, timeoutMs), createSearchTool(options, timeoutMs)];
+  return [createFetchTool(options, timeoutMs), createSearchTool(options, timeoutMs)].map(tool => ({
+    ...tool,
+    capabilities: builtinToolCapabilities("web_research").map(capability => ({
+      ...capability, description: toolPurpose(tool.description),
+    })),
+  }));
 }
 
 function createFetchTool(
@@ -197,8 +206,7 @@ function createSearchTool(
     description: [
       "Search the web and return structured results plus a canonical evidenceReceipt.",
       "Returns { schema, query, returned, results: [{ title, url, snippet }], evidenceReceipt }.",
-      "Decompose multi-fact research into claim-specific queries containing the exact entities, relationship terms, dates, or source roles needed for that claim; for relationship claims add provenance cues such as interview, autobiography, profile, or independent report. Never search a placeholder such as 'keywords' or a single token extracted from a result title.",
-      "Search once with a complete query phrase reflecting the user's intent; do not re-search by splitting single words or characters out of result titles.",
+      "Use complete queries reflecting the requested entities, relationships, dates and source roles. Split independent facts into focused queries; never search placeholders or fragments extracted from result titles.",
       "The snippet is enough to judge relevance; for broader coverage raise numResults (up to 10) in one search instead of repeating it.",
       "Results marked discoveryOnly or carrying qualitySignals such as qa_or_aggregator are leads only; prefer readable primary, institutional, or reputable media pages for factual claims and do not treat a search snippet as source_summary.",
       "Prefer webfetch on the returned URLs to read full article text, and avoid repeated searches on the same topic.",
@@ -1026,8 +1034,4 @@ function boundTimeout(value: number | undefined): number {
     throw new TypeError(`fetchTimeoutMs must be an integer between ${MIN_TIMEOUT_MS} and ${MAX_TIMEOUT_MS}`);
   }
   return value;
-}
-
-function objectSchema(required: readonly string[], properties: Record<string, unknown>): Record<string, unknown> {
-  return { type: "object", additionalProperties: false, required, properties };
 }

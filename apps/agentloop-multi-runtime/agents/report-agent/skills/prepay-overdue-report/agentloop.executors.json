@@ -8,8 +8,81 @@
       "script": "scripts/run_report.py",
       "actions": [
         {
+          "id": "prepare-inputs",
+          "description": "根据已确认的领域请求及已有 Results，列出当前 Runtime MCP 精确调用参数；不连接 MCP，不生成报告。",
+          "inputs": [
+            {
+              "name": "request",
+              "description": "Structured request object; Runtime serializes it once to JSON for the declared script.",
+              "required": true,
+              "serialization": "json",
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "companies": {
+                    "type": "array",
+                    "description": "仅填用户明确提供的报支账套代码，或当前期间 Runtime MCP 公司/账套目录查询 Result 中 COMPANY_CODE 的原值。公司名称、简称、地区、管理合并代码、示例值和推测值均不得传入。名称范围必须先完成 MCP 查询并把其 Result 绑定为报告步骤依赖；MCP 不可用或无已核实代码时不得调用。",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 40,
+                      "description": "已核实的报告账套 COMPANY_CODE；不是公司名称，也不是 SECOND_INNER_CODE_GL/companyInnerCode。"
+                    },
+                    "minItems": 1,
+                    "maxItems": 20
+                  },
+                  "periodStart": {
+                    "type": "string",
+                    "minLength": 6,
+                    "maxLength": 6
+                  },
+                  "periodEnd": {
+                    "type": "string",
+                    "minLength": 6,
+                    "maxLength": 6
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "report",
+                      "insights"
+                    ]
+                  }
+                },
+                "required": [
+                  "companies",
+                  "periodStart",
+                  "periodEnd"
+                ]
+              }
+            },
+            {
+              "name": "input-file",
+              "description": "materialize_result_json 生成的正式 MCP Result bundle 文件；超过 32 个 Results 时先物化各批的物化回执，形成带文件哈希的索引 bundle；禁止手工拼接。",
+              "required": false,
+              "serialization": "text",
+              "schema": {
+                "type": "string",
+                "minLength": 1
+              },
+              "evidenceInput": "immutable_workspace_artifact"
+            }
+          ],
+          "args": [
+            "prepare-inputs",
+            "--request-json",
+            "{{request}}",
+            "--input-file",
+            "{{input-file}}"
+          ],
+          "result": "缺失的 MCP 请求、ready，或已核对全范围为零行的 empty 交付回执。",
+          "effect": "read",
+          "replayPolicy": "never"
+        },
+        {
           "id": "generate",
-          "description": "取数、核对并生成报告或洞察 DOCX 或统计 JSON",
+          "description": "消费 Runtime 正式 MCP Results、核对并生成报告或洞察 DOCX 或统计 JSON",
           "inputs": [
             {
               "name": "request",
@@ -66,6 +139,17 @@
                 "type": "string",
                 "minLength": 1
               }
+            },
+            {
+              "name": "input-file",
+              "description": "materialize_result_json 生成的正式 MCP Result bundle 文件；超过 32 个 Results 时先物化各批的物化回执，形成带文件哈希的索引 bundle；禁止手工拼接。",
+              "required": true,
+              "serialization": "text",
+              "schema": {
+                "type": "string",
+                "minLength": 1
+              },
+              "evidenceInput": "immutable_workspace_artifact"
             }
           ],
           "args": [
@@ -73,7 +157,9 @@
             "--request-json",
             "{{request}}",
             "--output",
-            "{{output}}"
+            "{{output}}",
+            "--input-file",
+            "{{input-file}}"
           ],
           "result": "包含真实状态、模式、计数和文件哈希的结构化回执",
           "producesEvidenceKinds": [

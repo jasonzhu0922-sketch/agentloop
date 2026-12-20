@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ModelAdapter } from "../src/runtime/contracts.ts";
-import { DEFAULT_MAX_STEPS, DEFAULT_RUNNER_SYSTEM_PROMPT, MAX_SUPPORTED_STEP_TURNS, memorySettlementCommitRef, recoveryTargetBinding, repairLeafForFailedBoundary, RunService, selectPlanningSkillRoles } from "../src/runtime/run-service.ts";
+import { DEFAULT_MAX_STEPS, DEFAULT_RUNNER_SYSTEM_PROMPT, MAX_SUPPORTED_STEP_TURNS, memorySettlementCommitRef, RunService, selectPlanningSkillRoles } from "../src/runtime/run-service.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
 import type { PrivateSkill } from "../src/skills/skill-service.ts";
 import { AppDatabase } from "../src/storage/database.ts";
@@ -24,7 +24,7 @@ test("Evidence strength, output format and available web tools do not select the
     }
   }
   const explicit = classifyTaskIntent({ objective: "从网上查询该公司的员工人数", evidenceDemand: "source_grounded" });
-  assert.ok(explicit.researchPolicy);
+  assert.equal(explicit.researchPolicy, undefined, "method selection owns the source channel");
   const selectedWeb = classifyTaskIntent({ objective: "取得该公司的员工人数", evidenceDemand: "source_grounded", selectedSourceKinds: ["web"] });
   assert.ok(selectedWeb.researchPolicy);
   const selectedDatabase = classifyTaskIntent({ objective: "取得该公司的员工人数", evidenceDemand: "source_grounded", selectedSourceKinds: ["database"] });
@@ -77,8 +77,7 @@ test("Run resolves a structured preference before committing Local Memory", asyn
           finishReason: "tool_calls",
           toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
             mode: "reply", relation: "new_goal", inputMode: "none", effectiveGoal: input,
-            taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "answer", requiresExecution: false,
-              deliverables: [{ targetId: "answer", purpose: input, expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] },
+            taskIntent: { operation: "answer" },
             evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
             memoryAction: "commit",
             memoryIntents: [{ schema: "agentloop.memoryIntentCandidate/v1", kind: "preference", subtype: "interaction.address", canonicalKey: "interaction.address",
@@ -114,6 +113,7 @@ test("a response cannot pass assessment with a false Memory receipt when the com
   };
   try {
     const runs = new RunService({
+      assessmentMode: "model", // This fixture asserts independent rejection, not automatic approval.
       database,
       skills: new SkillService(database),
       memory,
@@ -145,8 +145,7 @@ test("a response cannot pass assessment with a false Memory receipt when the com
         if (request.runId.startsWith("conversation-turn:")) {
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
             mode: "reply", relation: "new_goal", inputMode: "none", effectiveGoal: input,
-            taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "answer", requiresExecution: false,
-              deliverables: [{ targetId: "answer", purpose: input, expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] },
+            taskIntent: { operation: "answer" },
             evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
             memoryAction: "commit", memoryIntents: [{
               schema: "agentloop.memoryIntentCandidate/v1", kind: "preference", subtype: "interaction.assistant_name", canonicalKey: "interaction.assistant_name",
@@ -223,10 +222,7 @@ test("response assessment receives confirmed local Memory facts used by the repl
                 name: "resolve_conversation_turn",
                 arguments: {
                   mode: "reply", relation: "new_goal", inputMode: "none", effectiveGoal: input,
-                  taskIntent: {
-                    schema: "agentloop.conversationTaskIntent/v1", operation: "answer", requiresExecution: false,
-                    deliverables: [{ targetId: "email", purpose: input, expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }],
-                  },
+                  taskIntent: { operation: "answer" },
                   evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
                   memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
                 },
@@ -244,11 +240,12 @@ test("response assessment receives confirmed local Memory facts used by the repl
                 id: "assessment",
                 name: "submit_assessment",
                 arguments: {
-                  criteria: [
-                    { criterionId: "answered", satisfied: true, rationale: "The reply is non-empty.", evidenceRefs: ["candidateOutput"], contractCheck: { status: "valid", rationale: "The user asked for an answer." } },
-                    { criterionId: "delivery_target:email", satisfied: true, rationale: "The reply matches the confirmed contact.email fact.", evidenceRefs: ["email-revision"], contractCheck: { status: "valid", rationale: "The target matches the user request." } },
-                  ],
-                  skills: [], feedback: "", failedBoundary: null,
+                  // Default result-context uses ordered judgments; Runtime binds criterion identities.
+                  criteria: Array.from({ length: ((request.tools.find(tool => tool.name === "submit_assessment")!.inputSchema as any).properties.criteria.minItems) }, () => ({
+                    satisfied: true, rationale: "The reply matches the supplied confirmed contact.email fact.",
+                    contractCheck: { status: "valid", rationale: "This is the user's requested email." },
+                  })),
+                  feedback: "", repairPrerequisite: "existing_evidence",
                 },
               }],
             };
@@ -411,57 +408,6 @@ test("planning Memory suggestions are applied before Skill selection but only fo
 
   assert.equal(withoutMemory[0]?.skill.id, currentSkill.id);
   assert.equal(withMemory[0]?.skill.id, historicalSkill.id);
-});
-
-test("recovery plan projection retains canonical delivery target ownership", () => {
-  const binding = {
-    targetIds: ["receipt-standard-excel"],
-    artifactTargets: [{ id: "receipt-standard-excel", purpose: "Workbook", kind: "spreadsheet", format: "excel", terminalRequired: true }],
-  } as never;
-
-  assert.deepEqual(recoveryTargetBinding(binding), {
-    targetIds: ["receipt-standard-excel"],
-  });
-});
-
-test("failed-boundary repair leaf preserves the original artifact and source contract", () => {
-  const target = {
-    id: "produce-presentation",
-    kind: "leaf",
-    objective: "Create, validate, and deliver the requested crowdfunding PPTX.",
-    dependencies: ["research"],
-    role: "deliver",
-    refinementState: "not_refinable",
-    requiredFacts: [{ id: "brief", description: "Use the approved brief.", evidenceKinds: ["source_summary"] }],
-    skillIds: ["pptx"],
-    requiredCapabilities: ["computer_run_command"],
-    executionBinding: {
-      targetIds: ["crowdfunding-pptx"],
-      requiredUploadedSourceIds: ["source-brief"],
-      requiredToolSourceIds: ["tool-source-brief"],
-      requiredVisibleDirectoryIds: ["visible-brand-assets"],
-    },
-    evidenceContract: { requiredKinds: ["artifact_path", "artifact_acceptance", "delivery_receipt"], caveatPolicy: "none" },
-    successCriteria: [{ id: "presentation-ready", description: "A validated presentation is delivered.", source: "task" }],
-  } as never;
-
-  const repair = repairLeafForFailedBoundary(target, {
-    stepId: "produce-presentation",
-    missingEvidenceKinds: ["artifact_path", "artifact_acceptance", "delivery_receipt"],
-    violatedSkillRequirements: [],
-    reusableEvidenceRefs: ["tool-call-1"],
-    suggestedRepairShape: "repair_leaf",
-  }, 4);
-
-  assert.match(repair.objective, /Create, validate, and deliver the requested crowdfunding PPTX/);
-  assert.match(repair.objective, /Produce, verify, and deliver the original admissible output/);
-  assert.deepEqual(repair.targetIds, ["crowdfunding-pptx"]);
-  assert.deepEqual(repair.sourceConstraint, {
-    requiredUploadedSourceIds: ["source-brief"],
-    requiredToolSourceIds: ["tool-source-brief"],
-    requiredVisibleDirectoryIds: ["visible-brand-assets"],
-  });
-  assert.deepEqual(repair.successCriteria, target.successCriteria);
 });
 
 test("RunService makes Simplified Chinese the default user-facing execution language", async () => {

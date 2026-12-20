@@ -1,3 +1,4 @@
+import { registeredTestTools } from "./registered-runtime-tools.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { RecoveryContext, completeRecoveryContext } from "../src/runtime/recovery-context.ts";
@@ -10,21 +11,23 @@ import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
 import { AppError } from "../src/shared/errors.ts";
 import { understandTask } from "../src/runtime/task-intent.ts";
 import type { ModelAdapter, ModelInvocation } from "../src/runtime/contracts.ts";
+import { compilePlanDraft } from "../src/planning/planner.ts";
+import { renderPromptBlocks } from "../src/runtime/prompt-sections.ts";
 
 const limits = { contextWindowTokens: 32000, maxOutputTokens: 4096 };
 const userInput = "Keep the exact source and continue the unfinished artifact";
 const state = createCanonicalRunState({ runId: "budget-recovery", userInput, understanding: understandTask({ objective: userInput }) });
-const action: any = { id: "recover", revision: 1, kind: "recovery_review", state: "recovery_required", replayPolicy: "safe", attempt: 1, maxAttempts: 3, metadata: {} };
-const decision = { actionId: action.id, expectedActionRevision: 1, decision: "fail", rationale: "The exact observation does not establish the missing prerequisite.", evidenceRefs: [] };
+const action: any = { id: "recover", revision: 1, kind: "recovery_review", state: "recovery_required",  attempt: 1, maxAttempts: 3, metadata: {} };
+const decision = { decision: "fail", rationale: "The exact observation does not establish the missing prerequisite.", evidenceRefs: [] };
 const response = () => ({ content: "", finishReason: "tool_calls" as const, toolCalls: [{ id: "decision", name: "submit_recovery_decision", arguments: decision }] });
 const large = "exact prior source\n".repeat(15000) + "PERSISTED_END";
 const event = { seq: 7, type: "tool.completed", data: { toolCallId: "failed", toolName: "produce", result: large,
   resultRef: { resultId: "rr_old" }, invocationStatus: "completed", operationStatus: "failed", exitCode: 1, isError: true } };
 const recovery: any = { runId: state.runId, userInput, action, canonicalState: state,
   failedBoundary: { stepId: "leaf", missingEvidenceKinds: [], violatedSkillRequirements: [], reusableEvidenceRefs: ["rr_old"] },
-  events: [event], userResponses: [], unresolvedActionEffects: [{ actionId: "unknown-write", kind: "tool_call", effectState: "unknown" }] };
+  events: [event], userResponses: [] };
 
-test("replan presents recorded criteria and Result lineage as facts without turning the old strategy into current constraints", async () => {
+test("replan presents Result lineage and provenance without carrying old leaf criteria", async () => {
   const criteria = [{ id: "local-values", description: "Preserve the exact November trial values, selection, rationale and difference",
     basis: { kind: "user_requirement", targetIds: [], rationale: "Confirmed local completion boundary" } }];
   const refs = [{ resultId: "rr_existing_trial", relation: "dependency", purpose: "Reuse the committed local trial" }];
@@ -36,43 +39,58 @@ test("replan presents recorded criteria and Result lineage as facts without turn
   let inspected = false;
   await new ModelRecoveryPlanner({ limits: { contextWindowTokens: 1000000, maxOutputTokens: 4096 }, async complete(invocation) {
     const replan = invocation.tools.find(tool => tool.name === "submit_recovery_replan")!;
-    const stepSchema = (replan.inputSchema as any).properties.plan.properties.steps.items;
-    assert.equal(stepSchema.properties.contractChanges, undefined);
-    assert.equal(stepSchema.properties.criterionChanges, undefined);
-    assert.equal(stepSchema.properties.additionalInputResultRefs, undefined);
-    assert.ok(stepSchema.required.includes("targetIds") && stepSchema.required.includes("successCriteria"));
+    const leaf = (replan.inputSchema as any).properties.plan.properties.leaves.items;
+    assert.ok(leaf.required.includes("key") && leaf.required.includes("targetIds") && leaf.required.includes("execution"));
+    for (const retired of ["contractChanges", "criterionChanges", "additionalInputResultRefs", "parentId", "successCriteria", "retainedStepIds"]) {
+      assert.equal(leaf.properties[retired], undefined);
+    }
     const selected = JSON.parse(invocation.runtimeContext!.content);
-    assert.ok(selected.contextOrganization.current.facts.includes("currentPlan"));
-    assert.ok(!selected.contextOrganization.current.constraints?.includes("currentPlan"));
-    assert.deepEqual(selected.currentPlan.steps[0].successCriteria, criteria);
-    assert.deepEqual(selected.currentPlan.steps[0].executionBinding.inputResultRefs, refs);
-    assert.deepEqual(selected.currentPlan.steps[0].sourceConstraint, plan.steps[0].sourceConstraint);
-    assert.ok(invocation.runtimeContext!.content.indexOf('"currentPlan"') < invocation.runtimeContext!.content.indexOf('"revisionFeedback"'));
+    assert.ok(selected.contextOrganization.current.facts.includes("completedWork"));
+    assert.deepEqual(selected.completedWork, []);
+    assert.equal(selected.currentPlan, undefined);
+    assert.equal(selected.availableResults[0].result.resultId, refs[0].resultId);
+    assert.equal(selected.availableResults[0].producer.stepId, "leaf");
+    assert.equal(selected.availableSources[0].id, "confirmed-source");
+    assert.doesNotMatch(invocation.runtimeContext!.content, /local-values|Finish from the committed trial|Reuse the committed local trial/);
     inspected = true;
     return response();
-  } }).decide({ ...recovery, events: [], plan, revisionFeedback: [] });
+  } }).decide({ ...recovery, events: [], plan, revisionFeedback: [],
+    sources: [{ id: "confirmed-source", originalName: "confirmed.csv" }] as any,
+    availableResults: [{ result: {resultId: refs[0].resultId}, producer: {stepId: "leaf"} }] as any });
   assert.equal(inspected, true);
 });
 
-test("oversized recovery automatically rebuilds historical payloads while preserving current authority and unknown effects", async () => {
+test("a replan with a stringified plan is rejected with the actual tool field name", async () => {
+  const currentPlan: any = { id: "plan", version: 1, goal: userInput, selectedSkillIds: [], steps: [{
+    id: "failed-leaf", status: "failed", objective: "Finish the requested task", dependencies: [],
+    successCriteria: [], requiredFacts: [], executionBinding: { targetIds: [], inputResultRefs: [] },
+  }] };
+  await assert.rejects(new ModelRecoveryPlanner({ limits: { contextWindowTokens: 1000000, maxOutputTokens: 4096 }, async complete(invocation) {
+    assert.ok(invocation.tools.some(tool => tool.name === "submit_recovery_replan"));
+    return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "stringified-plan", name: "submit_recovery_replan", arguments: {
+      rationale: "Reconstruct the current goal from persisted progress.",
+      evidenceRefs: [], plan: JSON.stringify({ goal: userInput, selectedSkillIds: [], steps: [] }),
+    } }] };
+  } }).decide({ ...recovery, plan: currentPlan, events: [], revisionFeedback: [],
+    compilePlan: (draft: any) => compilePlanDraft(draft, { runId: state.runId, canonicalState: state, availableSkills: [], availableToolNames: [], availableTools: registeredTestTools([]) }) }), /plan must be a JSON object/);
+});
+
+test("bounded replan keeps current authority and unknown effects without replaying raw historical payloads", async () => {
   let calls = 0; const events: any[] = [];
   const original = structuredClone(recovery);
   const model: ModelAdapter = { limits, estimateInputTokens: invocation => estimateModelInputTokens({}, invocation), async complete(invocation) {
     calls++; assertModelPromptSections(invocation);
     const context = JSON.parse(invocation.runtimeContext!.content);
-    assert.deepEqual(context.unresolvedActionEffects, recovery.unresolvedActionEffects);
-    assert.equal(context.events[0].data.exitCode, 1);
-    assert.equal(context.events[0].data.result.complete, false);
-    assert.equal(context.events[0].data.result.characters, large.length);
-    assert.equal(context.events[0].seq, 7);
-    assert.ok(invocation.tools.some(tool => tool.name === "read_recovery_evidence"));
+    assert.equal(context.unresolvedActionEffects, undefined);
+    assert.equal(context.events, undefined);
     assert.match(invocation.runtimeContext!.content, /Keep the exact source/);
     assert.doesNotMatch(invocation.runtimeContext!.content, /PERSISTED_END/);
     return response();
   } };
   await new ModelRecoveryPlanner(model).decide(recovery, undefined, e => { events.push(e); });
   assert.equal(calls, 1, "no state-maintenance or failed oversized provider call");
-  assert.ok(events.some(e => e.type === "model.input_budget.repair_started"));
+  assert.equal(events.some(e => e.type === "model.input_budget.repair_started"), false,
+    "the bounded decision view does not require a capacity-maintenance turn");
   assert.deepEqual(recovery, original);
 });
 
@@ -109,7 +127,7 @@ test("recovery reads the exact offered tail without replay, and cannot access un
 test("irreducible protected evidence stops after bounded representation repair without changing a contract", async () => {
   let sends = 0; let estimates = 0;
   const context = new RecoveryContext("protected", "planning", { userAuthority: { exact: large },
-    decisionWorkingSet: { currentEvidence: [{ result: large }] }, unresolvedActionEffects: [{ effectState: "unknown" }] });
+    decisionWorkingSet: { currentEvidence: [{ result: large }] } });
   await assert.rejects(completeRecoveryContext({ context, actionId: "a", purpose: "recovery_planning",
     invocation: { runId: "protected", phase: "planning", systemPrompt: "rules", messages: [], tools: [] },
     model: { limits, estimateInputTokens: invocation => { estimates++; return estimateModelInputTokens({}, invocation); },
@@ -155,11 +173,16 @@ for (const Model of [OpenAICompatibleModel, ResponsesModel]) test(`${Model.name}
   const model = new Model({ baseUrl: "https://recovery-budget.example.test/v1", apiKey: "fixture", model: "fixture", ...limits });
   t.mock.method(model, "estimateInputTokens", () => 1);
   const events: any[] = [];
-  await new ModelRecoveryPlanner(withPromptLayout(model, "history-prefix-v1")).decide(recovery, undefined, e => { events.push(e); });
+  const context = new RecoveryContext(state.runId, "planning", { userAuthority: { userInput }, events: [event] });
+  const system = renderPromptBlocks([{ key: "system.base", content: "Preserve authorized evidence and never repeat unknown effects.", stability: "stable" }]);
+  await completeRecoveryContext({ context, model: withPromptLayout(model, "history-prefix-v1"),
+    invocation: { runId: state.runId, phase: "planning", systemPrompt: system.content, systemPromptSections: system.promptSections,
+      messages: [{ role: "user", content: userInput }], tools: [] }, actionId: action.id, purpose: "recovery_planning",
+    emit: e => { events.push(e); } });
   assert.equal(sends, 1, "oversized wire is never sent or blindly retried");
   const items = Model === ResponsesModel ? wire.input : wire.messages;
   assert.ok(["system", "developer"].includes(items.at(-1).role));
-  assert.match(JSON.stringify(items.at(-1)), /unknown-write/);
+  assert.match(JSON.stringify(items.at(-1)), /Keep the exact source/);
   assert.doesNotMatch(JSON.stringify(wire), /PERSISTED_END/);
   assert.equal(wire.promptLayout, undefined);
   assert.ok(events.some(e => e.type === "model.input_budget.repair_started" && e.data.stage === "provider_wire"));
@@ -267,3 +290,22 @@ for (const Model of [OpenAICompatibleModel, ResponsesModel]) for (const layout o
     assert.equal(bodies[1].promptLayout, undefined);
   });
 }
+
+test("a committed selection after a long envelope survives the first Recovery request and has controlled exact readback", () => {
+  const tail = "scope: page 2/3, next=31";
+  const content = "x".repeat(90000) + tail;
+  const context = new RecoveryContext("selection", "planning", { availableResults: [
+    { result: { resultId: "one" }, content, selections: [{ pointer: "/coverage", content: tail }, { pointer: "/rows", content: "y".repeat(80000) }] },
+    { result: { resultId: "two" }, content: "0" },
+  ] });
+  const snapshot = context.snapshot();
+  const [a, b] = JSON.parse(snapshot.content).availableResults;
+  assert.equal(b.content, "0");
+  assert.equal(a.selections[0].content, tail);
+  assert.equal(a.content.complete, false);
+  assert.equal(a.selections[1].content.complete, false);
+  assert.ok(a.content.preview.length + a.selections[1].content.preview.length <= 65536);
+  assert.ok(context.hasReads);
+  const read = context.read({ id: "r", name: "read_recovery_evidence", arguments: { pointer: a.content.pointer, offset: 90000, maxCharacters: 1024 } });
+  assert.ok(read.includes(tail));
+});

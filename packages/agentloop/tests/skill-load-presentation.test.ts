@@ -1,3 +1,4 @@
+import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { promises as fs } from "node:fs";
@@ -44,7 +45,7 @@ async function fixture(t: test.TestContext) {
     package: { root, packageHash: inspected.packageHash, entrypointPath: "SKILL.md", fileCount: inspected.fileCount, totalBytes: inspected.totalBytes } };
   const manifests = new Map([[skill.id, await readSkillExecutionManifest(root)]]);
   const scope = { actorUserId: "owner", runId: "run", planId: "plan", stepId: "step" };
-  const command: RuntimeTool<unknown> = { name: "computer_run_command", description: "Bound command transport", effect: "read", replaySafe: true,
+  const command: RuntimeTool<unknown> = { capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"),  name: "computer_run_command", description: "Bound command transport", effect: "read", replaySafe: true,
     inputSchema: { type: "object", properties: {} }, parse: value => value, execute: async () => { throw new Error("No command needed to load a Skill"); } };
   const actions = createSkillActionTools({ commandTool: command, skills: [skill], manifests, scope });
   const grant = createCapabilityGrant({ ...scope, depth: 0, allowedSkillIds: [skill.id], allowedToolNames: [command.name, "load_skill", ...actions.map(action => action.name)],
@@ -102,7 +103,8 @@ test("final model requests expose full action schemas immediately after the comm
         const exposed = native.find(tool => tool.name === action.name)!;
         assert.equal(exposed.description, action.description);
         for (const input of f.inputs) {
-          assert.deepEqual((exposed.inputSchema.properties as any)[input.name], { ...input.schema, description: input.description });
+          assert.deepEqual((exposed.inputSchema.properties as any)[input.name], { ...input.schema, description: input.evidenceInput
+            ? input.description + " Workspace-relative file path from the receipt (optional @workspace/ prefix)." : input.description });
           assert.ok((exposed.inputSchema.required as string[]).includes(input.name));
         }
         assert.equal(exposed.inputSchema.additionalProperties, false);

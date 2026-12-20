@@ -1,10 +1,91 @@
 import { createHash } from "node:crypto";
 import type { ModelMessage, ModelResponse } from "./contracts.ts";
 import { parseToolArguments } from "./model-provider-policy.ts";
-import { PLAN_FIELD_CORRECTION_TOOL, readPlanDiagnostics, type PlanDiagnostic } from "../planning/plan-diagnostics.ts";
+import { PLAN_FIELD_CORRECTION_TOOL, readPlanDiagnostics, planDiagnostic, applyPlanFieldEdits, type PlanDiagnostic } from "../planning/plan-diagnostics.ts";
 
-export const RESOLVER_CORRECTION_TOOL = { ...PLAN_FIELD_CORRECTION_TOOL, name: "submit_conversation_turn_correction",
-  description: "Correct only the diagnosed fields of the exact unexecuted resolver candidate using expectedRevision and edits. All confirmed goal, entity, source, user constraints, time quote and history bindings remain unchanged. Runtime merges and revalidates the entire intent before planning or execution." } as const;
+const { edits } = PLAN_FIELD_CORRECTION_TOOL.inputSchema.properties;
+const correctionSchema = { type: "object", additionalProperties: false, required: ["edits"], properties: { edits } } as const;
+
+export const RESOLVER_CORRECTION_TOOL = {
+  name: "submit_conversation_turn_correction",
+  description: "Repair the current unexecuted resolver candidate. Runtime binds the draft and validates the merged decision against the current user request.",
+  inputSchema: correctionSchema,
+} as const;
+
+/** Follow only parser-issued pointers through the current model schema. */
+function fieldSchema(schema: unknown, pointer: string): unknown {
+  for (const token of pointer.slice(1).split("/")) {
+    const key = token.replaceAll("~1", "/").replaceAll("~0", "~");
+    if (!schema || typeof schema !== "object") return {};
+    type Node = { type?: string; items?: unknown; properties?: Record<string, unknown>; anyOf?: Node[] };
+    const node: Node = schema;
+    const owner = node.anyOf?.find(branch => branch.properties && Object.hasOwn(branch.properties, key)) ?? node;
+    schema = owner.type === "array" ? owner.items : owner.properties?.[key];
+  }
+  return schema ?? {};
+}
+
+export function resolverCorrectionTool(checkpoint: ResolverCheckpoint, replacementSchema?: unknown) {
+  if (requiresLocalEdit(checkpoint)) {
+    const schema = correctionSchema;
+    const items = schema.properties.edits.items;
+    const choices = checkpoint.diagnostics.map(({ pointer, removable, code }) => {
+      const properties = { pointer: { type: "string", enum: [pointer] }, value: fieldSchema(replacementSchema, pointer) };
+      if (code === "UNKNOWN_OUTPUT_FIELD") return {
+        ...items, required: ["pointer", "remove"],
+        properties: { pointer: properties.pointer, remove: { type: "boolean", enum: [true] } },
+      };
+      // Array members are replace-only unless the diagnostic explicitly allows deletion.
+      if (!removable && (code === "MISSING_OUTPUT_FIELD" || /^\d+$/u.test(pointer.split("/").at(-1)!))) {
+        return { ...items, properties, required: ["pointer", "value"] };
+      }
+      return { anyOf: [
+        { ...items, properties, required: ["pointer", "value"] },
+        { ...items, required: ["pointer", "remove"],
+          properties: { pointer: properties.pointer, remove: { type: "boolean", enum: [true] } } },
+      ] };
+    });
+    return { ...RESOLVER_CORRECTION_TOOL,
+      inputSchema: { ...schema, properties: { ...schema.properties,
+        edits: { ...schema.properties.edits, items: choices.length === 1 ? choices[0] : { anyOf: choices } },
+      } } };
+  }
+  const replacement = replacementSchema && typeof replacementSchema === "object" && !Array.isArray(replacementSchema)
+    ? replacementSchema as Record<string, unknown> : { type: "object" };
+  return { ...RESOLVER_CORRECTION_TOOL,
+    description: "Edit only the diagnosed fields, or replace the current unexecuted candidate when dependent semantic decisions must change together.",
+    inputSchema: { ...correctionSchema, required: [], properties: { edits, replacement },
+      oneOf: [{ required: ["edits"] }, { required: ["replacement"] }] },
+  };
+}
+
+function requiresLocalEdit(checkpoint: ResolverCheckpoint) {
+  return checkpoint.diagnostics.some(d => d.pointer === "/taskIntent" || d.pointer.startsWith("/taskIntent/"))
+    || checkpoint.diagnostics.every(d => d.removable);
+}
+
+export function applyResolverFieldEdits(checkpoint: ResolverCheckpoint, value: unknown): unknown {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected a resolver correction object.");
+  const record = value as Record<string, unknown>;
+  if (Object.hasOwn(record, "replacement")) {
+    if (requiresLocalEdit(checkpoint)) throw new Error("Use edits for the diagnosed fields.");
+    if (Object.keys(record).length !== 1) throw new Error("Submit either edits or replacement.");
+    if (!record.replacement || typeof record.replacement !== "object" || Array.isArray(record.replacement)) {
+      throw new Error("replacement must be a resolver candidate object.");
+    }
+    return structuredClone(record.replacement);
+  }
+  if (Object.keys(record).some(key => key !== "edits")) throw new Error("The resolver correction accepts only edits.");
+  if (!Array.isArray(record.edits) || record.edits.length < edits.minItems || record.edits.length > edits.maxItems) {
+    throw new Error("edits must contain " + edits.minItems + " to " + edits.maxItems + " field changes.");
+  }
+  for (const edit of record.edits) {
+    const diagnostic = checkpoint.diagnostics.find(item => item.pointer === edit?.pointer);
+    if (diagnostic?.code === "UNKNOWN_OUTPUT_FIELD" && edit.remove !== true) throw new Error("Remove the undeclared output field.");
+  }
+  return applyPlanFieldEdits(checkpoint.candidate, checkpoint.revision, checkpoint.diagnostics,
+    { expectedRevision: checkpoint.revision, edits: record.edits });
+}
 
 export interface ResolverCheckpoint {
   readonly revision: number;

@@ -1,3 +1,6 @@
+import { requiresArtifactCheck } from "../src/runtime/tool-progress-policy.ts";
+import { registeredTestTools } from "./registered-runtime-tools.ts";
+import { planningCapabilitiesFromTools } from "../src/planning/step-execution-binding.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -5,11 +8,14 @@ import { join } from "node:path";
 import test from "node:test";
 import { ComputerExecutor } from "../src/computer/computer-executor.ts";
 import type { ArtifactTarget, ConversationWorkingSet, ExecutionPlan, PlanStep } from "../src/planning/contracts.ts";
-import { createStepExecutionBinding, planningCapabilitiesFromToolNames } from "../src/planning/step-execution-binding.ts";
+import { createStepExecutionBinding, } from "../src/planning/step-execution-binding.ts";
 import { buildTaskProfile } from "../src/runtime/dynamic-prompt.ts";
 import { buildStepRuntimeContextSnapshot, buildStepToolProgressPolicy } from "../src/runtime/execution-context-policy.ts";
 import { deriveRuntimeStepEvidenceState } from "../src/runtime/tool-progress-policy.ts";
 import { runtimeStepToolProgressPolicy } from "../src/runtime/tool-progress-policy.ts";
+import { buildStepSystemPrompt } from "../src/runtime/run-service.ts";
+import { promptContentDigest } from "../src/runtime/prompt-sections.ts";
+import { contextSourcesForSections } from "../src/runtime/context-presentation.ts";
 import type { AgentLoopToolEvidence } from "../src/runtime/contracts.ts";
 
 test("real object-row computation stays pending until the repaired process returns a bound receipt", async t => {
@@ -33,7 +39,7 @@ console.log(JSON.stringify({schema:'agentloop.commandComputation/v1',inputRefs:[
   const write = await executor.writeFile("compute.cjs", script("rows[0].value + rows[1].value"), "overwrite");
   evidence.push({ toolCallId: "repair", toolName: "computer_write_file", isError: false, result: JSON.stringify(write) });
   const policy = runtimeStepToolProgressPolicy(["delivery_receipt"]);
-  assert.equal(deriveRuntimeStepEvidenceState({ policy, evidence })?.nextAction, "execute_repaired_computation");
+  assert.ok(deriveRuntimeStepEvidenceState({ policy, evidence })?.pendingComputation);
   const succeeded = await executor.runCommand(command);
   assert.equal(succeeded.exitCode, 0, succeeded.stderr);
   assert.deepEqual(succeeded.computationReceipt?.facts, { total: 7_110 });
@@ -55,12 +61,12 @@ test("failed computation remains pending across rewrites, rereads and unrelated 
   const read: AgentLoopToolEvidence = { toolCallId: "read", toolName: "computer_read_json", isError: false, result: "{}" };
   const unrelated: AgentLoopToolEvidence = { toolCallId: "inspect", toolName: "computer_run_command", isError: false,
     result: JSON.stringify({ exitCode: 0, stdout: "environment OK", stderr: "" }) };
-  assert.equal(deriveRuntimeStepEvidenceState({ policy, evidence: [source, failed] })?.nextAction, "repair_artifact_source");
+  assert.equal(Object.hasOwn(deriveRuntimeStepEvidenceState({ policy, evidence: [source, failed] })!, "nextAction"), false);
   const evidence = [source, failed, write, read, unrelated, { ...write, toolCallId: "write-another-variant" }];
   const pending = deriveRuntimeStepEvidenceState({ policy, evidence })!;
-  assert.equal(pending.nextAction, "execute_repaired_computation");
+  assert.ok(pending.pendingComputation);
   assert.deepEqual(pending.pendingComputation, { toolCallId: "compute-failed", sourceMutationCount: 2 });
-  assert.deepEqual(pending.evidenceProducingToolNames, ["computer_run_command"]);
+  assert.deepEqual(pending.evidenceProducingToolNames, []);
   assert.deepEqual(pending.missingToolEvidenceKinds, [], "Acquisition receipts remain distinct from computation readiness");
   assert.match(pending.instruction, /writing or renaming another script does not execute/i);
   const succeeded: AgentLoopToolEvidence = { toolCallId: "compute-ok", toolName: "computer_run_command", isError: false,
@@ -68,7 +74,7 @@ test("failed computation remains pending across rewrites, rereads and unrelated 
       computationReceipt: { schema: "agentloop.commandComputationReceipt/v1", facts: { total: 140 } } }) };
   const completed = deriveRuntimeStepEvidenceState({ policy, evidence: [...evidence, succeeded] })!;
   assert.equal(completed.pendingComputation, undefined);
-  assert.equal(completed.nextAction, "submit_completion_candidate");
+  assert.equal(completed.pendingComputation, undefined);
 });
 
 test("writing a helper without a prior failed computation creates no execution obligation", () => {
@@ -76,7 +82,7 @@ test("writing a helper without a prior failed computation creates no execution o
     toolCallId: "helper", toolName: "computer_write_file", isError: false, result: JSON.stringify({ path: "helper.py" }),
   }] });
   assert.equal(state?.pendingComputation, undefined);
-  assert.equal(state?.nextAction, "submit_completion_candidate");
+  assert.equal(Object.hasOwn(state!, "nextAction"), false);
 });
 
 test("fact-acquisition progress policy keeps only source receipts with admitted producers", () => {
@@ -107,19 +113,21 @@ test("fact-acquisition progress policy keeps only source receipts with admitted 
   });
 
   assert.notEqual(policy, undefined);
+  const expanded = buildStepToolProgressPolicy({ step: { ...step, executionBinding: {
+    ...step.executionBinding, resolvedToolNames: [...step.executionBinding.resolvedToolNames, "computer_read_file", "custom_tool"],
+  } }, requiresFileOutput: false })!;
+  assert.ok(!expanded.evidenceProducingToolNames.includes("computer_read_file"));
+  assert.ok(!expanded.evidenceProducingToolNames.includes("custom_tool"));
   assert.notEqual(policy?.artifactDeliveryRequired, true);
   assert.equal(policy?.expectedArtifactKind, undefined, "global artifact hints do not assign file delivery to this Step");
   assert.equal(policy?.expectedArtifactFormat, undefined);
   assert.deepEqual(policy?.requiredEvidenceKinds, ["source_summary", "delivery_receipt"]);
   assert.deepEqual(step.evidenceContract?.requiredKinds, ["source_summary", "record_counts", "structured_extraction_artifact", "explicit_caveats", "delivery_receipt"],
     "unbound semantic requirements remain part of the original Assessment contract");
-  assert.equal(policy?.maxExploratoryPrimarySteps, 8);
-  assert.equal(policy?.exploratoryToolNames.includes("read_source"), true);
   assert.equal(policy?.evidenceProducingToolNames.includes("computer_write_file"), true);
-  assert.match(policy?.repairDirective ?? "", /source-evidence step/);
 });
 
-test("fact-acquisition policy directs an admitted Runtime evidence materializer after source facts exist", () => {
+test("source facts preserve the materialization gap without choosing a tool for Execution", () => {
   const step = planStep({
     id: "materialize-source-evidence",
     kind: "leaf",
@@ -157,9 +165,9 @@ test("fact-acquisition policy directs an admitted Runtime evidence materializer 
     }],
   });
 
-  assert.equal(state?.nextAction, "materialize_runtime_result_evidence");
-  assert.deepEqual(state?.evidenceProducingToolNames, ["materialize_result_json"]);
-  assert.match(state?.instruction ?? "", /Do not recreate or aggregate/);
+  assert.equal(Object.hasOwn(state!, "nextAction"), false);
+  assert.ok(state?.missingRequiredEvidenceKinds.includes("structured_extraction_artifact"));
+  assert.deepEqual(state.evidenceProducingToolNames, []);
 });
 
 test("artifact progress policy retains the admitted concrete format beside its semantic kind", () => {
@@ -251,7 +259,7 @@ test("an unexecuted acceptance rejection does not diagnose the produced artifact
     failurePhase: "prepare", invocationStatus: "rejected", operationStatus: "unknown",
     result: "TOOL_POLICY_DENIED: verify_artifact_acceptance target mismatch: trend.png has no current admitted target/version binding",
   }] });
-  assert.equal(state?.nextAction, "verify_existing_artifact");
+  assert.equal(requiresArtifactCheck(state!), true);
   assert.equal(state?.workProduct.deliverableArtifacts[0]?.bytes, 127199);
   assert.equal(state?.missingToolEvidenceKinds.includes("artifact_acceptance"), true);
 });
@@ -535,7 +543,8 @@ test("execution context binds dependency evidence before downstream reacquisitio
   ), true);
   assert.equal("preview" in (bindings.dependencies[0]?.evidenceMetadata[0] ?? {}), false);
   assert.equal("sourceRefs" in (bindings.dependencies[0]?.evidenceMetadata[0] ?? {}), false);
-  assert.match(payload.toolSelectionPolicy.beforeAcquiringEvidence, /Reuse existing satisfied receipts/);
+  assert.equal("toolSelectionPolicy" in payload, false);
+  assert.match(snapshot.promptSections!.sections.find(section => section.key === "runtime.execution-guidance")!.content, /Reuse existing satisfied receipts/);
   const frame = payload.stepSemanticFrame as {
     readonly schema: string;
     readonly phaseRole: string;
@@ -990,12 +999,11 @@ test("execution context prefers structured JSON reads for table extraction artif
     requiresFileOutput: false,
   }).content);
 
-  assert.match(payload.structuredArtifactConsumptionDiscipline, /structure and samples/);
-  assert.match(payload.structuredArtifactConsumptionDiscipline, /computer_inspect_table/);
+  assert.match(payload.structuredArtifactConsumptionDiscipline, /Runtime-prepared bound evidence/);
+  assert.doesNotMatch(payload.structuredArtifactConsumptionDiscipline, /computer_inspect_table/);
   assert.match(payload.structuredArtifactConsumptionDiscipline, /computer_read_file/);
-  assert.match(payload.structuredArtifactConsumptionDiscipline, /computer_search_text when the needed location is unknown/);
+  assert.match(payload.structuredArtifactConsumptionDiscipline, /read_result for missing windows/);
   assert.equal("derivedAggregationDiscipline" in payload, false);
-  assert.match(payload.toolSelectionPolicy.beforeAcquiringEvidence, /current-stage evidence for this stage/i);
   assert.match(payload.stageEvidencePrecedence, /dependency evidence is input, not a veto/i);
   assert.match(payload.stageEvidencePrecedence, /do not re-fetch or revalidate solely to reconcile/i);
   assert.match((payload.stepDependencyContexts as { readonly instruction: string }).instruction, /current step resolves a conflict/i);
@@ -1099,7 +1107,7 @@ test("execution context asks acquisition steps to batch independent reads in one
     status: "running",
   });
 
-  const payload = executionContextPayload(buildStepRuntimeContextSnapshot({
+  const snapshot = buildStepRuntimeContextSnapshot({
     step,
     plan: {
       id: "plan-1",
@@ -1117,7 +1125,8 @@ test("execution context asks acquisition steps to batch independent reads in one
     taskProfile: buildTaskProfile({ phase: "execution", intent: "execute", sourceNeed: "source_grounded" }),
     operationProfile: { id: "web_research" },
     requiresFileOutput: false,
-  }).content);
+  });
+  const payload = executionContextPayload(snapshot.content);
 
   assert.match(
     payload.evidenceAcquisitionDiscipline as string,
@@ -1128,7 +1137,7 @@ test("execution context asks acquisition steps to batch independent reads in one
     /Do not wait for Assessment to ask for the next obvious fact/i,
   );
   assert.match(
-    (payload.toolSelectionPolicy as { readonly marginalBenefitDecision: string }).marginalBenefitDecision,
+    snapshot.promptSections!.sections.find(section => section.key === "runtime.execution-guidance")!.content,
     /material expected benefit/i,
   );
 });
@@ -1235,8 +1244,7 @@ test("execution context exposes prior conversation artifacts as reusable context
     successCriteria: [],
     status: "running",
   });
-  const step = { ...baseStep, executionBinding: { ...baseStep.executionBinding,
-    resolvedToolNames: [...baseStep.executionBinding.resolvedToolNames, "read_result"] } };
+  const step = baseStep;
   const workset: ConversationWorkingSet = {
     schema: "conversation.workset/v1",
     conversationId: "conversation-1",
@@ -1282,6 +1290,7 @@ test("execution context exposes prior conversation artifacts as reusable context
 
   const snapshot = buildStepRuntimeContextSnapshot({
     step,
+    readableResultIds: new Set(["rr_bound", "rr_unbound"]),
     plan: {
       id: "plan-1",
       runId: "run-1",
@@ -1341,8 +1350,6 @@ function planStep(
     "computer_find_files",
     "computer_search_text",
     "computer_read_file",
-    "computer_read_json",
-    "computer_inspect_table",
     "computer_compute_table",
     "materialize_result_json",
     "computer_write_file",
@@ -1351,16 +1358,17 @@ function planStep(
     "convert_artifact",
     "verify_artifact_acceptance",
     "load_skill",
-    "mcp_route_query",
   ]);
+  const availableTools = [...registeredTestTools(availableToolNames), { name: "mcp_route_query", description: "Explicit test route query", capabilities: builtinToolCapabilities("external_api_call") }];
+  availableToolNames.add("mcp_route_query");
   const { artifactTargets, ...step } = input;
   return {
     ...step,
     executionBinding: createStepExecutionBinding({
       step,
       artifactTargets,
-      availableToolNames,
-      availableCapabilities: planningCapabilitiesFromToolNames([...availableToolNames]),
+      availableToolNames, availableTools,
+      availableCapabilities: planningCapabilitiesFromTools(availableTools),
       evidenceContract: step.evidenceContract,
     }),
   };
@@ -1399,3 +1407,70 @@ function acceptanceEvidence(toolCallId: string, artifactPath: string, artifactKi
     }),
   };
 }
+
+
+test("paired operation guidance is visible once while standalone Runtime keeps the complete profile", () => {
+  const operation = { id: "profile-fixture", topLevelPrompt: "PROFILE_PRINCIPLE", executionRules: ["PROFILE_EXECUTION"], successEvidence: ["PROFILE_EVIDENCE"] };
+  const taskProfile = buildTaskProfile({ phase: "execution", intent: "execute", operations: [operation] });
+  const step = planStep({ id: "step", kind: "leaf", position: 0, role: "produce", refinementState: "not_refinable", objective: "Return the requested values", successCriteria: [], skillIds: [], requiredFacts: [], requiredCapabilities: [], status: "running", dependencies: [] });
+  const plan = { id: "plan", runId: "run", version: 1, goal: step.objective, selectedSkillIds: [], status: "running", steps: [step], createdAt: 1, updatedAt: 1 } as ExecutionPlan;
+  const input = { step, plan, skills: [], workspaceRoot: "/workspace", taskProfile, operationProfile: operation, requiresFileOutput: false };
+  const standalone = buildStepRuntimeContextSnapshot(input);
+  for (const marker of ["PROFILE_PRINCIPLE", "PROFILE_EXECUTION", "PROFILE_EVIDENCE"]) assert.ok(standalone.content.includes(marker));
+  const paired = buildStepRuntimeContextSnapshot({ ...input, systemProfileGuidanceProvided: true });
+  const system = buildStepSystemPrompt("Custom host instructions", taskProfile);
+  const encoded = system + paired.content;
+  for (const marker of ["PROFILE_PRINCIPLE", "PROFILE_EXECUTION", "PROFILE_EVIDENCE"]) assert.equal(encoded.split(marker).length - 1, 1);
+  assert.ok(system.includes("PROFILE_PRINCIPLE"));
+  assert.ok(paired.content.includes("PROFILE_EXECUTION"));
+  assert.ok(paired.content.includes("PROFILE_EVIDENCE"));
+  assert.ok(system.includes('semantics="guidance-only"'));
+  assert.equal(paired.promptSections!.legacyContentSha256, promptContentDigest(paired.content));
+  const guidanceSource = contextSourcesForSections(paired.promptSections!.sections).find(source => source.sourceId === "execution:profile-guidance")!;
+  assert.ok(guidanceSource); assert.equal(JSON.parse(guidanceSource.scope).stepId, step.id);
+  const updated = buildTaskProfile({ ...taskProfile, operations: [{ ...operation, topLevelPrompt: "UPDATED_PRINCIPLE", executionRules: ["UPDATED_RULE"] }] });
+  const updatedContext = buildStepRuntimeContextSnapshot({ ...input, taskProfile: updated, systemProfileGuidanceProvided: true });
+  const nextSource = contextSourcesForSections(updatedContext.promptSections!.sections).find(source => source.sourceId === "execution:profile-guidance")!;
+  assert.notEqual(nextSource.version, guidanceSource.version);
+  const next = buildStepSystemPrompt("Custom host instructions", updated) + updatedContext.content;
+  assert.ok(next.includes("UPDATED_PRINCIPLE")); assert.ok(next.includes("UPDATED_RULE"));
+  assert.equal(next.includes("PROFILE_PRINCIPLE"), false); assert.equal(next.includes("PROFILE_EXECUTION"), false);
+});
+import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
+
+import { materialProgressFromToolEvidence } from "../src/runtime/execution-progress.ts";
+test("a receipt alone cannot establish a new observation or product", () => {
+  const receipt = (id: string, value: unknown): AgentLoopToolEvidence => ({
+    toolCallId: id, toolName: "computer_read_file", result: JSON.stringify(value), isError: false,
+    invocationStatus: "completed", operationStatus: "succeeded",
+  });
+  const check = materialProgressFromToolEvidence;
+  const plain = receipt("inspect", { path: "sample.json" });
+  assert.equal(check(plain), false);
+  assert.equal(check({ ...plain, isError: true, operationStatus: "failed" }), false);
+  assert.equal(check({ ...plain, invocationStatus: "rejected", operationStatus: "unknown" }), false);
+  const source = receipt("bound", { evidenceReceipt: { schema: "agentloop.toolEvidenceReceipt/v1",
+    evidenceKinds: { satisfied: ["source_summary"], caveated: [], failed: [] } } });
+  assert.equal(check(source), false, "a source_summary receipt contains no observation identity");
+  const policy = runtimeStepToolProgressPolicy(["source_summary"]);
+  assert.ok(deriveRuntimeStepEvidenceState({ policy, evidence: [source] })!.satisfiedEvidenceKinds.includes("source_summary"));
+  assert.equal(check({ ...source, toolCallId: "again" }, [source]), false);
+  const write = { ...receipt("write", { artifactReceipt: { artifact: {path: "sample.json", sha256: "a".repeat(64)} } }),
+    toolName: "computer_write_file" };
+  assert.equal(check(write), true);
+  assert.equal(check({ ...write, toolCallId: "same" }, [write]), false);
+});
+
+test("file observation preserves writer identity for the same version and invalidates changed versions", () => {
+  const policy = runtimeStepToolProgressPolicy(["artifact_path", "artifact_non_empty"]);
+  const file = { path: "report.json", bytes: 68, sha256: "a".repeat(64) };
+  const writer = { toolName: "computer_write_file", toolCallId: "original", isError: false,
+    result: JSON.stringify({artifactReceipt: {artifact: file}}) };
+  for (const toolName of ["computer_read_file", "computer_read_json", "computer_read_files", "kernel_recovery_observe_file"]) {
+    const view = (sha256?: string) => deriveRuntimeStepEvidenceState({policy, evidence: [writer,
+      { toolName, toolCallId: "lookup", isError: false, result: JSON.stringify({path: file.path, sha256}) }]})!.workProduct;
+    assert.equal(view(file.sha256).deliverableArtifacts[0]?.toolCallId, "original");
+    assert.equal(view().deliverableArtifacts[0]?.sourceTool, writer.toolName);
+    assert.equal(view("b".repeat(64)).deliverableArtifacts.length, 0);
+  }
+});

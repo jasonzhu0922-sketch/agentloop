@@ -10,4 +10,4 @@ const recipe = JSON.parse(await readFile(recipePath, "utf8")) as { schema: strin
 if (recipe.schema !== "agentloop.moduleRecipe/v1" || !Array.isArray(recipe.files) || typeof recipe.entryPath !== "string") throw new Error("invalid_module_recipe");
 const entrySource = resolve(base, recipe.entryPath);
 const result = await materializeExternalModule({ sourceRoot: resolve(base, recipe.sourceRoot), destination: resolve(base, recipe.destination), files: recipe.files, entry: { path: "module.mjs", content: await readFile(entrySource, "utf8") }, generatedFiles: recipe.generatedFiles });
-process.stdout.write(JSON.stringify({ inventorySha256: result.inventorySha256, inventoryPath: result.inventoryPath }) + "\n");
+process.stdout.write(JSON.stringify({ inventorySha256: result.inventorySha256, inventoryPath: result.inventoryPath, packagedAt: result.packagedAt }) + "\n");

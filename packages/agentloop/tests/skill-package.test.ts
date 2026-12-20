@@ -1,3 +1,4 @@
+import { readActiveSkillBodies } from "./fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,7 +13,7 @@ import { formatAvailableSkills } from "../src/skills/skill-context.ts";
 import { inspectSkillPackage, removeSkillPackage } from "../src/skills/skill-package.ts";
 import { SkillService, type PrivateSkill } from "../src/skills/skill-service.ts";
 import { AppDatabase } from "../src/storage/database.ts";
-import { singleStepTestPlanner, TEST_MODEL_LIMITS, testOwner } from "./runtime-test-helpers.ts";
+import { singleStepTestPlanner, TEST_MODEL_LIMITS, testOwner, approvingTestAssessor } from "./runtime-test-helpers.ts";
 
 const SOURCE_URL = "https://example.com/acme/existing-skill";
 const SOURCE_REVISION = "0123456789abcdef0123456789abcdef01234567";
@@ -203,7 +204,8 @@ test("AgentLoop execution profiles are exposed in the available Skill catalog", 
   assert.match(context, /<intent_examples>/);
   assert.match(context, /查询某个接口的用途、入参和出参/);
   assert.match(context, /<required_skill_names>raw-data<\/required_skill_names>/);
-  assert.match(context, /artifact_kinds=none means the Skill does not own file production/);
+  assert.match(context, /Artifact kinds are alternative supported outputs/);
+  assert.match(context, /none permits work without a file; it does not cancel document or other listed formats/);
   const planningContext = formatAvailableSkills([skill], { phase: "planning" });
   assert.match(planningContext, /Planning cannot call load_skill/);
   assert.doesNotMatch(planningContext, /Use load_skill to load/);
@@ -549,7 +551,7 @@ class InspectPackageModel implements ModelAdapter {
         toolCalls: [{ id: "load-package", name: "load_skill", arguments: { name: "runtime-package" } }],
       };
     }
-    const loaded = request.messages.find((message) => message.role === "tool" && message.name === "load_skill");
+    const loaded = { content: [...readActiveSkillBodies(request.runtimeContext?.content), ...request.messages.filter(message => message.role === "tool" && message.name === "load_skill").map(message => message.content)].join("\n") };
     if (this.calls === 2) {
       this.sawUnchangedInstruction = (loaded?.content.includes("PACKAGE-INSTRUCTION-MUST-STAY-EXACT") ?? false)
         && !(loaded?.content.includes("MUTATED") ?? false);
@@ -580,36 +582,13 @@ class InspectPackageModel implements ModelAdapter {
     const scriptResult = request.messages.find((message) =>
       message.role === "tool" && message.name === "computer_run_command" && message.toolCallId === "run-package-script"
     );
-    this.sawScriptOutput = scriptResult?.content.includes("PACKAGE-SCRIPT-RAN") ?? false;
+    this.sawScriptOutput = [request.runtimeContext?.content, scriptResult?.content].join("\n").includes("PACKAGE-SCRIPT-RAN");
     return { content: "package instruction followed", toolCalls: [], finishReason: "stop" };
   }
 }
 
 function approvingAssessor(): StepAssessor {
-  return {
-    assess: async (input) => ({
-      id: "assessment",
-      planId: input.planId,
-      stepId: input.step.id,
-      attempt: input.attempt,
-      approved: true,
-      criteria: input.step.successCriteria.map((criterion) => ({
-        criterionId: criterion.id,
-        satisfied: true,
-        rationale: "Verified by the focused test assessor",
-        evidenceRefs: ["candidateOutput"],
-      })),
-      skills: input.skills.map((skill) => ({
-        skillId: skill.id,
-        followed: true,
-        rationale: "The test model loaded and applied the exact Skill body",
-        evidenceRefs: ["load_skill"],
-      })),
-      evidenceDigest: "test-evidence",
-      feedback: "",
-      createdAt: Date.now(),
-    }),
-  };
+  return approvingTestAssessor();
 }
 
 function hasCode(error: unknown, code: string): boolean {

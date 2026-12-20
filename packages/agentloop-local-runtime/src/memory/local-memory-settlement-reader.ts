@@ -29,7 +29,6 @@ interface PlanStepRow {
   readonly objective: string;
   readonly role: string | null;
   readonly dependencies_json: string | null;
-  readonly required_facts_json: string | null;
   readonly skill_ids_json: string | null;
   readonly required_capabilities_json: string | null;
   readonly recommended_tool_names_json: string | null;
@@ -528,7 +527,6 @@ function neutralResultProfile(content: Record<string, unknown>, safe: (value: st
 }
 
 function planStepForMemory(row: PlanStepRow, observedToolNames: readonly string[] = []): Readonly<Record<string, unknown>> {
-  const requiredFacts = parseJsonArray(row.required_facts_json);
   const dependencies = parseJsonArray(row.dependencies_json);
   const successCriteria = parseJsonArray(row.success_criteria_json)
     .map((item) => typeof item === "string" ? item : recordString(item, "description"))
@@ -540,10 +538,7 @@ function planStepForMemory(row: PlanStepRow, observedToolNames: readonly string[
   const resolvedTools = parseStringArrayValue(executionBinding.resolvedToolNames);
   const toolNames = [...new Set(observedToolNames)].slice(0, 24);
   const plannedToolNames = [...new Set([...recommendedTools, ...resolvedTools])].slice(0, 24);
-  const factLabels = requiredFacts.map((item) => typeof item === "string" ? item : recordString(item, "id") ?? recordString(item, "label"))
-    .filter((item): item is string => item !== undefined).slice(0, 8);
   const cautions = [
-    ...(factLabels.length === 0 ? [] : ["先验证本步骤声明的前置事实，再进入后续计算或交付"]),
     ...(requiredEvidenceKinds.includes("explicit_caveats") ? ["对缺失、口径差异或不可验证内容显式记录 caveat"] : []),
   ];
   return {
@@ -557,7 +552,6 @@ function planStepForMemory(row: PlanStepRow, observedToolNames: readonly string[
       : generalizedObjective(row.role, requiredEvidenceKinds, toolNames),
     ...(row.role === null ? {} : { role: row.role }),
     dependencies,
-    ...(factLabels.length ? { requiredFacts: factLabels } : {}),
     ...(parseStringArray(row.skill_ids_json).length === 0 ? {} : { skillIds: parseStringArray(row.skill_ids_json) }),
     ...(parseStringArray(row.required_capabilities_json).length === 0 ? {} : { requiredCapabilities: parseStringArray(row.required_capabilities_json) }),
     ...(toolNames.length === 0 ? {} : { toolNames }),

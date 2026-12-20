@@ -1,4 +1,5 @@
-import { badRequest, forbidden, notFound } from "../shared/errors.ts";
+import { builtinToolCapabilities } from "../planning/capability-catalog.ts";
+import { AppError, badRequest, forbidden, notFound } from "../shared/errors.ts";
 import { requireRecord, requireString } from "../shared/validation.ts";
 import type { ComputerExecutor } from "../computer/computer-executor.ts";
 import { buildArtifactReceipt } from "../runtime/artifact-receipt.ts";
@@ -24,7 +25,10 @@ export function createResultJsonMaterializer(
   executor: ComputerExecutor,
 ): RuntimeTool<MaterializeResultJsonInput> {
   return {
+    scopeRole: "base",
+    capabilities: builtinToolCapabilities("runtime_result_json_materialization"),
     name: RESULT_JSON_MATERIALIZER_NAME,
+    workspaceOutput: "result_file",
     effect: "write",
     description: [
       "Materialize authorized Runtime Results as one valid, Runtime-written workspace JSON evidence bundle. Text Results are preserved as exact string values with contentFormat=text; this does not convert prose into structured facts.",
@@ -63,7 +67,11 @@ export function createResultJsonMaterializer(
     },
     async preflight(context, input) {
       await Promise.all(input.resultIds.map((resultId) => readAuthorizedJsonResult(repository, context, resultId)));
-      await executorForContext(executor, context).prepareWritableFile(input.path, "create");
+      try { await executorForContext(executor, context).prepareWritableFile(input.path, "create"); }
+      catch (error) {
+        if (!(error instanceof AppError) || error.code !== "CONFLICT") throw error;
+        throw new AppError("CONFLICT", "Cannot create this result bundle. Reuse the matching receipt or choose a new .json path.", 409, error.details);
+      }
     },
     async execute(context, input) {
       const records = await Promise.all(input.resultIds.map((resultId) => readAuthorizedJsonResult(repository, context, resultId)));

@@ -17,10 +17,11 @@ export async function accountAdminRequest(request: IncomingMessage, identity: Id
   if (typeof provided !== "string" || provided.length > 512 || Buffer.byteLength(provided) !== Buffer.byteLength(options.serviceToken)
     || !timingSafeEqual(Buffer.from(provided), Buffer.from(options.serviceToken))) throw new IdentityError(403, "account_service_identity_required");
   const url = new URL(request.url ?? "/", "http://account.local");
-  if (request.method === "POST" && url.pathname === "/v1/internal/subjects/authorize") {
+  if (request.method === "POST" && ["/v1/internal/subjects/authorize", "/v1/internal/subjects/attributes"].includes(url.pathname)) {
     const body = await readBody(request, ["tenantId", "userId"]);
     if (typeof body.userId !== "string" || typeof body.tenantId !== "string") throw new IdentityError(400, "invalid_subject");
     await options.users.assertEnabled({ userId: body.userId, tenantId: body.tenantId });
+    if (url.pathname.endsWith("/attributes")) return { status: 200, body: await options.users.attributes({ userId: body.userId, tenantId: body.tenantId }) };
     return { status: 204 };
   }
   const principal = await identity.authenticate(request.headers.authorization);
@@ -38,7 +39,7 @@ export async function accountAdminRequest(request: IncomingMessage, identity: Id
   }
   if (url.pathname === "/v1/admin/users/audit" && request.method === "GET") return { status: 200, body: { audit: await options.users.auditEntries() } };
   if (url.pathname === "/v1/admin/users" && request.method === "POST") {
-    const body = await readBody(request, ["email", "password", "displayName"]);
+    const body = await readBody(request, ["email", "password", "displayName", "userNumber"]);
     return { status: 201, body: await options.users.create(identity, principal, body) };
   }
   const target = url.pathname.match(/^\/v1\/admin\/users\/([A-Za-z0-9_-]{1,200})(\/revoke-sessions|\/reset-password)?$/);
@@ -47,7 +48,7 @@ export async function accountAdminRequest(request: IncomingMessage, identity: Id
       const body = await readBody(request, ["password"]);
       return { status: 200, body: await options.users.resetPassword(identity, principal, target[1], body.password) };
     }
-    const body = await readBody(request, target[2] ? [] : ["enabled", "displayName"]);
+    const body = await readBody(request, target[2] ? [] : ["enabled", "displayName", "userNumber"]);
     if (!target[2] && !Object.keys(body).length) throw new IdentityError(400, "user_update_required");
     return { status: 200, body: target[2]
       ? await options.users.revokeSessions(principal, target[1])

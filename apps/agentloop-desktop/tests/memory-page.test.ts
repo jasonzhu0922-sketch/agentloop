@@ -23,7 +23,7 @@ test("the independent memory page serves authenticated, account-scoped read-only
   const anonymous = await fetch(app.origin + "/api/memory"); assert.equal(anonymous.status, 401);
   const page = await fetch(app.origin + "/memory"); assert.equal(page.status, 200); assert.match(await page.text(), /Run 核对/);
   for (const path of ["/memory.js", "/memory.css"]) assert.equal((await fetch(app.origin + path)).status, 200);
-  assert.match(await (await fetch(app.origin)).text(), /href="\/memory" target="_blank" rel="noopener"/);
+  assert.doesNotMatch(await (await fetch(app.origin)).text(), /href="\/memory"|记忆查询/);
   async function login(email: string) {
     const response = await fetch(app.origin + "/api/auth/login", { method: "POST", headers: { Origin: app.origin, "Content-Type": "application/json" }, body: JSON.stringify({ email, password: "fixture-only" }) });
     assert.equal(response.status, 200); const cookie = response.headers.get("set-cookie")!.split(";")[0]!; const { csrfToken } = await response.json();

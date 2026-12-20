@@ -33,7 +33,7 @@ test("AgentLoop is a single agent: no delegation, and private Skills load throug
     const runs = new RunService({
       database,
       skills,
-      modelFactory: () => new SingleAgentModel(skill.id),
+      modelFactory: () => new SingleAgentModel(),
       plannerFactory: () => singleStepTestPlanner(),
       assessorFactory: () => approvingAssessor(),
     });
@@ -46,6 +46,8 @@ test("AgentLoop is a single agent: no delegation, and private Skills load throug
       (event) => event.type === "tool.completed" && event.data.toolName === "load_skill",
     );
     assert.match(String(completed?.data.result), /SECRET-INSTRUCTION/);
+    assert.equal(events.find(e => e.type === "tool.planned" && e.data.toolName === "load_skill")?.data.runtimeOwned, true);
+    assert.equal(events.filter(e => e.type === "skill.activated" && e.data.skillId === skill.id).length, 1);
   } finally {
     await database.close();
   }
@@ -53,26 +55,14 @@ test("AgentLoop is a single agent: no delegation, and private Skills load throug
 
 class SingleAgentModel implements ModelAdapter {
   readonly limits = TEST_MODEL_LIMITS;
-  private readonly skillId: string;
   private calls = 0;
-
-  constructor(skillId: string) {
-    this.skillId = skillId;
-  }
 
   async complete(request: ModelInvocation): Promise<ModelResponse> {
     assert.equal(request.tools.some((tool) => tool.name === "delegate_task"), false);
     this.calls += 1;
-    if (this.calls === 1) {
-      assert.match(request.runtimeContext?.content ?? "", /private-brief/);
-      assert.doesNotMatch(request.runtimeContext?.content ?? "", /SECRET-INSTRUCTION/);
-      assert.ok(request.tools.some((tool) => tool.name === "load_skill"));
-      return {
-        content: "",
-        finishReason: "tool_calls",
-        toolCalls: [{ id: "load-1", name: "load_skill", arguments: { name: "private-brief" } }],
-      };
-    }
+    assert.equal(this.calls, 1);
+    assert.ok(request.messages.some(message => message.role === "tool" && message.name === "load_skill"));
+    assert.match(request.runtimeContext?.content ?? "", /private-brief/);
     assert.match(request.runtimeContext?.content ?? "", /SECRET-INSTRUCTION/);
     assert.equal(request.messages.some(message => message.content.includes("SECRET-INSTRUCTION")), false, "current instructions are injected once");
     return { content: "private skill loaded and applied", finishReason: "stop", toolCalls: [] };

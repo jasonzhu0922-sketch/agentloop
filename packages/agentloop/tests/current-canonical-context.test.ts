@@ -1,3 +1,4 @@
+import { registeredTestTools } from "./registered-runtime-tools.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { canonicalContextSource, currentCanonicalContext, currentCanonicalGapsForStep } from "../src/runtime/current-canonical-context.ts";
@@ -30,7 +31,7 @@ function state(): CanonicalRunState {
 
 test("planning, assessment and recovery derive current formal facts without unifying stage selection", () => {
   const canonical = state(), before = structuredClone(canonical);
-  const task = { runId: canonical.runId, canonicalState: canonical, availableSkills: [], availableToolNames: [] } as TaskSpec;
+  const task = { runId: canonical.runId, canonicalState: canonical, availableSkills: [], availableToolNames: [], availableTools: registeredTestTools([]) } as TaskSpec;
   const current = currentCanonicalContext(canonical), planning = planningCanonicalView(task), assessmentOrRecovery = projectCanonicalDecisionBasis(canonical);
   assert.deepEqual(planning.gaps, current.gaps);
   assert.deepEqual(assessmentOrRecovery.gaps, current.gaps);

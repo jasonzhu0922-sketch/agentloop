@@ -28,6 +28,12 @@ export function readRuntimeContextBlock(content: string | undefined, key: "loopS
 
 export const readLoopStepFrame = (content: string | undefined) => readRuntimeContextBlock(content, "loopStepFrame");
 
+/** Decode the protected exact Skill carrier used by the current Runtime. */
+export function readActiveSkillBodies(content: string | undefined): string[] {
+  const encoded = content?.match(/<active_skill_instructions[^>]*>\n([\s\S]*?)\n<\/active_skill_instructions>/u)?.[1];
+  return encoded ? JSON.parse(encoded).map((entry: { body: string }) => entry.body) : [];
+}
+
 /** Existing mock models consume this logical evidence wrapper; both wire
  * formats carry the same exact selected calls and local-reference semantics. */
 export function readDecisionWorkingSet(content: string | undefined): any | undefined {

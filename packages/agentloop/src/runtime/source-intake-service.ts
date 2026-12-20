@@ -9,6 +9,7 @@ import { badRequest } from "../shared/errors.ts";
 import { SourceRepository, sourceSummary, type SourceRow } from "../storage/repositories/source-repository.ts";
 import type { UploadedSourceSummary, UploadedSourceStatus } from "./contracts.ts";
 import { ownerWorkspaceSegment } from "./owner-workspace.ts";
+import { decodeXml, qualifiedXmlElements } from "../shared/xml-elements.ts";
 
 const MAX_SOURCE_BYTES = 25 * 1024 * 1024;
 const MAX_EXTRACTED_CHARACTERS = 120_000;
@@ -90,7 +91,7 @@ export class SourceIntakeService {
       createdAt: now,
     });
     if (extraction.status === "ready") {
-      await this.repository.replaceChunks(id, buildChunks(extraction.text), now);
+      await this.repository.replaceChunks(id, buildChunks(extraction.text, extraction.pageCount), now);
     }
     return this.summary(row);
   }
@@ -125,6 +126,7 @@ export async function assertUploadedSourceContent(input: {
 }
 
 interface ExtractionResult {
+  readonly pageCount?: number;
   readonly status: UploadedSourceStatus;
   readonly text: string;
   readonly summary?: string;
@@ -174,6 +176,7 @@ async function extractText(input: {
   return {
     status: "ready",
     text: extracted,
+    pageCount: decoded.pageCount,
     summary: summarizeText(input.originalName, input.extension, extracted, truncated),
     truncated,
   };
@@ -186,7 +189,7 @@ function assertUploadHasUsableContent(originalName: string, extraction: Extracti
 }
 
 type DecodeSourceResult =
-  | { readonly ok: true; readonly text: string }
+  | { readonly ok: true; readonly text: string; readonly pageCount?: number }
   | { readonly ok: false; readonly error: ExtractionResult };
 
 async function decodeSourceText(input: {
@@ -197,7 +200,7 @@ async function decodeSourceText(input: {
   try {
     if (input.extension === ".pdf") {
       const pdftotext = await extractPdfTextWithPdftotext(input.content);
-      if (pdftotext !== undefined) return { ok: true, text: pdftotext };
+      if (pdftotext !== undefined) return { ok: true, ...pdftotext };
     }
     if (input.extension === ".doc") return { ok: true, text: await extractDocText(input.content) };
     if (input.extension === ".docx") return { ok: true, text: extractDocxText(input.content) };
@@ -251,7 +254,7 @@ function pdfHasVisibleContent(content: Buffer): boolean {
   });
 }
 
-async function extractPdfTextWithPdftotext(content: Buffer): Promise<string | undefined> {
+async function extractPdfTextWithPdftotext(content: Buffer) {
   const tempDir = await fs.mkdtemp(join(tmpdir(), "agentloop-pdf-"));
   const inputPath = join(tempDir, "input.pdf");
   const outputPath = join(tempDir, "output.txt");
@@ -260,12 +263,15 @@ async function extractPdfTextWithPdftotext(content: Buffer): Promise<string | un
     try {
       await execFileAsync("pdftotext", ["-layout", inputPath, outputPath], { timeout: 30_000 });
       const text = await fs.readFile(outputPath, "utf8");
-      const normalized = text.replace(/\u0000/g, "").trim();
-      if (normalized.length > 0) return normalized;
+      // pdftotext terminates each page with a form feed, including blank
+      // pages. Preserve leading and trailing page boundaries before trimming.
+      const raw = text.replace(/\u0000/g, "");
+      if (!raw.trim()) return undefined;
+      if (!raw.endsWith("\f")) return { text: raw.trim() };
+      return { text: raw.slice(0, -1), pageCount: raw.split("\f").length - 1 };
     } catch {
       return undefined;
     }
-    return undefined;
   } finally {
     await fs.rm(tempDir, { recursive: true, force: true });
   }
@@ -495,10 +501,9 @@ function worksheetRows(xml: string, sharedStrings: readonly string[]): string[][
  * Names are internal OOXML element constants, never uploaded input.
  */
 function xlsxElements(xml: string, name: string): Array<{ attributes: Map<string, string>; content: string }> {
-  const pattern = new RegExp(`<((?:[A-Za-z_][\\w.-]*:)?${name})(?=[\\s/>])([^>]*?)(?:/\\s*>|>([\\s\\S]*?)</\\1\\s*>)`, "g");
-  return [...xml.matchAll(pattern)].map((match) => ({
-    attributes: parseXmlAttributes(match[2] ?? ""),
-    content: match[3] ?? "",
+  return qualifiedXmlElements(xml, name).map(element => ({
+    attributes: parseXmlAttributes(element.attributesText),
+    content: element.content,
   }));
 }
 
@@ -884,16 +889,10 @@ function decodeHtmlText(value: string): string {
 }
 
 function decodeXmlText(value: string): string {
-  return value
-    .replace(/<[^>]+>/g, "")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, "\"")
-    .replace(/&apos;/g, "'")
-    .replace(/&amp;/g, "&");
+  return decodeXml(value.replace(/<[^>]+>/g, ""));
 }
 
-function buildChunks(text: string): Array<{
+function buildChunks(text: string, pageCount?: number): Array<{
   chunk_index: number;
   kind: "text";
   locator: string;
@@ -909,12 +908,20 @@ function buildChunks(text: string): Array<{
     token_estimate: number;
     sha256: string;
   }> = [];
+  let page = 1;
   for (let offset = 0; offset < text.length; offset += CHUNK_CHARACTERS) {
     const content = text.slice(offset, offset + CHUNK_CHARACTERS);
+    let locator = "chars=" + (offset + 1) + "-" + (offset + content.length);
+    if (pageCount !== undefined) {
+      const firstPage = page;
+      page += content.split("\f").length - 1;
+      const lastPage = content.endsWith("\f") ? page - 1 : page;
+      locator += "; pages=" + firstPage + "-" + lastPage + "/" + pageCount;
+    }
     chunks.push({
       chunk_index: chunks.length,
       kind: "text",
-      locator: `chars=${offset + 1}-${offset + content.length}`,
+      locator,
       content,
       token_estimate: estimateTokens(content),
       sha256: createHash("sha256").update(content).digest("hex"),

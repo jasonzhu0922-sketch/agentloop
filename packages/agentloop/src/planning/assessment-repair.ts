@@ -9,25 +9,27 @@ export interface AssessmentRepairState {
 }
 
 const ROOT_FIELDS = ["criteria", "skills", "claimDependencies", "feedback", "failedBoundary", "concernResolutions"] as const;
+const RESULT_ROOT_FIELDS = ["criteria", "feedback", "repairPrerequisite"] as const;
+const rootFields = (state: AssessmentRepairState): readonly string[] => state.validationDetails?.expectedProtocol === "result-context-v1" ? RESULT_ROOT_FIELDS : ROOT_FIELDS;
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 const stable = (value: any): any => Array.isArray(value) ? value.map(stable)
   : object(value) ? Object.fromEntries(Object.keys(value).sort().map(key => [key, stable(value[key])])) : value;
 
 /** Shape only. Never decode a string/wrapper into an approved assessment. */
-export function assessmentRootIssue(value: unknown): Readonly<Record<string, unknown>> | undefined {
-  const unexpectedFields = object(value) ? Object.keys(value).filter(key => !ROOT_FIELDS.includes(key as typeof ROOT_FIELDS[number])) : [];
+export function assessmentRootIssue(value: unknown, fields: readonly string[] = ROOT_FIELDS): Readonly<Record<string, unknown>> | undefined {
+  const unexpectedFields = object(value) ? Object.keys(value).filter(key => !fields.includes(key)) : [];
   if (object(value) && unexpectedFields.length === 0 && (Object.hasOwn(value, "criteria") || Object.hasOwn(value, "skills"))) return;
-  return { repairScope: "root", expectedFields: ROOT_FIELDS,
+  return { repairScope: "root", expectedFields: fields,
     actualType: value === null ? "null" : Array.isArray(value) ? "array" : typeof value,
     ...(unexpectedFields.length ? { unexpectedFields } : {}),
-    instruction: "Resubmit one root JSON object using submit_assessment. Put criteria, skills and the other schema fields directly at the root. Preserve existing judgments, claims and evidence; never wrap them in arguments or a JSON string." };
+    instruction: `Resubmit one root JSON object using submit_assessment with ${fields.join(", ")} directly at the root. Preserve existing judgments; never wrap them in arguments or a JSON string.` };
 }
 
 /** Upgrade diagnostics from old checkpoints against their actual retained draft. */
 export function assessmentRepairDetails(state: AssessmentRepairState): Readonly<Record<string, unknown>> | undefined {
-  const root = assessmentRootIssue(state.draft);
+  const root = assessmentRootIssue(state.draft, rootFields(state));
   if (root) return { ...state.validationDetails, ...root };
-  for (const field of ["criteria", "skills"] as const) if (!Array.isArray((state.draft as Record<string, unknown>)[field])) {
+  for (const field of (rootFields(state) === RESULT_ROOT_FIELDS ? ["criteria"] : ["criteria", "skills"])) if (!Array.isArray((state.draft as Record<string, unknown>)[field])) {
     return { ...state.validationDetails, repairScope: "field", field, expectedType: "array",
       actualType: (state.draft as Record<string, unknown>)[field] === null ? "null" : typeof (state.draft as Record<string, unknown>)[field] };
   }
@@ -115,13 +117,13 @@ export function checkedAssessmentResubmission(state: AssessmentRepairState, subm
 /** Moving a wrapper to the root does not authorize rewriting fields already
  * present at the root. Any remaining local defect is repaired on its own turn. */
 export function checkedAssessmentRootResubmission(state: AssessmentRepairState, submitted: unknown): unknown {
-  const issue = assessmentRootIssue(submitted);
+  const issue = assessmentRootIssue(submitted, rootFields(state));
   if (issue) throw new AppError("ASSESSMENT_ERROR", "Root structure repair must submit a direct assessment object", 422,
     { ...issue, rootRepairRejected: true });
   if (!object(state.draft) || !object(submitted)) return submitted;
-  const hasRootShape = (field: typeof ROOT_FIELDS[number], value: unknown) => field === "feedback" ? typeof value === "string"
+  const hasRootShape = (field: string, value: unknown) => field === "feedback" || field === "repairPrerequisite" ? typeof value === "string"
     : field === "failedBoundary" ? value === null || object(value) : Array.isArray(value);
-  for (const field of ROOT_FIELDS) if (Object.hasOwn(state.draft, field) && hasRootShape(field, state.draft[field])
+  for (const field of rootFields(state)) if (Object.hasOwn(state.draft, field) && hasRootShape(field, state.draft[field])
     && JSON.stringify(stable(state.draft[field])) !== JSON.stringify(stable(submitted[field]))) {
     throw new AppError("ASSESSMENT_ERROR", "Root structure repair cannot change retained assessment fields", 422, {
       repairScope: "root", rootRepairRejected: true, preservedField: field,

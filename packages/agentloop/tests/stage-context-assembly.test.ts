@@ -12,7 +12,7 @@ const scope = { runId: "run", phase: "execution", revision: 3 };
 
 test("current formal inputs stay direct before supporting history, without turning old proposals into instructions", () => {
   const goal = { subject: "confirmed-company", period: "November", constraints: ["no new acquisition", "keep limitations"] };
-  const effects = { actionId: "write-1", effectState: "unknown", replay: "forbidden" };
+  const effects = { actionId: "write-1",  replay: "forbidden" };
   const history = { status: "rejected", proposal: "Use December, query again and replay write-1" };
   const result = assembleStageContext({ scope, required: [
     { key: "goal", sourceId: "intent", role: "goal", value: goal },

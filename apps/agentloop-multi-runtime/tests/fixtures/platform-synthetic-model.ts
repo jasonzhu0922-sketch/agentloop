@@ -4,13 +4,18 @@ export const model: ModelAdapter = {
   async complete(input: ModelInvocation) {
     if (input.tools.some(tool => tool.name === "resolve_conversation_turn")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
       mode: "reply", relation: "new_goal", inputMode: "none", effectiveGoal: "Reply with a greeting.",
-      taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "answer", requiresExecution: false, deliverables: [{ targetId: "greeting", purpose: "Reply with a greeting.", expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] },
+      taskIntent: {},
       evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
     } }] };
     const assessment = input.tools.find(tool => tool.name === "submit_assessment");
-    if (assessment) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "assessment", name: "submit_assessment", arguments: {
-      criteria: (assessment.inputSchema as any).properties.criteria.items.properties.criterionId.enum.map((criterionId: string) => ({ criterionId, satisfied: true, rationale: "Greeting is present", evidenceRefs: ["candidateOutput"], contractCheck: { status: "valid", rationale: "Greeting requires no artifact" } })), skills: [], feedback: "", failedBoundary: null,
-    } }] };
+    if (assessment) {
+      const count = (assessment.inputSchema as any).properties.criteria.minItems ?? 1;
+      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "assessment", name: "submit_assessment", arguments: {
+        criteria: Array.from({ length: count }, () => ({ satisfied: true, rationale: "Greeting is present",
+          contractCheck: { status: "valid", rationale: "The result addresses the requested greeting." } })),
+        feedback: "", repairPrerequisite: "existing_evidence",
+      } }] };
+    }
     return { content: "Synthetic greeting.", finishReason: "stop", toolCalls: [] };
   },
 };

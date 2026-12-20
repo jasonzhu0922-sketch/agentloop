@@ -1,0 +1,17 @@
+{
+  "extends": "../../../apps/agentloop-multi-runtime/tsconfig.json",
+  "include": [
+    "../../../apps/agentloop-multi-runtime/src/**/*.ts",
+    "../../../apps/agentloop-multi-runtime/tests/**/*.ts",
+    "../../../apps/agentloop-multi-runtime/agents/report-agent/src/**/*.ts"
+  ],
+  "exclude": [
+    "../../../apps/agentloop-multi-runtime/tests/report-planning-method.test.ts",
+    "../../../apps/agentloop-multi-runtime/tests/fixtures/report-planning-task.ts"
+  ],
+  "compilerOptions": {
+    "typeRoots": [
+      "../../../node_modules/@types"
+    ]
+  }
+}

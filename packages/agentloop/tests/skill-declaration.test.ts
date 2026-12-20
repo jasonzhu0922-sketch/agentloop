@@ -42,6 +42,15 @@ test("legacy frontmatter is converted to a declaration with compatibility projec
   assert.deepEqual(projectSkillAgentLoopMetadata(declaration).producesEvidenceKinds, ["source_summary"]);
 });
 
+test("selected native operation requirements round-trip as requirements, without storing tool implementations", () => {
+  const declaration = declarationFromLegacyMetadata("source", "Use the host source", {
+    roles: ["support"], artifactKinds: ["none"], sourceKinds: [], qaKinds: [],
+    requiredToolCapabilities: ["records.query"],
+  });
+  assert.deepEqual(declaration.workflow.requiredToolCapabilities, ["records.query"]);
+  assert.deepEqual(projectSkillAgentLoopMetadata(parseSkillDeclarationJson(JSON.stringify(declaration))).requiredToolCapabilities, ["records.query"]);
+});
+
 test("declaration identity and workflow values fail closed", () => {
   assert.throws(() => parseSkillDeclarationJson(JSON.stringify({
     schema: "agentloop.skillDeclaration/v1",

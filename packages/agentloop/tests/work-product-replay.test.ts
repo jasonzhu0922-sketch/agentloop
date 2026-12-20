@@ -73,10 +73,11 @@ for (const id of ["a", "b"]) test(`fixture ${id}: bounded scripted tools + empty
       // Script the persisted repeated-assessment boundary as well as the model.
       evaluateCandidate: async () => ({ approved: false, feedback: "Completion remains unverified",
         assessmentReused: ++assessments > 1 }),
-    }), (error: unknown) => error instanceof Error && /already rejected against the same evidence/.test(error.message));
+    }), (error: unknown) => error instanceof Error && (error as any).code === "STEP_NOT_COMPLETED" && (error as any).details?.emptyCompletionResponses === 2);
     const completions = emitted.filter((event) => event.type === "tool.completed");
     assert.equal(completions.length, data.events.length);
-    assert.equal(emitted.some((event) => event.type === "candidate.repair_limit_blocked"), true);
+    assert.equal(assessments, 0, "empty completions are not semantic results to assess");
+    assert.equal(emitted.filter(event => event.type === "candidate.rejected").length, 2);
     assert.equal(emitted.some((event) => event.type === "candidate.approved"), false);
     return {
       calls: modelIndex,

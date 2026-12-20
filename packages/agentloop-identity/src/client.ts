@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { IdentityError } from "./service.ts";
 
-export interface CloudPrincipal { readonly userId: string; readonly tenantId: string; readonly email: string; readonly displayName?: string }
+export interface CloudPrincipal { readonly userId: string; readonly tenantId: string; readonly email: string; readonly displayName?: string; readonly userNumber?: string }
 export interface CloudSession { readonly token: string; readonly expiresAt: number; readonly principal: CloudPrincipal }
 export interface ClientPresenceReport { readonly clientId: string; readonly clientType: "web" | "desktop"; readonly online: boolean }
 /** Identity only. Local conversations, models, files and Run evidence never cross this port. */
@@ -36,7 +36,8 @@ function principal(value: unknown): CloudPrincipal {
     || typeof tenant.id !== "string" || !/^[A-Za-z0-9_-]{1,200}$/.test(tenant.id)
     || typeof user.email !== "string" || user.email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(user.email)) throw new IdentityError(502, "cloud_auth_response_invalid");
   if (user.displayName !== undefined && (typeof user.displayName !== "string" || user.displayName.trim().length < 2 || user.displayName.length > 40 || /[\u0000-\u001f\u007f-\u009f]/u.test(user.displayName))) throw new IdentityError(502, "cloud_auth_response_invalid");
-  return Object.freeze({ userId: user.id, tenantId: tenant.id, email: user.email, ...(user.displayName === undefined ? {} : { displayName: user.displayName as string }) });
+  if (user.userNumber !== undefined && (typeof user.userNumber !== "string" || user.userNumber.length > 120 || (user.userNumber !== "" && !/^[\x21-\x2b\x2d-\x7e]+$/.test(user.userNumber)))) throw new IdentityError(502, "cloud_auth_response_invalid");
+  return Object.freeze({ userId: user.id, tenantId: tenant.id, email: user.email, ...(user.displayName === undefined ? {} : { displayName: user.displayName as string }), ...(user.userNumber === undefined ? {} : { userNumber: user.userNumber as string }) });
 }
 /** Client for the shared /v1/auth contract, with no local user database. */
 export class AccountServiceClient implements CloudAuthPort {

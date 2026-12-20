@@ -18,7 +18,7 @@ export function executionProvenanceParts(message, models = []) {
     ? []
     : [{ kind: "runtime", label: runtimeName === undefined ? "Runtime 未命名" : `Runtime ${runtimeName}` }];
   return [
-    { kind: "location", label: executionLocationLabel(message?.executionLocation) },
+    ...(message?.executionLocation === "cloud" ? [] : [{ kind: "location", label: executionLocationLabel(message?.executionLocation) }]),
     ...runtimePart,
     { kind: "model", label: modelKey === undefined ? (isLive ? "模型确认中" : "模型未记录") : `模型 ${modelDisplayName ?? modelKey}` },
   ];

@@ -1,3 +1,4 @@
+import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
@@ -13,7 +14,7 @@ import { RunService } from "../src/runtime/run-service.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
 import { PlanRepository } from "../src/planning/plan-repository.ts";
 import { ModelStepAssessor } from "../src/planning/assessor.ts";
-import { approvingTestAssessor, singleStepTestPlanner, TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
+import { approvingTestAssessor, singleStepTestPlanner, TEST_MODEL_LIMITS, replanTestRecovery } from "./runtime-test-helpers.ts";
 
 const record = (value: unknown) => createRuntimeResult({ kind: "tool", producer: { runId: "r", planId: "p", stepId: "source", toolCallId: "source" }, value, publication: { status: "committed" } });
 const scope = (records: ReturnType<typeof record>[]) => {
@@ -94,20 +95,18 @@ test(`production-shaped repair publishes bounded authorized evidence (contradict
   const base = singleStepTestPlanner();
   const runs = new RunService({ database, skills: new SkillService(database), maxSteps: 8,
     plannerFactory: () => base,
-    tools: [{ name: "source_probe", description: "read neutral facts", inputSchema: { type: "object" }, replaySafe: true, executionMode: "parallel", parse: v => v,
-      execute: async () => ++sourceCalls === 1 ? "actual-source=42" : { value: 42, version: "current", retainedHistory: "x".repeat(60_000), scope: "confirmed" } },
-    { name: "inspect_probe", description: "Inspect current object without rewriting", inputSchema: { type: "object" }, replaySafe: true, executionMode: "parallel", parse: v => v, execute: async () => ({ present: true }) }],
+    tools: [{ name: "source_probe", capabilities: builtinToolCapabilities("custom_tool_call"), description: "read neutral facts", effect: "read", assessmentResult: { kind: "result", selections: [{ role: "value", pointer: "" }] }, inputSchema: { type: "object" }, replaySafe: true, executionMode: "parallel", parse: v => v,
+      execute: async () => ++sourceCalls === 1 ? "actual-source=42" : JSON.stringify({ value: 42, version: "current", retainedHistory: "x".repeat(90_000), scope: "confirmed" }) },
+    { name: "inspect_probe", capabilities: builtinToolCapabilities("custom_tool_call"), description: "Inspect current object without rewriting", inputSchema: { type: "object" }, replaySafe: true, executionMode: "parallel", parse: v => v, execute: async () => ({ present: true }) }],
     recoveryPlannerFactory: () => ({ decide: async input => {
-      const failed = input.plan!.steps.find(s => s.id === input.failedBoundary!.stepId)!;
-      const { repairLeafForFailedBoundary } = await import("../src/runtime/run-service.ts");
-      return { actionId: input.action.id, expectedActionRevision: input.action.revision, decision: "revise_plan", rationale: "Repair using admitted sources", evidenceRefs: [],
-        planRevision: { schema: "agentloop.outcomePlan/v2", shape: "recovery_patch", goal: input.plan!.goal, selectedSkillIds: [],
-          steps: [{ ...repairLeafForFailedBoundary(failed, input.failedBoundary!, input.plan!.version), inputResultRefs: input.availableResults!.filter(r => r.producer.toolName === "source_probe").map(r => r.result) }] } };
+      const selected = input.availableResults!.filter(result => result.producer.toolName === "source_probe").map(result => result.result.resultId);
+      return replanTestRecovery(input, { schema: "agentloop.planDraft/v2", leaves: [{ key: "remaining", objective: input.userInput,
+        role: "produce", targetIds: Object.values(input.canonicalState.targets).filter(target => target.status !== "accepted").map(target => target.targetId),
+        execution: { kind: "capabilities", capabilityIds: ["custom_tool_call"] }, inputs: selected.map(id => ({ kind: "result", id })) }] }, selected);
     } }),
-    planRevisionAssessorFactory: () => ({ assess: async () => ({ approved: true, feedback: "", evidenceRefs: [] }) }),
     assessorFactory: model => ({ assess: async (input, signal, emit) => {
       const approved = await approvingTestAssessor().assess(input);
-      if (input.step.role === "repair") {
+      if (input.step.id !== "test-step") {
         assessmentCalls++;
         const evidence = input.evidence.boundResultEvidence!;
         assert.equal(evidence.origin, "assessment_evidence");
@@ -125,24 +124,25 @@ test(`production-shaped repair publishes bounded authorized evidence (contradict
       const context = request.runtimeContext?.content ?? "";
       if (request.phase === "assessment") {
         const view = JSON.parse(/<assessment_context source="server">\n([^\n]+)\n/.exec(context)![1]);
-        assert.equal(view.boundResultEvidence.origin, "assessment_evidence");
-        assert.equal(view.boundResultEvidence.entries.length, 2);
-        assert.match(JSON.stringify(view.boundResultEvidence), /actual-source=42/);
+        const current = view.resultContext;
+        const entries = current.observations.resultSet.entries;
+        assert.equal(entries.filter((entry: any) => entry.source?.toolName === "source_probe").length, 2);
+        assert.match(JSON.stringify(entries), /actual-source=42/);
         if (assessmentReadsTail) {
-          const source = view.boundResultEvidence.entries.find((entry: any) => entry.characters > 60_000);
+          const source = entries.find((entry: any) => entry.source?.toolName === "source_probe" && entry.availability === "read_required");
+          assert.ok(source);
           const read = request.messages.find(message => message.role === "tool" && message.name === "read_result");
           if (!read) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "assessment-tail", name: "read_result", arguments: {
-            resultId: source.result.resultId, characterOffset: source.characters - 80, characterLimit: 80,
+            resultId: source.result.resultId, characterOffset: source.values[0].characters - 80, characterLimit: 80,
           } }] };
-          assert.equal(read.isError, false);
+          assert.equal(read.isError, false, read.content);
           assert.match(JSON.parse(read.content).content, /"scope":"confirmed"/);
         }
-        const grounded = view.evidence.candidateOutput === (assessmentReadsTail ? "grounded=42;scope=confirmed" : "grounded=42");
-        const resultId = view.boundResultEvidence.entries[0].result.resultId;
+        const grounded = current.result.output === (assessmentReadsTail ? "grounded=42;scope=confirmed" : "grounded=42");
         return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `assess-${assessmentCalls}`, name: "submit_assessment", arguments: {
-          criteria: view.step.successCriteria.map((c: any) => ({ criterionId: c.id, satisfied: grounded, rationale: "Check candidate against source=42", evidenceRefs: [resultId],
-            contractCheck: { status: "valid", rationale: "Compare to current source and user goal" } })),
-          skills: [], concernResolutions: [], feedback: grounded ? "Supported" : "Candidate contradicts source=42", failedBoundary: null,
+          criteria: current.semanticRequirements.map(() => ({ satisfied: grounded, rationale: "Compare selected source=42 to the candidate.",
+            contractCheck: { status: "valid", rationale: "Compare the result with the current user request." } })),
+          feedback: grounded ? "Supported" : "Candidate contradicts source=42", repairPrerequisite: "existing_evidence",
         } }] };
       }
       const prepared = /<bound_result_inputs source="runtime">\n([^\n]+)\n/.exec(context);
@@ -162,14 +162,14 @@ test(`production-shaped repair publishes bounded authorized evidence (contradict
   });
   try {
     const run = await runs.execute("owner", "Explain the supplied source facts");
-    assert.equal(run.status, "completed"); assert.equal(repairTurns, contradictoryCandidate ? 5 : 4); assert.equal(assessmentCalls, contradictoryCandidate ? 2 : 1);
+    assert.equal(run.status, "completed", JSON.stringify((await runs.events("owner", run.id)).filter(event => /failed|rejected/.test(event.type)))); assert.equal(repairTurns, contradictoryCandidate ? 5 : 4); assert.equal(assessmentCalls, contradictoryCandidate ? 2 : 1);
     const events = await runs.events("owner", run.id);
-    const repaired = (await new PlanRepository(database).getByRun(run.id)).steps.find(s => s.role === "repair" && s.status === "completed")!;
+    const repaired = (await new PlanRepository(database).getByRun(run.id)).steps.find(s => s.id !== "test-step" && s.retiredAt === undefined && s.status === "completed")!;
     for (const ref of repaired.executionBinding.inputResultRefs!) assert.ok(repaired.evidence!.publishedResult!.inputs.some(r => r.resultId === ref.resultId));
     const assessment = (await new PlanRepository(database).assessments(repaired.evidence!.boundResultEvidence!.scope.planId)).filter(a => a.stepId === repaired.id).at(-1)!;
     assert.ok(assessment.approved);
     assert.ok(assessment.boundResultAssessment!.evidence.entries.some(entry => !entry.complete && entry.truncated));
-    assert.equal(events.filter(e => e.type === "skill.compliance.assessed" && e.data.stepId === repaired.id && e.data.approved === false).length, contradictoryCandidate ? 1 : 0);
+    assert.equal((await new PlanRepository(database).assessments(repaired.evidence!.boundResultEvidence!.scope.planId)).filter(a => a.stepId === repaired.id && !a.approved).length, contradictoryCandidate ? 1 : 0);
     assert.equal(events.some(e => e.type === "tool.completed" && e.data.toolName === "read_result"), false);
     assert.equal(events.filter(e => e.type === "context.history.read" && e.data.origin === "assessment_model_read").length, assessmentReadsTail ? 1 : 0);
     assert.equal(events.some(e => e.type === "context.history.read" && e.data.origin === "execution_model_read"), false);
@@ -181,3 +181,30 @@ test(`production-shaped repair publishes bounded authorized evidence (contradict
   } finally { await database.close(); }
 });
 }
+
+test("execution and assessment share complete-first input budgeting across mixed source sizes", async () => {
+  const a = record("😀".repeat(8000)), b = record("large-log".repeat(2000)), c = record({value: false}), d = record("x".repeat(1800));
+  for (const origin of ["runtime_input","assessment_evidence"] as const) for (const records of [[a,b,c,d],[d,c,b,a]]) {
+    const prepared = await prepareBoundResults({ ...scope(records), origin, budgetCharacters: 5600 });
+    assert.ok(JSON.stringify(prepared).length <= 5600);
+    assert.deepEqual(prepared.entries.map(e=>e.result.resultId),records.map(r=>r.ref.resultId));
+    for (const [i, r] of records.entries()) {
+      const entry = prepared.entries[i], window = entry.windows[0];
+      assert.equal(entry.complete, r===c || r===d);
+      assert.ok(window.content.length > 0);
+      assert.equal(window.content, r.payload.content.slice(0,window.end));
+      assert.equal(entry.nextCharacterOffset, entry.complete ? undefined : window.end);
+      if (r===a) assert.equal(window.end % 2,0);
+    }
+  }
+});
+
+test("equal payloads retain distinct grants and read offsets while a different version fits in full", async () => {
+  const records = [record("a".repeat(1000)), record("a".repeat(1000)), record("b".repeat(1400))];
+  const input = await prepareBoundResults({ ...scope(records), budgetCharacters: 4700 });
+  assert.deepEqual(input.entries.map(entry => entry.complete), [true, false, true]);
+  assert.deepEqual(input.entries.map(entry => entry.result), records.map(record => record.ref));
+  assert.equal(input.entries[1].version, input.entries[0].version);
+  assert.equal(input.entries[1].nextCharacterOffset, input.entries[1].windows[0].end);
+  assert.ok(JSON.stringify(input).length <= 4700);
+});

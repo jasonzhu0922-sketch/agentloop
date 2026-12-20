@@ -1,5 +1,5 @@
 {
-  "schema": "agentloop.platformConfig/v1",
+  "schema": "agentloop.platformConfig/v2",
   "legacyGeneral": true,
   "agents": [
     {
@@ -19,6 +19,5 @@
   ],
   "releases": [],
   "deployments": [],
-  "grants": [],
   "initialActive": []
 }

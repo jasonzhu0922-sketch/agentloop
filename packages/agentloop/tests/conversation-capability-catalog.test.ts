@@ -14,9 +14,9 @@ import { approvingTestAssessor, TEST_MODEL_LIMITS } from "./runtime-test-helpers
 function fixtureTool(name: string, transport: string): RuntimeTool {
   return {
     name, description: "Find items in the authorized archive.",
-    source: {
+    capabilities: [{ id: "custom_archive.find", category: "read", label: "Find archive items" }], source: {
       id: `${transport}.unseen-service`, displayName: `${transport} archive service`, transport, aliases: ["unseen-service"],
-      capabilities: [{ id: "custom_archive.find", category: "read", label: "Find archive items" }],
+
     },
     inputSchema: { type: "object", properties: { privateInputField: { type: "string" } } },
     executionMode: "parallel", replaySafe: true, parse: (input) => input,
@@ -25,17 +25,15 @@ function fixtureTool(name: string, transport: string): RuntimeTool {
 }
 
 function resolution(mode: "execute" | "reply" | "clarify", goal: string) {
+  if (mode === "clarify") return { content: "", finishReason: "tool_calls" as const, toolCalls: [{
+    id: "missing-decision", name: "clarify_goal", arguments: {
+      subject: "目标", question: "请补充要查询的主题或目标。", rationale: "The user has not selected the essential target." },
+  }] };
   return {
     content: "", finishReason: "tool_calls" as const,
     toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
       mode, relation: "new_goal", inputMode: "none", effectiveGoal: goal,
-      taskIntent: {
-        schema: "agentloop.conversationTaskIntent/v1", operation: mode === "reply" ? "answer" : "lookup",
-        requiresExecution: mode === "execute", deliverables: [{
-          targetId: "answer", purpose: goal, expectedArtifactCount: 1,
-          action: "none", kind: "none", surface: "conversation",
-        }],
-      },
+      taskIntent: { operation: mode === "reply" ? "answer" : "lookup" },
       evidenceStrategy: mode === "execute" ? "source_grounded" : "none",
       sourceBinding: { mode: "none", visibleDirectoryIds: [] },
       userConstraints: [], requiredCapabilityReferences: [],
@@ -93,6 +91,14 @@ for (const fixture of [
         } }),
       });
       const run = await runs.executeConversation("owner", fixture.input);
+      if (fixture.mode === "clarify") {
+        assert.equal(run.status, "running");
+        assert.ok(await runs.currentHumanLoop("owner", run.id));
+        assert.equal(replyCalls, 0, "missing input waits without a fabricated execution turn");
+        assert.equal((await runs.events("owner", run.id)).some(event => event.type === "tool.dispatched"), false);
+        assert.equal((await runs.events("owner", run.id)).some(event => event.type === "conversation.turn.resolution_rejected"), false);
+        return;
+      }
       assert.equal(run.status, "completed", run.output);
       assert.equal(run.output, output);
       assert.equal(replyCalls, 1);
@@ -121,9 +127,10 @@ test("mandatory instruction Skill invocation cannot be misclassified as a reply 
     const runs = new RunService({ database, skills, workspaceRoot: root,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         calls += 1;
-        if (calls > 1) assert.match(request.systemPrompt + JSON.stringify(request.messages), /mode=reply cannot invoke a Skill workflow/);
+        if (calls > 1) assert.match(request.runtimeContext!.content, /mode=reply cannot invoke a Skill workflow/);
         const response = resolution(calls === 1 ? "reply" : "execute", input);
         Object.assign(response.toolCalls[0]!.arguments, { evidenceStrategy: "none", requiredCapabilityReferences: [{ kind: "skill", reference: skill.name }] });
+        if (calls > 1) return { ...response, toolCalls: [{ id: "fix", name: "submit_conversation_turn_correction", arguments: { replacement: response.toolCalls[0]!.arguments } }] };
         return response;
       } }),
       plannerFactory: () => ({ plan: async task => {
@@ -139,14 +146,14 @@ test("mandatory instruction Skill invocation cannot be misclassified as a reply 
   } finally { database.close(); await rm(root, { recursive: true, force: true }); }
 });
 
-test("a clarification is reviewed with the complete Skill catalog before skipping planning", async () => {
+test("an unresolved target uses the current input control after seeing authorized Skill metadata", async () => {
   const root = await mkdtemp(join(tmpdir(), "agentloop-clarify-review-"));
   const database = new AppDatabase(":memory:");
   try {
     const skills = new SkillService(database);
     await skills.create("owner", { name: "archive-search", description: "Search private catalog metadata", instructions: "PRIVATE SKILL BODY" });
     let calls = 0;
-    const goal = "查找内部目录中与采购合同有关的接口";
+    const goal = "帮我查找一些东西，但我还没有确定主题";
     const runs = new RunService({ database, skills, workspaceRoot: root,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
         assert.ok(request.runId.startsWith("conversation-turn:"));
@@ -155,25 +162,22 @@ test("a clarification is reviewed with the complete Skill catalog before skippin
         assert.ok(context.availableSkills.some((skill: { name: string; description: string }) =>
           skill.name === "archive-search" && skill.description === "Search private catalog metadata"));
         assert.doesNotMatch(request.runtimeContext!.content, /PRIVATE SKILL BODY/);
-        if (calls === 1) return resolution("clarify", "需要先提供目录地址");
-        assert.match(request.systemPrompt, /Review the proposed clarification/);
-        return resolution("execute", goal);
+        return resolution("clarify", goal);
       } }),
       plannerFactory: () => ({ plan: async (task) => {
-        assert.equal(task.responseOnly, undefined);
-        assert.equal(task.canonicalState.intent.turnResolution?.mode, "execute");
-        assert.deepEqual(task.canonicalState.intent.turnResolution?.userConstraints, []);
-        throw new AppError("PLANNING_ERROR", "clarify_review_reached_planner", 422);
+        throw new Error("A missing user target must pause before creating a Plan");
       } }),
     });
-    await assert.rejects(runs.executeConversation("owner", goal), /clarify_review_reached_planner/);
-    assert.equal(calls, 2);
-    const events = await database.prepare("SELECT type FROM run_events").all() as Array<{ type: string }>;
-    assert.ok(events.some((event) => event.type === "conversation.turn.clarification_review_started"));
+    const run = await runs.executeConversation("owner", goal);
+    assert.equal(run.status, "running");
+    assert.ok(await runs.currentHumanLoop("owner", run.id));
+    assert.equal(calls, 1);
+    const events = await runs.events("owner", run.id);
+    assert.equal(events.some(event => ["tool.dispatched", "plan.admitted", "conversation.turn.resolution_rejected"].includes(event.type)), false);
   } finally { database.close(); await rm(root, { recursive: true, force: true }); }
 });
 
-test("a materially ambiguous request can remain a tool-free clarification after review", async () => {
+test("a materially ambiguous request pauses once without a tool or a model Plan", async () => {
   const root = await mkdtemp(join(tmpdir(), "agentloop-clarify-ambiguous-"));
   const database = new AppDatabase(":memory:");
   try {
@@ -188,10 +192,11 @@ test("a materially ambiguous request can remain a tool-free clarification after 
       } }),
     });
     const run = await runs.executeConversation("owner", "查找一些东西");
-    assert.equal(run.status, "completed");
-    assert.equal(calls, 2);
+    assert.equal(run.status, "running");
+    assert.ok(await runs.currentHumanLoop("owner", run.id));
+    assert.equal(calls, 1);
     const events = await runs.events("owner", run.id);
-    assert.equal(events.find((event) => event.type === "conversation.turn.resolved")?.data.mode, "clarify");
+    assert.equal(events.some(event => event.type === "conversation.turn.resolution_rejected"), false);
     assert.equal(events.some((event) => event.type === "tool.dispatched"), false);
   } finally { database.close(); await rm(root, { recursive: true, force: true }); }
 });
@@ -215,17 +220,23 @@ test("intent resolution sees the authorized Run capability catalog before decidi
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
         order.push("resolve-intent");
         assert.deepEqual(order, ["discover", "resolve-intent"]);
-        assert.deepEqual(request.tools.map((tool) => tool.name), ["resolve_conversation_turn"]);
+        assert.deepEqual(request.tools.map((tool) => tool.name), ["resolve_conversation_turn", "clarify_goal"]);
         const context = contextPayload(request.runtimeContext!.content);
         assert.deepEqual(context.visibleDirectories, []);
-        assert.deepEqual(context.sources, []);
-        const metadata = context.availableTools.find((tool: { name: string }) => tool.name === dynamic.name);
+        assert.equal(context.currentUserAttachments, undefined);
+        assert.equal(context.earlierUploads, undefined);
+        const metadata = context.availableTools.find((tool: any) => tool.source?.id === dynamic.source?.id);
         assert.equal(metadata.description, dynamic.description);
+        assert.ok(context.runtimeCapabilityInventories.every((snapshot: any) =>
+          snapshot.sources.every((source: any) => !("operations" in source) && !("capabilities" in source))));
         assert.deepEqual(metadata.source, dynamic.source);
-        assert.ok(context.availableTools.some((tool: { name: string }) => tool.name === core.name));
+        assert.equal(metadata.name, undefined);
+        assert.ok(context.availableTools.some((tool: any) => tool.source?.id === core.source?.id));
         assert.equal(request.runtimeContext!.content.includes("privateInputField"), false, "intent gets metadata, not invocation schemas");
         assert.match(request.systemPrompt, /A tool-free resolver is not an unavailable service/);
-        assert.match(request.systemPrompt, /Generic capability or service descriptions are not exact/);
+        const resolver = request.tools[0]!.inputSchema as any;
+        assert.ok(resolver.required.includes("requiredCapabilityReferences"));
+        assert.match(resolver.properties.requiredCapabilityReferences.description, /even when absent from the catalog/);
         return resolution("execute", goal);
       } }),
       plannerFactory: () => ({ plan: async (task) => {
@@ -258,19 +269,24 @@ for (const mode of ["reply", "clarify"] as const) {
         runToolProvider: { resolve: async () => { discoveries += 1; return [tool]; } },
         modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
           if (request.runId.startsWith("conversation-turn:")) {
-            assert.ok(contextPayload(request.runtimeContext!.content).availableTools.some((item: { name: string }) => item.name === tool.name));
+            assert.ok(contextPayload(request.runtimeContext!.content).availableTools.some((item: any) => item.source?.id === tool.source?.id));
             return resolution(mode, goal);
           }
           assertReplyTools(request.tools, mode);
-          assert.equal(request.tools.some(item => item.name === tool.name), mode === "reply");
+          // A registered, Run-authorized method can remain a local option;
+          // its catalog presence never requires an invocation.
           return { content: mode === "reply" ? "Hello." : "Which archive and topic do you want?", finishReason: "stop", toolCalls: [] };
         } }),
       });
       const run = await runs.executeConversation("owner", goal, { connectorConnectionIds: ["chosen-connection"] });
-      assert.equal(run.status, "completed", run.output);
+      assert.equal(run.status, mode === "clarify" ? "running" : "completed");
+      if (mode === "clarify") assert.ok(await runs.currentHumanLoop("owner", run.id));
       assert.equal(discoveries, 1);
       const events = await runs.events("owner", run.id);
-      assert.equal(events.find((event) => event.type === "conversation.turn.resolved")?.data.mode, mode);
+      assert.equal(events.some(event => event.type === "tool.planned" && event.data.toolName === tool.name), false,
+        "capability metadata alone must not cause the business operation to run");
+      if (mode === "reply") assert.equal(events.find((event) => event.type === "conversation.turn.resolved")?.data.mode, mode);
+      else assert.equal(events.some(event => event.type === "conversation.turn.resolution_rejected"), false);
       assert.equal(events.some((event) => event.type === "tool.dispatched"), false);
     } finally { database.close(); await rm(root, { recursive: true, force: true }); }
   });
@@ -379,17 +395,17 @@ test("assessment receives the same frozen capability inventory as a capability r
           const context = JSON.parse(match[1]!);
           assert.equal(context.runtimeCapabilitySnapshot.schema, "agentloop.runtimeCapabilitySnapshot/v1");
           assert.equal(context.runtimeCapabilitySnapshot.sources[0].state, "selected_for_run");
-          assert.match(context.evidence.candidateOutput, /authorized archive/);
-          assert.match(request.systemPrompt, /frozen server-authored fact/);
+          assert.match(context.resultContext.result.output, /authorized archive/);
+          assert.match(request.systemPrompt, /Verify the central answer against the supplied evidence/);
+          assert.match(request.systemPrompt, /No independent investigation, Skill or workflow audit/);
           return { content: "", finishReason: "tool_calls" as const, toolCalls: [{
             id: "assessment", name: "submit_assessment", arguments: {
-              criteria: context.step.successCriteria.map((criterion: { id: string }) => ({
-                criterionId: criterion.id, satisfied: true,
+              criteria: context.resultContext.semanticRequirements.map(() => ({
+                satisfied: true,
                 rationale: "The candidate accurately summarizes the frozen selected-service capability inventory.",
-                evidenceRefs: ["candidateOutput", "runtimeCapabilitySnapshot"],
                 contractCheck: { status: "valid", rationale: "A direct answer to the requested inventory is required." },
               })),
-              skills: [], feedback: "", failedBoundary: null,
+              feedback: "", repairPrerequisite: "existing_evidence",
             },
           }] };
         }
@@ -417,8 +433,7 @@ test("a system-wide MCP inventory uses configured scope, not the selected-Run in
       label: "Route guidance service",
       transport: "mcp",
       state: "loaded_for_runtime",
-      capabilities: [{ id: "route.plan", category: "navigation", label: "Plan a route" }],
-      operations: [{ label: "plan_route", description: "Plan a route at https://internal.example/route with secret=route-secret-value without invoking it." }],
+      operations: [{ label: "plan_route", capabilities: [{ id: "route.plan", category: "navigation", label: "Plan a route" }], description: "Plan a route at https://internal.example/route with secret=route-secret-value without invoking it." }],
       identityValues: ["private-route-key", "route-secret-alias"],
     }],
   });
@@ -441,11 +456,10 @@ test("a system-wide MCP inventory uses configured scope, not the selected-Run in
           assert.equal(context.runtimeCapabilityInventory.availability, "available");
           return { content: "", finishReason: "tool_calls" as const, toolCalls: [{
             id: "assessment", name: "submit_assessment", arguments: {
-              criteria: context.step.successCriteria.map((criterion: { id: string }) => ({
-                criterionId: criterion.id, satisfied: true, rationale: "The reply describes the frozen configured-service inventory.",
-                evidenceRefs: ["candidateOutput", "runtimeCapabilitySnapshot"],
+              criteria: context.resultContext.semanticRequirements.map(() => ({
+                satisfied: true, rationale: "The reply describes the requested configured-service inventory.",
                 contractCheck: { status: "valid", rationale: "The user requested this inventory." },
-              })), skills: [], feedback: "", failedBoundary: null,
+              })), feedback: "", repairPrerequisite: "existing_evidence",
             },
           }] };
         }
@@ -509,16 +523,15 @@ for (const goal of ["你有什么能力？", "你能帮我做些什么？", "Tel
             const context = JSON.parse(request.runtimeContext!.content.match(/<assessment_context source="server">\n([^\n]+)\n/)![1]!);
             assessed = true;
             assert.deepEqual(context.runtimeSkillCatalog, executionCatalog);
-            assert.deepEqual(context.skills, [], "descriptive registration must not imply Skill activation");
+            assert.equal(request.tools.some(tool => tool.name === "load_skill"), false, "descriptive registration must not imply Skill activation");
             assert.equal(context.runtimeCapabilitySnapshot.scope, "run_authorized");
             assert.deepEqual(context.runtimeCapabilitySnapshot.sources, []);
             assert.doesNotMatch(request.runtimeContext!.content, /PRIVATE WORKFLOW BODY/);
             return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "assess", name: "submit_assessment", arguments: {
-              criteria: context.step.successCriteria.map((criterion: { id: string }) => ({ criterionId: criterion.id, satisfied: true,
+              criteria: context.resultContext.semanticRequirements.map(() => ({ satisfied: true,
                 rationale: "The reply describes registered metadata without claiming authorization or invocation.",
-                evidenceRefs: ["candidateOutput", "runtimeSkillCatalog", "runtimeCapabilitySnapshot"],
                 contractCheck: { status: "valid", rationale: "Answer the capability question." } })),
-              skills: [], concernResolutions: [], feedback: "", failedBoundary: null,
+              feedback: "", repairPrerequisite: "existing_evidence",
             } }] };
           }
           assertReplyTools(request.tools);
@@ -543,7 +556,46 @@ function assertReplyTools(tools: readonly { name: string }[], mode: "reply" | "c
   if (mode === "clarify") { assert.deepEqual(tools, []); return; }
   const names = tools.map(tool => tool.name);
   assert.ok(names.includes("read_result"));
-  assert.ok(names.includes("computer_read_file"));
+  assert.equal(new Set(names).size, names.length);
+  assert.equal(names.includes("computer_read_file"), true, "authorized base reads do not require another selection");
+  assert.equal(names.includes("computer_run_command"), false);
+  assert.equal(names.includes("computer_write_file"), false);
   assert.equal(names.includes("load_skill"), false, "an unselected Skill is not executable");
-  assert.ok(names.includes("materialize_result_json"));
+  assert.equal(names.includes("materialize_result_json"), false);
 }
+
+
+for (const suffix of ["", " Additional operational details remain execution-only.", "\n\nLong parameter instructions."]) test(`catalog is derived from the registered description: ${JSON.stringify(suffix)}`, async () => {
+  const root = await mkdtemp(join(tmpdir(), "catalog-summary-")); const database = new AppDatabase(":memory:");
+  const original = fixtureTool("archive_lookup", "mcp");
+  const tool = { ...original, description: original.description + suffix };
+  const { ToolRegistry } = await import("../src/tools/tool-registry.ts");
+  const { createCapabilityGrant } = await import("../src/runtime/capability-grant.ts");
+  const materialized = new ToolRegistry([tool]).materialize(createCapabilityGrant({ actorUserId: "owner", runId: "summary-test", depth: 0, allowedToolNames: [tool.name], allowedSkillIds: [] }));
+  assert.equal(materialized.definitions[0].description, tool.description);
+  assert.equal("catalogSummary" in materialized.definitions[0], false);
+  const goal = "Create exactly one JSON file containing the supplied values.";
+  let resolverSeen = false, plannerSeen = false;
+  try {
+    const runs = new RunService({ database, skills: new SkillService(database), workspaceRoot: root, tools: [tool],
+      modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+        assert.ok(request.runId.startsWith("conversation-turn:"));
+        const entry = contextPayload(request.runtimeContext!.content).availableTools.find((item: any) => item.source?.id === tool.source?.id);
+        assert.equal(entry.description, original.description);
+        assert.deepEqual(entry.source, original.source); resolverSeen = true;
+        return { ...resolution("execute", goal), toolCalls: [{ id: "resolve-summary", name: "resolve_conversation_turn", arguments: {
+          ...resolution("execute", goal).toolCalls[0].arguments, evidenceStrategy: "none",
+          taskIntent: { operation: "create_artifact", deliverables: [{ targetId: "json", purpose: "JSON result", kind: "code", format: "json" }] },
+        } }] };
+      } }),
+      plannerFactory: () => ({ plan: async task => {
+        const entry = task.availableTools!.find(item => item.name === tool.name)!;
+        assert.equal(entry.description, tool.description);
+        assert.deepEqual(JSON.parse(JSON.stringify(entry)).source, original.source);
+        plannerSeen = true; throw new AppError("PLANNING_ERROR", "intent-only boundary", 422);
+      } }),
+    });
+    await assert.rejects(runs.executeConversation("owner", goal));
+    assert.equal(resolverSeen, true); assert.equal(plannerSeen, true);
+  } finally { await database.close(); await rm(root, { recursive: true, force: true }); }
+});

@@ -344,7 +344,7 @@ function deriveReceiptSelections(input: {
     const assigned = resolved.get(original.source.toolCallId)?.get(original.path);
     const observation = assigned === undefined ? original : { ...original, deliveryTargetId: assigned };
     if (observation.operationStatus !== "succeeded" || observation.deliveryTargetId === undefined
-      || !((observation.basis === "receipt" && (DELIVERY_RECEIPT_TOOLS.has(observation.source.toolName) || ["computer_run_command", "bind_delivery_target", "register_artifacts"].includes(observation.source.toolName)))
+      || !((observation.basis === "receipt" && (isDeliveryProducer(observation.source.toolName) || ["bind_delivery_target", "register_artifacts"].includes(observation.source.toolName)))
         || (observation.basis === "file_change" && observation.source.toolName === "computer_run_command"))) continue;
     const target = input.targets.find((target) => target.targetId === observation.deliveryTargetId);
     if (target === undefined) continue;
@@ -370,7 +370,8 @@ function deriveReceiptSelections(input: {
 }
 
 const ROLES: WorkProductRole[] = ["input", "generator", "experiment", "candidate", "unknown"];
-const DELIVERY_RECEIPT_TOOLS = new Set(["computer_write_file", "computer_patch_file", "convert_artifact"]);
+const DELIVERY_RECEIPT_TOOLS = new Set(["computer_write_file", "computer_patch_file", "convert_artifact", "computer_run_command"]);
+export function isDeliveryProducer(operation: string): boolean { return DELIVERY_RECEIPT_TOOLS.has(operation); }
 function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 }

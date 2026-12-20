@@ -3,6 +3,10 @@ import type { ModelRetryReporter, ModelStreamRawCaptureWriter } from "./contract
 import type { RuntimeContextPlacement } from "./prompt-protocol.ts";
 
 export interface OpenAICompatibleModelOptions {
+  /** Registry-owned, bounded wire fingerprints; never sent to a provider. */
+  readonly prefixDiagnostics?: import("./prompt-cache-diagnostics.ts").PromptCacheDiagnostics;
+  /** Isolates model profiles sharing the same registry. */
+  readonly prefixDiagnosticsScope?: string;
   readonly providerKind?: ModelProviderKind;
   readonly reasoning?: ModelReasoning;
   /** Options in the selected SDK provider namespace. */

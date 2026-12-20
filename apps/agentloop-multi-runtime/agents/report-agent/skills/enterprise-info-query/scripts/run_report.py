@@ -11,7 +11,7 @@ import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
-from connectors import get_connector
+from mcp_client import get_mcp_client, configure_result_client
 from query_enterprise import run as run_query
 
 MODES = {"search", "detail", "credit", "equity-graph", "investments", "financial", "annual-report", "balance-sheet"}
@@ -89,7 +89,7 @@ def execute(skill_root: Path, request: dict, output: str, json_output: str | Non
             shutil.copyfile(source, html_path)
             result[source_key] = str(html_path)
         json_path.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        connector = get_connector()
+        client = get_mcp_client()
         errors = result.get("source_errors") if isinstance(result, dict) else None
         status = "partial" if errors else "success"
         caveats = []
@@ -103,9 +103,8 @@ def execute(skill_root: Path, request: dict, output: str, json_output: str | Non
         return {
             "schema": "report-agent.enterprise-info-delivery/v1", "status": status,
             "skill": "enterprise-info-query", "request": request,
-            "dataMode": connector.data_mode or "unknown", "transport": connector.mode,
-            "result": result, "artifacts": artifacts, "connectorCalls": list(connector.calls),
-            "connectorAuthEvents": list(connector.auth_events),
+            "dataMode": client.data_mode or "unknown", "transport": client.mode,
+            "result": result, "artifacts": artifacts, "mcpCalls": list(client.calls),
             "evidenceReceipt": {"schema": "agentloop.toolEvidenceReceipt/v1", "evidenceKinds": {
                 "satisfied": ["source_summary", "record_counts"] if status == "success" else [],
                 "caveated": ["explicit_caveats"] if caveats else (["partial_source"] if status == "partial" else []),
@@ -120,26 +119,34 @@ def execute(skill_root: Path, request: dict, output: str, json_output: str | Non
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["query"])
+    parser.add_argument("action", choices=["query", "prepare-inputs"])
     parser.add_argument("--request-json", required=True)
-    parser.add_argument("--output", required=True)
+    parser.add_argument("--output")
+    parser.add_argument("--input-file", nargs="?")
     parser.add_argument("--json-output")
     args = parser.parse_args()
     try:
-        result = execute(Path(__file__).resolve().parents[1], json.loads(args.request_json), args.output, args.json_output)
+        if args.action == "prepare-inputs":
+            from report_agent_runtime.source_inputs import prepare_inputs
+            result = prepare_inputs(Path(__file__).resolve().parents[1], json.loads(args.request_json), args.input_file)
+        else:
+            if not args.output:
+                raise ValueError("query 需要 output")
+            configure_result_client(args.input_file)
+            result = execute(Path(__file__).resolve().parents[1], json.loads(args.request_json), args.output, args.json_output)
         print(json.dumps(result, ensure_ascii=False))
-        return 0 if result["status"] == "success" else 2
+        return 0 if result["status"] in ("success", "ready", "calls_required", "ready_with_source_failures") else 2
     except Exception as exc:
         failure = {"schema": "report-agent.enterprise-info-delivery/v1", "status": "failed", "error": str(exc)}
-        connector = None
+        client = None
         try:
-            connector = get_connector()
+            client = get_mcp_client()
         except Exception:
             pass
         if hasattr(exc, "to_dict"):
             failure["error_detail"] = exc.to_dict()
-        if connector is not None and connector.calls:
-            failure["connectorCalls"] = list(connector.calls)
+        if client is not None and client.calls:
+            failure["mcpCalls"] = list(client.calls)
         print(json.dumps(failure, ensure_ascii=False))
         return 2
 

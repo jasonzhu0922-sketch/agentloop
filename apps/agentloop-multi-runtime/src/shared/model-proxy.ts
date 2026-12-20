@@ -12,7 +12,7 @@ export interface CloudModelProfile {
   readonly operationTimeoutMs: number;
   readonly reasoningVisibility: "visible" | "hidden";
   readonly supportsRuntimePromptLayout?: boolean;
-  readonly supportedPromptLayouts?: readonly ("legacy" | "stable-prefix-v1" | "history-prefix-v1")[];
+  readonly supportedPromptLayouts?: readonly ("legacy" | "stable-prefix-v1" | "history-prefix-v1" | "history-prefix-v2")[];
 }
 
 export class ModelProxyInvocationError extends Error {

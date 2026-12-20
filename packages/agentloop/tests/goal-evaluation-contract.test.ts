@@ -1,3 +1,4 @@
+import { activeTestAssessmentInput } from "./runtime-test-helpers.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
@@ -84,20 +85,26 @@ test("Planner scopes result requirement IDs and repairs the exact invalid owners
   let calls = 0;
   const result = await new ModelPlanner({ limits: TEST_MODEL_LIMITS, complete: async request => {
     calls++;
-    const schema = request.tools[0]!.inputSchema as any;
-    assert.equal(schema.properties.leaves.items.properties.resultRequirements.items.properties.targetIds.items.enum, undefined);
-    assert.match(request.runtimeContext!.content, /"targetId":"csv"/);
-    assert.match(request.runtimeContext!.content, /"targetId":"html"/);
+    if (calls === 1) {
+      const schema = request.tools[0]!.inputSchema as any;
+      assert.equal(schema.properties.schema.const, "agentloop.planDraft/v2");
+    }
+    if (calls === 1) {
+      assert.match(request.runtimeContext!.content, /"targetId":"csv"/);
+      assert.match(request.runtimeContext!.content, /"targetId":"html"/);
+    }
     if (calls === 2) {
-      assert.ok(request.runtimeContext!.content.includes("leaves[0].resultRequirements[0].targetIds"));
-      assert.match(request.runtimeContext!.content, /foreign/);
-      assert.match(request.runtimeContext!.content, /owning targetIds/);
+      assert.equal(request.tools[0]!.name, "submit_plan_field_correction");
+      const correction = JSON.parse(request.runtimeContext!.promptSections!.sections.find(section => section.key === "runtime.correction")!.content);
+      assert.deepEqual(correction.diagnostics[0].allowedPaths, ["leaves[0].resultRequirements"]);
+      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "fix", name: "submit_plan_field_correction", arguments: {
+        expectedRevision: correction.revision, edits: [{ pointer: "/leaves/0/resultRequirements", value: [{ id: "values", description: goal, targetIds: ["csv", "html"], checks: [], blocking: true, basis: { kind: "user_requirement", targetIds: ["csv", "html"], rationale: "Values explicitly requested" } }] }],
+      } }] };
     }
     return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "plan", name: "submit_outcome_plan", arguments: {
-      schema: "agentloop.outcomePlan/v2", goal, shape: "single_leaf", selectedSkillRoles: [], roundScope: null,
-      leaves: [{ id: "produce", objective: goal, dependsOn: [], role: "produce", skillIds: [], requiredFacts: [],
-        requiredCapabilities: ["workspace_artifact_write", "artifact_acceptance"], sourceConstraint: null, targetIds: ["csv", "html"],
-        evidenceContract: { requiredKinds: ["artifact_path", "artifact_non_empty"], caveatPolicy: "none" },
+      schema: "agentloop.planDraft/v2",
+      leaves: [{ key: "produce", objective: goal, role: "produce", targetIds: ["csv", "html"],
+        execution: { kind: "capabilities", capabilityIds: ["workspace_artifact_write", "artifact_acceptance"] },
         resultRequirements: [{ id: "values", description: goal, targetIds: calls === 1 ? ["foreign"] : ["csv", "html"], checks: [], blocking: true,
           basis: { kind: "user_requirement", targetIds: ["csv", "html"], rationale: "Values explicitly requested" } }],
       }],
@@ -241,18 +248,18 @@ test("file evidence cannot approve wrong requested values or waive a frozen cont
   assert.equal(receipt.checks.some(check => check.id === "format_matches_request"), false);
   assert.match(receipt.contentInspection!.text, /800,520,999/);
   const current = state(), plan = admitted(current), step = plan.steps[0]!;
-  const input = { runId: current.runId, planId: plan.id, canonicalState: current, step, skills: [], attempt: 1,
+  const input = activeTestAssessmentInput({ runId: current.runId, planId: plan.id, canonicalState: current, step, skills: [], attempt: 1,
+    resultContents: [{ path: "summary.csv", sha256: receipt.artifact.sha256, content: await readFile(join(root, "summary.csv"), "utf8"), truncated: false }],
     evidence: { candidateOutput: "Revenue 800, cost 520, profit 280; files ready", modelSteps: 1,
       toolCalls: [{ toolCallId: "verify-wrong-content", toolName: "verify_artifact_acceptance", isError: false, admittedEvidenceKinds: receipt.evidenceKinds.satisfied,
-        result: JSON.stringify({ ...receipt, evaluationContractDigest: step.executionBinding.evaluationContract!.digest }) }] } };
+        result: JSON.stringify({ ...receipt, evaluationContractDigest: step.executionBinding.evaluationContract!.digest }) }] } });
   const assessment = await new ModelStepAssessor({ limits: TEST_MODEL_LIMITS, complete: async request => {
     assert.match(request.runtimeContext!.content, /800,520,999/);
-    assert.match(request.systemPrompt, /successful parser.*does not establish/);
+    assert.doesNotMatch(request.runtimeContext!.content, /evidenceTimeline/);
     return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "assess", name: "submit_assessment", arguments: {
-      criteria: step.successCriteria.map(criterion => ({ criterionId: criterion.id, satisfied: criterion.id !== "content",
-        rationale: criterion.id === "content" ? "Actual CSV profit 999 violates requested 280 despite valid syntax." : "Other condition",
-        evidenceRefs: ["verify-wrong-content"], contractCheck: { status: "valid", rationale: "Requested properties" } })),
-      skills: [], feedback: "Repair actual numerical values", failedBoundary: null,
+      criteria: (await import("../src/planning/result-context-assessment.ts")).resultContextCriteria(input).map(() => ({ satisfied: false,
+        rationale: "Actual CSV profit 999 violates requested 280 despite valid syntax.", contractCheck: { status: "valid", rationale: "Requested properties" } })),
+      feedback: "Repair actual numerical values", repairPrerequisite: "existing_evidence",
     } }] };
   } }).assess(input);
   assert.equal(assessment.approved, false);
@@ -270,7 +277,7 @@ test("full Run persists the same contract through execution, assessment and fina
       const runs = new RunService({ database, workspaceRoot: root, skills: new SkillService(database), maxSteps: 8,
         plannerFactory: () => ({ plan: async () => ({ goal, selectedSkillIds: [], steps: [{ id: "produce", objective: goal, dependencies: [], skillIds: [], targetIds: ["csv", "html"], requiredCapabilities: ["workspace_artifact_write", "artifact_acceptance"], successCriteria: [{ id: "content", description: goal, source: "task", verification: "model_judged" }] }] }) }),
         assessorFactory: () => approvingTestAssessor(), modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
-          if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: { mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal, evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [], taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "analysis", requiresExecution: true, deliverables } } }] };
+          if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: { mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal, evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [], taskIntent: { deliverables: deliverables.map(({targetId, purpose, kind, format}) => ({targetId, purpose, kind, format})) } } }] };
           if (!wrote) { wrote = true; return { content: "", finishReason: "tool_calls", toolCalls: [
             { id: "write-csv", name: "computer_write_file", arguments: { path: "summary.csv", content: "收入,成本,利润\n800,520,280\n", deliveryTargetId: "csv" } },
             { id: "write-html", name: "computer_write_file", arguments: { path: "report.html", content: "<!doctype html><html><body><table><tr><td>800</td><td>520</td><td>280</td></tr></table></body></html>", deliveryTargetId: "html" } },

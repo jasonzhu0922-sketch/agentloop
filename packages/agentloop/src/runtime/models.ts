@@ -10,6 +10,7 @@ import { UnsupportedFunctionalityError, InvalidArgumentError } from "@ai-sdk/pro
 import type { LanguageModelV4, LanguageModelV4CallOptions, LanguageModelV4GenerateResult, LanguageModelV4Prompt, LanguageModelV4StreamPart } from "@ai-sdk/provider";
 import { AppError } from "../shared/errors.ts";
 import type { ModelAdapter, ModelInvocation, ModelRequestLogContext, ModelResponse, ModelRetryReporter, ModelStreamRawCaptureWriter, ModelStreamSink, ModelToolCall } from "./contracts.ts";
+import { assertPromptLayout, isHistoryPromptLayout } from "./prompt-configuration.ts";
 import { encodeOpenAICompatiblePrompt, type RuntimeContextPlacement } from "./prompt-protocol.ts";
 import { type OpenAICompatibleModelOptions, type ResponsesReasoningContinuationStore } from "./model-provider-options.ts";
 import { ProviderTransport, JsonProviderResponse, normalizeJsonPayload, type ProviderProtocol } from "./model-provider-transport.ts";
@@ -56,9 +57,12 @@ class AiSdkModel implements ModelAdapter {
   private readonly reasoningContinuationStore?: ResponsesReasoningContinuationStore;
   private readonly reasoningContinuationScope: string;
   private readonly protocol: ProviderProtocol;
-  private readonly prefixDiagnostics = new PromptCacheDiagnostics();
+  private readonly prefixDiagnostics: PromptCacheDiagnostics;
+  private readonly prefixDiagnosticsScope: string;
   constructor(options: OpenAICompatibleModelOptions, protocol: ProviderProtocol) {
     this.protocol = protocol;
+    this.prefixDiagnostics = options.prefixDiagnostics ?? new PromptCacheDiagnostics();
+    this.prefixDiagnosticsScope = options.prefixDiagnosticsScope ?? "direct-adapter";
     this.completedExchangePolicy = options.reasoningEncryptedContent ? "retain" : "releasable";
     if (options.reasoningHistoryPolicy !== undefined && !["retain", "releasable"].includes(options.reasoningHistoryPolicy)) {
       throw new TypeError("Invalid reasoning history policy");
@@ -107,8 +111,8 @@ class AiSdkModel implements ModelAdapter {
     this.toolChoiceMode = options.toolChoiceMode ?? "native";
     this.runtimeContextPlacement = options.runtimeContextPlacement ?? "system";
     this.promptLayout = options.promptLayout ?? "legacy";
-    if (!["legacy", "stable-prefix-v1", "history-prefix-v1"].includes(this.promptLayout)
-      || this.promptLayout !== "legacy" && this.runtimeContextPlacement !== "system") {
+    assertPromptLayout(this.promptLayout);
+    if (this.promptLayout !== "legacy" && this.runtimeContextPlacement !== "system") {
       throw new TypeError("Invalid prompt layout or placement");
     }
     this.reasoningSummary = options.reasoningSummary;
@@ -269,7 +273,7 @@ class AiSdkModel implements ModelAdapter {
       const continuation = this.reasoningEncryptedContent ? this.reasoningContinuationStore?.get(this.reasoningContinuationScope, invocation.runId) ?? [] : [];
       if (continuation.length) {
         const index = prompt.findLastIndex(message => message.role === "user");
-        prompt.splice(index < 0 ? (selectedPrompt.promptLayout === "history-prefix-v1" ? Math.max(0, prompt.length - 1) : prompt.length) : index, 0, { role: "assistant", content: continuation.map(item => ({
+        prompt.splice(index < 0 ? (isHistoryPromptLayout(selectedPrompt.promptLayout) ? Math.max(0, prompt.length - 1) : prompt.length) : index, 0, { role: "assistant", content: continuation.map(item => ({
           type: "reasoning" as const, text: "", providerOptions: { openai: { itemId: item.id as string, reasoningEncryptedContent: item.encrypted_content as string } },
         })) });
       }
@@ -375,11 +379,12 @@ class AiSdkModel implements ModelAdapter {
       const transport = new ProviderTransport({ protocol: this.protocol, invocation, request, apiKey: this.apiKey, model: this.model,
         sdkReasoning: this.reasoning !== undefined || this.providerOptions !== undefined || this.providerKind !== "openai-compatible",
         budget, limits: this.limits, parameters: this.providerParameters,
-        ...(request.promptLayout !== "history-prefix-v1" ? {} : {
+        ...(!isHistoryPromptLayout(request.promptLayout) ? {} : {
           expectedRuntimeTail: String(this.encodePrompt(invocation).messages.at(-1)!.content),
         }),
         observeWire: (wire, inputBudget) => { attempts.push({ requestAttempt: attempt, ...this.prefixDiagnostics.observe(
-          `${invocation.runId}\u0000${invocation.phase}\u0000${this.protocol}\u0000${request.promptLayout}`, wire, this.protocol, request.promptLayout),
+          JSON.stringify([this.prefixDiagnosticsScope, invocation.runId, invocation.phase, this.protocol, request.promptLayout]), wire, this.protocol, request.promptLayout,
+          { system: invocation.systemPromptSections, runtime: invocation.runtimeContext?.promptSections }),
           contextPresentation: contextPresentation.verify(wire, this.protocol),
           ...(inputBudget === undefined ? {} : { inputBudget }) }); },
         recordActivity: timeout.recordActivity, writer: this.streamRawCaptureWriter,

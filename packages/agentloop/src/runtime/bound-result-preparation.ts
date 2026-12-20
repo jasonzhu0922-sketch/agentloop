@@ -1,3 +1,4 @@
+import { resultPrefix, resultWindowBudgets } from "./result-window-budget.ts";
 import { appendDynamicPromptSection } from "./prompt-sections.ts";
 import { AppError } from "../shared/errors.ts";
 import { createHash } from "node:crypto";
@@ -59,7 +60,10 @@ export async function prepareBoundResults(input: {
   const entries: BoundResultPreparation["entries"][number][] = [];
   const prepared = { schema: "agentloop.boundResultPreparation/v1" as const, origin: input.origin, scope,
     bindingDigest: boundResultBindingDigest(input.plan, input.step), budgetCharacters, entries };
-  for (const [index, ref] of refs.entries()) {
+  const envelope = JSON.stringify(prepared).length;
+  const payloads: { index: number; prefix: string; cost: number; minimum: number }[] = [];
+  const encodedSize = (text: string) => JSON.stringify(text).length - 2;
+  for (const ref of refs) {
     let raw: RuntimeResultRecord | undefined;
     try { raw = await input.repository.readAuthorized({ ...scope, resultId: ref.resultId }); } catch { /* Unreadable inputs remain explicit unavailable evidence. */ }
     const result = parseRuntimeResult(raw);
@@ -67,12 +71,11 @@ export async function prepareBoundResults(input: {
       entries.push({ result: ref, integrity: "unavailable", windows: [], complete: false, truncated: false });
       continue;
     }
-    // Reserve metadata and give every dependency a bounded fair share. JSON
-    // escaping is charged too, so binary/escaped text cannot bypass the budget.
-    const remaining = Math.max(0, budgetCharacters - JSON.stringify(prepared).length - 1_600 * (refs.length - index));
-    const allowance = Math.floor(remaining / (refs.length - index));
-    let end = Math.min(result.payload.characters, allowance);
-    while (end > 0 && JSON.stringify(result.payload.content.slice(0, end)).length > allowance) end = Math.max(0, end - Math.max(1, Math.ceil(end / 10)));
+    const prefix = resultPrefix(result.payload.content, budgetCharacters);
+    const first = prefix.codePointAt(0);
+    payloads.push({ index: entries.length, prefix,
+      cost: prefix.length < result.payload.characters ? budgetCharacters + 1 : encodedSize(prefix),
+      minimum: first === undefined ? 0 : encodedSize(String.fromCodePoint(first)) });
     let sourceCoverage: unknown;
     if (result.payload.contentFormat === "json") {
       const value = JSON.parse(result.payload.content);
@@ -85,11 +88,34 @@ export async function prepareBoundResults(input: {
         chunkIndexes: value.chunks?.map((chunk: Record<string, unknown>) => chunk.chunkIndex),
       };
     }
+    // Use the largest possible offsets to bound the encoded metadata.
+    const characters = result.payload.characters;
     entries.push({ result: ref, producer: result.producer, version: result.payload.sha256, contentFormat: result.payload.contentFormat,
-      characters: result.payload.characters, integrity: "verified", windows: [{ offset: 0, end, content: result.payload.content.slice(0, end) }],
-      complete: end === result.payload.characters, truncated: end < result.payload.characters,
-      ...(sourceCoverage === undefined ? {} : { sourceCoverage }),
-      ...(end < result.payload.characters ? { nextCharacterOffset: end } : {}) });
+      characters, integrity: "verified", windows: [{ offset: 0, end: characters, content: "" }],
+      complete: false, truncated: true, nextCharacterOffset: characters,
+      ...(sourceCoverage === undefined ? {} : { sourceCoverage }) });
+  }
+  // Retain the existing 1,600 character headroom for pagination. Count
+  // actual metadata for multiple inputs instead of charging per remaining ref.
+  const metadata = Math.max(envelope + 1_600, JSON.stringify(prepared).length);
+  const allowances = resultWindowBudgets(payloads.map(p => p.cost), budgetCharacters - metadata,
+    payloads.map(p => p.minimum), payloads.map(p => entries[p.index].version));
+  for (const [i, { index, prefix, cost }] of payloads.entries()) {
+    const entry = entries[index], allowance = allowances[i];
+    let end = Math.min(prefix.length, allowance);
+    if (cost > allowance) {
+      let low = 0, high = end;
+      while (low < high) {
+        const mid = Math.ceil((low + high) / 2);
+        if (encodedSize(resultPrefix(prefix, mid)) <= allowance) low = mid;
+        else high = mid - 1;
+      }
+      end = low;
+    }
+    const content = resultPrefix(prefix, end);
+    const complete = content.length === entry.characters;
+    entries[index] = { ...entry, windows: [{ offset: 0, end: content.length, content }],
+      complete, truncated: !complete, nextCharacterOffset: complete ? undefined : content.length };
   }
   if (JSON.stringify(prepared).length > budgetCharacters) throw new AppError("STEP_NOT_COMPLETED",
     "Bound Result metadata exceeds the context budget; narrow the admitted dependency scope", 422);

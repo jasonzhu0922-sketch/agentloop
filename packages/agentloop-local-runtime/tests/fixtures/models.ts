@@ -11,20 +11,19 @@ export function greetingModel(onInvocation: (input: ModelInvocation) => void = (
       if (input.tools.some(tool => tool.name === "resolve_conversation_turn")) return {
         content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
           mode: "reply", relation: "new_goal", inputMode: "none", effectiveGoal: "Greet the user.",
-          taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "answer", requiresExecution: false,
-            deliverables: [{ targetId: "greeting", purpose: "Greet the user.", expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] },
+          taskIntent: { operation: "answer" },
           evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         } }],
       };
       const assessment = input.tools.find(tool => tool.name === "submit_assessment");
       if (assessment) {
-        const schema = assessment.inputSchema as { properties: { criteria: { items: { properties: { criterionId: { enum: string[] } } } } } };
+        const schema = assessment.inputSchema as { properties: { criteria: { minItems: number } } };
         return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "assessment", name: "submit_assessment", arguments: {
-          criteria: schema.properties.criteria.items.properties.criterionId.enum.map(criterionId => ({
-            criterionId, satisfied: true, rationale: "The greeting is present.", evidenceRefs: ["candidateOutput"],
+          criteria: Array.from({ length: schema.properties.criteria.minItems }, () => ({
+            satisfied: true, rationale: "The greeting is present.",
             contractCheck: { status: "valid", rationale: "A conversation greeting needs no artifact." },
-          })), skills: [], feedback: "", failedBoundary: null,
+          })), feedback: "", repairPrerequisite: "existing_evidence",
         } }] };
       }
       return { content: "你好，本机 Runtime 已完成这次回复。", finishReason: "stop", toolCalls: [] };

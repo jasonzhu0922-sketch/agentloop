@@ -16,11 +16,13 @@ function fixture() {
   return { binding, criteria };
 }
 
-test('default keeps existing and legacy prompt contracts inline', () => {
+test('inline keeps the exact evaluation contract and omits the duplicate tool list', () => {
   const { binding, criteria } = fixture();
-  assert.equal(projectExecutionContractBinding(binding, criteria), binding);
+  const view = projectExecutionContractBinding(binding, criteria) as any;
+  assert.equal(view.evaluationContract, binding.evaluationContract);
+  assert.equal("resolvedToolNames" in view, false);
   const legacy = { ...binding, evaluationContract: undefined };
-  assert.equal(projectExecutionContractBinding(legacy, criteria, 'references'), legacy);
+  assert.equal((projectExecutionContractBinding(legacy, criteria, 'references') as any).evaluationContract, undefined);
 });
 
 test('same-request criterion references reconstruct every exact formal requirement without changing state', () => {
@@ -41,7 +43,7 @@ test('same-request criterion references reconstruct every exact formal requireme
   assert.equal(contract.digest, binding.evaluationContract!.digest);
   assert.deepEqual(projected.inputResultRefs, binding.inputResultRefs);
   assert.deepEqual(binding, before);
-  assert.deepEqual(projectExecutionContractBinding(binding, criteria.map(c => ({ ...c, description: 'Changed version' })), 'references'), binding,
+  assert.deepEqual(projectExecutionContractBinding(binding, criteria.map(c => ({ ...c, description: 'Changed version' })), 'references'), projectExecutionContractBinding(binding, criteria),
     'same id never proves identical content');
 });
 

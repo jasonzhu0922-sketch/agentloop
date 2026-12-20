@@ -3,6 +3,7 @@ import { promises as fs } from "node:fs";
 import { extname, resolve } from "node:path";
 import JSZip from "jszip";
 import { mapWithConcurrencyLimit } from "../shared/concurrency.ts";
+import { decodeXml, qualifiedXmlElements } from "../shared/xml-elements.ts";
 
 const XLSX_PROFILE_MAX_BYTES = 25 * 1024 * 1024;
 const CSV_PROFILE_MAX_BYTES = 10 * 1024 * 1024;
@@ -500,15 +501,15 @@ async function parseSharedStrings(zip: ZipArchive): Promise<string[]> {
   const file = zip.file("xl/sharedStrings.xml");
   if (file === null) return [];
   const xml = await file.async("string");
-  return [...xml.matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/gu)].map((match) =>
-    decodeXml(stripXmlTags([...match[1].matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/gu)].map((textMatch) => textMatch[1]).join("")))
+  return qualifiedXmlElements(xml, "si").map(element =>
+    decodeXml(stripXmlTags(qualifiedXmlElements(element.content, "t").map(text => text.content).join("")))
   );
 }
 
 function parseWorkbookRelationships(xml: string): Map<string, string> {
   const rels = new Map<string, string>();
-  for (const match of xml.matchAll(/<Relationship\b([^>]*)\/?>/gu)) {
-    const attrs = parseXmlAttributes(match[1]);
+  for (const element of qualifiedXmlElements(xml, "Relationship")) {
+    const attrs = parseXmlAttributes(element.attributesText);
     const id = attrs.get("Id");
     const target = attrs.get("Target");
     if (id === undefined || target === undefined) continue;
@@ -519,13 +520,13 @@ function parseWorkbookRelationships(xml: string): Map<string, string> {
 
 function parseWorkbookSheets(xml: string, rels: ReadonlyMap<string, string>): WorkbookSheetEntry[] {
   const sheets: WorkbookSheetEntry[] = [];
-  for (const match of xml.matchAll(/<sheet\b([^>]*)\/?>/gu)) {
-    const attrs = parseXmlAttributes(match[1]);
+  for (const element of qualifiedXmlElements(xml, "sheet")) {
+    const attrs = parseXmlAttributes(element.attributesText);
     const name = attrs.get("name");
     const relId = attrs.get("r:id");
     if (name === undefined) continue;
     const path = relId === undefined ? undefined : rels.get(relId);
-    sheets.push({ name: decodeXml(name), path: path ?? `xl/worksheets/sheet${sheets.length + 1}.xml` });
+    sheets.push({ name, path: path ?? `xl/worksheets/sheet${sheets.length + 1}.xml` });
   }
   return sheets;
 }
@@ -537,22 +538,23 @@ function parseWorksheetXml(
   sharedStrings: readonly string[],
   maxRows: number,
 ): ParsedWorksheet {
-  const dimension = /<dimension\b[^>]*\bref="([^"]+)"/u.exec(xml)?.[1];
-  const mergedCellRefs = [...xml.matchAll(/<mergeCell\b[^>]*\bref="([^"]+)"/gu)]
-    .map((match) => match[1]);
+  const dimension = parseXmlAttributes(qualifiedXmlElements(xml, "dimension")[0]?.attributesText ?? "").get("ref");
+  const mergedCellRefs = qualifiedXmlElements(xml, "mergeCell")
+    .flatMap(element => parseXmlAttributes(element.attributesText).get("ref") ?? []);
   const rows: SpreadsheetRow[] = [];
   let truncated = false;
-  for (const rowMatch of xml.matchAll(/<row\b([^>]*)>([\s\S]*?)<\/row>/gu)) {
+  for (const rowElement of qualifiedXmlElements(xml, "row")) {
+    const rowAttrs = parseXmlAttributes(rowElement.attributesText);
+    const rowNumber = Number(rowAttrs.get("r") ?? rows.length + 1);
+    const cells = qualifiedXmlElements(rowElement.content, "c")
+      .map(cell => parseXlsxCell(cell.attributesText, cell.content, sharedStrings, rowNumber))
+      .filter((cell) => cell.valueKind !== "blank");
+    if (cells.length === 0) continue;
     if (rows.length >= maxRows) {
       truncated = true;
       break;
     }
-    const rowAttrs = parseXmlAttributes(rowMatch[1]);
-    const rowNumber = Number(rowAttrs.get("r") ?? rows.length + 1);
-    const cells = [...rowMatch[2].matchAll(/<c\b([^>]*)>([\s\S]*?)<\/c>/gu)]
-      .map((cellMatch) => parseXlsxCell(cellMatch[1], cellMatch[2], sharedStrings, rowNumber))
-      .filter((cell) => cell.valueKind !== "blank");
-    if (cells.length > 0) rows.push({ row: rowNumber, cells });
+    rows.push({ row: rowNumber, cells });
   }
   return {
     name,
@@ -571,7 +573,8 @@ function parseXlsxCell(attrsText: string, body: string, sharedStrings: readonly 
   const type = attrs.get("t");
   const formula = matchXmlText(body, "f");
   const rawValue = matchXmlText(body, "v");
-  const inline = matchXmlText(body, "t");
+  const inlineParts = qualifiedXmlElements(body, "t");
+  const inline = inlineParts.length ? inlineParts.map(text => text.content).join("") : undefined;
   if (formula !== undefined) {
     return {
       address,
@@ -816,21 +819,11 @@ function parseXmlAttributes(value: string): Map<string, string> {
 }
 
 function matchXmlText(body: string, tagName: string): string | undefined {
-  const match = new RegExp(`<${tagName}\\b[^>]*>([\\s\\S]*?)<\\/${tagName}>`, "u").exec(body);
-  return match?.[1];
+  return qualifiedXmlElements(body, tagName)[0]?.content;
 }
 
 function stripXmlTags(value: string): string {
   return value.replace(/<[^>]*>/gu, "");
-}
-
-function decodeXml(value: string): string {
-  return value
-    .replace(/&lt;/gu, "<")
-    .replace(/&gt;/gu, ">")
-    .replace(/&quot;/gu, "\"")
-    .replace(/&apos;/gu, "'")
-    .replace(/&amp;/gu, "&");
 }
 
 function normalizeWorkbookTarget(target: string): string {

@@ -3,10 +3,80 @@
   "executors": [
     {
       "id": "enterprise",
-      "description": "通过 enterprise-info 固定 Connector 查询企业信息，生成 HTML 报告及辅助 JSON 结果。",
+      "description": "通过平台选择的 Report Data MCP 查询企业信息，生成 HTML 报告及辅助 JSON 结果。",
       "command": "python3",
       "script": "scripts/run_report.py",
       "actions": [
+        {
+          "id": "prepare-inputs",
+          "description": "根据已确认的领域请求及已有 Results，列出当前 Runtime MCP 精确调用参数；不连接 MCP，不生成报告。",
+          "inputs": [
+            {
+              "name": "request",
+              "description": "Structured request object; Runtime serializes it once to JSON for the declared script.",
+              "required": true,
+              "serialization": "json",
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "enterpriseName": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "search",
+                      "detail",
+                      "credit",
+                      "equity-graph",
+                      "investments",
+                      "financial",
+                      "annual-report",
+                      "balance-sheet"
+                    ]
+                  },
+                  "matchType": {
+                    "type": "string"
+                  },
+                  "region": {
+                    "type": "string"
+                  },
+                  "offset": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "enterpriseName",
+                  "mode"
+                ]
+              }
+            },
+            {
+              "name": "input-file",
+              "description": "materialize_result_json 生成的正式 MCP Result bundle 文件；超过 32 个 Results 时先物化各批的物化回执，形成带文件哈希的索引 bundle；禁止手工拼接。",
+              "required": false,
+              "serialization": "text",
+              "schema": {
+                "type": "string",
+                "minLength": 1
+              },
+              "evidenceInput": "immutable_workspace_artifact"
+            }
+          ],
+          "args": [
+            "prepare-inputs",
+            "--request-json",
+            "{{request}}",
+            "--input-file",
+            "{{input-file}}"
+          ],
+          "result": "需要调用的 MCP 精确参数及缺失范围，或 ready。",
+          "effect": "read",
+          "replayPolicy": "never"
+        },
         {
           "id": "search",
           "description": "按模糊企业名称查询候选企业并写出 JSON；仅用户要求候选列表作为交付物时绑定该结果。",
@@ -56,6 +126,17 @@
                 "type": "string",
                 "minLength": 1
               }
+            },
+            {
+              "name": "input-file",
+              "description": "materialize_result_json 生成的正式 MCP Result bundle 文件；超过 32 个 Results 时先物化各批的物化回执，形成带文件哈希的索引 bundle；禁止手工拼接。",
+              "required": true,
+              "serialization": "text",
+              "schema": {
+                "type": "string",
+                "minLength": 1
+              },
+              "evidenceInput": "immutable_workspace_artifact"
             }
           ],
           "args": [
@@ -63,7 +144,9 @@
             "--request-json",
             "{{request}}",
             "--output",
-            "{{output}}"
+            "{{output}}",
+            "--input-file",
+            "{{input-file}}"
           ],
           "result": "候选企业、标识、来源操作和 dataMode 的结构化回执。",
           "producesEvidenceKinds": [
@@ -147,6 +230,17 @@
                 "type": "string",
                 "minLength": 1
               }
+            },
+            {
+              "name": "input-file",
+              "description": "materialize_result_json 生成的正式 MCP Result bundle 文件；超过 32 个 Results 时先物化各批的物化回执，形成带文件哈希的索引 bundle；禁止手工拼接。",
+              "required": true,
+              "serialization": "text",
+              "schema": {
+                "type": "string",
+                "minLength": 1
+              },
+              "evidenceInput": "immutable_workspace_artifact"
             }
           ],
           "args": [
@@ -156,7 +250,9 @@
             "--output",
             "{{output}}",
             "--json-output",
-            "{{result}}"
+            "{{result}}",
+            "--input-file",
+            "{{input-file}}"
           ],
           "result": "HTML/JSON 文件哈希、企业查询结果、来源操作、限制说明和 dataMode 的结构化回执。",
           "producesEvidenceKinds": [

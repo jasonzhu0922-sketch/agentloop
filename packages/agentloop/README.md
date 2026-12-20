@@ -27,11 +27,45 @@ success, content completeness and task acceptance are independent. Domain data
 belongs in namespaced extensions; continuations never grant access or execute
 automatically. Legacy tools keep their output format and minimal operation outcome.
 
-Model planning now submits `agentloop.planDraft/v1`: local leaf keys, objectives,
-canonical target ownership, selected Skills/capabilities, semantic inputs and
-additional receipts. Deterministic planners may call `compilePlanDraft(draft, task)`
-without a model request. Runtime compiles the full execution contract and still
-requires Admission; legacy v2/v3 proposals remain readable during migration.
+New model planning defaults to `agentloop.planDraft/v2`. A v2 leaf declares
+its objective, owned targets and any concrete inputs it needs. When the current
+planning view lists `directDeliveryTargetIds`, a production or delivery leaf
+owning only listed targets can omit `execution` for ordinary delivery from
+supplied context. Source acquisition, prior-product reuse, edits, and required
+Skills retain explicit method selection. An explicit `conversation` method
+keeps its conversation-only meaning.
+
+Deterministic hosts can pass a `PlanDraftV2Input` to `compilePlanDraft(draft, task)`.
+The compiler checks the same current target, resolved intent and capability
+conditions. Standalone `PLAN_DRAFT_V2_SCHEMA` and `PlanDraftV2` continue to
+describe drafts with fully specified methods.
+Admission checks references and permissions and binds the execution contract.
+
+Intent uses `clarify_goal` for an ambiguous outcome or object, an explicit
+confirmation or missing user-designated originals. Runtime prepares the answer
+form. Planning uses `request_planning_input` for missing production inputs,
+decisions or consent. Both create a durable HIL request
+and `run.waiting_user` before admission, without a placeholder Plan or Step.
+Answered requests resume the same Run; `source_files` controls upload real files
+and bind only validated owner/conversation-scoped identities. Available retrieval
+capabilities do not make inputs mandatory, and model knowledge cannot replace
+specified objects or required external evidence. Minimum source provenance is
+derived from a selected source method; it need not be repeated in `receipts`.
+See [implementation and verification](../../docs/task-prerequisite-planning-v2-results-20261212.md).
+Execution `request_human_loop` uses the same `source_files` upload schema and
+`fileCount` normalization. Accepted uploads bind to the current Run before
+continuation; legacy `file_ref` fields remain string references or paths.
+See [HIL upload compatibility and verification](../../docs/hil-upload-unification-results-20261212.md).
+An explicitly selected upload carries a source evidence obligation. A prerequisite
+step publishes a Result that downstream steps consume through `dependsOn`.
+
+Hosts migrating from `requiredFacts` should remove the field from drafts,
+step proposals and recovery revisions. Preserve the original user request and
+any specific acceptance criteria. Keep source identities in inputs and scope
+prerequisites through dependencies. Older v1 hosts can still send an empty
+array. Pending nonempty declarations require migration. Previously admitted
+plans retain their persisted criteria, evidence bindings and assessment IDs.
+
 Optional `TaskSpec.executionContexts` carries scoped, versioned host constraints
 or advisory references into persisted step bindings and the read-only
 `ToolExecutionContext.grant.executionContexts`. This adds no tool or data authority;
@@ -64,7 +98,10 @@ alone does not establish completion.
 
 `RunService.assessmentMode` defaults to `"auto_approve"`; select `"model"` for
 independent model assessment. New Runs persist their policy and always use the
-admitted goal evaluation contract. There is no legacy receipt-shape evaluator or
+admitted goal evaluation contract. For steps requiring file delivery, automatic
+approval checks the current artifact path and non-empty content before publishing
+the step result. Missing evidence goes back to the executing step for repair.
+There is no legacy receipt-shape evaluator or
 opt-in switch. Assessment records alone are not proof of independent semantic review.
 
 Current context is derived from `CanonicalRunState`, committed Actions/Results
@@ -354,14 +391,14 @@ query values.
 
 ## Table inspection and computation
 
-`computer_inspect_table` returns field structure/types, counts and bounded samples;
-it does not compute statistics. `computer_compute_table` executes explicit
-count/sum/average/min/max queries, optionally grouped and equality-filtered.
-Both share `source: {path, sha256?}` and
-`tables: [{pointer, valuePointer?, itemOffset?, itemCount?}]`.
-Computation requires a pinned SHA-256 and explicit tables. It never chooses a
-cross-table union. Copy selections from inspection or an existing exact reference;
-inspection is optional when those references are already known.
+The Runtime binds the only ready spreadsheet to `extract_source_tables`. With multiple ready spreadsheets, select a `sourceId` from the current schema.
+A committed extraction supplies its table catalog directly. For unclassified
+workspace JSON, `computer_read_file` accepts `select.kind="tables"` with optional
+`tables: [{pointer, valuePointer?, itemOffset?, itemCount?}]` and catalog paging.
+The separate inspection tool is retired. Historical results remain readable.
+Runtime binds the selected version and validates its hash before computation.
+When multiple tables are available, choose the advertised `tableIds` explicitly.
+Selections combine rows within one result only.
 
 Inputs may be root object arrays, arbitrary nested JSON arrays selected by pointer,
 or the optional `agentloop.tableData/v1` envelope (exported as `TableDataDocument`).
@@ -371,16 +408,17 @@ uses the common object-array contract. `valuePointer` unwraps rows such as
 fields named `complete` or `columns` have no control meaning.
 
 ```js
-computer_inspect_table({ source: { path: "tables.json" } })
-// Copy the returned source identity and selected table reference:
+// Only needed for unclassified JSON files.
+computer_read_file({ path: "tables.json", select: { kind: "tables" } })
+// For a single bound table:
 computer_compute_table({
-  source: { path: "tables.json", sha256: "<exact returned digest>" },
-  tables: [{ pointer: "/tables/0/records" }],
   queries: [{ operation: "sum", field: "amount", groupBy: "category" }]
 })
 ```
 
-`count` counts rows without field and non-null values with field. Numeric operations
+`count_distinct` counts distinct non-null scalar values. `count_rows` counts records and takes no field.
+`count_non_null` counts records with a non-null field. Grouped field counts and means include `acrossAllGroups` calculated from the same filtered records.
+`groupsWithoutMatchingRows` identifies observed scalar groups with no matching records for a filter. Numeric operations
 use finite numbers only and report missing/null/non-numeric counts; no coercion,
 rounding, joins, unit conversion or business rules are inferred. Missing requested
 fields in a selected table fail explicitly. All-null numeric input returns null;

@@ -3,12 +3,13 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open, realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute, relative, resolve, sep } from "node:path";
-import { badRequest, forbidden, notFound } from "../shared/errors.ts";
+import { badRequest, conflict, forbidden, notFound } from "../shared/errors.ts";
 import { recordTransaction, runtimePersistence, type RuntimePersistence, type RuntimePersistenceInput } from "../storage/runtime-records.ts";
 import type { RuntimeArchiveStore } from "../storage/runtime-record-maintenance.ts";
 import { artifactMimeType, artifactPreviewable, type ProcessArtifact } from "./process-artifacts.ts";
 
 export interface ArtifactRegistrationFile { readonly path: string; readonly title?: string }
+export interface RegistrationVersion { readonly path: string; readonly bytes: number; readonly sha256: string }
 export interface RegisteredArtifact extends ProcessArtifact {
   readonly registration: { readonly status: "registered"; readonly versionId: string; readonly registeredAt: number; readonly sourceRunId: string };
 }
@@ -67,10 +68,13 @@ export class ArtifactRegistrationService {
   }
 
   async register(input: { owner: string; runId: string; workspaceRoot: string; files: readonly ArtifactRegistrationFile[];
+    /** Supplied only by Runtime for a determined set, never decoded from model files. */
+    expectedVersions?: readonly RegistrationVersion[];
     /** Trusted compatibility adapter only, never Tool input. */ legacy?: readonly ProcessArtifact[] }): Promise<RegisteredArtifact[]> {
     if (input.files.length < 1 || input.files.length > 64) throw badRequest("Register between 1 and 64 files");
     const run = (await this.state.records.find("runs", { id: input.runId, owner_user_id: input.owner }))[0];
     if (!run) throw notFound("Run");
+    if (input.expectedVersions && input.expectedVersions.length !== input.files.length) throw conflict("Registration selection changed");
     let total = 0;
     const snapshots: { artifact: StoredRegisteredArtifact; content: Buffer }[] = [];
     for (const file of input.files) {
@@ -78,6 +82,12 @@ export class ArtifactRegistrationService {
       total += content.length;
       if (snapshots.some(item => item.artifact.path === path)) throw badRequest("Registration batch contains duplicate paths");
       const sha256 = digest(content);
+      const expected = input.expectedVersions?.[snapshots.length];
+      if (input.expectedVersions && (!expected || expected.path !== path || expected.bytes !== content.length || expected.sha256 !== sha256)) {
+        throw conflict("Workspace version changed before registration. Review the current files and select the intended version.", {
+          code: "artifact_registration_version_changed", path,
+        });
+      }
       const legacy = input.legacy?.find(item => item.path === path && item.sha256 === sha256 && item.bytes === content.length && item.role === "final");
       if (input.legacy && !legacy) throw badRequest("Legacy delivery changed before registration");
       const artifact: StoredRegisteredArtifact = {
@@ -112,8 +122,14 @@ export class ArtifactRegistrationService {
         let committed = artifact;
         for (const owner of owners) {
           // Path/content identity is scoped to the originating Run, never just a digest.
-          const prior = (await this.list(input.owner, owner.id)).find(item => item.registration.sourceRunId === run.id
-            && item.path === artifact.path && item.sha256 === artifact.sha256);
+          const existing = (await this.list(input.owner, owner.id)).filter(item => item.registration.sourceRunId === run.id
+            && item.path === artifact.path);
+          if (input.expectedVersions && existing.some(item => item.sha256 !== artifact.sha256)) {
+            throw conflict("An earlier version is already registered. Select the intended version explicitly.", {
+              code: "artifact_registration_version_conflict", path: artifact.path,
+            });
+          }
+          const prior = existing.find(item => item.sha256 === artifact.sha256);
           const descriptor = prior ?? { ...artifact, runId: owner.id };
           if (!prior) await this.state.records.insert("registered_artifacts", {
             run_id: owner.id, artifact_id: descriptor.id, owner_user_id: input.owner,

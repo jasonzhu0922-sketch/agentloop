@@ -2,6 +2,7 @@ import { prepareStageContextRequirements, type StageContextRequirement } from ".
 import { createHash } from "node:crypto";
 import type { RuntimePromptSections } from "./contracts.ts";
 import type { StageContextCopy } from "./stage-context-sharing.ts";
+import { bindStageInputMeasurements } from "./context-input-metrics.ts";
 
 export interface StageContextInput extends StageContextRequirement {
   readonly role: "goal" | "constraints" | "local_contract" | "candidate" | "unresolved" | "evidence" | "capabilities" | "facts" | "input";
@@ -14,17 +15,20 @@ export interface StageContextInput extends StageContextRequirement {
 
 type Section = RuntimePromptSections["sections"][number];
 type Assembly = ReturnType<typeof assembleStageContext>;
+type RenderStageContext = (view: Readonly<Record<string, unknown>>, primaryKeys: readonly string[], copies: readonly StageContextCopy[]) => string;
+type RenderWorkSplit = (view: Readonly<Record<string, unknown>>, primaryKeys: readonly string[], copies: readonly StageContextCopy[]) => NonNullable<Section["historyPrefixV2"]>;
 const typedSections = new WeakMap<Section, {
   digest: string; assembly: Assembly;
-  render: (view: Readonly<Record<string, unknown>>, primaryKeys: readonly string[], copies: readonly StageContextCopy[]) => string;
+  render: RenderStageContext;
+  renderWorkSplit?: RenderWorkSplit;
 }>();
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 
 /** Transient typed handoff to the Runtime assembler. Serialization, mutation
  * or an old host loses the optimization and retains its complete legacy input. */
 export function bindStageContextSection(section: Section, assembly: Assembly,
-  render: (view: Readonly<Record<string, unknown>>, primaryKeys: readonly string[], copies: readonly StageContextCopy[]) => string) {
-  typedSections.set(section, { digest: digest(section.content), assembly: { ...assembly, view: structuredClone(assembly.view) }, render });
+  render: RenderStageContext, renderWorkSplit?: RenderWorkSplit) {
+  typedSections.set(section, { digest: digest(section.content), assembly: { ...assembly, view: structuredClone(assembly.view) }, render, renderWorkSplit });
 }
 
 export function stageContextForSection(section: Section) {
@@ -88,6 +92,7 @@ export function assembleStageContext(input: {
     instruction: "Current inputs are selected for this decision; other fields provide supporting context. This directory changes no instruction authority or recorded status. Native inputs remain in their original messages. Missing or unmatched inputs do not satisfy current needs. A candidate alone does not prove execution. History and advisory material do not prove current facts or resolve open failures.",
   }, ...view };
   const declarations = prepareStageContextRequirements({ scope: input.scope, required: input.required, supplied });
+  bindStageInputMeasurements(declarations.needs, input);
   const nativeIds = new Set(input.required.filter(item => item.carrier === "native").map(item => item.sourceId));
   return { view: organized, needs: declarations.needs,
     sources: declarations.sources.filter(source => !nativeIds.has(source.sourceId)),

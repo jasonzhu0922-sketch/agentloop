@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { RunService, repairLeafForFailedBoundary } from "../src/runtime/run-service.ts";
+import { RunService } from "../src/runtime/run-service.ts";
 import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
 import { toolNamesForConversationMode } from "../src/runtime/conversation-tool-policy.ts";
 import { ToolRegistry, type RuntimeTool } from "../src/tools/tool-registry.ts";
@@ -21,8 +21,7 @@ function resolve(goal: string, extra: Record<string, unknown> = {}): ModelRespon
     mode: "reply", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
     evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
     userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-    taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "answer", requiresExecution: false,
-      deliverables: [{ targetId: "answer", purpose: goal, expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] },
+    taskIntent: { operation: "answer" },
     ...extra,
   } }] };
 }
@@ -31,10 +30,9 @@ function call(name: string, args: Record<string, unknown>): ModelResponse {
   return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `call-${name}`, name, arguments: args }] };
 }
 function answerPlan(goal: string, capabilities: readonly string[]): ModelResponse {
-  return call("submit_outcome_plan", { schema: "agentloop.outcomePlan/v2", goal, shape: "single_leaf", selectedSkillRoles: [],
-    leaves: [{ id: "response", objective: goal, role: "deliver", dependsOn: [], requiredFacts: [], skillIds: [],
-      requiredCapabilities: ["conversation_delivery", ...capabilities], targetIds: ["answer"], sourceConstraint: null,
-      evidenceContract: { requiredKinds: ["source_summary"], caveatPolicy: "mark_unverified_facts" } }],
+  return call("submit_outcome_plan", { schema: "agentloop.planDraft/v2",
+    leaves: [{ key: "response", objective: goal, role: "produce", targetIds: ["answer"],
+      execution: { kind: "capabilities", capabilityIds: ["conversation_delivery", ...capabilities] } }],
   });
 }
 function tool(name: string, effect?: "read" | "write", replaySafe = true): RuntimeTool {
@@ -46,18 +44,22 @@ for (const fixture of [
   { name: "data-analysis", evidenceStrategy: "source_grounded", goal: "截至2026年6月底，管理合并账套1001G300的年初起累计毛利率是多少？" },
   { name: "archive-query", evidenceStrategy: "lookup_lite", goal: "查询内部档案中合同的当前状态。" },
 ]) {
-  test(`an evidence-backed reply plans and binds ${fixture.name} before loading its package`, async () => {
+  test(`an evidence-backed reply selects and admits ${fixture.name} before loading its package`, async () => {
     const root = await mkdtemp(join(tmpdir(), "agentloop-reply-skill-"));
     const db = new AppDatabase(":memory:");
     let planningTurns = 0, executionTurns = 0;
     try {
       const packageRoot = join(root, "skills", fixture.name);
       await mkdir(packageRoot, { recursive: true });
+      const description = "查询内部业务数据与档案，读取账套指标和合同状态。";
       await writeFile(join(packageRoot, "SKILL.md"), ["---", `name: ${fixture.name}`,
-        "description: 查询内部业务数据与档案，读取账套指标和合同状态。", "agentloop:",
-        "  roles:", "    - source_provider", "  artifactKinds:", "    - none",
-        "  sourceKinds:", "    - database", "  producesEvidenceKinds:", "    - source_summary", "---",
+        `description: ${description}`, "---",
         "Read observation.txt in this Skill package and answer from that recorded observation."].join("\n"));
+      await writeFile(join(packageRoot, "agentloop.skill.json"), JSON.stringify({ schema: "agentloop.skillDeclaration/v1",
+        identity: { name: fixture.name, description }, activation: { semanticTags: [], intentExamples: [] },
+        workflow: { roles: ["source_provider"], artifactKinds: ["none"], sourceKinds: ["database"], qaKinds: [], requiredSkills: [],
+          requiredToolCapabilities: ["workspace_file_read"] },
+        compatibility: { producesEvidenceKinds: ["source_summary"] } }));
       await writeFile(join(packageRoot, "observation.txt"), "Recorded source observation: fixture-value");
       const skills = new SkillService(db, { skillDirectory: join(root, "skills"), packageStoreRoot: join(root, "packages") });
       await skills.refreshSkillDirectory();
@@ -68,24 +70,19 @@ for (const fixture of [
         modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
           if (request.runId.startsWith("conversation-turn:")) return resolve(fixture.goal, {
             evidenceStrategy: fixture.evidenceStrategy,
-            taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "lookup", requiresExecution: false,
-              deliverables: [{ targetId: "answer", purpose: fixture.goal, expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] },
+            taskIntent: { operation: "lookup" },
           });
           if (request.phase === "planning") {
             planningTurns++;
-            assert.ok(request.runtimeContext!.content.includes(skill.id));
-            return call("submit_outcome_plan", { schema: "agentloop.outcomePlan/v2", goal: fixture.goal, shape: "single_leaf",
-              selectedSkillRoles: [{ skillId: skill.id, role: "source_provider", reason: "Acquire the requested private fact." }],
-              leaves: [{ id: "answer", objective: fixture.goal, role: "deliver", dependsOn: [], requiredFacts: [],
-                skillIds: [skill.id], requiredCapabilities: ["conversation_delivery", `skill_source_provider.database.${skill.id}`],
-                targetIds: ["answer"], sourceConstraint: null,
-                evidenceContract: { requiredKinds: ["source_summary"], caveatPolicy: "mark_unverified_facts" } }],
-            });
+            assert.deepEqual(request.tools.map(tool => tool.name), ["select_methods", "request_planning_input", "request_work_graph", "report_unavailable_method"]);
+            assert.ok(request.runtimeContext?.content.includes(skill.id));
+            assert.doesNotMatch(JSON.stringify(request), /observation.txt/);
+            return call("select_methods", { skillIds: [skill.id], capabilityIds: [] });
           }
-          assert.ok(request.tools.some(item => item.name === "load_skill"), "the admitted Skill must be callable");
           executionTurns++;
-          if (executionTurns === 1) return call("load_skill", { name: skill.name });
-          if (executionTurns === 2) return call("computer_read_file", { path: `@skills/${skill.name}/observation.txt` });
+          assert.ok(request.tools.some(item => item.name === "load_skill"), "the admitted Skill must be callable");
+          assert.match(request.systemPrompt + request.runtimeContext?.content + JSON.stringify(request.messages), /observation.txt/);
+          if (executionTurns === 1) return call("computer_read_file", { path: `@skills/${skill.name}/observation.txt` });
           assert.match(JSON.stringify(request.messages), /fixture-value/);
           return text("The recorded observation is fixture-value.");
         } }),
@@ -97,11 +94,15 @@ for (const fixture of [
       const events = await service.events("owner", run.id);
       assert.equal(run.status, "completed", JSON.stringify(events.filter(event => /failed|rejected/.test(event.type))));
       assert.equal(planningTurns, 1);
-      assert.equal(executionTurns, 3);
+      assert.equal(executionTurns, 2);
+      assert.equal(events.some(e => e.type === "work.transition.applied"), false);
+      const loaded = events.find(e => e.type === "tool.completed" && e.data.toolName === "load_skill")!;
+      assert.ok(loaded.seq < events.find(e => e.type === "model.request.started" && e.data.phase === "execution")!.seq);
+      assert.equal(events.filter(e => e.type === "tool.planned" && e.data.toolName === "load_skill" && e.data.runtimeOwned).length, 1);
       assert.equal(events.find(event => event.type === "conversation.turn.resolved")!.data.mode, "reply");
       const { plan } = await service.plan("owner", run.id);
       assert.deepEqual(plan.selectedSkillIds, [skill.id]);
-      assert.deepEqual(plan.steps[0].skillIds, [skill.id]);
+      assert.deepEqual(plan.steps.find(step => !step.retiredAt)!.skillIds, [skill.id]);
       assert.ok(events.some(event => event.type === "tool.completed" && event.data.toolName === "load_skill"));
       assert.ok(events.some(event => event.type === "run.completed"));
       assert.equal(events.some(event => event.type === "tool.rejected"), false);
@@ -132,7 +133,8 @@ test("reply can select a generic service reader and then a visible file without 
   const visible = await mkdtemp(join(tmpdir(), "agentloop-read-source-"));
   const db = new AppDatabase(":memory:");
   let reads = 0, planningTurns = 0, executionTurns = 0, assessments = 0;
-  const observe = { ...tool("observe_catalog", "read", false), execute: async () => { reads++; return { status: "live-observation" }; } };
+  const observe = { ...tool("observe_catalog", "read", false),
+    capabilities: [{ id: "catalog.observe", category: "information_retrieval", sourceKinds: [] }], execute: async () => { reads++; return { status: "live-observation" }; } };
   try {
     await writeFile(join(visible, "state.txt"), "file-observation");
     const service = new RunService({ database: db, skills: new SkillService(db), workspaceRoot: root,
@@ -144,18 +146,21 @@ test("reply can select a generic service reader and then a visible file without 
         return approvingTestAssessor().assess(input);
       } }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
-        if (request.runId.startsWith("conversation-turn:")) return resolve("Explain the current state", { evidenceStrategy: "lookup_lite" });
+        if (request.runId.startsWith("conversation-turn:")) return resolve("Explain the current state", { evidenceStrategy: "bound_visible_sources",
+          sourceBinding: { mode: "primary_data", visibleDirectoryIds: ["visible_dir_1"] } });
         if (request.phase === "planning") {
           planningTurns++;
-          return answerPlan("Explain the current state", ["authorized_tool_use"]);
+          assert.deepEqual(request.tools.map(item => item.name), ["select_methods", "request_planning_input", "request_work_graph", "report_unavailable_method"]);
+          assert.match(request.runtimeContext!.content, /catalog\.observe/);
+          return call("select_methods", { skillIds: [], capabilityIds: ["catalog.observe"] });
         }
         assert.equal(request.phase, "execution");
         const names = request.tools.map(item => item.name);
         assert.ok(names.includes("observe_catalog"));
         assert.ok(names.includes("visible_read_file"));
-        for (const available of ["read_mutation", "unclassified", "visible_extract_tables"]) {
-          assert.ok(names.includes(available), `${available} remains authorized in reply mode`);
-        }
+        assert.ok(names.includes("visible_extract_tables"));
+        for (const hidden of ["read_mutation", "unclassified"]) assert.ok(!names.includes(hidden),
+          `${hidden} is outside the selected read methods`);
         assert.equal(names.includes("load_skill"), false, "no Skill is selected by this step");
         executionTurns++;
         if (executionTurns === 1) return call("observe_catalog", {});
@@ -176,7 +181,7 @@ test("reply can select a generic service reader and then a visible file without 
     assert.equal(reads, 1); assert.equal(planningTurns, 1); assert.equal(executionTurns, 4); assert.equal(assessments, 1);
     const events = await service.events("owner", run.id);
     const resolved = events.find(event => event.type === "conversation.turn.resolved")!.data;
-    assert.equal(resolved.mode, "reply"); assert.equal(resolved.evidenceDemand, "lookup_lite");
+    assert.equal(resolved.mode, "reply"); assert.equal(resolved.evidenceDemand, "source_grounded");
     assert.equal(events.some(event => event.type === "conversation.turn.resolution_rejected"), false);
     const { plan } = await service.plan("owner", run.id);
     assert.deepEqual(plan.selectedSkillIds, []);
@@ -184,7 +189,8 @@ test("reply can select a generic service reader and then a visible file without 
     assert.ok(plan.steps[0].evidence?.publishedResult?.inputs?.length);
     const row = await db.prepare("SELECT context_json FROM run_planning_recovery WHERE run_id = ?").get(run.id) as { context_json: string };
     const persisted = JSON.parse(row.context_json);
-    assert.ok(persisted.allowedToolNames.includes("observe_catalog"));
+    for (const allowed of ["observe_catalog", "read_mutation", "unclassified"])
+      assert.ok(persisted.allowedToolNames.includes(allowed), "projection must preserve the original Run grant");
     assert.equal(persisted.allowedToolNames.includes("computer_write_file"), true);
   } finally { db.close(); await rm(root, { recursive: true, force: true }); await rm(visible, { recursive: true, force: true }); }
 });
@@ -207,7 +213,7 @@ test("a reply reads a bound prior Result exactly and publishes its provenance wi
           const context = JSON.parse(request.runtimeContext!.content.split("\n").slice(1, -1).join("\n"));
           assert.equal(context.conversationWorkingSet.reusableResultCandidates.length > 0, true);
           if (turn === 3) {
-            assert.ok(context.conversationWorkingSet.priorGoalCandidates.some((item: { priorIntent?: { mode: string; inputMode: string } }) =>
+            assert.ok(context.priorGoalCandidates.some((item: { priorIntent?: { mode: string; inputMode: string } }) =>
               item.priorIntent?.mode === "reply" && item.priorIntent.inputMode === "prior_result"));
             return resolve("Acknowledge the prior explanation");
           }
@@ -245,28 +251,38 @@ test("a reply reads a bound prior Result exactly and publishes its provenance wi
   } finally { db.close(); await rm(root, { recursive: true, force: true }); }
 });
 
-test("reply tool calls still obey operation policies before any side effect", async () => {
+test("current execution tools still obey operation policies before any side effect", async () => {
   const root = await mkdtemp(join(tmpdir(), "agentloop-policy-reply-"));
   const db = new AppDatabase(":memory:");
   let writes = 0, turns = 0, policyChecks = 0;
   try {
     const service = new RunService({ database: db, skills: new SkillService(db), workspaceRoot: root,
-      tools: [{ ...tool("mutate_resource", "write"), execute: async () => { writes++; return "changed"; } }],
+      tools: [{ ...tool("observe_resource", "read"),
+        source: { id: "resource-service", transport: "mcp", displayName: "Resource service" },
+        capabilities: [{ id: "resource.observe", category: "resource", producesEvidenceKinds: ["source_summary"] }] },
+        { ...tool("mutate_resource", "write"),
+        source: { id: "resource-service", transport: "mcp", displayName: "Resource service" }, capabilities: [{ id: "resource.mutate", category: "resource" }],
+        execute: async () => { writes++; return "changed"; } }],
       toolExecutionPlugins: [{ id: "resource-policy", version: "1", evaluate: ({ tool }) => {
-        policyChecks++;
+        if (tool.name === "mutate_resource") policyChecks++;
         return tool.name === "mutate_resource"
           ? { decision: "deny", code: "mutation_not_authorized", reason: "This resource only permits observation." }
           : { decision: "allow" };
       } }],
       assessorFactory: () => approvingTestAssessor(),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
-        if (request.runId.startsWith("conversation-turn:")) return resolve("Explain the resource");
+        if (request.runId.startsWith("conversation-turn:")) return resolve("Explain the resource using Resource service", { mode: "execute",
+          requiredCapabilityReferences: [{ kind: "tool_source", reference: "Resource service" }], taskIntent: { operation: "lookup" } });
+        if (request.tools.some(tool => tool.name === "select_methods"))
+          return call("select_methods", { capabilityIds: ["resource.observe", "resource.mutate"] });
         assert.ok(request.tools.some(item => item.name === "mutate_resource"));
         if (turns++ === 0) return call("mutate_resource", {});
-        return text("The operation policy denied the mutation.");
+        if (turns === 2) return call("observe_resource", {});
+        assert.match(JSON.stringify(request.messages), /live-observation/);
+        return text("The operation policy denied the mutation. The service reported live-observation.");
       } }),
     });
-    const run = await service.executeConversation("owner", "Explain the resource");
+    const run = await service.executeConversation("owner", "Explain the resource using Resource service");
     const events = await service.events("owner", run.id);
     assert.equal(run.status, "completed");
     assert.equal(writes, 0);
@@ -276,7 +292,7 @@ test("reply tool calls still obey operation policies before any side effect", as
 });
 
 for (const recovery of [false, true]) {
-  test(`126 Mail remains callable in reply ${recovery ? "after a plan revision" : "without effect metadata"}`, async () => {
+  test(`126 Mail remains callable in reply ${recovery ? "after a goal replan" : "without effect metadata"}`, async () => {
     const root = await mkdtemp(join(tmpdir(), "agentloop-mail-reply-"));
     const db = new AppDatabase(":memory:");
     const connection = { id: "mail", connectorKey: "126-mail", ownerType: "user" as const,
@@ -306,35 +322,25 @@ for (const recovery of [false, true]) {
         } },
         assessorFactory: () => ({ assess: async input => {
           const approved = await approvingTestAssessor().assess(input);
-          if (recovery && input.step.id === "response") return { ...approved, approved: false,
-            criteria: approved.criteria.map(item => ({ ...item, satisfied: false })), feedback: "Acquire the mailbox evidence before answering.",
-            failedBoundary: { stepId: input.step.id, missingEvidenceKinds: ["source_summary" as const],
-              violatedSkillRequirements: [], reusableEvidenceRefs: [], suggestedRepairShape: "revise_plan" as const } };
           assert.deepEqual(operations, ["count", "search", "read"]);
           assert.equal(input.evidence.toolCalls.filter(item => item.toolName.startsWith("connector_126_mail_")).length, 3);
           return approved;
-        } }),
-        planRevisionAssessorFactory: () => ({ assess: async () => ({ approved: true, feedback: "", evidenceRefs: [] }) }),
-        recoveryPlannerFactory: () => ({ decide: async input => {
-          revisions++;
-          const failed = input.plan!.steps.find(step => step.id === input.failedBoundary!.stepId)!;
-          const repair = repairLeafForFailedBoundary(failed, input.failedBoundary!, input.plan!.version);
-          return { actionId: input.action.id, expectedActionRevision: input.action.revision, decision: "revise_plan" as const,
-            rationale: "Use the authorized mailbox operations to complete the requested reply.", evidenceRefs: [],
-            planRevision: { schema: "agentloop.outcomePlan/v2" as const, shape: "recovery_patch" as const,
-              goal: input.plan!.goal, selectedSkillIds: [], steps: [{ ...repair,
-                requiredCapabilities: ["conversation_delivery", "email.count", "email.search", "email.read"] }] } };
         } }),
         modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
           if (request.runId.startsWith("conversation-turn:")) return resolve("整理我今天收到的邮件", {
             evidenceStrategy: "source_grounded", requiredCapabilityReferences: [{ kind: "tool_source", reference: "126 邮箱" }],
           });
-          if (request.phase === "planning") return answerPlan("整理我今天收到的邮件", ["email.count", "email.search", "email.read"]);
+          if (request.tools.some(tool => tool.name === "select_methods"))
+            return call("select_methods", { capabilityIds: ["email.count", "email.search", "email.read"] });
+          if (request.phase === "planning") {
+            revisions++;
+            return answerPlan("整理我今天收到的邮件", ["email.count", "email.search", "email.read"]);
+          }
           const toolFor = (operation: string) => request.tools.find(tool => tool.description.includes(`Connector operation: ${operation}`))!;
           for (const operation of ["email.count", "email.search", "email.read"]) assert.ok(toolFor(operation), operation);
           assert.equal(request.tools.some(tool => tool.name === "computer_run_command"), false);
           assert.equal(request.tools.some(tool => tool.name === "computer_write_file"), false);
-          if (recovery && revisions === 0) return text("Mailbox evidence is still missing.");
+          if (recovery && revisions === 0) return call("request_work_transition", { kind: "replan", reason: "Establish a mailbox acquisition method for the current reply." });
           const turn = turns.get(request.runId) ?? 0;
           turns.set(request.runId, turn + 1);
           if (turn === 0) return call(toolFor("email.count").name, range);
@@ -350,13 +356,14 @@ for (const recovery of [false, true]) {
       assert.equal(run.status, "completed", JSON.stringify(events.filter(event => /failed|rejected/.test(event.type))));
       assert.equal(events.find(event => event.type === "conversation.turn.resolved")!.data.mode, "reply");
       assert.deepEqual(operations, ["count", "search", "read"]);
-      assert.equal(revisions, recovery ? 1 : 0);
+      assert.equal(revisions, recovery ? 1 : 0, JSON.stringify(events.filter(event => /rejected|correction/.test(event.type))));
       assert.equal(events.filter(event => event.type === "run.completed").length, 1);
       assert.equal(events.some(event => event.type === "recovery.decision_rejected"), false);
       const { plan } = await service.plan("owner", run.id);
       const completed = plan.steps.find(step => step.retiredAt === undefined)!;
       for (const operation of ["email_count", "email_search", "email_read"]) {
-        assert.ok(completed.executionBinding.resolvedToolNames.some(name => name.includes(operation)));
+        assert.ok(events.some(event => event.type === "tool.completed" && String(event.data.toolName).includes(operation)),
+          "committed invocations prove the chosen method; current-work bindings need not list a preselected method");
       }
       assert.ok(completed.evidence?.publishedResult?.inputs.length);
     } finally { db.close(); await rm(root, { recursive: true, force: true }); }

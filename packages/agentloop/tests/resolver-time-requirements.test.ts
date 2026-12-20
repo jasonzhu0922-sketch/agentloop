@@ -1,0 +1,311 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { z } from "zod";
+import { RunService } from "../src/runtime/run-service.ts";
+import { AppDatabase } from "../src/storage/database.ts";
+import { SkillService } from "../src/skills/skill-service.ts";
+import { createRuntimeClock } from "../src/runtime/runtime-clock.ts";
+import { parseResolverTimeRequirements, prepareResolverTimeRequirements, RESOLVER_TIME_REQUIREMENTS_SCHEMA } from "../src/runtime/resolver-time-requirements.ts";
+import { applyResolverFieldEdits, resolverCheckpointFromEvents, resolverCorrectionTool } from "../src/runtime/resolver-repair.ts";
+import { approvingTestAssessor, singleStepTestPlanner, TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
+
+const input = "分析一下附件的绩效评价情况。要注意分组打分差异";
+const clock = createRuntimeClock(Date.parse("2026-12-18T11:54:38Z"), "Asia/Shanghai");
+const calendar = (unit: "day" | "month", offset: number) => ({ kind: "calendar", unit, count: 1, offset, end: "period_end" });
+const quote = (expression: string, kind = "interval") => ({ kind, expression, ...(kind !== "interval" ? {} :
+  expression === "昨天" ? { window: calendar("day", -1) } : expression === "今天" ? { window: calendar("day", 0) }
+    : expression === "上月" ? { window: calendar("month", -1) } : { period: "2026-10" }) });
+const candidate = (extra = {}) => ({
+  mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: input,
+  taskIntent: { operation: "analysis" },
+  evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: ["注意分组打分差异"],
+  memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [], ...extra,
+});
+const response = (arguments_: unknown, name = "resolve_conversation_turn") => ({
+  content: "", finishReason: "tool_calls" as const, toolCalls: [{ id: "resolver", name, arguments: arguments_ }],
+});
+
+test("time schema exposes complete interval choices", () => {
+  const validate = z.fromJSONSchema(RESOLVER_TIME_REQUIREMENTS_SCHEMA as any);
+  assert.equal(validate.safeParse([]).success, true);
+  assert.equal(validate.safeParse([quote("昨天")]).success, true);
+  for (const value of [null, {}, [{ kind: "none" }], [{ ...quote("昨天"), startInclusive: "2026-01-01" }]]) {
+    assert.equal(validate.safeParse(value).success, false);
+  }
+});
+
+test("independent malformed time decisions are diagnosed together", () => {
+  const result = parseResolverTimeRequirements([quote("2026年7月至11月", "invalid"), { kind: "recurring", expression: "" }], clock);
+  assert.deepEqual(result.requirements, []);
+  assert.deepEqual(result.diagnostics.map(item => item.pointer), ["/timeRequirements/0", "/timeRequirements/1"]);
+  assert.ok(result.diagnostics.every(item => item.removable));
+  const draft = { revision: 1, basis: "authority", candidate: candidate({ timeRequirements: [quote("2026年7月至11月", "invalid"), {}] }), diagnostics: result.diagnostics };
+  const correction = { edits: result.diagnostics.map(item => ({ pointer: item.pointer, remove: true })) };
+  assert.equal(z.fromJSONSchema(resolverCorrectionTool(draft).inputSchema as any).safeParse(correction).success, true);
+  const reopened = resolverCheckpointFromEvents([{ type: "conversation.turn.resolution_rejected",
+    data: { privateResolverDraft: draft.candidate, candidateRevision: draft.revision, resolverBasis: draft.basis, fieldDiagnostics: draft.diagnostics } }], draft.basis)!;
+  assert.deepEqual(applyResolverFieldEdits(reopened, correction), candidate({ timeRequirements: [] }));
+  assert.throws(() => applyResolverFieldEdits(reopened, { ...correction, expectedRevision: 0 }), /only edits/);
+});
+
+test("removing a malformed time decision preserves confirmed sibling requirements", () => {
+  const original = candidate({ timeRequirements: [quote("昨天"), quote("2026年7月至11月", "invalid")] });
+  const parsed = parseResolverTimeRequirements(original.timeRequirements, clock);
+  const draft = { revision: 1, basis: "authority", candidate: original, diagnostics: parsed.diagnostics };
+  const next = applyResolverFieldEdits(draft, { edits: [{ pointer: "/timeRequirements/1", remove: true }] });
+  assert.deepEqual(next, candidate({ timeRequirements: [quote("昨天")] }));
+  assert.throws(() => applyResolverFieldEdits(draft, { edits: [{ pointer: "/timeRequirements/0", remove: true }] }), /undeclared/);
+});
+
+test("Runtime derives only known intervals, preserves recurrence and keeps local requirements out of global filtering", () => {
+  const parsed = parseResolverTimeRequirements([quote("2026年10月"), quote("每周一", "recurring"), { kind: "interval", expression: "订单日期为9月", period: "2026-09", role: "订单日期" }], clock);
+  assert.deepEqual(parsed.diagnostics, []);
+  const prepared = prepareResolverTimeRequirements(parsed.requirements);
+  assert.equal(prepared.temporalScope?.startInclusive, "2026-09-30T16:00:00.000Z");
+  assert.equal(prepared.temporalScope?.endExclusive, "2026-10-31T16:00:00.000Z");
+  assert.deepEqual(prepared.recurringTime, { kind: "recurring", expression: "每周一" });
+  assert.deepEqual(prepared.temporalRoles.map(item => item.expression), ["订单日期为9月"]);
+  assert.deepEqual(prepared.pendingTemporalRequirements, []);
+  const fiscal = parseResolverTimeRequirements([quote("本财年", "pending")], clock);
+  assert.deepEqual(prepareResolverTimeRequirements(fiscal.requirements).pendingTemporalRequirements, [{ expression: "本财年" }]);
+});
+
+for (const layout of ["stable-prefix-v1", "history-prefix-v1"] as const) for (const invalid of [false, true]) {
+  test(`RunService retains valid intent with ${invalid ? "one atomic correction" : "one first decision"} (${layout})`, async t => {
+    const workspace = await mkdtemp(join(tmpdir(), "quoted-time-resolver-"));
+    const database = new AppDatabase(":memory:");
+    t.after(async () => { await database.close(); await rm(workspace, { recursive: true, force: true }); });
+    let calls = 0, plans = 0;
+    const original = candidate({ effectiveGoal: '分析附件《2026年7月至11月绩效清单.xlsx》，比较分组打分差异',
+      timeRequirements: invalid ? [quote("2026年7月至11月", "invalid"), {}] : [] });
+    const runs = new RunService({ database, skills: new SkillService(database), workspaceRoot: workspace, promptLayout: layout,
+      timeZone: "Asia/Shanghai", clock: () => Date.parse(clock.anchorDateTimeIso), assessorFactory: approvingTestAssessor,
+      plannerFactory: () => ({ plan: async task => {
+        plans++;
+        assert.equal(task.canonicalState.intent.turnResolution?.temporalScope, undefined);
+        assert.equal(task.canonicalState.intent.turnResolution?.recurringTime, undefined);
+        assert.deepEqual(task.canonicalState.intent.turnResolution?.userConstraints, original.userConstraints);
+        return singleStepTestPlanner().plan(task);
+      } }),
+      modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+        if (!request.runId.startsWith("conversation-turn:")) return { content: "分析完成。", finishReason: "stop", toolCalls: [] };
+        calls++;
+        const schema = request.tools[0].inputSchema as any;
+        if (calls === 1) {
+          assert.match(schema.properties.timeRequirements.items.properties.expression.description, /selecting a dated file does not request filtering/i);
+          const intent = schema.properties.taskIntent;
+          assert.equal(intent.required, undefined);
+          assert.equal(intent.properties.schema, undefined);
+          assert.equal(intent.properties.requiresExecution, undefined);
+          for (const field of ["temporalScope", "recurringTime", "pendingTemporalRequirements"]) assert.equal(schema.properties[field], undefined);
+          return response(original);
+        }
+        assert.equal(request.tools[0].name, "submit_conversation_turn_correction");
+        const draft = JSON.parse(request.runtimeContext!.promptSections!.sections.find(item => item.key === "resolver.correction")!.content);
+        assert.deepEqual(draft.diagnostics.map((item: any) => item.pointer), ["/timeRequirements/0", "/timeRequirements/1"]);
+        return response({ edits: draft.diagnostics.map((item: any) => ({ pointer: item.pointer, remove: true })) }, request.tools[0].name);
+      } }),
+    });
+    const run = await runs.executeConversation("owner", input);
+    assert.equal(run.status, "completed");
+    assert.equal(calls, invalid ? 2 : 1);
+    assert.equal(plans, 1);
+    assert.equal(await runs.currentHumanLoop("owner", run.id), undefined);
+  });
+}
+
+test("retired resolver fields are diagnosed together and can be withdrawn without replay", async t => {
+  const workspace = await mkdtemp(join(tmpdir(), "retired-time-resolver-"));
+  const database = new AppDatabase(":memory:");
+  t.after(async () => { await database.close(); await rm(workspace, { recursive: true, force: true }); });
+  let calls = 0;
+  const runs = new RunService({ database, skills: new SkillService(database), workspaceRoot: workspace,
+    plannerFactory: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
+    modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+      if (!request.runId.startsWith("conversation-turn:")) return { content: "完成", finishReason: "stop", toolCalls: [] };
+      if (++calls === 1) return response(candidate({ temporalScope: { expression: "2026年7月至11月" }, recurringTime: {} }));
+      const draft = JSON.parse(request.runtimeContext!.promptSections!.sections.find(item => item.key === "resolver.correction")!.content);
+      assert.deepEqual(draft.diagnostics.map((item: any) => item.pointer), ["/temporalScope", "/recurringTime"]);
+      return response({ edits: draft.diagnostics.map((item: any) => ({ pointer: item.pointer, remove: true })) }, request.tools[0].name);
+    } }),
+  });
+  assert.equal((await runs.executeConversation("owner", input)).status, "completed");
+  assert.equal(calls, 2);
+});
+
+test("an unchanged field correction stops after the first ineffective edit", async t => {
+  const workspace = await mkdtemp(join(tmpdir(), "no-progress-time-resolver-"));
+  const database = new AppDatabase(":memory:");
+  t.after(async () => { await database.close(); await rm(workspace, { recursive: true, force: true }); });
+  let calls = 0, plans = 0;
+  const original = candidate({ timeRequirements: [quote("invented date", "invalid")] });
+  const runs = new RunService({ database, skills: new SkillService(database), workspaceRoot: workspace,
+    plannerFactory: () => ({ plan: async task => { plans++; return singleStepTestPlanner().plan(task); } }), assessorFactory: approvingTestAssessor,
+    modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+      calls++;
+      if (calls === 1) return response(original);
+      const draft = JSON.parse(request.runtimeContext!.promptSections!.sections.find(item => item.key === "resolver.correction")!.content);
+      return response({ edits: [{ pointer: "/timeRequirements/0", value: original.timeRequirements[0] }] }, request.tools[0].name);
+    } }),
+  });
+  const paused = await runs.executeConversation("owner", input).catch(error => runs.get("owner", error.details.runId));
+  assert.equal(paused.status, "failed");
+  assert.equal(await runs.currentHumanLoop("owner", paused.id), undefined);
+  assert.equal(calls, 2);
+  assert.equal(plans, 0);
+});
+
+test("supplied itinerary dates are source values: a pending interpretation cannot veto a tool-free JSON transformation", async t => {
+  const workspace = await mkdtemp(join(tmpdir(), "itinerary-source-dates-"));
+  const database = new AppDatabase(":memory:");
+  t.after(async () => { await database.close(); await rm(workspace, { recursive: true, force: true }); });
+  const narrative = "2026年12月1日从甲城赴乙城，12月3日晚离开乙城，12月4日返回甲城";
+  const source = '模板为{"departDate":"示例","leaveDate":"示例","returnDate":"示例","amount":"999"}。将以下事实提取为JSON：'
+    + narrative + "。未提供的信息置空，不抄模板，不用工具，直接交付。";
+  const expected = { departDate: "2026-12-01", leaveDate: "2026-12-03", returnDate: "2026-12-04", amount: "" };
+  let assessed = 0, resolverCalls = 0;
+  const runs = new RunService({ database, skills: new SkillService(database), workspaceRoot: workspace,
+    modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+      if (request.runId.startsWith("conversation-turn:")) {
+        resolverCalls++;
+        return response(candidate({ mode: "reply", effectiveGoal: "提取2026-12-01出发、2026-12-03离开、2026-12-04返回的已给定事实",
+          taskIntent: { operation: "analysis" },
+          userConstraints: ["不用工具", "未知字段置空，不照抄模板"],
+          timeRequirements: [],
+        }));
+      }
+      return { content: JSON.stringify(expected), finishReason: "stop", toolCalls: [] };
+    } }),
+    assessorFactory: () => ({ assess: async input => {
+      assessed++;
+      assert.ok(input.canonicalState.intent.userInput.includes(narrative));
+      assert.equal(input.canonicalState.intent.turnResolution.temporalScope, undefined);
+      assert.deepEqual(JSON.parse(input.evidence.candidateOutput), expected);
+      assert.deepEqual(input.evidence.toolCalls, []);
+      return approvingTestAssessor().assess(input);
+    } }),
+  });
+  const run = await runs.executeConversation("owner", source);
+  assert.equal(run.status, "completed");
+  assert.deepEqual(JSON.parse(run.output!), expected);
+  assert.equal(resolverCalls, 1); assert.equal(assessed, 1);
+  const events = await runs.events("owner", run.id);
+  assert.equal(events.filter(event => event.type === "candidate.rejected").length, 0);
+  assert.equal(events.filter(event => event.type === "tool.planned").length, 0);
+});
+
+
+test("a fully diagnosed array can be replaced while an undiagnosed sibling remains protected", () => {
+  const original = candidate({ timeRequirements: [quote("invented date", "invalid")] });
+  const draft = { revision: 1, basis: "authority", candidate: original,
+    diagnostics: parseResolverTimeRequirements(original.timeRequirements, clock).diagnostics };
+  assert.deepEqual(applyResolverFieldEdits(draft, { edits: [{ pointer: "/timeRequirements", value: [quote("2026 年10月")] }] }),
+  candidate({ timeRequirements: [quote("2026 年10月")] }));
+  const mixed = candidate({ timeRequirements: [quote("昨天"), quote("invented date", "invalid")] });
+  const partial = { ...draft, candidate: mixed,
+    diagnostics: parseResolverTimeRequirements(mixed.timeRequirements, clock).diagnostics };
+  assert.throws(() => applyResolverFieldEdits(partial, { edits: [{ pointer: "/timeRequirements", value: [] }] }), /undiagnosed members/);
+  assert.deepEqual(applyResolverFieldEdits(partial, { edits: [{ pointer: "/timeRequirements", value: [quote("昨天")] }] }),
+    candidate({ timeRequirements: [quote("昨天")] }));
+  assert.throws(() => applyResolverFieldEdits(partial, { edits: [{ pointer: "/timeRequirements", value: [quote("今天")] }] }), /undiagnosed members/);
+  const parentDiagnosed = { ...draft, diagnostics: [
+    ...draft.diagnostics,
+    { ...draft.diagnostics[0], path: "timeRequirements", pointer: "/timeRequirements", allowedPaths: ["timeRequirements"] },
+  ] };
+  assert.deepEqual(applyResolverFieldEdits(parentDiagnosed, { edits: [{ pointer: "/timeRequirements", value: [quote("2026 年10月")] }] }),
+  candidate({ timeRequirements: [quote("2026 年10月")] }));
+});
+
+for (const layout of ["stable-prefix-v1", "history-prefix-v1"] as const) {
+  test(`method grounding and time quotation failures are repairable together (${layout})`, async t => {
+    const goal = "查询宝武资源 2026 年10月的账套名称";
+    const workspace = await mkdtemp(join(tmpdir(), "resolver-method-time-"));
+    const database = new AppDatabase(":memory:");
+    t.after(async () => { await database.close(); await rm(workspace, { recursive: true, force: true }); });
+    let calls = 0, plans = 0;
+    const original = candidate({ effectiveGoal: goal, userConstraints: ["公司：宝武资源", "期间：2026 年10月"],
+      timeRequirements: [quote("宝武资源 2026年10月", "invalid")],
+      requiredCapabilityReferences: [{ kind: "tool_source", reference: "宝武帐套查询" }] });
+    const runs = new RunService({ database, skills: new SkillService(database), workspaceRoot: workspace,
+      promptLayout: layout, timeZone: "Asia/Shanghai", clock: () => Date.parse(clock.anchorDateTimeIso),
+      plannerFactory: () => ({ plan: async task => {
+        plans++;
+        const resolved = task.canonicalState.intent.turnResolution!;
+        assert.deepEqual(resolved.requiredCapabilityReferences, []);
+        assert.equal(resolved.temporalScope?.expression, "2026 年10月");
+        assert.equal(resolved.temporalScope?.startInclusive, "2026-09-30T16:00:00.000Z");
+        assert.equal(resolved.temporalScope?.endExclusive, "2026-10-31T16:00:00.000Z");
+        assert.deepEqual(resolved.userConstraints, original.userConstraints);
+        return singleStepTestPlanner().plan(task);
+      } }), assessorFactory: approvingTestAssessor,
+      modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+        if (!request.runId.startsWith("conversation-turn:")) return { content: "测试查询结果", finishReason: "stop", toolCalls: [] };
+        if (++calls === 1) return response(original);
+        const draft = JSON.parse(request.runtimeContext!.promptSections!.sections.find(item => item.key === "resolver.correction")!.content);
+        assert.deepEqual(draft.diagnostics.map((item: any) => item.pointer),
+          ["/requiredCapabilityReferences/0", "/timeRequirements/0"]);
+        return response({ edits: [
+          { pointer: "/requiredCapabilityReferences/0", remove: true },
+          { pointer: "/timeRequirements", value: [quote("2026 年10月")] },
+        ] }, request.tools[0].name);
+      } }),
+    });
+    const run = await runs.executeConversation("owner", goal);
+    assert.equal(run.status, "completed");
+    assert.equal(calls, 2);
+    assert.equal(plans, 1);
+    const events = await runs.events("owner", run.id);
+    assert.equal(events.filter(event => event.type === "conversation.turn.resolution_rejected").length, 1);
+    assert.equal(await runs.currentHumanLoop("owner", run.id), undefined);
+  });
+}
+
+
+for (const layout of ["stable-prefix-v1", "history-prefix-v1"] as const) {
+  test(`the recorded rephrased time reaches planning on the first decision (${layout})`, async t => {
+    const goal = "查询宝武资源 2026 年10月的账套名称";
+    const expression = "宝武资源 2026年10月的账套名称";
+    const workspace = await mkdtemp(join(tmpdir(), "resolver-rephrased-time-"));
+    const database = new AppDatabase(":memory:");
+    t.after(async () => { await database.close(); await rm(workspace, { recursive: true, force: true }); });
+    let calls = 0, plans = 0;
+    const runs = new RunService({ database, skills: new SkillService(database), workspaceRoot: workspace,
+      promptLayout: layout, timeZone: "Asia/Shanghai", clock: () => Date.parse(clock.anchorDateTimeIso),
+      plannerFactory: () => ({ plan: async task => {
+        plans++;
+        assert.equal(task.canonicalState.intent.userInput, goal);
+        assert.ok(task.canonicalState.intent.turnResolution!.temporalRoles?.some(role => role.expression === expression));
+        return singleStepTestPlanner().plan(task);
+      } }), assessorFactory: approvingTestAssessor,
+      modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+        if (!request.runId.startsWith("conversation-turn:")) return { content: "测试结果", finishReason: "stop", toolCalls: [] };
+        calls++;
+        return response(candidate({ effectiveGoal: goal, timeRequirements: [{ kind: "interval", expression, period: "2026-10", role: "账套" }] }));
+      } }),
+    });
+    const run = await runs.executeConversation("owner", goal);
+    assert.equal(run.status, "completed");
+    assert.equal(calls, 1);
+    assert.equal(plans, 1);
+    assert.equal((await runs.events("owner", run.id)).filter(event => event.type === "conversation.turn.resolution_rejected").length, 0);
+  });
+}
+
+test("distinct role and deliverable intervals compile without quoting or comparing the display text", () => {
+  const parsed = parseResolverTimeRequirements([
+    { kind: "interval", expression: "上个月（上海时区）", window: calendar("month", -1), role: "下单" },
+    { kind: "interval", expression: "这个月", window: calendar("month", 0), role: "付款" },
+    { kind: "interval", expression: "November total", period: "2026-11", targetIds: ["volume"] },
+  ], clock, ["volume", "orders"]);
+  assert.deepEqual(parsed.diagnostics, []);
+  const prepared = prepareResolverTimeRequirements(parsed.requirements);
+  assert.equal(prepared.temporalScope?.expression, "November total");
+  assert.deepEqual(prepared.temporalScope?.targetIds, ["volume"]);
+  assert.deepEqual(prepared.temporalRoles.map(item => [item.role, item.scope?.expression, item.scope?.startInclusive]),
+    [["下单", "上个月（上海时区）", "2026-10-31T16:00:00.000Z"], ["付款", "这个月", "2026-11-30T16:00:00.000Z"]]);
+  assert.equal(parseResolverTimeRequirements([{ ...quote("上月"), targetIds: ["invented"] }], clock, ["volume"]).diagnostics.length, 1);
+  assert.equal(parseResolverTimeRequirements([{ ...quote("上月"), window: {} }], clock).diagnostics[0]?.pointer, "/timeRequirements/0");
+});

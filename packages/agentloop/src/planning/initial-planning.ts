@@ -9,7 +9,7 @@ export class InitialPlanCompilationError extends AppError {
   readonly draft: unknown;
   readonly executionContexts?: TaskSpec["executionContexts"];
   constructor(error: AppError, draft: unknown, task: TaskSpec) {
-    super(error.code, error.message, error.status, { ...error.details, initialPlanningCompiler: "planDraft/v1" });
+    super(error.code, error.message, error.status, { ...error.details, initialPlanningCompiler: "planDraft/v2" });
     this.draft = draft;
     this.executionContexts = task.executionContexts;
   }
@@ -68,6 +68,11 @@ export class InitialPlanning {
     this.seen.add(signature); this.failure = failure;
     await emit?.({ type: "planning.initial.rejected", data: { phase: "initial_plan", code: error.code, feedback: error.message,
       diagnostics: failure.diagnostics, attempt: failure.attempt, repeated, privateInitialPlanningFailure: failure } });
+    const blockers = error.details?.blockingIssues;
+    if (Array.isArray(blockers) && blockers.some(item => item?.code === "FINAL_CAPABILITY_UNAVAILABLE" && item.deferrable === false)) {
+      throw new AppError(error.code, error.message, 422, { ...error.details, reason: "no_feasible_method",
+        initialPlanningReason: "final_capability_unavailable", initialPlanningTechnicalFailure: true });
+    }
     if (repeated || failure.attempt >= 3) throw this.technical(failure, repeated ? "no_progress" : "correction_budget");
     return failure;
   }

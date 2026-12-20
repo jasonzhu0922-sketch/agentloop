@@ -67,18 +67,27 @@ test("single oversized item preserves original indices and exposes sized structu
   assert.equal(observed, exact); assert.ok(pages > 1);
 });
 
-test("cumulative array size suggests an executable smaller window at the original nonzero offset", async () => {
+test("an array limit fits whole records from the requested offset and continues without a failed turn", async () => {
   const rows = Array.from({ length: 8 }, (_, i) => ({ i, value: "值".repeat(3200) }));
   const { read } = fixture({ rows });
-  const diagnostic = await diagnosis(read, { pointer: "/rows", offset: 2, limit: 5 });
-  assert.equal(diagnostic.reason, "array_window_too_large");
-  assert.equal(diagnostic.suggestedRead!.arguments.offset, 2);
-  const page = await read(diagnostic.suggestedRead!.arguments);
-  assert.deepEqual(page.value, rows.slice(2, 2 + page.returnedItems));
-  assert.ok(page.returnedItems > 0 && page.returnedItems < 5);
-  assert.equal(page.nextRead.arguments.offset, 2 + page.returnedItems);
-  const other = await diagnosis(read, { pointer: "/rows", offset: 3, limit: 5 });
-  assert.notDeepEqual(resultReadFailureSelection(diagnostic), resultReadFailureSelection(other));
+  const page = await read({ pointer: "/rows", offset: 2, limit: 5 });
+  assert.equal(page.returnedItems, 3);
+  assert.deepEqual(page.value, rows.slice(2, 5));
+  assert.equal(page.nextRead.arguments.offset, 5);
+  assert.equal(page.toolOutput.content.completeness, "partial");
+  const last = await read(page.nextRead.arguments);
+  assert.deepEqual(last.value, rows.slice(5));
+  assert.equal(last.nextRead, null);
+  assert.equal(last.toolOutput.content.completeness, "partial");
+});
+
+test("a later oversized record does not discard a valid prefix or skip the blocking item", async () => {
+  const { read } = fixture({ rows: [false, null, 0, { body: "x".repeat(13000) }, "end"] });
+  const page = await read({ pointer: "/rows", limit: 5 });
+  assert.deepEqual(page.value, [false, null, 0]);
+  const diagnostic = await diagnosis(read, page.nextRead.arguments);
+  assert.equal(diagnostic.blockingPointer, "/rows/3");
+  assert.equal(diagnostic.suggestedRead!.arguments.pointer, "/rows/3/body");
 });
 
 test("missing, null, false, zero, empty text and array are distinct; JSON string is never implicitly decoded", async () => {
@@ -109,7 +118,7 @@ async function persisted(value: unknown) {
   await database.prepare("INSERT INTO runs(id,owner_user_id,depth,allow_dangerous_tools,status,input,created_at) VALUES (?,?,0,0,'running','inspect',?)").run(grant.runId, grant.actorUserId, Date.now());
   await database.prepare("INSERT INTO plans(id,run_id,version,goal,selected_skill_ids_json,input_bindings_json,status,created_at,updated_at) VALUES (?,?,1,'inspect','[]','[]','running',?,?)").run(grant.planId, grant.runId, Date.now(), Date.now());
   let ref: any;
-  await new RuntimeActionRepository(database).execute({ runId: grant.runId, planId: grant.planId!, stepId: grant.stepId!, kind: "tool_call", replayPolicy: "safe", deadlineMs: 1000,
+  await new RuntimeActionRepository(database).execute({ runId: grant.runId, planId: grant.planId!, stepId: grant.stepId!, kind: "tool_call",  deadlineMs: 1000,
     metadata: { toolCallId: "produce", toolName: "show_receipt" }, prepareResult: async (value, action) => {
       const result = createRuntimeResult({ kind: "tool", producer: { runId: grant.runId, planId: grant.planId!, stepId: grant.stepId!, actionId: action.id, toolCallId: "produce", toolName: "show_receipt" }, value, publication: { status: "committed" } });
       ref = result.ref; return result;
@@ -217,10 +226,11 @@ for (const layout of ["stable-prefix-v1", "history-prefix-v1"] as const) test(`t
     let recoverySaw = false;
     await new ModelRecoveryPlanner({ limits: TEST_MODEL_LIMITS, complete: async request => {
       const payload = JSON.parse(request.runtimeContext!.content);
-      assert.ok(payload.decisionWorkingSet.recentResultReadDiagnostics.some((e: any) => e.diagnostic.reason === "array_item_too_large"));
+      assert.equal(payload.decisionWorkingSet, undefined, "Read diagnostics remain in authorized execution history");
+      assert.equal(payload.currentGoal.originalUserInput, state.intent.userInput);
+      assert.match(payload.instruction, /No admitted Plan/);
       recoverySaw = true;
-      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "stop", name: "submit_recovery_decision", arguments: { actionId: "repair", expectedActionRevision: 1,
-        decision: "fail", rationale: "Read completeness does not establish task interpretation.", evidenceRefs: [] } }] };
+      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "stop", name: "submit_recovery_decision", arguments: { decision: "fail", rationale: "Read completeness does not establish task interpretation.", evidenceRefs: [] } }] };
     } }).decide({ runId: grant.runId, userInput: state.intent.userInput, canonicalState: state, events, userResponses: [], action: { id: "repair", revision: 1, stepId: grant.stepId, metadata: {} } as any });
     assert.equal(recoverySaw, true);
     // Authorization stays in the repository and file executor, before any diagnostic.

@@ -3,15 +3,17 @@ import assert from 'node:assert/strict';
 import { realpath, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ComputerExecutor } from '@zhujun/agentloop';
+import { ComputerExecutor, prepareRuntimeExecutor, runtimeExecutorOptions, verifyRuntimeExecutor } from '@zhujun/agentloop';
 import { packagedToolEnvironment, verifyPackagedPython } from './packaged-tools.mjs';
 import { readFile } from 'node:fs/promises';
 const root = dirname(fileURLToPath(import.meta.url));
 const config = JSON.parse(await readFile(join(root, 'desktop-config.json'), 'utf8'));
 const environment = await packagedToolEnvironment(root, config, { PATH: process.platform === 'win32' ? process.env.SystemRoot + '\\System32' : '/usr/bin:/bin' });
 await verifyPackagedPython(root, config, environment);
-const executor = new ComputerExecutor(process.cwd(), { commandEnvironment: environment,
-  commandSandbox: { mode: 'required', readOnlyRoots: [join(root, 'node_modules'), join(root, 'runtime-python')] } });
+const binding = await prepareRuntimeExecutor({ id: 'desktop-package-probe', environment,
+  sandbox: { mode: 'required', readOnlyRoots: [join(root, 'node_modules'), join(root, 'runtime-python')] } });
+await verifyRuntimeExecutor(binding, { workspaceRoot: process.cwd(), pythonModules: ['pypdf'], nodeModules: ['docx', 'pptxgenjs'] });
+const executor = new ComputerExecutor(process.cwd(), runtimeExecutorOptions(binding));
 async function command(command, args) {
   const result = await executor.runCommand({ command, args, cwd: '.', timeoutMs: 30000 });
   assert.equal(result.exitCode, 0, `${command}: ${result.stderr}`);

@@ -17,6 +17,11 @@ export class AccountUserClient {
   async assertEnabled(subject: { tenantId: string; userId: string }): Promise<void> {
     await this.send("/v1/internal/subjects/authorize", "POST", { tenantId: subject.tenantId, userId: subject.userId });
   }
+  async attributes(subject: { tenantId: string; userId: string }): Promise<{ userNumber?: string; email?: string }> {
+    const value = await this.send("/v1/internal/subjects/attributes", "POST", subject);
+    if (!value || typeof value !== "object" || ("userNumber" in value && typeof value.userNumber !== "string")) throw new IdentityError(502, "account_admin_response_invalid");
+    return value as { userNumber?: string; email?: string };
+  }
   private async send(path: string, method: string, body?: unknown, authorization?: string) {
     let response: Response;
     try {
@@ -36,7 +41,7 @@ export class AccountUserClient {
     }
     if (!response.ok) {
       const code = value && typeof value === "object" && "error" in value ? String(value.error) : "";
-      const allowed = ["platform_admin_required", "authentication_required", "session_invalid", "account_disabled_or_unknown", "protected_administrator", "user_not_found", "email_registered", "invalid_email", "invalid_password", "invalid_display_name", "invalid_enabled", "invalid_user_query", "invalid_admin_fields", "user_update_required", "route_not_found"];
+      const allowed = ["platform_admin_required", "authentication_required", "session_invalid", "account_disabled_or_unknown", "protected_administrator", "user_not_found", "email_registered", "invalid_email", "invalid_password", "invalid_display_name", "invalid_user_number", "invalid_enabled", "invalid_user_query", "invalid_admin_fields", "user_update_required", "route_not_found"];
       throw new IdentityError(allowed.includes(code) ? response.status : 503, allowed.includes(code) ? code : "account_administration_unavailable");
     }
     return value;

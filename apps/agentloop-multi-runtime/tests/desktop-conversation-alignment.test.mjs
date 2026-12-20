@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 import test from 'node:test';
+import { renderMarkdown } from '@zhujun/agentloop-artifact-preview';
 import { renderProcess, visibleToolCalls } from '../../../packages/agentloop-conversation-ui/process.js';
 import { renderHumanLoop as renderInlineHumanLoop } from '../../../packages/agentloop-conversation-ui/human-loop.js';
 import { liveProgressForEvent, replayAssistantEvents } from '../web/user/projections/assistant-event-projection.js';
@@ -21,7 +22,7 @@ renderMessage`, {
   activeConversation: () => undefined, selectedAssistantMessage: () => undefined,
   projectPlanStatuses: plan => plan, executionProvenanceParts: () => [], availableModels: [],
   formatMessageTime: () => '', formatConversationDuration: () => '',
-  escapeHtml, formatText: escapeHtml, renderMarkdown: text => `<p>${escapeHtml(text)}</p>`,
+  escapeHtml, formatText: escapeHtml, renderMarkdown,
   formatBytes: bytes => `${bytes} B`, renderInlineHumanLoop,
 });
 const event = (seq, type, data = {}) => ({ seq, type, data, createdAt: seq });
@@ -105,10 +106,31 @@ test('process prose has no boundary blank lines before tools during streaming or
     const events = [event(1, type, { content: '\n\n先检查资料\n\n保留正文分段\r\n\r\n' }), event(2, 'tool.dispatched', { toolCallId: 'a', toolName: 'read_file' })];
     for (const replayed of [events, JSON.parse(JSON.stringify(events))]) {
       const html = view(message({ detailEvents: replayed }));
-      assert.match(html, /<div class="process-text">先检查资料<br><br>保留正文分段<\/div><details class="process-tool-group"/);
+      assert.match(html, /<div class="process-text md"><p>先检查资料<\/p>\s*<p>保留正文分段<\/p>\s*<\/div><details class="process-tool-group"/);
       assert.equal(replayed[0].data.content, events[0].data.content);
     }
   }
+});
+
+test('Multi Runtime renders partial and replayed Markdown without reparsing unchanged process segments', () => {
+  const prefix = '## 路线\n\n| 项目 | 数据 |';
+  const table = prefix + '\n| --- | --- |\n| 距离 | **3957 公里** |';
+  const events = [event(1, 'assistant.committed', { content: '先查询。' }),
+    event(2, 'tool.dispatched', { toolCallId: 'route', toolName: 'map_route' }),
+    event(3, 'assistant.streaming', { content: prefix })];
+  const turn = message({ detailEvents: events });
+  assert.match(view(turn), /<h2>路线<\/h2>/);
+  assert.doesNotMatch(view(turn), /<table>/);
+  const calls = [];
+  const options = { cacheOwner: turn, renderMarkdown(text, options) {
+    calls.push(text);
+    return renderMarkdown(text, options);
+  } };
+  renderProcess({ ...turn, events }, {}, {}, true, {}, undefined, options);
+  events.push(event(4, 'assistant.streaming', { content: table }));
+  assert.match(renderProcess({ ...turn, events }, {}, {}, true, {}, undefined, options), /<table>[\s\S]*<strong>3957 公里<\/strong>/);
+  assert.deepEqual(calls, ['先查询。', prefix, table]);
+  assert.match(view({ ...turn, status: 'completed', processOpen: true, text: '正式交付。' }), /<table>[\s\S]*正式交付。/);
 });
 
 test('Multi Runtime collapsed tool summary refreshes from replayed live events and stops on termination', () => {
@@ -219,21 +241,41 @@ test('missing or malformed purpose keeps legacy labels and hydrated evidence can
   assert.equal(delegated[0].purpose, '合并文档');
 });
 
-test('terminal answer collapses process and shows three files, final first, with retained stage files', () => {
-  const artifacts = Array.from({ length: 6 }, (_, i) => ({ id: `f${i}`, name: `f${i}.txt`, bytes: i, role: i === 4 ? 'final' : 'process', verification: { delivery: i === 4 ? 'committed' : 'uncommitted' } }));
+test('terminal answer collapses process and excludes stage files from counts and expansion', () => {
+  const artifacts = Array.from({ length: 6 }, (_, i) => ({ id: `f${i}`, name: `f${i}.txt`, bytes: i, role: i >= 2 ? 'final' : 'process', verification: { delivery: i >= 2 ? 'committed' : 'uncommitted' } }));
   const turn = message({ status: 'completed', text: '最终回答', artifacts, detailEvents: [event(1, 'assistant.committed', { content: '处理过程' })] });
   const html = view(turn);
   assert.match(html, /data-process-toggle="turn" aria-expanded="false"/);
   assert.match(html, /class="process-text" hidden/);
   assert.equal(html.split('最终回答').length - 1, 1);
-  assert.deepEqual([...html.matchAll(/data-artifact-card="([^"]+)"/g)].map(match => match[1]), ['f4', 'f0', 'f1']);
-  assert.match(html, /展开其余 3 个文件/);
-  assert.equal([...view({ ...turn, artifactsExpanded: true }).matchAll(/data-artifact-card=/g)].length, 6);
+  assert.deepEqual([...html.matchAll(/data-artifact-card="([^"]+)"/g)].map(match => match[1]), ['f2', 'f3', 'f4']);
+  assert.match(html, /本轮产物<\/strong><small>4 个文件/);
+  assert.match(html, /展开其余 1 个文件/);
+  const expanded = view({ ...turn, artifactsExpanded: true });
+  assert.deepEqual([...expanded.matchAll(/data-artifact-card="([^"]+)"/g)].map(match => match[1]), ['f2', 'f3', 'f4', 'f5']);
+  assert.doesNotMatch(expanded, /阶段产物|f0.txt|f1.txt/);
   assert.doesNotMatch(view({ ...turn, status: 'running' }), /data-artifact-card=/);
   for (const status of ['failed', 'cancelled']) {
     const stopped = view({ ...turn, status });
-    assert.match(stopped, /尚非成功交付/);
+    assert.match(stopped, /data-artifact-card="f2"/);
     assert.doesNotMatch(stopped, /<span>最终产物<\/span>|class="artifact-role final">已交付/);
+  }
+});
+
+test('stage files never create a section or appear beside a registered file', () => {
+  const stage = { id: 'stage', name: 'route.json', role: 'process', bytes: 1 };
+  const draft = { ...stage, id: 'draft', role: 'final', verification: { delivery: 'uncommitted' } };
+  const map = { id: 'map', name: 'map.svg', role: 'process', bytes: 2, registration: { status: 'registered' } };
+  for (const status of ['completed', 'failed', 'cancelled']) {
+    const turn = message({ status, artifacts: [stage, draft] });
+    assert.doesNotMatch(view(turn), /本轮产物|route.json|inline-artifacts/);
+    const html = view({ ...turn, artifacts: [stage, map] });
+    assert.match(html, /本轮产物<\/strong><small>1 个文件/);
+    assert.doesNotMatch(html, /inline-artifacts-head/);
+    assert.equal(html.match(/1 个文件/g)?.length, 1);
+    assert.ok(html.includes('1 个文件</small></span></div><div class="desktop-artifact-list"'));
+    assert.match(html, /data-artifact-download="map"/);
+    assert.doesNotMatch(html, /route.json|data-artifacts-toggle/);
   }
 });
 
@@ -268,4 +310,33 @@ test('internal model responses never replace user-facing state or reasoning', ()
   replayAssistantEvents(turn, [event(1, 'assistant.streaming', { content: '内部内容', reasoning: '内部思考', responseVisibility: 'internal' })]);
   assert.equal(turn.text, '公开内容'); assert.equal(turn.reasoning, '公开思考');
   assert.equal(visibleToolCalls([event(1, 'tool.dispatched', { toolCallId: 'call' })], 'cancelled')[0].status, 'cancelled');
+});
+
+
+test('current steps render as ordinary process prose before tools without step controls', () => {
+  const objective = '生成 <HTML> 周报并保存';
+  const steps = [{ id: 'report', objective, status: 'pending' }];
+  const events = [event(1, 'planning.started'), event(2, 'plan.admitted', { steps }), event(3, 'plan.step.started', { stepId: 'report' }), event(4, 'tool.dispatched', { toolCallId: 'write', toolName: 'write_file' })];
+  const cloud = message({ rounds: [{ roundNumber: 1 }] });
+  replayAssistantEvents(cloud, events);
+  for (const html of [view(cloud)]) {
+    assert.equal((html.match(/data-process-plan/g) || []).length, 1);
+    assert.match(html, /生成 &lt;HTML&gt; 周报并保存/);
+    assert.match(html, /class="process-text md" data-process-plan><p>生成 &lt;HTML&gt; 周报并保存<\/p><\/div>/);
+  assert.doesNotMatch(html, /inline-plan-steps|step-dot|live-step-toggle|<b>01/);
+    assert.ok(html.indexOf('data-process-plan') < html.indexOf('data-tool-group='));
+    assert.doesNotMatch(html, /执行计划已确认，准备开始处理/);
+    assert.doesNotMatch(html, /round-history|目标循环/);
+
+  }
+  for (const html of [view({ ...cloud, planOpen: false })]) {
+    assert.match(html, /data-process-plan/);
+    assert.doesNotMatch(html, /live-step-toggle|step-dot|inline-plan-steps/);
+  }
+  // Restored snapshots need the same visible plan even if admission was pruned.
+  cloud.events = events.slice(2);
+  for (const html of [view(cloud)]) {
+    assert.match(html, /生成 &lt;HTML&gt; 周报并保存/);
+    assert.ok(html.indexOf('data-process-plan') < html.indexOf('data-tool-group='));
+  }
 });

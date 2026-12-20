@@ -10,7 +10,8 @@ export function humanLoopResponseText(request, value) {
   }
   if (schema.type === "form" && value && typeof value === "object" && !Array.isArray(value)) {
     const fieldLabels = new Map((schema.fields || []).map((field) => [field.id, field.label]));
-    return Object.entries(value).map(([fieldId, entry]) => `${fieldLabels.get(fieldId) || fieldId}: ${String(entry)}`).join("；");
+    const sourceFields = new Set((schema.fields || []).filter(field => field.valueType === "source_files").map(field => field.id));
+    return Object.entries(value).map(([fieldId, entry]) => `${fieldLabels.get(fieldId) || fieldId}: ${sourceFields.has(fieldId) && Array.isArray(entry) ? `已补充 ${entry.length} 个文件` : String(entry)}`).join("；");
   }
   if (value === true) return "已确认";
   if (Array.isArray(value)) return value.length ? value.join("、") : "未选择";

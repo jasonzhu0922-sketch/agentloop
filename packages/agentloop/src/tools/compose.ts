@@ -38,7 +38,7 @@ export function createCoreTools(options: CoreToolsOptions): readonly RuntimeTool
       ...(options.executionInsights ? [createExecutionInsightTool(options.results)] : [])]),
     ...createComputerTools(options.executor, options.driver, options.acceptanceService),
     ...createArtifactConverterTools(options.executor),
-    ...(options.pluginTools ?? []),
+    ...orderedHostTools(options.pluginTools),
   ];
 }
 
@@ -52,8 +52,14 @@ export interface ComposeRunToolsOptions {
   additionalTools?: readonly RuntimeTool<unknown>[];
 }
 
+// Preserve declared kernel order. Host and discovery results can arrive in
+// parallel, so their registration order must not depend on completion time.
+function orderedHostTools(tools: readonly RuntimeTool<unknown>[] = []) {
+  return [...tools].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+}
+
 export function composeRunTools(options: ComposeRunToolsOptions): RuntimeTool<unknown>[] {
-  const tools: RuntimeTool<unknown>[] = [...options.coreTools, ...(options.additionalTools ?? [])];
+  const tools: RuntimeTool<unknown>[] = [...options.coreTools, ...orderedHostTools(options.additionalTools)];
   const visibleDirectories = options.visibleDirectories ?? [];
   const uploadedSources = options.uploadedSources ?? [];
   const privateSkills = options.privateSkills ?? [];

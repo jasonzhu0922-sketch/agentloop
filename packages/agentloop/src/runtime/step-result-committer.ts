@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { stepPublicationIdentityDigest } from "./step-publication-identity.ts";
 import { boundResultBindingDigest, boundResultsAvailable } from "./bound-result-preparation.ts";
 import type { RuntimeResultRepository } from "./runtime-result-repository.ts";
 import { AppError } from "../shared/errors.ts";
@@ -19,6 +20,7 @@ export class StepResultCommitter {
   }
 
   async commit(input: {
+    readonly temporalContext?: import("./runtime-clock.ts").EffectiveTemporalContext;
     readonly runId: string;
     readonly plan: ExecutionPlan;
     readonly step: PlanStep;
@@ -37,6 +39,14 @@ export class StepResultCommitter {
     }
     const assessments = await this.plans.assessments(persistedPlan.id);
     const assessment = assessments.filter((item) => item.stepId === step.id).at(-1);
+    const publicationIdentityDigest = stepPublicationIdentityDigest(input.evidence);
+    if (assessment?.publicationIdentityDigest && assessment.publicationIdentityDigest !== publicationIdentityDigest) {
+      throw new AppError("ASSESSMENT_ERROR", "Assessed candidate or delivery identity changed before Step result publication", 409, {
+        reason: "assessment_publication_identity_mismatch",
+        assessmentPublicationIdentityDigest: assessment.publicationIdentityDigest,
+        publicationIdentityDigest,
+      });
+    }
     if (input.evidence.reviewSnapshot !== undefined) {
       const snapshot = input.evidence.reviewSnapshot;
       if (snapshot.purpose !== "delivery_review" || snapshot.identity.runId !== input.runId
@@ -85,6 +95,7 @@ export class StepResultCommitter {
       }
     }
     const result = createRuntimeResult({
+      ...(input.temporalContext === undefined ? {} : { temporalContext: input.temporalContext }),
       kind: "step",
       producer: {
         runId: input.runId,

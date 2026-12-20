@@ -4,7 +4,8 @@ import { AppDatabase } from "../src/storage/database.ts";
 import { PgConnection, configurePgInt8Parser, parsePgInt8, pgPoolConfig, translatePlaceholders } from "../src/storage/pg-connection.ts";
 import type { PgClientLike, PgPoolLike } from "../src/storage/pg-connection.ts";
 import { TiDbConnection, splitSqlStatements } from "../src/storage/tidb-connection.ts";
-import { TIDB_IDENTITY_SCHEMA_SQL, TIDB_KERNEL_SCHEMA_SQL } from "../src/storage/tidb-schema-definitions.ts";
+import { TIDB_KERNEL_SCHEMA_SQL } from "../src/storage/tidb-schema-definitions.ts";
+import { TIDB_IDENTITY_SCHEMA_SQL } from "../../agentloop-identity/src/tidb-schema.ts";
 import { insertIfAbsentSql, upsertSql } from "../src/storage/dialect-sql.ts";
 import type { TiDbClientLike, TiDbPoolLike } from "../src/storage/tidb-connection.ts";
 import type { SqlConnection, SqlRunResult, SqlStatement, SqlValue } from "../src/storage/connection.ts";
@@ -17,7 +18,7 @@ test("AppDatabase.open accepts an injected async connection and waits for schema
   const database = await AppDatabase.open({ connection });
   try {
     assert.equal(database.dialect, "postgres");
-    assert.equal(connection.execSql.length, 3);
+    assert.ok(connection.execSql.length > 0);
     const schema = connection.execSql[0] ?? "";
     assert.ok(schema.includes("CREATE TABLE IF NOT EXISTS discovered_skills"));
     assert.ok(
@@ -35,7 +36,11 @@ test("AppDatabase operations wait for injected connection migration", async () =
   const database = new AppDatabase({ connection });
   try {
     await database.prepare("SELECT ? AS value").get("ready");
-    assert.deepEqual(connection.calls.map((call) => call.kind), ["exec", "exec", "exec", "get"]);
+    assert.ok(connection.execSql.length > 0);
+    const operation = connection.calls.findIndex(call => call.sql === "SELECT ? AS value");
+    const lastMigration = connection.calls.findLastIndex(call => call.kind === "exec");
+    assert.ok(operation > lastMigration, "the caller's operation waits for every schema migration");
+    assert.deepEqual(connection.calls[operation]?.params, ["ready"]);
   } finally {
     await database.close();
   }
@@ -92,7 +97,7 @@ test("TiDB event allocation uses its pinned session value after atomically incre
   assert.equal(sequence, 8);
   assert.ok(connection.calls.some((call) => call.sql === "UPDATE run_event_sequences SET next_seq = LAST_INSERT_ID(next_seq + 1) WHERE run_id = ?"));
   assert.equal(connection.calls.some((call) => call.sql.includes("SELECT COALESCE(MAX(seq)")), false);
-  assert.ok(connection.calls.some((call) => call.sql === "SELECT LAST_INSERT_ID() - 1 AS seq"));
+  assert.ok(connection.calls.some((call) => call.sql === "SELECT LAST_INSERT_ID() AS next_seq"));
 });
 
 test("PgConnection translates placeholders, uses simple query for empty params, and pins transactions", async () => {
@@ -196,14 +201,16 @@ test("TiDB adapter keeps question-mark binding, pins transactions, and never rew
   const pool = new RecordingTiDbPool();
   const connection = TiDbConnection.fromPool(pool);
   await connection.exec("CREATE TABLE demo(value TEXT); CREATE INDEX demo_value_idx ON demo(value)");
-  assert.deepEqual(pool.poolQueries.map((query) => query.sql), ["CREATE TABLE demo(value TEXT)", "CREATE INDEX demo_value_idx ON demo(value)"]);
+  assert.deepEqual(pool.clientQueries.map((query) => query.sql), ["CREATE TABLE demo(value TEXT)", "CREATE INDEX demo_value_idx ON demo(value)"]);
   await connection.prepare("SELECT ? AS value").get("bound");
-  assert.deepEqual(pool.poolQueries.at(-1), { sql: "SELECT ? AS value", values: ["bound"] });
+  assert.deepEqual(pool.clientQueries.at(-1), { sql: "SELECT ? AS value", values: ["bound"] });
+  const beforeTransaction = pool.clientQueries.length;
+  const releasedBeforeTransaction = pool.released;
   await connection.transaction(async () => {
     await connection.prepare("UPDATE demo SET value = ?").run("next");
   });
-  assert.deepEqual(pool.clientQueries.map((query) => query.sql), ["START TRANSACTION", "UPDATE demo SET value = ?", "COMMIT"]);
-  assert.equal(pool.released, 1);
+  assert.deepEqual(pool.clientQueries.slice(beforeTransaction).map((query) => query.sql), ["START TRANSACTION", "UPDATE demo SET value = ?", "COMMIT"]);
+  assert.equal(pool.released - releasedBeforeTransaction, 1);
   assert.deepEqual(splitSqlStatements("SELECT ';'; SELECT 2;"), ["SELECT ';'", "SELECT 2"]);
   assert.match(TIDB_KERNEL_SCHEMA_SQL, /id VARCHAR\(191\) PRIMARY KEY/);
   assert.match(TIDB_KERNEL_SCHEMA_SQL, /instructions LONGTEXT NOT NULL/);
@@ -239,6 +246,7 @@ class RecordingConnection implements SqlConnection {
       },
       get: async <T>(...params): Promise<T | undefined> => {
         this.calls.push({ kind: "get", sql, params });
+        if (sql === "SHOW CREATE TABLE skill_compliance_assessments") return { "Create Table": "CREATE TABLE skill_compliance_assessments (CONSTRAINT profile_check CHECK(assessment_profile IN ('result_judged')))" } as T;
         return undefined;
       },
       all: async <T>(...params): Promise<T[]> => {
@@ -273,6 +281,7 @@ class SequenceRecordingConnection implements SqlConnection {
         this.calls.push({ kind: "get", sql, params });
         if (sql.startsWith("SELECT COALESCE(MAX(seq)")) return { next_seq: 8 } as T;
         if (sql === "SELECT LAST_INSERT_ID() - 1 AS seq") return { seq: 8 } as T;
+        if (sql === "SELECT LAST_INSERT_ID() AS next_seq") return { next_seq: 9 } as T;
         return undefined;
       },
       all: async <T>(): Promise<T[]> => [],

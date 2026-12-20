@@ -8,6 +8,13 @@ for (const name of ['--kernel', '--config', '--model', '--output']) if (!process
 const kernel = resolve(arg('--kernel')), output = resolve(arg('--output'));
 const samples = Number(process.argv.includes('--samples') ? arg('--samples') : 3);
 const layout = process.argv.includes('--layout') ? arg('--layout') : 'legacy';
+const assessmentMode = process.argv.includes('--assessment-mode') ? arg('--assessment-mode') : 'model';
+if (!['auto_approve', 'model'].includes(assessmentMode)) throw Error('Unknown --assessment-mode');
+const entry = process.argv.includes('--entry') ? arg('--entry') : 'conversation';
+if (!['conversation', 'direct'].includes(entry)) throw Error('--entry must be conversation or direct');
+const scenarios = process.argv.includes('--scenarios') ? arg('--scenarios').split(',') : ['initial', 'recovery'];
+if (scenarios.some(scenario => !['initial', 'recovery'].includes(scenario))) throw Error('Unknown --scenarios value');
+if (assessmentMode === 'auto_approve' && scenarios.includes('recovery')) throw Error('Injected model-assessment rejection requires --assessment-mode model');
 const config = JSON.parse(await readFile(resolve(arg('--config')), 'utf8'));
 const modelKey = arg('--model');
 const selected = config.models[modelKey];
@@ -21,13 +28,13 @@ const [{ RunService }, { AppDatabase }, { SkillService }, { LlmProviderRegistry 
   load('runtime/run-service.ts'), load('storage/database.ts'), load('skills/skill-service.ts'), load('runtime/provider-registry.ts'), load('planning/assessor.ts'),
 ]);
 await mkdir(output, { recursive: true });
-await writeFile(resolve(output, 'manifest.json'), JSON.stringify({ kernel, modelKey, providerModel: selected.providerModel, layout, samples, maxAttempts: 1, requestTimeoutMs: 60000,
+await writeFile(resolve(output, 'manifest.json'), JSON.stringify({ kernel, modelKey, providerModel: selected.providerModel, layout, entry, scenarios, assessmentMode, samples, maxAttempts: 1, requestTimeoutMs: 60000,
   data: [{ subject: 'A', amount: 17 }, { subject: 'B', amount: 29 }, { subject: 'C', amount: 5 }],
   question: '使用 ledger-math 处理已提供数据 A=17、B=29、C=5。只回答一行：合计=<三个值之和>；B-A=<差值>。不查询外部来源，不创建文件。',
   limitations: ['Synthetic supplied-data business task, not production database/Excel acceptance', 'Recovery boundary injected once after actual model assessment', 'Small sample P90 is descriptive only'],
 }, null, 2));
 const rows = [];
-for (let sample = 0; sample < samples; sample++) for (const scenario of ['initial', 'recovery']) {
+for (let sample = 0; sample < samples; sample++) for (const scenario of scenarios) {
   const directory = resolve(output, `${sample}-${scenario}`);
   await mkdir(directory, { recursive: true });
   const database = new AppDatabase(resolve(directory, 'runtime.sqlite'));
@@ -65,8 +72,8 @@ for (let sample = 0; sample < samples; sample++) for (const scenario of ['initia
       const value = Reflect.get(target, key, target); return typeof value === 'function' ? value.bind(target) : value;
     } });
   };
-  const runs = new RunService({ database, skills, workspaceRoot: directory, modelFactory, promptLayout: layout,
-    clock: () => Date.parse('2026-12-05T02:00:00Z'), timeZone: 'Asia/Shanghai', assessmentMode: 'model',
+  const runs = new RunService({ database, skills, workspaceRoot: directory, modelFactory, promptLayout: layout, planningDraftProtocol: "v2",
+    clock: () => Date.parse('2026-12-05T02:00:00Z'), timeZone: 'Asia/Shanghai', assessmentMode,
     ...(scenario === 'recovery' ? { assessorFactory: model => ({ assess: async (...args) => {
       const assessment = await new ModelStepAssessor(model).assess(...args);
       if (injected) return assessment;
@@ -79,7 +86,7 @@ for (let sample = 0; sample < samples; sample++) for (const scenario of ['initia
   const input = '使用 ledger-math 处理已提供数据 A=17、B=29、C=5。只回答一行：合计=<三个值之和>；B-A=<差值>。不查询外部来源，不创建文件。';
   const start = performance.now();
   let run, errorCode;
-  try { run = await runs.executeConversation('fixture-owner', input); }
+  try { run = entry === 'direct' ? await runs.execute('fixture-owner', input) : await runs.executeConversation('fixture-owner', input); }
   catch (error) { errorCode = error?.code ?? 'unknown'; if (typeof error?.details?.runId === 'string') run = await runs.get('fixture-owner', error.details.runId); }
   const events = run ? await runs.events('fixture-owner', run.id) : [];
   await writeFile(resolve(directory, 'events.json'), JSON.stringify(events, null, 2));
@@ -88,7 +95,7 @@ for (let sample = 0; sample < samples; sample++) for (const scenario of ['initia
   const planningAttempts = events.filter(event => event.type === 'planning.turn.started').length;
   const planRejections = events.filter(event => /planning\..*(rejected|retry)/.test(event.type));
   const qualityPassed = run?.status === 'completed' && /^合计\s*[=:：]\s*51\s*[;；]\s*B\s*-\s*A\s*[=:：]\s*12[。.]?$/.test(run.output?.trim() ?? '');
-  const row = { sample, scenario, layout, modelKey, runId: run?.id, status: run?.status, errorCode, qualityPassed, fullAnswer: run?.output,
+  const row = { sample, scenario, layout, entry, modelKey, runId: run?.id, status: run?.status, errorCode, qualityPassed, fullAnswer: run?.output,
     durationMs: performance.now() - start, requests: started.length, successfulRequests: responses.length, startedRequests: started.length,
     inputTokens: responses.reduce((sum, item) => sum + (item.usage?.inputTokens ?? 0), 0), outputTokens: responses.reduce((sum, item) => sum + (item.usage?.outputTokens ?? 0), 0),
     usageCoverage: responses.length ? responses.filter(item => item.usage !== undefined).length / responses.length : 0,
@@ -103,7 +110,7 @@ for (let sample = 0; sample < samples; sample++) for (const scenario of ['initia
   database.close();
 }
 const percentile = (values, quantile) => [...values].sort((a,b) => a-b)[Math.ceil(values.length * quantile) - 1];
-const summary = Object.fromEntries(['initial', 'recovery'].map(scenario => {
+const summary = Object.fromEntries(scenarios.map(scenario => {
   const selected = rows.filter(row => row.scenario === scenario);
   return [scenario, { samples: selected.length, firstPlanPassRate: selected.filter(row => row.firstPlanPassed).length / selected.length,
     recoverySuccessRate: scenario === 'recovery' ? selected.filter(row => row.recoveryApplied && row.qualityPassed).length / selected.length : undefined,

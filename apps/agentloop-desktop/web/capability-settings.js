@@ -308,6 +308,10 @@ export function installCapabilitySettings({ api, element, refreshModels, status,
     const modal = el('section', undefined, 'runtime-detail-modal'); const panel = el('div', undefined, 'runtime-detail-panel'); modal.append(panel); body.append(modal);
     const heading = el('header', undefined, 'runtime-detail-modal-head'); const title = el('div'); title.append(el('strong', configuring ? `配置 ${runtime.displayName}` : runtime.displayName), el('p', configuring ? '此 Runtime 已停止。可选择扩展 Skill；MCP 由当前账号共享。' : `${runtime.isDefault ? '默认 · ' : ''}${runtime.status} · ${runtime.extensionSkillCount} 个扩展 Skill · ${runtime.mcpServerCount} 个 MCP`));
     const close = button('×', () => { runtimeDetail = undefined; target = undefined; dirty = false; return load(); }); close.classList.add('runtime-detail-close'); close.setAttribute('aria-label', '关闭 Runtime 详情'); heading.append(title, close); panel.append(heading);
+    if (runtime.executorVerification) {
+      const checked = runtime.executorVerification.checkedCommands.map(name => name === 'python3' ? 'Python' : name === 'node' ? 'Node.js' : name).join('、');
+      title.append(el('p', `执行环境启动检查已通过：${checked}。`));
+    }
     if (!configuring) { renderRuntimeReadOnly(panel, runtime); return; }
     const tabs = runtimeCapabilityTabs(panel, 'Runtime 扩展配置');
     const iconCard = cardInto(tabs.skills, 'Runtime 形象', '选择一个中国上古神兽作为这个 Runtime 的身份标识。保存后会同步到会话历史和对话流。');

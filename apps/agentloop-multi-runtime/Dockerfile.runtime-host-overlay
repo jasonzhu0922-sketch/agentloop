@@ -60,7 +60,9 @@ RUN npm install --workspace agentloop-multi-runtime --ignore-scripts --no-audit 
   && npm run build --workspace @zhujun/agentloop-memory \
   && npm run build --workspace @zhujun/agentloop-identity \
   && npm run build --workspace @zhujun/agentloop-connector-sdk \
-  && npm run build --workspace @zhujun/agentloop-local-runtime
+  && npm run build --workspace @zhujun/agentloop-local-runtime \
+  && npm run build:web --workspace agentloop-multi-runtime \
+  && cp apps/agentloop-multi-runtime/dist/web/user-app.js apps/agentloop-multi-runtime/web/user/app.js
 # Do not inherit the base image's default workdir: the Runtime Host package
 # script lives here, while some older local images use /app as their default.
 WORKDIR /app/apps/agentloop-multi-runtime

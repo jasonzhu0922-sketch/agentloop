@@ -1,4 +1,4 @@
-"""Normalize connector JSON inputs into the CSVs consumed by report code."""
+"""Normalize client JSON inputs into the CSVs consumed by report code."""
 from __future__ import annotations
 
 import csv

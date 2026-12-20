@@ -51,3 +51,22 @@ test("conversation Working Set is bounded to durable recent Runs and preserves r
   assert.deepEqual(workset?.recommendedCapabilities.skillIds, ["skill-report"]);
   assert.deepEqual(workset?.recommendedCapabilities.capabilityIds, ["workspace_artifact_write"]);
 });
+
+test('selected history catalogs include published Step and Run Results without changing the default recent view', async () => {
+  const { createRuntimeResult } = await import('../src/runtime/runtime-result.ts');
+  const step = createRuntimeResult({ kind: 'step', producer: { runId: 'old', planId: 'plan', stepId: 'source' }, value: 'detail missing from final', publication: { status: 'published' } });
+  const final = createRuntimeResult({ kind: 'run', producer: { runId: 'old' }, value: 'final summary', publication: { status: 'published' } });
+  const plan: any = { id: 'plan', goal: 'Old source', status: 'completed', selectedSkillIds: [], steps: [{ id: 'source', kind: 'leaf', status: 'completed', objective: 'Source detail', dependencies: [], skillIds: [], requiredCapabilities: [], executionBinding: {}, evidence: { publishedResult: step } }] };
+  const query = new RuntimeConversationWorkingSetQueryService({
+    runs: async () => Array.from({ length: 10 }, (_, i) => ({ id: i === 0 ? 'old' : `run-${i}`, ownerUserId: 'owner', conversationId: 'chat', input: 'Old source', status: 'completed' as const, createdAt: i })),
+    events: async () => [], outcome: async id => id === 'old' ? { status: 'completed', reasonCode: 'accepted', result: final } : undefined,
+    plan: async id => id === 'old' ? plan : undefined, reusableArtifacts: async () => [], turnResolution: () => undefined,
+    failedBoundary: () => undefined, sourceSummary: () => undefined, stepContext: () => undefined, resumeSuggestion: () => undefined,
+  });
+  assert.equal((await query.build('chat'))!.resultCards!.length, 0);
+  assert.deepEqual((await query.build('chat', { runIds: ['old'] }))!.resultCards!.map(c => c.result), [final.ref]);
+  const catalog = await query.build('chat', { runIds: ['old'], allResultCards: true });
+  assert.deepEqual(catalog!.resultCards!.map(c => c.result), [step.ref, final.ref]);
+  assert.ok(catalog!.resultCards!.every(c => c.payloadSha256));
+  assert.equal(await query.build('chat', { runIds: ['foreign'], allResultCards: true }), undefined);
+});

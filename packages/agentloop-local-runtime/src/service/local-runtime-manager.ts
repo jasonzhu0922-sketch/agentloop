@@ -68,6 +68,7 @@ export interface LocalRuntimeManagerOptions {
   readonly stateConfig?: LocalRuntimeHostOptions["stateConfig"];
   /** Trusted host opt-in; credentials are never exposed through configuration APIs. */
   readonly webSearch?: WebToolsOptions;
+  readonly executionLimits?: LocalRuntimeHostOptions["executionLimits"];
   readonly planningMaxTurns?: number;
   readonly stepMaxTurns?: number;
   readonly authorizeStorage?: (input: LocalRuntimeDeviceStorageInput) => Promise<void>;
@@ -149,6 +150,7 @@ export async function createLocalRuntimeManager(options: LocalRuntimeManagerOpti
     computerCommandEnvironment: options.computerCommandEnvironment, runEventLogSink: options.runEventLogSink,
     computerCommandSandbox: options.computerCommandSandbox,
     webToolsOptions: options.webSearch,
+    executionLimits: options.executionLimits,
     planningMaxTurns: options.planningMaxTurns, stepMaxTurns: options.stepMaxTurns,
     environment: options.bundledSkillDirectories === undefined ? {} : { AGENTLOOP_BUNDLED_SKILL_DIRECTORIES: options.bundledSkillDirectories.join(",") },
   }, modelConfigurations, connectors ?? options.connectors);

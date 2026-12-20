@@ -22,7 +22,7 @@
       </div>
     </aside>
     <main class="main">
-      <header class="topbar"><div class="topbar-left"><button id="navigation-toggle" class="icon-btn mobile-navigation" type="button" aria-label="展开会话导航" aria-expanded="false" aria-controls="sidebar">☰</button><div class="crumb">会话 / <b id="conversation-title">新对话</b></div></div><div class="topbar-right"><span id="active-runtime-badge" class="status-pill"><i class="status-dot"></i><span id="runtime-badge-name">本机 Runtime</span></span><button id="model-settings-mobile" class="artifact-head-button mobile-settings" type="button" aria-haspopup="dialog">模型设置</button><a class="artifact-head-button" href="/memory" target="_blank" rel="noopener">记忆查询 ↗</a><button id="details-toggle" class="artifact-head-button" type="button" aria-controls="details" aria-expanded="false">产物与事件</button></div></header>
+      <header class="topbar"><div class="topbar-left"><button id="navigation-toggle" class="icon-btn mobile-navigation" type="button" aria-label="展开会话导航" aria-expanded="false" aria-controls="sidebar">☰</button><div class="crumb">会话 / <b id="conversation-title">新对话</b></div></div><div class="topbar-right"><span id="active-runtime-badge" class="status-pill"><i class="status-dot"></i><span id="runtime-badge-name">本机 Runtime</span></span><button id="model-settings-mobile" class="artifact-head-button mobile-settings" type="button" aria-haspopup="dialog">模型设置</button></div></header>
       <div id="workspace" class="workspace">
         <section class="conversation" aria-label="本机对话工作区">
           <div id="conversation-scroll" class="conversation-scroll">
@@ -37,9 +37,9 @@
             </div>
           </form>
         </section>
-        <aside id="details" class="details artifact-workspace" aria-label="产物与事件" hidden>
+        <aside id="details" class="details artifact-workspace" aria-label="产物预览" hidden>
           <div class="details-head"><div><strong id="artifact-title">产物预览</strong><small id="artifact-subtitle">选择回复中的产物进行预览</small></div><div class="artifact-head-actions"><a id="artifact-download" class="artifact-head-button" hidden>下载</a><button id="artifact-maximize" class="artifact-head-button" type="button" aria-label="最大化产物区" aria-pressed="false">⛶</button><button id="details-close" class="artifact-head-button quiet" type="button" aria-label="隐藏产物区">×</button></div></div>
-          <div class="artifact-workspace-body"><div id="artifact-preview" class="desktop-artifact-preview" hidden></div><section class="desktop-artifact-picker"><h2 class="desktop-section-title">本次产物</h2><div id="artifacts" class="artifact-empty"><span class="artifact-empty-icon" aria-hidden="true">▧</span><strong>暂无产物</strong><p>任务生成的文件会在这里显示。普通回复不会作为文件产物。</p></div></section><details class="desktop-events"><summary>持久化事件</summary><pre id="events">尚无事件</pre></details></div>
+          <div class="artifact-workspace-body"><div id="artifact-preview" class="desktop-artifact-preview" hidden></div><section class="desktop-artifact-picker"><h2 class="desktop-section-title">本次产物</h2><div id="artifacts" class="artifact-empty"><span class="artifact-empty-icon" aria-hidden="true">▧</span><strong>暂无产物</strong><p>任务生成的文件会在这里显示。普通回复不会作为文件产物。</p></div></section></div>
         </aside>
       </div>
     </main>

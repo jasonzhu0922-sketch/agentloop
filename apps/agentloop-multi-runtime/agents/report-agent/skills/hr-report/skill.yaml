@@ -29,20 +29,14 @@ runtime:
   optional_capabilities: []
 tools:
   - skill.execute
-connectors:
-  - connector_id: hr-report-eplat
-    operations:
-      - latest-period
-      - resolve-organizations
-      - query-report
 artifacts:
   produces: ["*.html", "json", "markdown"]
   final_product: true
 sandbox_contract:
-  reads: [SKILL_PACKAGE_DIR, HR_REPORT_ENV_FILE, HR_REPORT_EPLAT_URL, HR_REPORT_EPLAT_CLIENT_ID, HR_REPORT_EPLAT_CLIENT_SECRET, HR_REPORT_EPLAT_DATA_MODE]
+  reads: [SKILL_PACKAGE_DIR, Runtime_materialized_Result_bundles]
   writes: []
 security:
-  credential_policy: runtime-private
+  credential_policy: platform-managed-mcp
   pii: false
   audit_required: true
   approval_required: false

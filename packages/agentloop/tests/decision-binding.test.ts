@@ -1,3 +1,4 @@
+import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
@@ -68,7 +69,7 @@ test("Skill manifest decision binding resolves selected label and identity into 
 });
 
 test("computer_run_command rejects a manifest operation with a substituted decision input before effect", () => {
-  const commandTool: RuntimeTool = {
+  const commandTool: RuntimeTool = { capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"), 
     name: "computer_run_command",
     description: "command",
     inputSchema: { type: "object" },

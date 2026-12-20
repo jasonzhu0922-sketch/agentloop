@@ -1,0 +1,3 @@
+import{registerHooks}from'node:module';import{readFileSync,existsSync}from'node:fs';import{fileURLToPath,pathToFileURL}from'node:url';import{join,relative}from'node:path';
+const root='/Users/zhujun/coding/agentloop',before=new URL('./before/',import.meta.url).pathname;
+registerHooks({resolve(s,c,n){if(s==='@zhujun/agentloop')return{url:pathToFileURL(root+'/packages/agentloop/src/index.ts').href,shortCircuit:true};return n(s,c);},load(u,c,n){const r=n(u,c);if(!u.startsWith('file:'))return r;const p=fileURLToPath(u),rel=p.startsWith('/Users/zhujun/coding/data-agent/src/')?'consumer-data-agent/src/'+relative('/Users/zhujun/coding/data-agent/src',p):relative(root,p),f=join(before,rel);return existsSync(f)?{...r,source:readFileSync(f,'utf8')}:r;}});

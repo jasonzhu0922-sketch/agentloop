@@ -1,6 +1,7 @@
 import { fixtureObservation } from "./runtime-test-helpers.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
+import { deriveDecisionWorkingSet } from "../src/runtime/decision-working-set.ts";
 import { deriveCurrentDecisionView, projectCurrentDecisionView } from "../src/runtime/current-decision-view.ts";
 import { createCanonicalRunState, type CanonicalGoalGap } from "../src/runtime/canonical-run-state.ts";
 import { understandTask } from "../src/runtime/task-intent.ts";
@@ -10,7 +11,7 @@ import type { RuntimeResultBinding } from "../src/runtime/runtime-result.ts";
 
 test("bound Result consumption drives the same current decision before and after rejection or recovery", () => {
   const data = input();
-  data.evidence = { ...data.evidence, nextAction: "submit_completion_candidate", missingToolEvidenceKinds: [] };
+  data.evidence = { ...data.evidence, missingToolEvidenceKinds: [] };
   data.context.canonicalState.gaps = [gap({ missingEvidenceKinds: [] })];
   const binding: RuntimeResultBinding = { schema: "agentloop.resultBinding/v1", relation: "dependency",
     result: { schema: "agentloop.resultRef/v1", resultId: "rr_11111111-1111-4111-8111-111111111111" } };
@@ -25,13 +26,13 @@ test("bound Result consumption drives the same current decision before and after
     }
     for (const toolEvidence of [[], [observe(other)], [observe(binding.result, true)]]) {
       const view = deriveCurrentDecisionView({ ...data, resultBindings, toolEvidence });
-      assert.equal(view.nextAction, "read_bound_results");
+      assert.equal(view.candidateReadiness.blockedBy.includes("unread_results"), true);
       assert.deepEqual(view.currentGap.unreadResultRefs, [binding.result]);
       assert.deepEqual(projectCurrentDecisionView(view).contract.resultBindings, resultBindings);
     }
     const read = deriveCurrentDecisionView({ ...data, resultBindings, toolEvidence: [observe()] });
     assert.deepEqual(read.currentGap.unreadResultRefs, []);
-    assert.equal(read.nextAction, "revise_completion_candidate", "consumption does not close a semantic assessment gap");
+    assert.equal(read.currentGap.assessmentGaps.length, 1, "consumption does not close a semantic assessment gap");
     assert.equal(read.currentGap.assessmentGaps[0].status, "open");
     data.context.canonicalState.revision++;
     const resumed = deriveCurrentDecisionView({ ...data, resultBindings, toolEvidence: [observe()] });
@@ -47,10 +48,10 @@ test("available prior Plan Results do not manufacture a dependency for an indepe
   const view = deriveCurrentDecisionView({ ...data, resultBindings });
   assert.deepEqual(view.contract.resultBindings, resultBindings);
   assert.deepEqual(view.currentGap.unreadResultRefs, []);
-  assert.equal(view.nextAction, "produce_artifact");
+  assert.equal(view.currentGap.assessmentGaps.length, 0);
 });
 
-function evidence(nextAction: string): any {
+function evidence(): any {
   return {
     schema: "agentloop.runtimeStepEvidenceState/v1",
     requiredEvidenceKinds: ["artifact_path", "artifact_acceptance"],
@@ -61,7 +62,7 @@ function evidence(nextAction: string): any {
       deliverableArtifacts: [], processArtifacts: [] },
     knownArtifacts: [], processArtifacts: [], recentActionableDiagnostic: false,
     recentComputationBindingMismatch: false, recentPatchPreconditionFailure: false,
-    nextAction, evidenceProducingToolNames: ["computer_run_command"], exploratoryToolNames: [], instruction: "execute current source",
+    evidenceProducingToolNames: ["computer_run_command"], instruction: "execute current source",
   };
 }
 
@@ -74,7 +75,7 @@ function input(revision = 1): any {
       understanding: understandTask({ objective: "Build the requested result" }), now: 1 }),
       stateId: "state", revision, plan: { id: "plan", version: 1 } }, stepId: "build" },
     stepSemanticFrame: { stepId: "build", phaseRole: "artifact_production", evidenceMode: "produce_without_external_evidence", completionBoundary: ["artifact_path", "artifact_acceptance"] },
-    evidence: evidence("produce_artifact"),
+    evidence: evidence(),
     workProducts: {
       observations: {
         schema: "agentloop.workProductObservations/v1", runId: "run-1", workspaceId: "workspace", throughSeq: 4,
@@ -117,7 +118,7 @@ test("only the current bound version exposes its registration for completion", (
 
 test("a diagnostic bound to a superseded version is historical and cannot replace current nextAction", () => {
   const view = deriveCurrentDecisionView(input());
-  assert.equal(view.nextAction, "produce_artifact");
+  assert.equal(view.currentGap.assessmentGaps.length, 0);
   assert.equal(view.workProducts.diagnostics[0].applicability, "historical");
   assert.equal(view.workProducts.diagnostics[0].binding, "declared_version");
   assert.equal(view.workProducts.objects[0].currentVersionId, "v2");
@@ -177,13 +178,13 @@ test("writing auxiliary source preserves the assessed evidence gap without inven
   }] });
   const view = deriveCurrentDecisionView(data);
   const projection = projectCurrentDecisionView(view);
-  assert.equal(view.nextAction, "resolve_evidence_gap");
+  assert.equal(view.candidateReadiness.blockedBy.includes("recovery_decision"), true);
   assert.equal(view.currentGap.assessmentGaps[0].status, "open");
   assert.deepEqual(view.currentGap.assessmentGaps[0].missingEvidenceKinds, ["source_summary"]);
   assert.equal(projection.evidence?.pendingComputation, undefined);
-  for (const [suggestedAction, expected] of [["fail", "stop"], ["ask_user", "request_input"], ["revise_plan", "revise_plan"]] as const) {
+  for (const suggestedAction of ["fail", "ask_user", "revise_plan"] as const) {
     data.context.canonicalState.gaps = [gap({ suggestedAction })];
-    assert.equal(deriveCurrentDecisionView(data).nextAction, expected);
+    assert.equal(Object.hasOwn(projectCurrentDecisionView(deriveCurrentDecisionView(data)).currentGap.assessmentGaps[0], "suggestedAction"), false);
   }
 });
 
@@ -194,29 +195,26 @@ test("canonical assessment gaps remain visible after receipt prerequisites are s
   const before = deriveCurrentDecisionView(data);
   assert.deepEqual(before.currentGap.receipts.missingRequiredEvidenceKinds, []);
   assert.equal(before.currentGap.assessmentGaps[0].unmetCriteria?.[0].criterionId, "requested_fact");
-  assert.equal(before.nextAction, "resolve_evidence_gap");
+  assert.equal(before.currentGap.assessmentGaps.length, 1);
   const after = deriveCurrentDecisionView({ ...data, toolEvidence: [{ toolCallId: "new-read", toolName: "read_source", result: "new observation", isError: false }] });
-  assert.equal(after.nextAction, "resolve_evidence_gap", "new observations require assessment before closing a goal gap");
+  assert.equal(after.currentGap.assessmentGaps.length, 1, "new observations require assessment before closing a goal gap");
   const projection = projectCurrentDecisionView(after);
-  assert.equal(projection.evidence?.receiptNextAction, "submit_completion_candidate");
-  assert.equal(projection.nextAction, "resolve_evidence_gap");
+  assert.ok(!Object.hasOwn(projection.evidence!, "receiptNextAction"));
+  assert.equal(Object.hasOwn(projection, "nextAction"), false);
   data.context.canonicalState.gaps = [gap({ status: "resolved", resolvedAt: 3 })];
-  assert.equal(deriveCurrentDecisionView(data).nextAction, "submit_completion_candidate");
+  assert.equal(deriveCurrentDecisionView(data).currentGap.assessmentGaps.length, 0);
 });
 
 test("canonical gap direction distinguishes evidence, synthesis, plan revision and input without borrowing other steps' gaps", () => {
   const data = input();
   data.context.canonicalState.gaps = [gap({ stepId: "other-step" }), gap({ status: "resolved" })];
-  assert.equal(deriveCurrentDecisionView(data).nextAction, "produce_artifact");
-  for (const [overrides, expected] of [
-    [{ stepId: "retired-step", repairScopeStepIds: ["build"] }, "resolve_evidence_gap"],
-    [{ missingEvidenceKinds: [] }, "revise_completion_candidate"],
-    [{ suggestedAction: "revise_plan" }, "revise_plan"],
-    [{ suggestedAction: "ask_user" }, "request_input"],
-    [{ suggestedAction: "fail" }, "stop"],
-  ] as const) {
+  assert.equal(deriveCurrentDecisionView(data).currentGap.assessmentGaps.length, 0);
+  for (const overrides of [{ stepId: "retired-step", repairScopeStepIds: ["build"] },
+      { missingEvidenceKinds: [] }, { suggestedAction: "revise_plan" }, { suggestedAction: "ask_user" }, { suggestedAction: "fail" }]) {
     data.context.canonicalState.gaps = [gap(overrides)];
-    assert.equal(deriveCurrentDecisionView(data).nextAction, expected);
+    const frame = projectCurrentDecisionView(deriveCurrentDecisionView(data));
+    assert.equal(frame.currentGap.assessmentGaps.length, 1);
+    assert.equal(Object.hasOwn(frame, "nextAction"), false);
   }
 });
 
@@ -227,25 +225,29 @@ test("an admitted repair follows its current stage while the shared Gap stays op
   };
   data.context.canonicalState.gaps = [gap({ stepId: "facts", suggestedAction: "revise_plan", missingEvidenceKinds: ["source_summary"],
     repairAttempts: 1, repairStepIds: ["original", "facts", "build"], repairScopeStepIds: ["facts", "build"] })];
+  const progress = () => deriveDecisionWorkingSet({ runId: data.runId, currentView: deriveCurrentDecisionView(data), messages: [] }).view.progress!;
   const producing = deriveCurrentDecisionView(data);
-  assert.equal(producing.nextAction, "produce_artifact");
+  assert.equal(progress().state, "continue");
+  assert.equal(producing.candidateReadiness.readyForAssessment, false);
   assert.deepEqual(producing.currentGap.repairInProgressGapIds, ["gap"]);
   assert.equal(producing.currentGap.assessmentGaps[0].status, "open");
   assert.deepEqual(producing.currentGap.assessmentGaps[0].missingEvidenceKinds, ["source_summary"]);
-  data.evidence = { ...data.evidence, nextAction: "submit_completion_candidate", missingToolEvidenceKinds: [] };
+  data.evidence = { ...data.evidence, missingToolEvidenceKinds: [] };
   const ready = deriveCurrentDecisionView(data);
-  assert.equal(ready.nextAction, "submit_completion_candidate");
+  assert.equal(Object.hasOwn(projectCurrentDecisionView(ready).currentGap.assessmentGaps[0], "suggestedAction"), false);
   assert.deepEqual(ready.candidateReadiness, { readyForAssessment: true, blockedBy: [] });
+  assert.equal(progress().state, "ready_for_assessment");
   assert.equal(ready.currentGap.assessmentGaps[0].status, "open", "readiness never closes the assessed GoalGap");
   for (const suggestedAction of ["ask_user", "fail", "repair_leaf"] as const) {
     data.context.canonicalState.gaps = [{ ...data.context.canonicalState.gaps[0], suggestedAction }];
-    assert.equal(deriveCurrentDecisionView(data).nextAction, "submit_completion_candidate");
+    assert.equal(deriveCurrentDecisionView(data).candidateReadiness.readyForAssessment, true);
   }
   data.context.canonicalState.gaps = [{ ...data.context.canonicalState.gaps[0], suggestedAction: "revise_plan" }];
   // A rejection during this repair requires a new decision, not permanent
   // exemption from the same canonical Gap.
   data.context.canonicalState.steps.build.status = "repairable";
-  assert.equal(deriveCurrentDecisionView(data).nextAction, "revise_plan");
+  assert.equal(progress().state, "recovery_required");
+  assert.equal(deriveCurrentDecisionView(data).candidateReadiness.blockedBy.includes("recovery_decision"), true);
   assert.deepEqual(deriveCurrentDecisionView(data).currentGap.repairInProgressGapIds, []);
 });
 

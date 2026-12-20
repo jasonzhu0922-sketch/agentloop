@@ -837,7 +837,32 @@ export class ControlPlaneStore implements ControlPlaneRepository {
 
   async authorizeAttachment(assignmentId: string, attachmentId: string): Promise<void> {
     const row = await this.database.prepare("SELECT t.resource_refs_json FROM mr_tasks t JOIN mr_assignments a ON a.task_id = t.id WHERE a.id = ?").get<{ resource_refs_json: string }>(assignmentId);
-    if (!row || !(JSON.parse(row.resource_refs_json) as PortableResourceRef[]).some(ref => ref.attachmentId === attachmentId)) throw new PlatformError("attachment_binding_denied", 403);
+    if (row && (JSON.parse(row.resource_refs_json) as PortableResourceRef[]).some(ref => ref.attachmentId === attachmentId)) return;
+    const pending = await this.database.prepare("SELECT attachment_ids_json FROM mr_human_loop_resource_imports WHERE assignment_id = ? AND expires_at > ?")
+      .all<{ attachment_ids_json: string }>(assignmentId, Date.now());
+    if (!pending.some(row => (JSON.parse(row.attachment_ids_json) as string[]).includes(attachmentId))) throw new PlatformError("attachment_binding_denied", 403);
+  }
+
+  async prepareHumanLoopResourceImport(assignmentId: string, requestId: string, revision: number, attachmentIds: readonly string[]): Promise<void> {
+    if (!attachmentIds.length || attachmentIds.length > 20 || new Set(attachmentIds).size !== attachmentIds.length) throw new PlatformError("invalid_planning_resources", 400);
+    const insert = "INSERT INTO mr_human_loop_resource_imports(assignment_id, request_id, request_revision, attachment_ids_json, expires_at) VALUES (?, ?, ?, ?, ?)";
+    const refs = JSON.stringify(attachmentIds), now = Date.now(), expires = now + Math.max(60_000, attachmentIds.length * 35_000);
+    await this.database.transaction(async () => {
+      await this.database.prepare(sqlForDialect(this.database.dialect, {
+        sqlite: `${insert} ON CONFLICT DO NOTHING`, postgres: `${insert} ON CONFLICT DO NOTHING`,
+        tidb: `${insert} ON DUPLICATE KEY UPDATE assignment_id = assignment_id`,
+      })).run(assignmentId, requestId, revision, refs, expires);
+      await this.database.prepare("UPDATE mr_human_loop_resource_imports SET attachment_ids_json = ?, expires_at = ? WHERE assignment_id = ? AND request_id = ? AND request_revision = ? AND expires_at <= ?")
+        .run(refs, expires, assignmentId, requestId, revision, now);
+      const current = await this.database.prepare("SELECT attachment_ids_json FROM mr_human_loop_resource_imports WHERE assignment_id = ? AND request_id = ? AND request_revision = ?")
+        .get<{ attachment_ids_json: string }>(assignmentId, requestId, revision);
+      if (current?.attachment_ids_json !== refs) throw new PlatformError("planning_input_submission_in_flight", 409);
+    });
+  }
+
+  async finishHumanLoopResourceImport(assignmentId: string, requestId: string, revision: number): Promise<void> {
+    await this.database.prepare("DELETE FROM mr_human_loop_resource_imports WHERE assignment_id = ? AND request_id = ? AND request_revision = ?")
+      .run(assignmentId, requestId, revision);
   }
 
   async authorizeConversation(tenantId: string, userId: string, conversationId: string, agentId?: string): Promise<AgentExecutionScope> {

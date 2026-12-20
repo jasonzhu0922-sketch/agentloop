@@ -107,3 +107,28 @@ test("repeated or reordered observations derive from formal records without accu
   assert.equal(observe({ requests, currentSources: [] }).counts.readyMetadata, 0);
   assert.equal(observe({ requests }).counts.readyMetadata, 1);
 });
+
+test("unavailable shadow reads preserve the actual resolver/HIL control outcome", async t => {
+  const database = new AppDatabase(":memory:");
+  t.mock.method(HumanLoopRepository.prototype, "list", async () => { throw new Error("private-database-failure"); });
+  let modelCalls = 0;
+  const runs = new RunService({ database, skills: new SkillService(database), modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async invocation => {
+      modelCalls++;
+      assert.ok(!JSON.stringify(invocation).includes("decisionInputObservation"));
+      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "input", name: "clarify_goal", arguments: {
+        subject: "Required source", question: "Upload the specified original.",
+        rationale: "The requested transformation needs the original.", answer: { originalFiles: "unspecified" },
+      } }] };
+    } }) });
+  t.after(async () => { await runs.closeRunEvents(); await database.close(); });
+  const run = await runs.executeConversation("owner", "Transform the specified original document.");
+  assert.equal(modelCalls, 1);
+  assert.equal((await runs.currentHumanLoop("owner", run.id))?.status, "open");
+  const events = await runs.events("owner", run.id);
+  const unavailable = events.filter(event => event.type === "context.decision_inputs.unavailable");
+  assert.equal(unavailable.length, 1);
+  assert.equal(unavailable[0]!.data.purpose, "intent");
+  assert.equal(unavailable[0]!.data.boundary, "prepared");
+  assert.ok(!JSON.stringify(unavailable).includes("private-database-failure"));
+  assert.ok(!events.some(event => event.type === "run.failed"));
+});

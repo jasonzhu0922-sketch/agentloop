@@ -52,6 +52,7 @@ export interface RuntimeHostRunPort {
 }
 
 export interface RuntimeHostRun {
+  readonly conversationId?: string;
   readonly usage?: import("../../shared/contracts.ts").RuntimeRunUsage;
   readonly id: string;
   readonly status: "running" | "completed" | "failed" | "cancelled";

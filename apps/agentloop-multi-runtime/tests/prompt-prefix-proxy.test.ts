@@ -45,7 +45,7 @@ test("a valid request enlarged past 16 MiB only by sections uses the complete le
   assert.equal(sent.invocation.runtimeContext.promptSections, undefined);
 });
 
-for (const layout of ["stable-prefix-v1", "history-prefix-v1"] as const) test(`${layout}: authenticated HTTP Host validates sections before provider execution and returns actual adopted layout and cache usage`, async t => {
+for (const layout of ["stable-prefix-v1", "history-prefix-v1", "history-prefix-v2"] as const) test(`${layout}: authenticated HTTP Host validates sections before provider execution and returns actual adopted layout and cache usage`, async t => {
   const { once } = await import("node:events");
   const { createRuntimeHostHttpServer } = await import("../src/runtime-host/api/runtime-host-api.ts");
   const { LlmProviderRegistry } = await import("@zhujun/agentloop");
@@ -57,11 +57,11 @@ for (const layout of ["stable-prefix-v1", "history-prefix-v1"] as const) test(`$
     const body = JSON.parse(String(init?.body));
     assert.equal(body.promptLayout, undefined);
     assert.match(body.messages.map((message: any) => message.content).join("\n"), /exact current authority/);
-    if (layout === "history-prefix-v1") assert.equal(body.messages.at(-1).role, "system");
+    if (layout.startsWith("history-prefix-")) assert.equal(body.messages.at(-1).role, "system");
     return new Response('data: {"choices":[{"index":0,"delta":{"content":"OK"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":1,"prompt_tokens_details":{"cached_tokens":0}}}\n\ndata: [DONE]\n\n', { headers: { "content-type": "text/event-stream" } });
   });
   const registry = LlmProviderRegistry.fromConfigObject({ defaultProvider: "test", defaultModelKey: "model", providers: { test: { kind: "openai-compatible", baseUrl: "https://synthetic-provider.example.test/v1", apiKey: "fixture-key", defaultModel: "fixture" } }, models: { model: { providerKey: "test", providerModel: "fixture", promptLayout: "legacy" } } });
-  const server = createRuntimeHostHttpServer({} as never, { dispatchToken: "test-private-transport", providers: registry, models: [{ key: "model", displayName: "Model", supportsRuntimePromptLayout: true, supportedPromptLayouts: ["legacy", "stable-prefix-v1", "history-prefix-v1"] }] });
+  const server = createRuntimeHostHttpServer({} as never, { dispatchToken: "test-private-transport", providers: registry, models: [{ key: "model", displayName: "Model", supportsRuntimePromptLayout: true, supportedPromptLayouts: ["legacy", "stable-prefix-v1", "history-prefix-v1", "history-prefix-v2"] }] });
   t.after(() => new Promise<void>((resolve, reject) => { server.close(error => error ? reject(error) : resolve()); server.closeAllConnections(); }));
   server.listen(0, "127.0.0.1"); await once(server, "listening");
   const endpoint = `http://127.0.0.1:${(server.address() as any).port}`;
@@ -89,4 +89,20 @@ for (const runtimeAware of [false, true]) test(`Runtime policy negotiation prese
   assert.equal(sent.invocation.runtimeContext.promptSections !== undefined, runtimeAware);
   assert.equal(sent.invocation.runtimeContext.content, content);
   assert.equal(result.promptDiagnostics?.fallbackReason, runtimeAware ? undefined : "peer_legacy_only");
+});
+
+test("a v1 Host receives complete legacy content for an explicit v2 request", async t => {
+  let sent: any;
+  t.mock.method(globalThis, "fetch", async (url: unknown, init?: RequestInit) => {
+    if (String(url).endsWith("/v1/models")) return Response.json({ models: [{ key: "model", displayName: "Model",
+      supportsRuntimePromptLayout: true, supportedPromptLayouts: ["legacy", "stable-prefix-v1", "history-prefix-v1"] }] });
+    sent = JSON.parse(String(init?.body));
+    return new Response(JSON.stringify({ type: "result", response: { content: "OK", toolCalls: [], finishReason: "stop",
+      promptDiagnostics: { promptLayout: "legacy", attempts: [] } } }) + "\n");
+  });
+  const result = await new HttpRuntimeControl("https://private-host.example.test").completeModel("model", { ...invocation, promptLayout: "history-prefix-v2" });
+  assert.equal(sent.invocation.promptLayout, undefined);
+  assert.equal(sent.invocation.runtimeContext.promptSections, undefined);
+  assert.equal(sent.invocation.runtimeContext.content, content);
+  assert.equal(result.promptDiagnostics?.fallbackReason, "peer_legacy_only");
 });

@@ -2,19 +2,98 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm, mkdir, writeFile, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createHash } from "node:crypto";
 import test from "node:test";
-import { AppDatabase, runtimePersistence, removeSkillPackage, type ModelAdapter, type ModelInvocation } from "@zhujun/agentloop";
+import { AppDatabase, RedisRuntimeRecords, RuntimeRedisClient, runtimePersistence, removeSkillPackage, type ModelAdapter, type ModelInvocation } from "@zhujun/agentloop";
 import { createAgentRuntime } from "../src/platform/runtime-factory.ts";
 import type { AgentModule } from "../src/platform/agent-module.ts";
 
 import { model } from "./fixtures/platform-synthetic-model.ts";
+
+for (const storage of ["sqlite", ...(process.env.AGENTLOOP_TEST_REDIS_URL ? ["redis"] : [])])
+test(`${storage} Host preserves a required user decision and current protocol when reopened`, async () => {
+  const root = await mkdtemp(join(tmpdir(), "host-waiting-input-")), db = new AppDatabase(":memory:");
+  const state = storage === "redis"
+    ? await RedisRuntimeRecords.open(new RuntimeRedisClient(process.env.AGENTLOOP_TEST_REDIS_URL!), { prefix: `host-input:{${createHash("sha256").update(root).digest("hex")}}` })
+    : runtimePersistence(db);
+  const binding = { agentId: "input-agent", releaseId: "r1", runtimeId: "input-host", storageDomainId: "input-domain", protocolVersion: 2 as const };
+  let resolverCalls = 0;
+  const adapter: ModelAdapter = { limits: model.limits, complete: async input => {
+    if (input.tools.some(tool => tool.name === "resolve_conversation_turn") && ++resolverCalls === 1) return {
+      content: "", finishReason: "tool_calls", toolCalls: [{ id: "question", name: "clarify_goal", arguments: {
+        subject: "确认开始", question: "现在开始问候吗？",
+        rationale: "用户要求先确认再开始。", answer: { acceptLabel: "开始问候", rejectLabel: "取消" },
+      } }],
+    };
+    return model.complete(input);
+  } };
+  const create = () => createAgentRuntime({ runtimeId: binding.runtimeId, state, catalogue: db, namespace: "host-input",
+    workspaceRoot: join(root, "workspace"), archiveRoot: join(root, "archive"),
+    skillOptions: { skillDirectories: [], packageStoreRoot: join(root, "skills") },
+    runOptions: { modelFactory: () => adapter, modelKeys: ["fixture"], requireExplicitModel: true },
+    // Reconciliation uses hot Run records, independently of SQL history export.
+    ...(storage === "redis" ? { historyConfig: { url: "postgresql://127.0.0.1:1/unavailable", timeoutMs: 30 } } : {}),
+    maxConcurrentRuns: 1, attachmentToken: "unused", resourceImporter: () => ({ importForRun: async () => [] }),
+    module: { manifest: { schema: "agentloop.agentManifest/v1", agentId: binding.agentId, displayName: "Input Agent", description: "Input boundary", capabilities: [] }, prepare: () => ({}) },
+    deployment: { ...binding, endpoint: "http://fixture", serviceTokenEnv: "FIXTURE", modelKeys: ["fixture"], capabilities: [] },
+    release: { schema: "agentloop.agentRelease/v1", agentId: binding.agentId, releaseId: "r1", module: { specifier: "fixture", sha256: "1".repeat(64) }, kernel: "fixture", skills: "none", python: "none", executionConfig: "fixture", modelKeys: ["fixture"] },
+    authorize: async () => {},
+  });
+  let runtime: Awaited<ReturnType<typeof create>> | undefined;
+  try {
+    runtime = await create();
+    assert.equal(runtime.executorVerification.executorId, binding.runtimeId);
+    assert.equal(runtime.executorVerification.backend, "sandbox");
+    assert.deepEqual(runtime.runs.executorBinding, { id: binding.runtimeId, backend: "sandbox" });
+    await runtime.history.worker?.close();
+    const accepted = await runtime.host.dispatch({ schema: "agentloop.runtimeDispatch/v2", binding,
+      subject: { tenantId: "tenant", userId: "user" }, assignmentId: "question-assignment", dispatchKey: "question-dispatch",
+      conversationId: "question-conversation", input: "先问我是否开始，再给我一句问候。", allowDangerousTools: false, requestedModelKey: "fixture", resourceRefs: [] });
+    await runtime.runs.whenRunIdle(accepted.remoteRunId);
+    const owner = (await state.records.find("runs", { id: accepted.remoteRunId }))[0]!.owner_user_id;
+    const request = await runtime.host.currentHumanLoop(accepted.remoteRunId); assert.ok(request);
+    assert.equal(await runtime.canRetire(), false);
+    assert.equal(await runtime.runs.reconcileInterruptedRuns(await runtime.ledger.ownedRunIds()), 0);
+    assert.equal((await runtime.runs.get(owner, accepted.remoteRunId)).status, "running");
+    // Restart the composition root with its durable HIL and executor ledger.
+    await runtime.runs.closeRunEvents(); await runtime.maintenance.close(); await runtime.history.close();
+    // Real startup ledger can contain both terminal and interrupted retired Runs.
+    for (const id of ["retired-live", "retired-finished"]) {
+      await state.records.insert("runs", { id, owner_user_id: owner, depth: 0, allow_dangerous_tools: 0, input: "old development request",
+        output: "old evidence", status: id === "retired-live" ? "running" : "completed", created_at: 1 });
+      await state.records.insert("runtime_executors", { remote_run_id: id, runtime_id: binding.runtimeId, dispatch_key: id, owner_user_id: owner, accepted_at: 1 });
+    }
+    runtime = await create();
+    await runtime.history.worker?.close();
+    assert.equal((await runtime.runs.get(owner, "retired-live")).status, "failed");
+    assert.equal((await state.records.find("runs", { id: "retired-live" }))[0].error_code, "RETIRED_EXECUTION_PROTOCOL");
+    assert.equal((await runtime.runs.get(owner, "retired-live")).output, "old evidence");
+    assert.equal((await runtime.runs.get(owner, "retired-finished")).status, "completed");
+    assert.equal(await runtime.ledger.activeRunCount(), 0); // HIL releases its slot; retired work also holds none.
+    assert.equal((await runtime.host.currentHumanLoop(accepted.remoteRunId))?.id, request.id);
+    assert.equal((await runtime.runs.get(owner, accepted.remoteRunId)).status, "running");
+    assert.equal(await runtime.runs.reconcileInterruptedRuns(await runtime.ledger.ownedRunIds()), 0);
+    await runtime.host.respondHumanLoop(accepted.remoteRunId, request.id, { value: true, expectedRevision: request.revision });
+    await runtime.runs.whenRunIdle(accepted.remoteRunId);
+    assert.equal((await runtime.runs.get(owner, accepted.remoteRunId)).status, "completed");
+    const canonical = (await state.records.find("canonical_run_states", { run_id: accepted.remoteRunId }))[0];
+    assert.equal(JSON.parse(canonical.state_json).executionProtocol.planningDraft, "v2");
+    const events = await runtime.runs.events(owner, accepted.remoteRunId);
+    assert.ok(!events.some(event => ["action.interrupted", "run.failed", "run.checkpoint_created"].includes(event.type)));
+    assert.equal((await state.records.find("runs")).length, 3);
+  } finally {
+    await runtime?.runs.closeRunEvents(); await runtime?.maintenance.close(); await runtime?.history.close();
+    if (storage === "redis") await (state as RedisRuntimeRecords).close();
+    await db.close(); await rm(root, { recursive: true, force: true });
+  }
+});
 
 test("public factory assembles a third module on the real Kernel, isolates tenant actors and drains", async () => {
   const root = await mkdtemp(join(tmpdir(), "agent-platform-factory-")); const db = new AppDatabase(":memory:");
   const binding = { agentId: "third-module", releaseId: "r1", runtimeId: "third-host", storageDomainId: "private-domain", protocolVersion: 2 as const };
   let prepares = 0;
   const module: AgentModule = { manifest: { schema: "agentloop.agentManifest/v1", agentId: binding.agentId, displayName: "Synthetic third", description: "Synthetic test", capabilities: [] },
-    prepare: () => { prepares++; return { runOptions: { systemPrompt: "Reply to synthetic fixtures truthfully." }, selectSkills: async (_subject, skills) => skills }; } };
+    prepare: () => { prepares++; return { runOptions: { systemPrompt: "Reply to synthetic fixtures truthfully." } }; } };
   const runtime = await createAgentRuntime({ runtimeId: binding.runtimeId, state: runtimePersistence(db), catalogue: db, namespace: "fixture", workspaceRoot: join(root, "workspace"), archiveRoot: join(root, "archive"),
     skillOptions: { skillDirectories: [], packageStoreRoot: join(root, "skills") }, runOptions: { modelFactory: () => model, modelKeys: ["fixture"], requireExplicitModel: true, promptLayout: "history-prefix-v1" }, maxConcurrentRuns: 2, attachmentToken: "fixture-unused", module, deployment: { ...binding, endpoint: "http://fixture", serviceTokenEnv: "FIXTURE_TOKEN", modelKeys: ["fixture"], capabilities: [] },
     release: { schema: "agentloop.agentRelease/v1", agentId: binding.agentId, releaseId: "r1", module: { specifier: "fixture", sha256: "1".repeat(64) }, kernel: "fixture", skills: "none", python: "none", executionConfig: "fixture", modelKeys: ["fixture"] }, authorize: async () => {}, resourceImporter: () => ({ importForRun: async () => [] }),

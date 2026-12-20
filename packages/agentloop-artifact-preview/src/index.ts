@@ -105,6 +105,7 @@ export interface OpenArtifactPreviewOptions {
   readonly artifact: PreviewArtifact;
   readonly fetchBytes: () => Promise<Blob>;
   readonly fetchStructuredPreview: () => Promise<StructuredArtifactPreview>;
+  readonly maximized?: boolean;
   readonly renderMarkdown?: (text: string) => string;
   readonly document?: Document;
 }
@@ -193,6 +194,10 @@ markdown.use({
     },
   },
   tokenizer: {
+    del(source) {
+      // Single tildes are literal in data such as temperature ranges.
+      return source.startsWith("~~") ? false : undefined;
+    },
     emStrong(source, maskedSource) {
       // Marked masks closing delimiters but checks opening ones in the raw
       // source. A protected opening star must not consume a later real closer.
@@ -202,9 +207,9 @@ markdown.use({
   },
 });
 
-/** Renders safe GFM with literal intraword single asterisks for data fidelity. */
-export function renderMarkdown(raw: unknown): string {
-  return markdown.parse(String(raw ?? ""), { async: false });
+/** Renders safe GFM with literal intraword single asterisks and single tildes. */
+export function renderMarkdown(raw: unknown, { breaks = false }: { breaks?: boolean } = {}): string {
+  return markdown.parse(String(raw ?? ""), { async: false, breaks });
 }
 
 /** A bounded declarative chart surface: no model-supplied markup or executable options. */
@@ -389,6 +394,7 @@ export function openArtifactPreview(options: OpenArtifactPreviewOptions): Artifa
   const download = button(document, "下载", "artifact-open");
   const maximize = button(document, "⛶", "preview-maximize");
   maximize.setAttribute("aria-label", "最大化预览");
+  if (options.maximized) setArtifactPreviewMaximized(backdrop, dialog, maximize, true);
   const closeButton = button(document, "×", "preview-close");
   closeButton.setAttribute("aria-label", "关闭预览");
   actions.append(download, maximize, closeButton);

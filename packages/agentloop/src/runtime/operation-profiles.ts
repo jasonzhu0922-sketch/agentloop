@@ -52,7 +52,7 @@ const OPERATION_PROFILES: readonly OperationProfile[] = [
       "For user-authorized visible spreadsheet directories, use visible_index_directory spreadsheetProfile first, then visible_extract_tables for bounded structured table evidence when available.",
       "For large spreadsheets, tables, logs, or metric dumps, create one durable structured extraction artifact in the workspace, such as JSON or Markdown, with counts, fields, source ranges, and hashes.",
       "Use that artifact for reasoning and reporting. Do not repeatedly print overlapping raw rows to stdout with only formatting, truncation length, or row-window changes.",
-      "For count, grouping, ranking, distribution, or numeric aggregate questions, derive the statistic from the structured artifact with the aggregate Tool and state its coverage. Treat the result as input to the requested deliverable, not as a substitute for delivering and accepting that artifact.",
+      "Choose the grouping keys, entity identifiers and filters that match the observation unit and the comparison population before aggregating.",
       "If a command returns stdoutRef or stderrRef, inspect the referenced workspace file and sha256 instead of rerunning an overlapping command solely to recover prior output.",
       "Complete only the current Plan step's objective and success criteria. Do not create a downstream report, rewrite, or delivery artifact unless this step explicitly requires it.",
     ],
@@ -227,7 +227,7 @@ export function inferOperationProfile(input: OperationProfileInput): OperationPr
     ...(input.skillNames ?? []),
   ].join("\n"));
   const tools = new Set(input.toolNames);
-  if (tools.has("websearch") || tools.has("webfetch") || explicitlyRequestsWebResearch(text)) {
+  if (tools.has("websearch") || tools.has("webfetch")) {
     return profile("web_research");
   }
   if (intent.sourceNeed !== "none") return profile("source_acquisition");
@@ -244,10 +244,6 @@ export function inferOperationProfile(input: OperationProfileInput): OperationPr
     return profile("content_generation");
   }
   return profile("direct_answer");
-}
-
-function explicitlyRequestsWebResearch(value: string): boolean {
-  return /(?:\b(?:web\s+search|search\s+(?:the\s+)?web|search\s+online|internet\s+search|web\s+research|web\s+sources?)\b|网页搜索|网络搜索|互联网搜索|网上(?:搜索|查询|查找)|在线搜索|从网上|从互联网|网页来源|网上来源|网络资料)/iu.test(value);
 }
 
 export function executionOperationProfile(input: OperationProfileInput): Readonly<{

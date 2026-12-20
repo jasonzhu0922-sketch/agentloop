@@ -18,9 +18,10 @@ quotes the time expression and records its origin.
 Typographic spacing around Han characters and digits may differ in the model's
 quote; Runtime anchors it back to the actual user substring. Word boundaries,
 paraphrases and combined non-contiguous clauses are not normalized away.
-For relative calendar days,
-the model chooses integer `startDayOffset` and `endDayOffset`, with the local
-reference day at offset zero. Runtime computes timezone-aware absolute bounds;
+For a named completed civil day such as `昨天`, the resolver can submit
+`temporalScope: { expression: "昨天" }`. Runtime resolves the day in the Run's
+zone. For other relative calendar windows, the model chooses bounds relative to
+the local reference day. Runtime computes timezone-aware absolute bounds;
 the model does not invent an absolute "today". For example, a five-calendar-day
 window including the current partial day has offsets -4 and +1. This convention
 must be stated to the user; a rolling duration is a different interpretation.
@@ -36,6 +37,17 @@ timestamps, and a user expression as provenance; they do not alter the clock.
 Pure continuation retains the earlier resolved scope; source refreshes and
 user corrections may resolve a new scope. Derived bounds are not user quotes
 and must not be copied into `userConstraints` as explicitly mandated dates.
+
+Planner receives the resolved goal and the active interval in the same request.
+For an interval covering exactly one local calendar day, the time block also
+shows `localCalendarDate`. For example, a Run starting on December 15, 2026 in
+`Asia/Shanghai` resolves `宝山昨天的铁水成本` to December 14. A follow-up such
+as `宝山昨天呢` can inherit the omitted measure from a selected prior goal,
+while the latest subject and period determine the new query. The selected
+workflow resolves the organization, measure definition and any business-day rules.
+When a refinement quotes a new interval from the latest user turn and selects
+only the prior goal, Runtime records the period change and plans a new
+observation. An explicitly selected Result still requires matching coverage.
 
 Time scope is provider-neutral. Sources may return `temporalCoverage` with
 `startInclusive`, `endExclusive`, `timeZone` and `complete`. Runtime compares

@@ -34,7 +34,7 @@ test('submission waits for an explicit submit, prevents double click, and retain
   withFormData(t); let calls = 0, release;
   const gate = new Promise(resolve => { release = resolve; });
   const fields = { disabled: false }, feedback = { textContent: '' };
-  const form = { data: { choice: ['0'] }, reportValidity: () => true, querySelector: selector => selector === 'fieldset' ? fields : feedback };
+  const form = { data: { choice: ['0'] }, reportValidity: () => true, querySelectorAll: () => [], querySelector: selector => selector === 'fieldset' ? fields : feedback };
   bindHumanLoop(form, selection, async (req, value) => { assert.equal(req.id, 'question'); assert.deepEqual(value, ['a']); calls++; await gate; throw new Error('offline'); });
   assert.equal(calls, 0);
   const first = form.onsubmit({ preventDefault() {} });
@@ -43,6 +43,27 @@ test('submission waits for an explicit submit, prevents double click, and retain
   assert.equal(fields.disabled, false); assert.deepEqual(form.data.choice, ['0']); assert.match(feedback.textContent, /填写已保留/);
   bindHumanLoop(form, selection, async () => { calls++; });
   await form.onsubmit({ preventDefault() {} }); assert.equal(fields.disabled, true); assert.match(feedback.textContent, /回答已提交/);
+});
+
+test('planning source uploads preserve file selections and reuse uploaded references after an unconfirmed response', async t => {
+  withFormData(t);
+  const upload = request({ type: 'form', fields: [{ id: 'inputs', label: '源文件', valueType: 'source_files', required: true, minFiles: 2, maxFiles: 2 }] });
+  assert.match(renderHumanLoop(upload), /type="file" multiple data-source-files="0"/);
+  const input = { dataset: { sourceFiles: '0' }, files: [{ name: 'first.txt' }, { name: 'second.txt' }] };
+  const fields = { disabled: false }, feedback = { textContent: '' }, names = { textContent: '' };
+  const form = { data: {}, reportValidity: () => true, querySelectorAll: () => [input],
+    querySelector: selector => selector === 'fieldset' ? fields : selector === '.human-loop-feedback' ? feedback : selector.includes('status') ? names : input };
+  let uploads = 0, submissions = 0;
+  bindHumanLoop(form, upload, async (_request, value) => {
+    assert.deepEqual(value, { inputs: ['src_first', 'src_second'] });
+    if (++submissions === 1) throw new Error('network interrupted');
+  }, { uploadFiles: async files => { uploads++; assert.equal(files.length, 2); return ['src_first', 'src_second']; } });
+  await form.onsubmit({ preventDefault() {} });
+  assert.equal(fields.disabled, false);
+  assert.equal(input.files.length, 2);
+  await form.onsubmit({ preventDefault() {} });
+  assert.equal(uploads, 1);
+  assert.equal(submissions, 2);
 });
 
 test('authoritative request polling removes stale waiting events and restores a new request after reconnect', async () => {

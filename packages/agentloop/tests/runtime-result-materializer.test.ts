@@ -189,7 +189,7 @@ async function commitToolResult(
     planId,
     stepId,
     kind: "tool_call",
-    replayPolicy: "safe",
+    
     deadlineMs: 1_000,
     metadata: { toolCallId: input.toolCallId, toolName: input.toolName },
     prepareResult: async (value, action) => {
@@ -218,7 +218,7 @@ async function commitMaterialization(
     planId,
     stepId,
     kind: "tool_call",
-    replayPolicy: "unsafe",
+    
     deadlineMs: 1_000,
     metadata: { toolCallId: "materialize-evidence", toolName: tool.name },
     prepareResult: async (value, action) => {

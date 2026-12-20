@@ -145,6 +145,9 @@ test("versioned code diagnostics retire on replacement/deletion and new validati
   const deleted = { ...current, workProducts: { ...current.workProducts, objects: [{ ...current.workProducts.objects[0], presence: "deleted" as const }] } };
   assert.equal(deriveDecisionWorkingSet({ runId: identity.runId, messages: input, currentView: deleted }).items.length, 0);
   assert.equal(projectCurrentDecisionView(deleted).workProducts.deletedObjects[0].path, "app.ts");
+  assert.equal(derived.view.progress?.schema, "agentloop.progressView/v1");
+  assert.equal(derived.view.progress?.currentWork.stepId, identity.stepId);
+  assert.ok(derived.view.progress?.evidence);
 });
 
 function longTranscript(steps: number): ModelMessage[] {
@@ -237,9 +240,9 @@ test("a resumed committed write is consumed without repeating the effect, with e
 
 test("native context metadata preserves exact provider arguments, is stripped from host execution, and reconstructs after restart", async () => {
   const updates = [item("fact", "source1")];
-  const decorated = decisionContextToolDefinitions([{name:"inspect",description:"Observe",inputSchema:{type:"object",additionalProperties:false,properties:{id:{type:"string"}},required:["id"]}}], true);
-  assert.ok(decorated.definitions[0].inputSchema.required.includes("_agentloopContext"), "ordinary actions now carry their decision basis without a maintenance turn");
-  assert.deepEqual((decorated.definitions[0].inputSchema as any).properties._agentloopContext.required, ["decision"], "changed semantic items remain optional");
+  const decorated = decisionContextToolDefinitions([{name:"inspect",description:"Observe",inputSchema:{type:"object",additionalProperties:false,properties:{id:{type:"string"}},required:["id"]}}]);
+  assert.deepEqual(decorated.definitions[0].inputSchema.required, ["id"], "ordinary actions only require their business inputs");
+  assert.equal((decorated.definitions[0].inputSchema as any).properties._agentloopContext.required, undefined, "new semantic interpretations and items are optional");
   const raw = {id:"source2",name:"inspect",arguments:{id:"A",_agentloopContext:{updates}}};
   assert.deepEqual(toolCallWithoutDecisionContext(raw,decorated.names).arguments,{id:"A"});
   assert.deepEqual(raw.arguments._agentloopContext.updates,updates);
@@ -249,7 +252,7 @@ test("native context metadata preserves exact provider arguments, is stripped fr
   assert.equal(instance.decisionWorkingSet?.items[0].id,"fact");
   assert.deepEqual(deriveDecisionWorkingSet({runId:identity.runId,messages:structuredClone(input)}).items,instance.decisionWorkingSet?.items);
   const hostOwned = {name:"inspect",description:"Host",inputSchema:{type:"object",properties:{_agentloopContext:{type:"string"}}}};
-  const untouched = decisionContextToolDefinitions([hostOwned],true);
+  const untouched = decisionContextToolDefinitions([hostOwned]);
   assert.equal(untouched.names.size,0);
   assert.equal(untouched.definitions[0],hostOwned);
   assert.deepEqual(toolCallWithoutDecisionContext(raw,untouched.names),raw);
@@ -257,13 +260,14 @@ test("native context metadata preserves exact provider arguments, is stripped fr
   assert.equal(deriveDecisionWorkingSet({runId:identity.runId,messages:untrusted}).items.length,0,"a host-owned argument cannot inject a kernel context declaration");
 });
 
-test("first decision carries an action purpose but has no reconciliation schema or authority from a previous Run answer", () => {
+test("first decision carries stable optional update syntax without authority from a previous Run answer", () => {
   const tools = [{name:"inspect",description:"Observe",inputSchema:{type:"object",properties:{id:{type:"string"}}}}];
-  const first = decisionContextToolDefinitions(tools, false);
+  const first = decisionContextToolDefinitions(tools);
   assert.equal(first.names.size, 1);
   const envelope = (first.definitions[0].inputSchema as any).properties._agentloopContext;
   assert.ok(envelope.properties.decision);
-  assert.equal(envelope.properties.updates, undefined);
+  assert.equal(envelope.properties.updates.type, "array");
+  assert.equal(envelope.required, undefined);
   const call = {id:"first",name:"inspect",arguments:{_agentloopContext:{updates:[item("fact","previous-run-call")]}}};
   assert.deepEqual(toolCallWithoutDecisionContext(call,first.names).arguments, {}, "kernel decision envelope never reaches a host tool");
   const input = pair("first","",{}, {toolCalls:[call],executionHistoryBasis:{...basis,contextArgumentTools:[]}});
@@ -272,7 +276,7 @@ test("first decision carries an action purpose but has no reconciliation schema 
 
 test("compact native schemas keep typed required fields while durable bounds reject oversized content", () => {
   const tools = Array.from({length:16}, (_,i) => ({name:`tool${i}`,description:"Host operation",inputSchema:{type:"object",properties:{}}}));
-  const decorated = decisionContextToolDefinitions(tools,true);
+  const decorated = decisionContextToolDefinitions(tools);
   const overhead = JSON.stringify(decorated.definitions).length - JSON.stringify(tools).length;
   assert.ok(overhead < 16*1400, `Decision and update schemas must remain bounded; measured overhead ${overhead}`);
   const schema = decorated.definitions[0].inputSchema as any;
@@ -285,7 +289,7 @@ test("compact native schemas keep typed required fields while durable bounds rej
   assert.equal(derived.archived.size,0);
 });
 
-test("recovery planning consumes the same persisted semantic items and exact unresolved effect boundary", async () => {
+test("recovery planning retains authority and operation failures without a parallel safety state", async () => {
   const messages = [...pair("source1"), ...pair("source2",declaration(item("fact","source1")))];
   const events = [{seq:1,type:"plan.step.started",data:{planId:"plan",stepId:"leaf"}}];
   for(let n=0;n<messages.length;n+=2) {
@@ -294,17 +298,20 @@ test("recovery planning consumes the same persisted semantic items and exact unr
     events.push({seq:events.length+1,type:"assistant.committed",data:{...assistant,finishReason:"tool_calls",step:n/2+1}} as never,
       {seq:events.length+2,type:"tool.completed",data:{...result,toolName:result.name,result:result.content,invocationStatus:"completed",operationStatus:"succeeded"}} as never);
   }
+  const restored = reconstructRecoveryTranscript({ events, stepId: "leaf", userInput: "HIL: inspect only A" });
+  assert.equal(deriveDecisionWorkingSet({ runId: identity.runId, messages: restored.messages }).items[0]?.id, "fact",
+    "The semantic item remains in durable execution history, even when the no-Plan control view omits it");
   const canonicalState=createCanonicalRunState({runId:identity.runId,userInput:"HIL: inspect only A",understanding:understandTask({objective:"HIL: inspect only A"})});
   await new ModelRecoveryPlanner({...model,complete:async request=>{
     const context=JSON.parse(request.runtimeContext!.content);
-    assert.equal(context.decisionWorkingSet.items[0].id,"fact");
-    assert.equal(context.userAuthority.originalUserInput,"HIL: inspect only A");
-    assert.equal(context.unresolvedActionEffects[0].effectState,"unknown");
-    assert.equal(context.recoveryTranscriptFacts.unfinishedToolCalls.length,0);
-    return {content:"",finishReason:"tool_calls",toolCalls:[{id:"decision",name:"submit_recovery_decision",arguments:{actionId:"unknown-action",expectedActionRevision:1,decision:"fail",rationale:"Reconcile the unknown effect before retry.",evidenceRefs:[]}}]};
+    assert.equal(context.decisionWorkingSet, undefined);
+    assert.equal(context.currentGoal.originalUserInput,"HIL: inspect only A");
+    assert.equal(context.unresolvedActionEffects,undefined);
+    assert.equal(Object.hasOwn(context.recoveryAction,"replayPolicy"),false);
+    assert.match(context.instruction, /No admitted Plan/);
+    return {content:"",finishReason:"tool_calls",toolCalls:[{id:"decision",name:"submit_recovery_decision",arguments:{decision:"fail",rationale:"No admitted Plan is available.",evidenceRefs:[]}}]};
   }}).decide({runId:identity.runId,userInput:"HIL: inspect only A",canonicalState,
-    action:{id:"unknown-action",revision:1,stepId:"leaf",kind:"tool_call",state:"failed",replayPolicy:"unsafe"} as never,events,userResponses:[],
-    unresolvedActionEffects:[{actionId:"unknown-action",stepId:"leaf",kind:"tool_call",effectState:"unknown"}]});
+    action:{id:"unknown-action",revision:1,stepId:"leaf",kind:"tool_call",state:"failed",} as never,events,userResponses:[],});
 });
 
 test("RunService preserves provider release capability through action and interrupt wrappers for a non-file task", async () => {
@@ -316,11 +323,8 @@ test("RunService preserves provider release capability through action and interr
       tools: [{ name: "inspect", effect: "read", description: "Observe a synthetic source", inputSchema: { type: "object" },
         parse: value => value, execute: async () => ({ value: 42 }) }],
       plannerFactory: singleStepTestPlanner, assessorFactory: () => ({ assess: async (input,signal,emit) => {
-        assert.ok(input.contextReads);
-        const content=await input.contextReads!.execute({id:"assessment-original",name:"read_result",arguments:{
-          resultId:input.decisionWorkingSet!.history!.anchor.resultId,view:"producer_exchange",toolCallId:"source1",pointer:"/outcome/result",
-        }},signal);
-        assert.ok(content.includes("42"));
+        const selectedValues = input.resultSet?.entries.flatMap(entry => entry.values.map(value => value.content)) ?? [];
+        assert.ok(selectedValues.some(content => content.includes("42")), "Assessment receives the selected Result value directly");
         return approvingTestAssessor().assess(input,signal,emit);
       } }),
       modelFactory: () => ({ ...model, complete: async request => {
@@ -341,8 +345,7 @@ test("RunService preserves provider release capability through action and interr
     assert.ok(events.some(event => event.type === "tool.completed" && event.data.toolCallId === "source1"), "original evidence remains persisted");
     const actions=await database.prepare("SELECT metadata_json FROM runtime_actions WHERE run_id = ?").all<{metadata_json:string}>(run.id);
     const read=actions.map(row=>JSON.parse(row.metadata_json ?? "{}")).find(value=>value.toolCallId==="assessment-original");
-    assert.equal(read.phase,"assessment");
-    assert.equal(read.arguments.pointer,"/outcome/result","assessment selection is auditable in the existing Action ledger");
+    assert.equal(read, undefined, "Assessment consumes the supplied selected Result value without reading execution history");
   } finally { await database.close(); }
 });
 

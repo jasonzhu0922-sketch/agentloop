@@ -1,7 +1,7 @@
 import { escape as e, badge, dateTime, statusBadge } from './console-ui.js';
 import { card, table } from './console-views.js';
 const modes = [['auto_approve', '自动批准'], ['model', '模型评估']];
-const layouts = [['legacy', '兼容布局'], ['stable-prefix-v1', '稳定指令前缀'], ['history-prefix-v1', '长历史前缀']];
+const layouts = [['legacy', '兼容布局'], ['stable-prefix-v1', '稳定指令前缀'], ['history-prefix-v1', '长历史前缀'], ['history-prefix-v2', '长历史与工作契约前缀']];
 const label = (options, value) => options.find(([key]) => key === value)?.[1] || '沿用模型配置';
 export function createEvaluationController({ api, perform, notify }) {
   let config;

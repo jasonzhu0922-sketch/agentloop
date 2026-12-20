@@ -21,6 +21,7 @@ export function createRuntimeServices(input: {
   store: ControlPlaneStore;
   registry: AgentRegistry;
   authorizeSubject?: (subject: { tenantId: string; userId: string }) => Promise<void>;
+  subjectAttributes?: (subject: { tenantId: string; userId: string }) => Promise<{ userNumber?: string; email?: string }>;
   models?: Pick<ModelCatalogService, "forHost">;
   legacyRuntimeIds?: readonly string[];
   integrations?: IntegrationSettingsService;
@@ -66,13 +67,24 @@ export function createRuntimeServices(input: {
       return { updated: true };
     },
     async integrationConfiguration(body, authorization) {
-      const value = body as { runtimeId: string; binding?: unknown; accessOnly?: boolean };
-      if (!value || typeof value.runtimeId !== "string" || Object.keys(value).some(key => !["runtimeId", "binding", "accessOnly"].includes(key)) || value.accessOnly !== undefined && typeof value.accessOnly !== "boolean") throw new PlatformError("invalid_integration_request", 400);
+      const value = body as { runtimeId: string; binding?: unknown; accessOnly?: boolean; capabilities?: string[]; execution?: { dispatch: RuntimeDispatchEnvelope; serverKey: string; stamp: string } };
+      if (!value || typeof value.runtimeId !== "string" || Object.keys(value).some(key => !["runtimeId", "binding", "accessOnly", "capabilities", "execution"].includes(key)) || value.accessOnly !== undefined && typeof value.accessOnly !== "boolean" || value.capabilities !== undefined && (!Array.isArray(value.capabilities) || value.capabilities.length > 16 || value.capabilities.some(cap => typeof cap !== "string"))) throw new PlatformError("invalid_integration_request", 400);
       const deployment = authenticate(value.runtimeId, authorization);
       if (deployment ? canonicalJson({ ...executionScope(deployment), runtimeId: deployment.runtimeId, protocolVersion: 2 }) !== canonicalJson(value.binding)
         : !input.legacyRuntimeIds?.includes(value.runtimeId)) throw new PlatformError("deployment_binding_denied", 403);
       if (!input.integrations) throw new PlatformError("integrations_not_configured", 503);
-      return input.integrations.forHost(deployment?.agentId ?? "general-agent", value.accessOnly);
+      const agentId = deployment?.agentId ?? "general-agent";
+      const current = await input.integrations.forHost(agentId, value.accessOnly, value.capabilities?.includes("mcp-request-headers-v1"));
+      if (value.execution !== undefined) {
+        const execution = value.execution;
+        if (!execution || typeof execution.serverKey !== "string" || typeof execution.stamp !== "string" || !execution.dispatch || execution.dispatch.binding?.runtimeId !== value.runtimeId) throw new PlatformError("invalid_integration_execution", 400);
+        await authorizeEnvelope(execution.dispatch, authorization);
+        if (!input.subjectAttributes) throw new PlatformError("account_attributes_unavailable", 503);
+        const attributes = await input.subjectAttributes(execution.dispatch.subject);
+        const executionHeaders = await input.integrations.executionHeaders(agentId, execution.serverKey, execution.stamp, { ...attributes, userId: execution.dispatch.subject.userId });
+        return { ...current, executionHeaders };
+      }
+      return current;
     },
     async runSettingsConfiguration(body, authorization) {
       const value = body as { runtimeId: string; binding?: unknown };

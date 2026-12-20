@@ -18,9 +18,22 @@ import { unreadRuntimeResultRefs, type RuntimeResultBinding, type RuntimeResultR
  * supplies the latest committed state, including assessments and open gaps.
  */
 export interface CurrentDecisionContext {
+  readonly hasSupplementalUploads?: boolean;
   readonly canonicalState: CanonicalRunState;
+  /** Reference to the current admitted owner record, never reconstructed from Prompt text. */
+  readonly step?: import("../planning/contracts.ts").PlanStep;
   readonly stepId: string;
   readonly boundResults?: import("./bound-result-preparation.ts").BoundResultPreparation;
+}
+
+export function currentBoundResults(runId: string, context: CurrentDecisionContext | undefined, bindings: readonly RuntimeResultBinding[]) {
+  const prepared = context?.boundResults;
+  const plan = context?.canonicalState.plan;
+  return prepared?.origin === "runtime_input" && prepared.scope.runId === runId
+    && prepared.scope.planId === plan?.id && prepared.scope.planVersion === plan.version
+    && prepared.scope.stepId === context?.stepId
+    && prepared.bindingDigest === createHash("sha256").update(JSON.stringify(bindings)).digest("hex")
+    ? prepared : undefined;
 }
 
 export interface WorkProductDiagnosticFact {
@@ -126,8 +139,6 @@ export interface CurrentDecisionView {
       readonly failedEvidenceKinds: readonly string[];
     };
   };
-  /** Semantic direction only; it never narrows the Run capability grant. */
-  readonly nextAction: string;
   readonly candidateReadiness: CandidateReadiness;
 }
 
@@ -147,12 +158,10 @@ export interface CurrentDecisionViewProjection {
     readonly missingToolEvidenceKinds: readonly string[];
     readonly workProduct: RuntimeStepEvidenceState["workProduct"];
     /** Receipt readiness is not a judgment that the requested facts are established. */
-    readonly receiptNextAction: RuntimeStepEvidenceState["nextAction"];
     readonly instruction: string;
     readonly evidenceDecision?: RuntimeStepEvidenceState["evidenceDecision"];
     readonly pendingComputation?: RuntimeStepEvidenceState["pendingComputation"];
     readonly evidenceProducingToolNames: readonly string[];
-    readonly exploratoryToolNames: readonly string[];
     readonly requiredWorkflowAction?: RuntimeStepEvidenceState["requiredWorkflowAction"];
   };
   readonly workProducts: {
@@ -165,8 +174,9 @@ export interface CurrentDecisionViewProjection {
     readonly omitted: { readonly objects: number; readonly issues: number; readonly diagnostics: number };
     readonly fullStateRef?: ContentReference;
   };
-  readonly currentGap: CurrentDecisionView["currentGap"];
-  readonly nextAction: string;
+  readonly currentGap: Omit<CurrentDecisionView["currentGap"], "assessmentGaps"> & {
+    readonly assessmentGaps: readonly Omit<CanonicalGoalGap, "suggestedAction" | "repairScopeStepIds" | "repairStepIds">[];
+  };
   readonly candidateReadiness: CandidateReadiness;
   readonly instruction: string;
 }
@@ -263,33 +273,14 @@ export function deriveCurrentDecisionView(input: {
   const assessmentGaps = state === undefined ? [] : currentCanonicalGapsForStep(state, input.context!.stepId);
   const stepStatus = state?.steps[basis.stepId]?.status;
   const repairInProgressGapIds = assessmentGaps.filter((gap) => canonicalGapRepairAttempts(gap) > 0
-    && gap.repairScopeStepIds?.includes(basis.stepId)
+    && (gap.repairScopeStepIds ?? [gap.stepId]).includes(basis.stepId)
     && (stepStatus === "pending" || stepStatus === "running")).map((gap) => gap.id);
   const awaitingDecision = assessmentGaps.filter((gap) => !repairInProgressGapIds.includes(gap.id));
   const turn = state?.intent.turnResolution;
-  const prepared = input.context?.boundResults;
-  const candidateDeliveriesEnabled = state?.executionProtocol?.candidateDeliveries === "artifact-ref-v1";
-  const hasRegisteredFiles = objects.some(object => (object.registeredArtifactRefs?.length ?? 0) > 0);
-  const scopedPrepared = prepared !== undefined && prepared.scope.runId === input.runId
-    && prepared.scope.planId === state?.plan?.id
-    && prepared.scope.stepId === basis.stepId
-    && prepared.scope.planVersion === state?.plan?.version
-    && prepared.bindingDigest === createHash("sha256").update(JSON.stringify(contract.resultBindings)).digest("hex");
+  const prepared = currentBoundResults(input.runId, input.context, contract.resultBindings);
   const unreadResultRefs = unreadRuntimeResultRefs(contract.resultBindings, input.toolEvidence ?? [],
     turn?.mode === "reply" && turn.targetResult !== undefined ? [turn.targetResult] : [])
-    .filter(ref => !scopedPrepared || !prepared.entries.some(entry => entry.result.resultId === ref.resultId && entry.integrity === "verified"));
-  const nextAction = awaitingDecision.some((gap) => gap.suggestedAction === "fail") ? "stop"
-    : awaitingDecision.some((gap) => gap.suggestedAction === "ask_user") ? "request_input"
-    : awaitingDecision.some((gap) => gap.suggestedAction === "revise_plan") ? "revise_plan"
-    : awaitingDecision.some((gap) => gap.repairPrerequisite === "external_change") ? "resolve_evidence_gap"
-    : unreadResultRefs.length > 0 ? "read_bound_results"
-    : evidence?.pendingComputation !== undefined && (evidence.nextAction === "execute_repaired_computation" || evidence.nextAction === "repair_computation_binding") ? evidence.nextAction
-    : awaitingDecision.some((gap) => gap.missingEvidenceKinds.length > 0 || gap.repairPrerequisite === "new_observation") ? "resolve_evidence_gap"
-    : awaitingDecision.length > 0 ? "revise_completion_candidate"
-    : candidateDeliveriesEnabled && unboundDeliveryTargetIds.length > 0 && hasRegisteredFiles ? "submit_completion_candidate"
-    : unboundDeliveryTargetIds.length > 0 && objects.some((object) => object.presence === "present"
-      && (input.artifactRegistrationAvailable === undefined || object.role === "candidate" || object.deliveryRelevant === true)) ? input.artifactRegistrationAvailable ? "register_artifacts" : "bind_delivery_target"
-    : evidence?.nextAction ?? input.stepSemanticFrame?.phaseRole ?? "inspect_current_state";
+    .filter(ref => !prepared || !prepared.entries.some(entry => entry.result.resultId === ref.resultId && entry.integrity === "verified"));
   const blockedBy: CandidateReadiness["blockedBy"][number][] = [];
   const receiptBlockers = evidence?.evidenceDecision?.assessmentBlockers;
   if (unreadResultRefs.length > 0) blockedBy.push("unread_results");
@@ -326,10 +317,11 @@ export function deriveCurrentDecisionView(input: {
         failedEvidenceKinds: evidence?.failedEvidenceKinds ?? [],
       },
     },
-    nextAction,
     candidateReadiness: { readyForAssessment: blockedBy.length === 0, blockedBy },
   };
 }
+
+export const CURRENT_DECISION_VIEW_INSTRUCTION = "Compare currentGap and actual receipts with the user requirements. Read unreadResultRefs with read_result(resultId) before synthesis; metadata and drafts are not Result content. Receipts establish operations, not answer coverage. Only Assessment closes assessmentGaps. For repairInProgressGapIds, execute the current admitted completionBoundary rather than repeating plan revision or doing downstream work. Reuse sufficient evidence; acquire only missing facts. Reuse matching registration receipts. For unregistered files select the intended versions with register_artifacts. Registration does not establish business correctness. When submit_step_candidate supports deliveries, select only admitted file targets with artifactRefs copied from registration receipts. Conversation targets require the requested result in output, not a file-target mapping or registration summary. Repair missing associations in that candidate, reusing the files. Legacy target selection remains compatible. File presence alone is not delivery intent. Tools remain within the Run grant. Historical/unbound diagnostics are audit evidence, not current blockers or proof that a current file is faulty.";
 
 export function projectCurrentDecisionView(view: CurrentDecisionView): CurrentDecisionViewProjection {
   const boundPaths = new Set(view.workProducts.deliveryTargets.map(binding => binding.path));
@@ -358,12 +350,10 @@ export function projectCurrentDecisionView(view: CurrentDecisionView): CurrentDe
       pendingCandidateEvidenceKinds: view.evidence.pendingCandidateEvidenceKinds,
       missingToolEvidenceKinds: view.evidence.missingToolEvidenceKinds,
       workProduct: view.evidence.workProduct,
-      receiptNextAction: view.evidence.nextAction,
       instruction: view.evidence.instruction,
       ...(view.evidence.evidenceDecision === undefined ? {} : { evidenceDecision: projectEvidenceDecisionForPrompt(view.evidence.evidenceDecision) }),
       ...(view.evidence.pendingComputation === undefined ? {} : { pendingComputation: view.evidence.pendingComputation }),
       evidenceProducingToolNames: view.evidence.evidenceProducingToolNames,
-      exploratoryToolNames: view.evidence.exploratoryToolNames,
       ...(view.evidence.requiredWorkflowAction === undefined ? {} : { requiredWorkflowAction: view.evidence.requiredWorkflowAction }),
     } }),
     workProducts: {
@@ -378,10 +368,10 @@ export function projectCurrentDecisionView(view: CurrentDecisionView): CurrentDe
         diagnostics: diagnostics.length - displayedDiagnostics.length },
       ...(view.workProducts.fullStateRef === undefined ? {} : { fullStateRef: view.workProducts.fullStateRef }),
     },
-    currentGap: view.currentGap,
-    nextAction: view.nextAction,
+    currentGap: { ...view.currentGap, assessmentGaps: view.currentGap.assessmentGaps.map(
+      ({ suggestedAction, repairScopeStepIds, repairStepIds, ...facts }) => facts) },
     candidateReadiness: view.candidateReadiness,
-    instruction: "Follow nextAction/currentGap from this canonical revision. Read unreadResultRefs with read_result(resultId) before synthesis; metadata and drafts are not Result content. Receipts establish operations, not answer coverage. Only Assessment closes assessmentGaps. For repairInProgressGapIds, execute the current admitted completionBoundary rather than repeating plan revision or doing downstream work. Reuse sufficient evidence; acquire only missing facts. Deliver selected files with register_artifacts({files:[{path,title?}]}); no new target, observation, binding or acceptance call is required for publication. Registration does not establish business correctness. When submit_step_candidate supports deliveries, select each owned target with artifactRefs copied from registration receipts. Repair missing associations in that candidate, reusing the files. Legacy target selection remains compatible. File presence alone is not delivery intent. Tools remain within the Run grant. Historical/unbound diagnostics are audit evidence, not current blockers or proof that a current file is faulty.",
+    instruction: CURRENT_DECISION_VIEW_INSTRUCTION,
   };
 }
 
@@ -406,7 +396,7 @@ function currentObjects(facts: CurrentDecisionWorkProductFacts): CurrentDecision
   }).sort((left, right) => left.path.localeCompare(right.path, "en"));
 }
 
-function deliveryTargetView(
+export function deliveryTargetView(
   facts: CurrentDecisionWorkProductFacts | undefined,
   canonicalState?: CanonicalRunState,
   stepId?: string,
@@ -454,7 +444,6 @@ function evidenceBasis(evidence: RuntimeStepEvidenceState | undefined): unknown 
     failed: evidence.failedEvidenceKinds,
     missing: evidence.missingRequiredEvidenceKinds,
     missingTool: evidence.missingToolEvidenceKinds,
-    nextAction: evidence.nextAction,
     pendingComputation: evidence.pendingComputation,
     workProduct: evidence.workProduct,
   };

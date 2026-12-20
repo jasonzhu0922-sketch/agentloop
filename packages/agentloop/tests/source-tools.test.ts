@@ -1,3 +1,5 @@
+import { ContextAssembler } from "../src/runtime/context-assembler.ts";
+import { writeTableExtractionArtifact } from "../src/tools/visible-directory-tools.ts";
 import { testOwner } from "./runtime-test-helpers.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -8,9 +10,16 @@ import { join } from "node:path";
 import test from "node:test";
 import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
 import { SourceIntakeService } from "../src/runtime/source-intake-service.ts";
+import { ComputerExecutor } from "../src/computer/computer-executor.ts";
+import { createComputerTools } from "../src/tools/computer-tools.ts";
+import { ToolRegistry } from "../src/tools/tool-registry.ts";
+import { createRuntimeResult } from "../src/runtime/runtime-result.ts";
+import { prepareBoundResults } from "../src/runtime/bound-result-preparation.ts";
+import { workspaceInputs } from "../src/runtime/workspace-inputs.ts";
 import { createSourceTools } from "../src/tools/source-tools.ts";
 import { AppDatabase } from "../src/storage/database.ts";
 import { SourceRepository } from "../src/storage/repositories/source-repository.ts";
+import { extractSpreadsheetTables, profileSpreadsheets } from "../src/computer/spreadsheet-inspector.ts";
 
 const require = createRequire(import.meta.url);
 const JSZip = require("jszip") as {
@@ -19,6 +28,80 @@ const JSZip = require("jszip") as {
     generateAsync(options: { type: "nodebuffer" }): Promise<Buffer>;
   };
 };
+
+test("prefixed OOXML keeps populated records and exact sparse values while formatted trailing rows stay outside record counts", async t => {
+  const root = await fs.mkdtemp(join(tmpdir(), "prefixed-ooxml-records-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const zip = new JSZip();
+  const ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+  zip.file("xl/workbook.xml", `<s:workbook xmlns:s="${ns}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><s:sheets><s:sheet name="&#x6D4B;&#35797;&amp;#65;" sheetId="1" r:id="r1" /></s:sheets></s:workbook>`);
+  zip.file("xl/_rels/workbook.xml.rels", `<p:Relationships xmlns:p="http://schemas.openxmlformats.org/package/2006/relationships"><p:Relationship Id="r1" Target="/xl/worksheets/sheet1.xml" /></p:Relationships>`);
+  zip.file("xl/sharedStrings.xml", `<s:sst xmlns:s="${ns}"><s:si><s:r><s:t>&#69;n</s:t></s:r><s:r><s:t>tity</s:t></s:r></s:si></s:sst>`);
+  zip.file("xl/worksheets/sheet1.xml", `<s:worksheet xmlns:s="${ns}"><s:dimension ref="A1:D40"/><s:sheetData>
+    <s:row r="1"><s:c r="A1" t="s"><s:v>0</s:v></s:c><s:c r="B1" t="inlineStr"><s:is><s:t>&#x47;roup</s:t></s:is></s:c><s:c r="C1" t="inlineStr"><s:is><s:t>Month</s:t></s:is></s:c><s:c r="D1" t="inlineStr"><s:is><s:t>Value</s:t></s:is></s:c></s:row>
+    <s:row r="2"><s:c r="A2" t="inlineStr"><s:is><s:t>A</s:t></s:is></s:c><s:c r="B2" t="str"><s:v>G</s:v></s:c><s:c r="C2"><s:v>7</s:v></s:c><s:c r="D2"><s:v>0</s:v></s:c></s:row>
+    <s:row r="3"><s:c r="A3" t="inlineStr"><s:is><s:r><s:t>A</s:t></s:r></s:is></s:c><s:c r="B3" s="1"/><s:c r="C3"><s:v>8</s:v></s:c><s:c r="D3" t="b"><s:v>0</s:v></s:c></s:row>
+    <s:row r="4"><s:c r="A4" t="inlineStr"><s:is><s:t>B</s:t></s:is></s:c><s:c r="D4"><s:f>10+10</s:f><s:v>20</s:v></s:c></s:row>
+    <s:row r="40"><s:c r="D40" s="1"/></s:row>
+    </s:sheetData><s:mergeCells><s:mergeCell ref="F1:G1"/></s:mergeCells></s:worksheet>`);
+  const content = await zip.generateAsync({ type: "nodebuffer" });
+  await fs.writeFile(join(root, "prefixed.xlsx"), content);
+  const files = [{ path: "prefixed.xlsx", bytes: content.length }];
+  const extracted = await extractSpreadsheetTables(root, files);
+  assert.equal(extracted.totalRecords, 3);
+  assert.equal(extracted.totalRows, 4);
+  assert.equal(extracted.truncated, false);
+  const sheet = extracted.files[0].sheets[0];
+  assert.equal(sheet.name, "测试&#65;", "decode numeric entities once, retaining literal references");
+  assert.deepEqual(sheet.columns.map(column => column.name), ["Entity", "Group", "Month", "Value"]);
+  assert.deepEqual(sheet.records[0].values, { Entity: "A", Group: "G", Month: 7, Value: 0 });
+  assert.deepEqual(sheet.records[1].values, { Entity: "A", Month: 8, Value: false });
+  assert.equal(sheet.records[2].values.Value, "20");
+  assert.equal(sheet.rows[3].cells.find(cell => cell.column === 4)?.formula, "10+10");
+  const profiled = await profileSpreadsheets(root, files);
+  assert.equal(profiled.files[0].sheets[0].declaredRange, "A1:D40");
+  assert.equal(profiled.files[0].sheets[0].observedRange, "A1:D4");
+  assert.deepEqual(profiled.files[0].sheets[0].mergedCellSamples, ["F1:G1"]);
+  const atLimit = await extractSpreadsheetTables(root, files, { maxRowsPerSheet: 4 });
+  assert.equal(atLimit.totalRecords, 3);
+  assert.equal(atLimit.truncated, false, "formatting-only trailing rows do not exhaust populated-row coverage");
+  const belowLimit = await extractSpreadsheetTables(root, files, { maxRowsPerSheet: 3 });
+  assert.equal(belowLimit.totalRecords, 2);
+  assert.equal(belowLimit.truncated, true, "omitted populated rows remain explicitly truncated");
+});
+
+test("late missing keys remain visible in the bounded extraction view with their actual row and range", async t => {
+  const root = await fs.mkdtemp(join(tmpdir(), "table-sparse-view-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const csv = ["id,value,label", ...Array.from({ length: 175 }, (_, i) =>
+    [120, 129, 165].includes(i) ? i + ",," : i + ",0,ok")].join("\n");
+  await fs.writeFile(join(root, "input.csv"), csv);
+  const extraction = await extractSpreadsheetTables(root, [{ path: "input.csv", bytes: csv.length }]);
+  const artifact = await writeTableExtractionArtifact(root, extraction);
+  const table = artifact.manifest.tables[0];
+  assert.deepEqual(table.fields.map(field => field.missingKeyCount), [0, 3, 3]);
+  assert.deepEqual(table.fields.map(field => field.distinctNonNullCount), [175, 1, 1]);
+  assert.ok(table.sourceRanges.includes("A122:A122"));
+  const context = new ContextAssembler({ runId: "sparse", systemPrompt: "Analyze", runtimeContext: { phase: "execution", content: "state" },
+    model: { limits: { contextWindowTokens: 64000, maxOutputTokens: 4096 }, complete: async () => { throw Error("Unexpected compaction"); } } });
+  context.setPromptProjectionPolicy({ schema: "agentloop.promptProjectionPolicy/v1", policyId: "sparse", mode: "custom",
+    instruction: "bound", adaptive: false, largeToolResultProjectionCharacters: 128, largeToolResultPreviewCharacters: 32 });
+  const content = JSON.stringify({ ...extraction, artifact, evidenceReceipt: { sourceType: "uploaded_table_extraction" } });
+  const name = "extract_source_tables";
+  const assembly = await context.assemble([
+    { role: "assistant", content: "", toolCalls: [{ id: "extract", name, arguments: {} }] },
+    { role: "tool", toolCallId: "extract", name, content, isError: false },
+    { role: "assistant", content: "", toolCalls: [{ id: "other", name: "inspect", arguments: {} }] },
+    { role: "tool", toolCallId: "other", name: "inspect", content: "ok", isError: false },
+  ], []);
+  const message = assembly.messages.find(m => m.role === "tool" && m.toolCallId === "extract")!;
+  const projected = JSON.parse(message.content.split("\n\n")[0]).tableInput.tables[0];
+  assert.deepEqual(projected.fields.map((f: any) => f.missingKeyCount), [0, 3, 3]);
+  assert.deepEqual(projected.sampleRecords.map((r: any) => r.row), [2, 122]);
+  assert.equal(projected.sampleRecords[0].values.value, 0);
+  assert.deepEqual(projected.sampleRecords[1].values, { id: 120 });
+  assert.equal(projected.records, 175);
+});
 
 function blankBackgroundPdf(): Buffer {
   const stream = "0.97 0.98 0.99 rg 75 75 450 650 re f";
@@ -92,6 +175,11 @@ test("read_source returns uploaded chunk content with receipt coverage and expli
       allowedSkillIds: [],
     });
 
+    const bound = tool.bindInputs!([], grant)!;
+    assert.deepEqual(bound.inputSchema.required, []);
+    assert.equal((bound.parse({}) as { sourceId: string }).sourceId, source.id);
+    assert.throws(() => bound.parse({ sourceId: "foreign" }), /Unexpected/);
+    assert.equal(tool.bindInputs!([], { ...grant, uploadedSources: [] }), undefined);
     const full = await tool.execute({ grant }, tool.parse({
       sourceId: source.id,
       chunkIndex: 0,
@@ -129,6 +217,11 @@ test("read_source returns uploaded chunk content with receipt coverage and expli
     assert.deepEqual(missing.evidenceReceipt.evidenceKinds.satisfied, []);
     assert.ok(missing.evidenceReceipt.evidenceKinds.caveated.includes("source_summary"));
     assert.ok(missing.evidenceReceipt.evidenceKinds.caveated.includes("explicit_caveats"));
+    const stale = { ...grant, uploadedSources: [{ ...grant.uploadedSources[0], sha256: "earlier" }] };
+    await assert.rejects(tool.execute({ grant: stale }, bound.parse({})), /version changed/);
+    await assert.rejects(tool.execute({ grant: { ...grant, uploadedSources: [] } }, bound.parse({})), /not authorized/);
+    await assert.rejects(tool.execute({ grant, readAdmission: { take: () => 0, fits: () => false, commit: () => false } },
+      bound.parse({})), /exceeds available read capacity/);
   } finally {
     await database.close();
   }
@@ -186,6 +279,9 @@ test("materialize_source_file exposes authorized original bytes through an integ
       allowedSkillIds: [],
     });
 
+    const single = new ToolRegistry([tool]).materialize(grant);
+    assert.deepEqual(single.definitions[0].inputSchema.properties, {});
+    assert.throws(() => single.prepare({ id: "copy", name: tool.name, arguments: { sourceId: "foreign" } }));
     const first = await tool.execute({ grant }, tool.parse({ sourceId: source.id })) as {
       schema: string;
       path: string;
@@ -226,7 +322,7 @@ test("extract_source_tables preserves sparse uploaded XLSX columns and embedded 
       mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
       extension: ".xlsx",
       byteSize: workbook.length,
-      sha256: "uploaded-workbook-sha",
+      sha256: createHash("sha256").update(workbook).digest("hex"),
       storagePath: storage,
       status: "ready",
       summary: "Uploaded workbook is ready.",
@@ -258,7 +354,16 @@ test("extract_source_tables preserves sparse uploaded XLSX columns and embedded 
       allowedSkillIds: [],
     });
 
-    const result = await tool.execute({ grant }, tool.parse({ sourceId: source.id })) as {
+    const uploadTools = new ToolRegistry([tool]);
+    const only = uploadTools.materialize(grant);
+    assert.equal(Object.hasOwn((only.definitions[0].inputSchema as any).properties, "sourceId"), false);
+    assert.throws(() => only.prepare({ id: "source", name: tool.name, arguments: { sourceId: source.id } }), /Unexpected/);
+    const second = { ...grant.uploadedSources[0], id: "src_" + "5".repeat(32) };
+    const multiple = uploadTools.materialize({ ...grant, uploadedSources: [...grant.uploadedSources, second] });
+    assert.deepEqual((multiple.definitions[0].inputSchema as any).properties.sourceId.enum, [source.id, second.id]);
+    assert.throws(() => multiple.prepare({ id: "source", name: tool.name, arguments: {} }), /sourceId/);
+    assert.equal(uploadTools.materialize({ ...grant, uploadedSources: [] }).definitions.length, 0);
+    const result = await only.prepare({ id: "source", name: tool.name, arguments: {} }).execute({ grant }) as {
       sourceId: string;
       originalName: string;
       totalRecords: number;
@@ -296,6 +401,47 @@ test("extract_source_tables preserves sparse uploaded XLSX columns and embedded 
     assert.deepEqual(result.artifact.manifest.tables[0]?.fields.map((field) => field.name), ["序号", "任务名称", "责任人", "月度目标"]);
     assert.equal(result.evidenceReceipt.sourceType, "uploaded_table_extraction");
     assert.ok(result.evidenceReceipt.evidenceKinds.satisfied.includes("structured_extraction_artifact"));
+
+    const registry = new ToolRegistry([tool, ...createComputerTools(new ComputerExecutor(workspace))]);
+    const lookup = (name: string) => registry.getTool(name);
+    const compute = "computer_compute_table";
+    const record = createRuntimeResult({ kind: "tool", value: result, publication: { status: "committed" },
+      producer: { runId: grant.runId, planId: "original", stepId: "extract", toolName: tool.name, toolCallId: "source" } });
+    const evidence = { toolName: tool.name, toolCallId: "source", resultRef: record.ref, result: record.payload.content,
+      isError: false, invocationStatus: "completed" as const, operationStatus: "succeeded" as const };
+    const current = { ...grant, allowedToolNames: new Set([tool.name, compute]) };
+    assert.ok(!registry.materialize(current).definitions.some(t => t.name === compute));
+    const direct = workspaceInputs([evidence], current, lookup);
+    assert.equal(direct.length, 1);
+    const call = { id: "count", name: compute, arguments: { queries: [{ operation: "count_distinct", field: "责任人" }] } };
+    const single = registry.materialize(current, { workspaceInputs: direct });
+    assert.deepEqual(Object.keys((single.definitions.find(d => d.name === compute)!.inputSchema as any).properties), ["queries"]);
+
+    // A repair selects the exact saved Result, with no grant to repeat extraction.
+    const step = { id: "consume", dependencies: [], executionBinding: { inputResultRefs: [record.ref] } };
+    const repair = { ...grant, planId: "repair", stepId: step.id, allowedToolNames: new Set(["read_result", compute]) };
+    const bound = await prepareBoundResults({ repository: { readAuthorized: async () => record },
+      plan: { id: repair.planId, version: 2, runId: grant.runId, steps: [step] } as any, step: step as any,
+      actorUserId: grant.actorUserId, origin: "runtime_input", budgetCharacters: 2400 });
+    assert.equal(bound.entries[0].complete, false);
+    assert.equal(workspaceInputs([evidence], repair, lookup).length, 0);
+    const inputs = workspaceInputs([evidence], repair, lookup, bound);
+    assert.equal(inputs.length, 1);
+    const tools = registry.materialize(repair, { workspaceInputs: inputs });
+    assert.deepEqual(tools.definitions.map(d => d.name), [compute]);
+    const aggregation = await tools.prepare(call).execute({ grant: repair }) as any;
+    assert.equal(aggregation.results[0].value, 2);
+    for (const changed of [{ ...repair, stepId: "other" }, { ...repair, actorUserId: "other" },
+      { ...repair, uploadedSources: [] }, { ...repair, allowedToolNames: new Set([compute]) },
+      { ...repair, uploadedSources: [{ ...repair.uploadedSources[0], sha256: "0".repeat(64) }] }]) {
+      const narrowed = registry.materialize(changed, { workspaceInputs: inputs });
+      assert.equal(narrowed.definitions.length, 0);
+      assert.throws(() => narrowed.prepare(call), /No authorized input/);
+      await assert.rejects(() => tools.prepare(call).execute({ grant: changed }));
+    }
+    assert.equal(workspaceInputs([{ ...evidence, result: evidence.result + " " }], repair, lookup, bound).length, 0);
+    assert.equal(workspaceInputs([{ ...evidence, toolCallId: "other" }], repair, lookup, bound).length, 0);
+    assert.equal(workspaceInputs([evidence], repair, lookup, { ...bound, origin: "assessment_evidence" }).length, 0);
   } finally {
     await database.close();
     await fs.rm(workspace, { recursive: true, force: true });
@@ -460,10 +606,10 @@ test("read_source treats chunkIndex and maxChunks as a consecutive read window",
       chunks: Array<{ chunkIndex: number; content: string }>;
       evidenceReceipt: { caveats: string[]; evidenceKinds: { satisfied: string[]; caveated: string[] } };
     };
-    assert.equal(windowedQuery.selectedChunks, 0);
-    assert.equal(windowedQuery.returnedChunks, 0);
-    assert.deepEqual(windowedQuery.chunks, []);
-    assert.match(windowedQuery.evidenceReceipt.caveats.join("\n"), /No source chunks matched/);
+    assert.equal(windowedQuery.selectedChunks, 1);
+    assert.equal(windowedQuery.returnedChunks, 1);
+    assert.deepEqual(windowedQuery.chunks.map(chunk => chunk.chunkIndex), [3],
+      "maxChunks limits returned matches, not the search span");
   } finally {
     await database.close();
   }

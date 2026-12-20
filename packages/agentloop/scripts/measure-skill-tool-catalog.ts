@@ -48,7 +48,7 @@ const block = (text: string) => text.match(/<skill_execution_entrypoints>[\s\S]*
 assert.ok(newLoaded.includes(instructions));
 const metrics = [false, true].map(hasObservations => {
   const old = oldTransport.decisionContextToolDefinitions(plain(oldTools), hasObservations);
-  const current = decisionContextToolDefinitions(afterLoad, hasObservations);
+  const current = decisionContextToolDefinitions(afterLoad);
   return { hasObservations, oldActionSchemaCharacters: chars(old.definitions) - 1,
     domainActionSchemaCharacters: chars(afterLoad) - 1,
     newActionSchemaCharacters: chars(current.definitions) - 1,

@@ -17,13 +17,14 @@ export async function fixture() {
   for (const agent of ["report", "hr", "third"]) {
     await registry.registerAgent(manifest(agent)); await registry.registerRelease(release(agent));
     await registry.activate(agent, "r1", "test-admin");
-    await registry.grant({ agentId: agent, tenantId: "tenant", userId: "user", storageDomainId: "domain", enabled: true }, "test-admin");
+
   }
   for (const d of [deployment("report", "report-a"), deployment("report", "report-b"), deployment("hr", "hr-a"), deployment("third", "third-a")]) {
     await registry.registerDeployment(d);
     await store.seedRuntimes([{ id: d.runtimeId, endpoint: d.endpoint, profile: "general", capabilities: d.capabilities, activeRunCount: 0, status: "ready", maxConcurrentRuns: 1 }], 100);
     await store.heartbeat({ runtimeId: d.runtimeId, activeRunCount: 0, queuedRunCount: 0, status: "ready", observedAt: 100 });
   }
+  await registry.setUserAgents({ tenantId: "tenant", userId: "user", agentIds: ["report", "hr", "third"] }, "test-admin");
   const task = (conversationId: string, agentId = "report") => ({ tenantId: "tenant", ownerUserId: "user", agentId, conversationId, clientMessageId: "message", input: "synthetic", requestedModelKey: "fixture", allowDangerousTools: false });
   return { db, store, registry, task };
 }
@@ -83,10 +84,9 @@ test("session Release persists after activate/rollback; permission revocation bl
     await f.registry.registerRelease(release("report", "r2")); await f.registry.activate("report", "r2", "test-admin");
     const next = await f.store.reserve({ ...f.task("session"), clientMessageId: "next" }, input);
     assert.equal(next.binding?.releaseId, "r1");
-    await assert.rejects(f.store.reserve({ ...f.task("new"), requestedModelKey: "bad" }, input), /model_not_authorized/);
-    await assert.rejects(f.store.reserve(f.task("new"), input), /capacity/); // r2 has no registered instance: no r1 fallback.
+    await assert.rejects(f.store.reserve({ ...f.task("new"), requestedModelKey: "bad" }, input), /agent_deployment_not_configured/); // r2 has no registered deployment: no r1 fallback.
     await assert.rejects(f.store.reserve({ ...f.task("session", "hr"), clientMessageId: "attack" }, input), /conversation_agent_conflict/);
-    await f.registry.grant({ agentId: "report", tenantId: "tenant", userId: "user", storageDomainId: "domain", enabled: false }, "test-admin");
+    await f.registry.setUserAgents({ tenantId: "tenant", userId: "user", agentIds: ["hr", "third"] }, "test-admin");
     await assert.rejects(f.store.authorizeAssignment(a.id, "tenant", "user"), /agent_not_authorized/);
     assert.equal(await f.store.authorizeAssignment(a.id, "tenant", "other"), undefined);
   } finally { await f.db.close(); }
@@ -104,6 +104,29 @@ test("unknown dispatch is retried with original instance and key after lease exp
   } finally { await f.db.close(); }
 });
 
+test("current deployment is set by trusted config and admins cannot switch to historical packages", async () => {
+  const f = await fixture();
+  const { platformAdminRequest } = await import("../src/router/admin/service/platform-admin-service.ts");
+  const { registerPlatformConfig } = await import("../src/platform/deployment-config.ts");
+  const principal = { tenantId: "tenant", userId: "user", email: "fixture@example.test" };
+  const admins = [{ tenantId: "tenant", userId: "user" }];
+  const config = {
+    schema: "agentloop.platformConfig/v2" as const, legacyGeneral: false,
+    agents: [], releases: [release("report", "r2")], initialActive: [],
+    deployments: [{ ...deployment("report", "report-new", "r2"), maxConcurrentRuns: 1 }],
+    currentReleases: [{ agentId: "report", releaseId: "r2" }],
+  };
+  try {
+    await f.registry.disable("report", "test-admin");
+    await registerPlatformConfig(f.registry, config);
+    assert.deepEqual(await f.registry.get("active", "report"), { agentId: "report", releaseId: "r2", enabled: false });
+    await assert.rejects(platformAdminRequest(f.registry, principal, admins, "POST", "/v1/platform/admin/activate",
+      { agentId: "report", releaseId: "r1" }, async () => true), /release_managed_by_deployment/);
+    assert.equal((await f.registry.release("report", "r1")).releaseId, "r1");
+    await assert.rejects(registerPlatformConfig(f.registry, { ...config, currentReleases: [...config.currentReleases, ...config.currentReleases] }), /invalid_current_releases/);
+  } finally { await f.db.close(); }
+});
+
 test("administrator grant and drain operations are authorized, audited, and survive bootstrap", async () => {
   const f = await fixture();
   const { platformAdminRequest } = await import("../src/router/admin/service/platform-admin-service.ts");
@@ -115,8 +138,7 @@ test("administrator grant and drain operations are authorized, audited, and surv
     await platformAdminRequest(f.registry, principal, admins, "POST", "/v1/platform/admin/runtime-state", { runtimeId: "report-a", status: "draining" });
     const assignment = await f.store.reserve(f.task("drain"), { heartbeatTtlMs: 1000, reservationTtlMs: 1000, now: 101 });
     assert.equal(assignment.runtimeId, "report-b");
-    await platformAdminRequest(f.registry, principal, admins, "POST", "/v1/platform/admin/grant", { tenantId: "tenant", userId: "user", agentId: "report", storageDomainId: "domain", enabled: false, skillNames: [] });
-    await f.registry.initializeGrant({ tenantId: "tenant", userId: "user", agentId: "report", storageDomainId: "domain", enabled: true, skillNames: ["*"] });
+    await platformAdminRequest(f.registry, principal, admins, "POST", "/v1/platform/admin/user-agents", { tenantId: "tenant", userId: "user", agentIds: ["hr", "third"] });
     await assert.rejects(f.registry.resolve("tenant", "user", "report"), /agent_not_authorized/);
     assert.ok((await f.registry.list("audit")).length >= 3);
   } finally { await f.db.close(); }

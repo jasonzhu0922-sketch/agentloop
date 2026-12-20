@@ -13,11 +13,13 @@ export function isExecutionLogArtifact(artifact) {
 }
 
 export function isFinalDeliveryArtifact(artifact) {
+  if (artifact?.verification?.delivery === "uncommitted") return false;
   return artifact?.registration?.status === "registered"
     || artifact?.verification?.delivery === "committed" && artifact?.role === "final" && !isExecutionLogArtifact(artifact);
 }
 
 export function artifactVerificationLabel(artifact) {
+  if (artifact?.verification?.delivery === "committed" && artifact?.role === "final") return "已交付";
   if (artifact?.registration?.status === "registered") return "已登记文件";
   if (isFinalDeliveryArtifact(artifact)) return "已交付";
   if (artifact?.verification?.result === "accepted") return "结果已验收，尚未交付";

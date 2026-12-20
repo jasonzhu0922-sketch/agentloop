@@ -28,7 +28,15 @@ export class IsolatedArtifactCatalog implements RouterArtifactCatalog {
       if (artifact.runId !== assignment.remoteRunId || artifact.registration?.status !== "registered" || !artifact.sha256) continue;
       const key = digest(canonicalJson([assignment.id, artifact.id, artifact.registration.versionId]));
       const existing = await this.registry.get<Snapshot>("artifact-snapshot", key);
-      if (existing) { if (existing.artifact.sha256 !== artifact.sha256) throw new PlatformError("registered_version_changed"); captured.push(existing.artifact); continue; }
+      if (existing) {
+        if (existing.artifact.sha256 !== artifact.sha256) throw new PlatformError("registered_version_changed");
+        // Registration may have been captured before the terminal decision.
+        const updated = artifact.verification?.delivery && !existing.artifact.verification?.delivery
+          ? { ...existing.artifact, role: artifact.role, verification: artifact.verification } : existing.artifact;
+        if (updated !== existing.artifact) await this.registry.put("artifact-snapshot", key, { ...existing, artifact: updated });
+        captured.push(updated);
+        continue;
+      }
       const result = await endpoint.readArtifact?.(assignment.remoteRunId, artifact.id);
       if (!result || result.artifact.registration?.versionId !== artifact.registration.versionId || result.content.byteLength !== artifact.bytes || digest(result.content) !== artifact.sha256) throw new PlatformError("artifact_snapshot_mismatch");
       const extension = /^\.[a-z0-9]{1,10}$/i.test(extname(artifact.name)) ? extname(artifact.name) : ".bin";
@@ -48,7 +56,7 @@ export class IsolatedArtifactCatalog implements RouterArtifactCatalog {
     if (!assignment?.binding) return await this.legacy?.list(assignmentId) ?? [];
     const byId = new Map<string, RuntimeArtifact>();
     for (const row of (await this.snapshots(assignmentId)).sort((a, b) => (a.artifact.registration?.registeredAt ?? 0) - (b.artifact.registration?.registeredAt ?? 0))) byId.set(row.artifact.id, row.artifact);
-    return [...byId.values()];
+    return [...byId.values()].sort((a, b) => Number(b.role === "final") - Number(a.role === "final"));
   }
   async read(assignmentId: string, artifactId: string) {
     const assignment = await this.store.assignment(assignmentId);

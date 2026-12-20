@@ -1,6 +1,8 @@
-import type { AgentLoopToolEvidence } from "./contracts.ts";
+import type { AgentLoopToolEvidence, ModelToolCall } from "./contracts.ts";
+import { toolCallWithoutDecisionContext } from "./decision-context-transport.ts";
 import { parseJsonRecord } from "./tool-result-evidence.ts";
 import { observationHash, observationProgressIdentity } from "./observation-identity.ts";
+import { parseRuntimeResultRef } from "./runtime-result.ts";
 
 /** Independent dimensions: a source observation or an authenticated product
  * content/target change. Invocation success, receipt presence and support-file
@@ -9,10 +11,54 @@ export function materialProgressFromToolEvidence(evidence: AgentLoopToolEvidence
   if (evidence.isError || evidence.operationStatus !== "succeeded") return false;
   const observation = observationProgressIdentity(evidence);
   if (observation && !previous.some(item => observationProgressIdentity(item) === observation)) return true;
+  return hasNewProductIdentity(evidence, previous);
+}
+
+/** An observation may advance acquisition without creating a work product. */
+export function hasNewProductIdentity(evidence: AgentLoopToolEvidence, previous: readonly AgentLoopToolEvidence[]): boolean {
   const products = productIdentities(evidence);
   if (!products.length) return false;
   const known = new Set(previous.flatMap(productIdentities));
   return products.some(identity => !known.has(identity));
+}
+
+/** Diagnostic identity of a completed invocation, NOT a source observation.
+ * It can request synthesis/review, never merge Results, authorize replay or
+ * claim source freshness. Unbounded effects retain that original boundary. */
+export function unchangedInvocationReceiptIdentity(evidence: AgentLoopToolEvidence, call: ModelToolCall | undefined,
+  contextArgumentTools: ReadonlySet<string> = new Set()): string | undefined {
+  if (!call || call.name !== (evidence.invokedToolName ?? evidence.toolName) || evidence.isError || evidence.invocationStatus !== "completed"
+    || evidence.operationStatus !== "succeeded") return undefined;
+  const value = parseJsonRecord(evidence.result), receipt = record(value?.executionReceipt);
+  const changes = record(receipt?.workspaceFileChanges);
+  if (receipt?.schema !== "agentloop.commandExecutionReceipt/v1" || receipt.startState !== "started" || receipt.completionState !== "exited"
+    || value?.exitCode !== 0 || value.signal != null || value.timedOut === true || value.truncated === true
+    || changes?.coverage !== "complete" || changes.count !== 0 || value.fileChangesTruncated !== false
+    || !Array.isArray(value.fileChanges) || value.fileChanges.length !== 0
+    || Array.isArray(value.outputArtifacts) && value.outputArtifacts.length > 0) return undefined;
+  const payload = { ...value };
+  // Runtime attaches a new address for each committed invocation. That address
+  // is not a changed output. Remove only the exact owning Result identity;
+  // an arbitrary business field or a different referenced Result stays exact.
+  const embedded = parseRuntimeResultRef(payload.resultRef);
+  if (embedded && embedded.resultId === evidence.resultRef?.resultId) delete payload.resultRef;
+  return observationHash({ basis: "invocation_receipt_only", toolName: call.name,
+    arguments: toolCallWithoutDecisionContext(call, contextArgumentTools).arguments, result: payload });
+}
+
+/** Diagnostic identity for a replay-safe operation whose committed payload is
+ * unchanged. A new Runtime Result wrapper is not new business progress. */
+export function unchangedSuccessfulInvocationIdentity(evidence: AgentLoopToolEvidence, call: ModelToolCall | undefined,
+  contextArgumentTools: ReadonlySet<string> = new Set(), replaySafe = false): string | undefined {
+  if (!replaySafe || !call || call.name !== (evidence.invokedToolName ?? evidence.toolName)
+    || evidence.isError || evidence.invocationStatus !== "completed" || evidence.operationStatus !== "succeeded") return undefined;
+  const value = parseJsonRecord(evidence.result);
+  if (!value) return undefined;
+  const payload = { ...value };
+  const embedded = parseRuntimeResultRef(payload.resultRef);
+  if (embedded && embedded.resultId === evidence.resultRef?.resultId) delete payload.resultRef;
+  return observationHash({ basis: "invocation_result_only", toolName: call.name,
+    arguments: toolCallWithoutDecisionContext(call, contextArgumentTools).arguments, result: payload });
 }
 
 function productIdentities(evidence: AgentLoopToolEvidence): string[] {

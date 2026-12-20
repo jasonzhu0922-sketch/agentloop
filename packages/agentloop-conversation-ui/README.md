@@ -11,3 +11,5 @@ Group summaries keep the latest tool progress visible while collapsed. While a R
 `human-loop.js` renders and validates select, form, and confirm requests without selecting an answer. The same form DOM must survive updates for the same request ID and revision, including an in-flight response.
 
 The hosts serve the assets at `/packages/agentloop-conversation-ui/`. Desktop packaging copies this directory into its bundled web assets. The modules contain no Router, Assignment, Run admission, credentials, or artifact transport logic. Each application adapts those boundaries itself.
+
+`revealPlan` progressively reveals newly received plan prose in 300–850 ms using the same text nodes and typography. Both hosts call it when replacing a message card, passing the previous card so event updates retain the animation clock. First mounts and history, terminal or collapsed views, and reduced-motion preferences show complete text immediately. Removed cards stop scheduling frames. The effect is presentation only: no model request, event, execution timing or completion state changes. Scroll follows only while the reader remains near the bottom.

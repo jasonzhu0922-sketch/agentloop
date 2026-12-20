@@ -1,4 +1,5 @@
 import { renderPromptBlocks, type PromptBlock } from "./prompt-sections.ts";
+import { contextValueSource } from "./context-presentation.ts";
 import { INTERNAL_INFORMATION_POLICY, INTERNAL_INFORMATION_SECTION } from "./internal-information-policy.ts";
 import { practiceGuidanceForPrompt, type PracticeProfileSelection } from "./practice-profiles.ts";
 
@@ -13,7 +14,7 @@ export type RiskProfile =
   | "external_side_effect"
   | "dangerous_or_irreversible";
 export type PlanShape = "single_leaf" | "fact_then_produce" | "multi_deliverable" | "pipeline" | "recovery_patch" | "human_blocked";
-export type ArtifactKind = "html" | "document" | "presentation" | "spreadsheet" | "image" | "audio" | "code" | "none";
+export type ArtifactKind = import("../skills/agentloop-metadata.ts").SkillAgentLoopArtifactKind;
 export type ArtifactAction = "none" | "create" | "modify" | "transform";
 export type SourceNeed = "none" | "lookup_lite" | "source_grounded" | "strict_user_source";
 export type DeliverySurface = "conversation" | "workspace_artifact";
@@ -129,6 +130,8 @@ type DynamicSystemPromptInput = {
   readonly contractLines: readonly string[];
   readonly taskProfile?: TaskProfile;
   readonly extraLines?: readonly string[];
+  /** Paired Runtime context supplies detailed rules; standalone callers retain the full profile. */
+  readonly profileRulesInRuntime?: boolean;
 };
 
 export function buildDynamicSystemPrompt(input: DynamicSystemPromptInput): string {
@@ -136,6 +139,7 @@ export function buildDynamicSystemPrompt(input: DynamicSystemPromptInput): strin
 }
 
 export function buildDynamicSystemPromptRepresentation(input: DynamicSystemPromptInput) {
+  const systemProfile = taskProfileSystemSection(input.taskProfile, input.profileRulesInRuntime === true);
   const blocks: PromptBlock[] = [
     { key: INTERNAL_INFORMATION_SECTION, stability: "stable", content: INTERNAL_INFORMATION_POLICY },
     { key: "system.base", stability: "stable", content: input.baseInstructions.join("\n\n") },
@@ -145,7 +149,10 @@ export function buildDynamicSystemPromptRepresentation(input: DynamicSystemPromp
       "Prompt profiles shape attention only; Runtime owns authorization, evidence, assessment, Plan progression, and terminal completion.",
       "</runtime_contract>",
     ].join("\n") },
-    { key: "system.profile", content: taskProfileSystemSection(input.taskProfile) },
+    { key: "system.profile", content: systemProfile, contextSources: systemProfile ? [contextValueSource(
+      "prompt:system-profile-guidance", systemProfile,
+      { phase: input.phase, operationIds: input.taskProfile!.operations.map(profile => profile.id) }),
+    ] : [] },
     ...(input.extraLines === undefined || input.extraLines.length === 0
       ? [] : [{ key: "system.extra", content: input.extraLines.join("\n") }]),
   ];
@@ -153,19 +160,20 @@ export function buildDynamicSystemPromptRepresentation(input: DynamicSystemPromp
 }
 
 /** Shared model projection: practice guidance belongs in the system section. */
-export function projectTaskProfileForPrompt(taskProfile: TaskProfile) {
+export function projectTaskProfileForPrompt(taskProfile: TaskProfile, systemGuidanceProvided = false) {
   return {
     ...taskProfile,
+    ...(systemGuidanceProvided ? { operations: taskProfile.operations.map(({ topLevelPrompt: _systemGuidance, ...profile }) => profile) } : {}),
     ...(taskProfile.practices === undefined ? {} : {
       practices: taskProfile.practices.map(({ id, version, contentHash, reason }) => ({ id, version, contentHash, reason })),
     }),
   };
 }
 
-export function formatDynamicPromptContext(taskProfile: TaskProfile): string {
+export function formatDynamicPromptContext(taskProfile: TaskProfile, systemGuidanceProvided = false): string {
   return [
     `<dynamic_prompt_context source="server" phase="${escapeXmlAttribute(taskProfile.phase)}">`,
-    JSON.stringify(projectTaskProfileForPrompt(taskProfile)),
+    JSON.stringify(projectTaskProfileForPrompt(taskProfile, systemGuidanceProvided)),
     "</dynamic_prompt_context>",
   ].join("\n");
 }
@@ -183,7 +191,7 @@ export function formatPracticePromptAugmentation(profiles: readonly PracticeProf
   ].join("\n");
 }
 
-function taskProfileSystemSection(taskProfile: TaskProfile | undefined): string {
+function taskProfileSystemSection(taskProfile: TaskProfile | undefined, rulesInRuntime = false): string {
   if (taskProfile === undefined) return "";
   const payload = {
     phase: taskProfile.phase,
@@ -193,8 +201,8 @@ function taskProfileSystemSection(taskProfile: TaskProfile | undefined): string 
       ...(profile.name === undefined ? {} : { name: profile.name }),
       ...(profile.description === undefined ? {} : { description: profile.description }),
       ...(profile.topLevelPrompt === undefined ? {} : { topLevelPrompt: profile.topLevelPrompt }),
-      ...(profile.executionRules === undefined ? {} : { executionRules: profile.executionRules }),
-      ...(profile.successEvidence === undefined ? {} : { successEvidence: profile.successEvidence }),
+      ...(rulesInRuntime || profile.executionRules === undefined ? {} : { executionRules: profile.executionRules }),
+      ...(rulesInRuntime || profile.successEvidence === undefined ? {} : { successEvidence: profile.successEvidence }),
     })),
     professionalPromptAugmentations: practiceGuidanceForPrompt(taskProfile.practices),
     ...(taskProfile.evidenceProfile === undefined ? {} : { evidence: taskProfile.evidenceProfile }),
@@ -220,7 +228,7 @@ function taskProfileSystemSection(taskProfile: TaskProfile | undefined): string 
     ...(taskProfile.responseOnly === undefined ? {} : { responseOnly: taskProfile.responseOnly }),
   };
   return [
-    "<dynamic_prompt_profile source=\"server\" semantics=\"classification-only\">",
+    "<dynamic_prompt_profile source=\"server\" semantics=\"guidance-only\">",
     JSON.stringify(payload),
     "</dynamic_prompt_profile>",
   ].join("\n");

@@ -303,6 +303,8 @@ export interface CommandRootMount {
 export interface HostCommandRequest {
   readonly command: string;
   readonly executable: string;
+  /** Optional launch path retaining a trusted virtualenv; executable remains the legacy canonical target. */
+  readonly entrypoint?: string;
   readonly args: readonly string[];
   readonly cwd: string;
   readonly environment: Readonly<Record<string, string>>;
@@ -332,6 +334,8 @@ export interface ComputerExecutorOptions {
    * the executor resolves it to a canonical absolute binary path.
    */
   readonly executableAliases?: Readonly<Record<string, string>>;
+  /** Canonical targets captured by a standard host binding before readiness checks. */
+  readonly executableTargets?: Readonly<Record<string, string>>;
   /** Non-secret, server-owned variables made available to spawned tools. */
   readonly commandEnvironment?: Readonly<Record<string, string>>;
   /** Server-managed trees that Computer write operations must never modify. */
@@ -345,6 +349,7 @@ export interface ComputerExecutorOptions {
 export class ComputerExecutor {
   readonly workspaceRoot: string;
   private readonly executableAliases: ReadonlyMap<string, string>;
+  private readonly executableAliasTargets = new Map<string, string>();
   private readonly commandEnvironment: Readonly<Record<string, string>>;
   private readonly readOnlyRoots: readonly string[];
   private readonly commandRoots: readonly CommandRootMount[];
@@ -365,26 +370,19 @@ export class ComputerExecutor {
           throw new TypeError(`Trusted executable alias ${name} must resolve from an absolute path`);
         }
         const canonical = realpathSync(target);
+        if (options.executableTargets?.[name] !== undefined && options.executableTargets[name] !== canonical) {
+          throw new TypeError(`Trusted executable alias ${name} changed since Runtime binding`);
+        }
         if (!statSync(canonical).isFile()) {
           throw new TypeError(`Trusted executable alias ${name} must identify a regular file`);
         }
-        return [name, canonical] as const;
+        this.executableAliasTargets.set(name, canonical);
+        // Python determines virtualenv membership from its launch path.
+        // Pin the real target without discarding the trusted environment entrypoint.
+        return [name, resolve(target)] as const;
       }),
     );
-    this.commandEnvironment = Object.freeze(
-      Object.fromEntries(Object.entries(options.commandEnvironment ?? {}).map(([name, value]) => {
-        if (!ENVIRONMENT_NAME_PATTERN.test(name)) {
-          throw new TypeError(`Trusted command environment has an invalid name: ${name}`);
-        }
-        if (SENSITIVE_ENVIRONMENT_NAME_PATTERN.test(name)) {
-          throw new TypeError(`Trusted command environment must not contain sensitive variable ${name}`);
-        }
-        if (typeof value !== "string" || value.includes("\0")) {
-          throw new TypeError(`Trusted command environment ${name} must be a string without NUL bytes`);
-        }
-        return [name, value];
-      })),
-    );
+    this.commandEnvironment = validateCommandEnvironment(options.commandEnvironment ?? {});
     this.readOnlyRoots = Object.freeze((options.readOnlyRoots ?? []).map((root) => realpathSync(resolve(root))));
     this.commandRoots = Object.freeze((options.commandRoots ?? []).map((root) => {
       if (!COMMAND_ROOT_ID_PATTERN.test(root.id)) {
@@ -407,7 +405,8 @@ export class ComputerExecutor {
     options: { commandRoots?: readonly CommandRootMount[]; fileRevisionScope?: string } = {},
   ): ComputerExecutor {
     return new ComputerExecutor(workspaceRoot, {
-      executableAliases: Object.fromEntries(this.executableAliases),
+      executableAliases: Object.fromEntries([...this.executableAliases].map(([name]) => [name, this.commandExecutable(name)])),
+      executableTargets: Object.fromEntries(this.executableAliasTargets),
       commandEnvironment: this.commandEnvironment,
       readOnlyRoots: this.readOnlyRoots,
       commandRoots: options.commandRoots ?? this.commandRoots,
@@ -1589,6 +1588,22 @@ export class ComputerExecutor {
     };
   }
 
+  private commandExecutable(name: string): string {
+    const entrypoint = this.executableAliases.get(name);
+    if (entrypoint === undefined) return name;
+    try {
+      if (realpathSync(entrypoint) === this.executableAliasTargets.get(name)) return entrypoint;
+    } catch { /* Missing or replaced installation needs a new host binding. */ }
+    throw invocationDenied("The trusted executable installation changed; rebind the Runtime executor before executing.", {
+      code: "runtime_executor_binding_changed", phase: "preflight", toolName: "computer_run_command", operationToolName: "computer_run_command",
+    });
+  }
+
+  private commandTarget(name: string): string {
+    this.commandExecutable(name);
+    return this.executableAliasTargets.get(name) ?? name;
+  }
+
   async runCommand(input: {
     command: string;
     args: readonly string[];
@@ -1657,12 +1672,24 @@ export class ComputerExecutor {
       throw badRequest(commandMismatch);
     }
     const cwdResolution = await this.resolveCommandCwd(input.cwd);
-    const executable = basename(this.executableAliases.get(input.command) ?? input.command).replace(/\.exe$/iu, "");
+    const entrypoint = this.commandExecutable(input.command);
+    const executable = basename(this.executableAliasTargets.get(input.command) ?? entrypoint).replace(/\.exe$/iu, "");
     const pathInputs = commandArgumentPathInputs(executable, args);
     await this.assertCommandInvocationRoots(pathInputs, cwdResolution);
     await this.assertCommandArgumentsDoNotEscape(pathInputs, cwdResolution);
     const cwd = cwdResolution.path;
     if (!(await fs.stat(cwd)).isDirectory()) throw badRequest("cwd must be a directory");
+    // An explicit workspace script in argv[0] must already exist before a
+    // local interpreter starts. Later path arguments can be outputs. Custom
+    // transports own their entrypoint resolution and may stage files remotely.
+    if (!this.commandRunner && input.args[0]?.startsWith(`${WORKSPACE_ARGUMENT_ALIAS}/`)
+        && (isSourceFileInterpreter(executable) || isSourceFileInterpreter(input.command))) {
+      try { await fs.stat(args[0]!); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        throw badRequest("The workspace script in args[0] does not exist. Write it first or use an existing script path.");
+      }
+    }
     if (isSourceFileInterpreter(executable) && !args.some(arg => ["-e", "--eval", "-c", "-m", "-"].includes(arg))) {
       const entrypoint = args.find(arg => !arg.startsWith("-") && isPotentialEntrypointPath(arg));
       if (entrypoint !== undefined) {
@@ -1737,7 +1764,7 @@ export class ComputerExecutor {
     // this in the inherited OS sandbox without inspecting generated code.
     const sandboxPolicy = this.commandSandbox ?? (deniedReadRoots.length && !this.commandRunner ? { mode: "required" as const } : undefined);
     const launch = sandboxPolicy === undefined ? undefined : await sandboxCommand({
-      command: this.executableAliases.get(input.command) ?? input.command, args,
+      command: this.commandExecutable(input.command), args,
       workspaceRoot: this.workspaceRoot,
       readOnlyRoots: [...this.readOnlyRoots, ...this.commandRoots.map(root => root.path)],
       policy: sandboxPolicy, deniedReadRoots,
@@ -1775,6 +1802,7 @@ export class ComputerExecutor {
         truncated: false,
         stdout,
         stdoutRef: stdoutReference,
+        hasVersionedOutputs: fileChangeSummary.changes.some(change => change.changeType !== "deleted" && change.sha256 !== undefined),
       });
       const workflowEvidence = await this.bindSkillWorkflowEvidence({
         binding: input.workflowEvidenceBinding,
@@ -1828,7 +1856,7 @@ export class ComputerExecutor {
     await input.beforeLaunch?.();
     assertCommandNotAborted(input.signal);
     const hosted = launch === undefined ? this.commandRunner?.({
-      command: input.command, executable: this.executableAliases.get(input.command) ?? input.command,
+      command: input.command, executable: this.commandTarget(input.command),
       args, cwd, environment: Object.fromEntries(Object.entries(buildCommandEnvironment({
         ...commandRootEnvironment(this.commandRoots), ...this.commandEnvironment,
         AGENTLOOP_WORKSPACE_ROOT: this.workspaceRoot,
@@ -1846,7 +1874,7 @@ export class ComputerExecutor {
       let timedOut = false;
       let settled = false;
       let forceTimer: ReturnType<typeof setTimeout> | undefined;
-      const child = spawn(launch?.command ?? this.executableAliases.get(input.command) ?? input.command, launch?.args ?? args, {
+      const child = spawn(launch?.command ?? this.commandExecutable(input.command), launch?.args ?? args, {
         cwd,
         shell: false,
         env: buildCommandEnvironment({
@@ -1962,6 +1990,7 @@ export class ComputerExecutor {
     readonly truncated: boolean;
     readonly stdout: string;
     readonly stdoutRef?: CommandOutputReference;
+    readonly hasVersionedOutputs: boolean;
   }): Promise<{
     readonly receipt?: Record<string, unknown>;
     readonly error?: string;
@@ -2015,6 +2044,12 @@ export class ComputerExecutor {
     const artifact = parseCommandComputationArtifact(input.stdout, input.inputs);
     if (artifact === undefined) {
       const mismatch = observed !== undefined && !samePaths(observed.inputRefs, declaredInputPaths);
+      if (!mismatch && input.hasVersionedOutputs) {
+        return {
+          failure: { kind: "invalid_output", remedy: "repair_command_contract" },
+          error: "The command succeeded and saved versioned files, but stdout did not establish authenticated computation. Inspect the saved results with computer_read_file using path and expectedSha256 from fileChanges. Reuse those results where applicable. If a claim needs additional proof, verify that claim against the authorized inputs.",
+        };
+      }
       return {
         failure: { kind: mismatch ? "binding_mismatch" : "invalid_output", remedy: mismatch ? "repair_computation_binding" : "repair_computation" },
         error: mismatch
@@ -3162,13 +3197,17 @@ export function parseGrepLine(
   };
 }
 
-/**
- * Build a child-process environment that is correct on both POSIX and Windows:
- * PATH is inherited (never forced to a POSIX default), Windows gets TEMP/TMP/
- * SystemRoot, and POSIX gets a UTF-8 locale and a real temp directory. The
- * server-owned `commandEnvironment` is applied last so it may override any of
- * these on purpose.
- */
+/** Validate before any model-accessible command or host tool probe. */
+export function validateCommandEnvironment(environment: Readonly<Record<string, string>>): Readonly<Record<string, string>> {
+  return Object.freeze(Object.fromEntries(Object.entries(environment).map(([name, value]) => {
+    if (!ENVIRONMENT_NAME_PATTERN.test(name)) throw new TypeError(`Trusted command environment has an invalid name: ${name}`);
+    if (SENSITIVE_ENVIRONMENT_NAME_PATTERN.test(name)) throw new TypeError(`Trusted command environment must not contain sensitive variable ${name}`);
+    if (typeof value !== "string" || value.includes("\0")) throw new TypeError(`Trusted command environment ${name} must be a string without NUL bytes`);
+    return [name, value];
+  })));
+}
+
+/** Preserve platform process essentials; trusted server environment is applied last. */
 export function buildCommandEnvironment(commandEnvironment: Readonly<Record<string, string>>): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   if (process.env.PATH !== undefined) env.PATH = process.env.PATH;

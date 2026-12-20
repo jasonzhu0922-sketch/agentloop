@@ -1,14 +1,14 @@
 import type {
   CapabilityGrant,
-  JsonSchema,
   ModelToolCall,
   ModelToolDefinition,
 } from "../runtime/contracts.ts";
 import { AppError, badRequest, forbidden } from "../shared/errors.ts";
-import { markActionFailedBeforeEffect, failureEffectState } from "../runtime/action-effect.ts";
+import { markActionFailedBeforeEffect, actionFailedBeforeExecution } from "../runtime/action-effect.ts";
 import type { RuntimeDecisionCommit } from "../runtime/decision-ledger.ts";
+import { inputStillGranted, type WorkspaceInput, type WorkspaceOutput } from "../runtime/workspace-inputs.ts";
 import { boundedInvocationDiagnostic, invocationDenied, notStartedReceipt, preEffectReceipt, type ToolInvocationDiagnostic } from "./tool-invocation-diagnostic.ts";
-import type { ToolExecutionPlugin } from "./tool-execution-plugin.ts";
+import type { ToolExecutionPlugin, ToolExecutionPluginInput } from "./tool-execution-plugin.ts";
 import type { BoundedToolContent, ToolContentBudget } from "../runtime/tool-content-budget.ts";
 import { activationMatchesGrant, type SkillActivation, type SkillIdentity } from "../runtime/skill-activation.ts";
 import { executeWithObservation, type ToolObservationAdapter, type ObservationDependency, type ObservationInputReference } from "../runtime/observation-identity.ts";
@@ -25,6 +25,8 @@ export async function revalidateDelegatedSkillAction(context: ToolExecutionConte
 }
 
 export interface ToolExecutionContext {
+  /** Current kernel-owned snapshot at dispatch; never decoded from tool arguments. */
+  readonly temporalContext?: import("../runtime/runtime-clock.ts").EffectiveTemporalContext;
   /** Host guard at the trusted adapter's captured input boundary. No effect or replay permission. */
   readonly beforeObservation?: (request: import('../runtime/observation-identity.ts').ObservationRequest) => void;
   /** Existing Runtime Action identity, supplied only by the host tracker. */
@@ -37,6 +39,8 @@ export interface ToolExecutionContext {
   };
   readonly grant: CapabilityGrant;
   readonly signal?: AbortSignal;
+  /** Runtime-only guard for automatic registration. Manual selection snapshots the chosen files normally. */
+  readonly expectedArtifactVersions?: readonly import("../runtime/artifact-registration.ts").RegistrationVersion[];
   /** Current Runtime-selected file realizations, resolved immediately before execution. */
   readonly artifactBindings?: readonly {
     readonly targetId: string;
@@ -48,16 +52,16 @@ export interface ToolExecutionContext {
 }
 
 /**
- * Declarative, host-owned semantics for a ToolSource capability. The kernel
+ * Declarative, host-owned semantics for an operation capability. The kernel
  * treats identifiers as vocabulary entries: categories and capabilities can be
  * added by an App or plugin without extending a kernel enum.
  */
-export interface ToolSourceCapability {
+export interface ToolCapability {
   readonly id: string;
   readonly category: string;
   readonly label?: string;
   readonly description?: string;
-  /** Host-declared evidence facts this source capability can attest. */
+  /** Host-declared evidence facts this operation capability can attest. */
   readonly producesEvidenceKinds?: readonly string[];
   /** Host-declared source classes used by planning and evidence contracts. */
   readonly sourceKinds?: readonly string[];
@@ -65,7 +69,7 @@ export interface ToolSourceCapability {
 
 /**
  * Stable provenance for Tools materialized by one source. `transport` is an
- * implementation detail; planning matches source identity and capabilities.
+ * implementation detail; planning matches provenance separately from operation capabilities.
  */
 export interface ToolSourceDescriptor {
   readonly id: string;
@@ -79,16 +83,38 @@ export interface ToolSourceDescriptor {
   readonly toolName?: string;
   readonly aliases?: readonly string[];
   readonly transport?: string;
-  readonly capabilities: readonly ToolSourceCapability[];
 }
 
-export interface RuntimeTool<TInput = unknown> {
+export interface RuntimeTool<TInput = unknown> extends Pick<ModelToolDefinition, "name" | "description" | "inputSchema"> {
+  /** Operation-owned implementation declarations. Never an invocation grant. */
+  readonly capabilities?: readonly ToolCapability[];
+  readonly workspaceOutput?: WorkspaceOutput;
+  /** Trusted host implementation of an already selected input preparation.
+   * All returned reads are required, in order. Runtime alone may create an
+   * immutable input bundle and bind it to this same operation. Never exposed
+   * as model arguments or inferred from ToolOutput recommendations. */
+  readonly requiredResultInputs?: (input: {
+    readonly grant: CapabilityGrant;
+    readonly parameters: Readonly<Record<string, unknown>>;
+    readonly result: unknown;
+  }) => Promise<{
+    readonly parameter: string;
+    readonly inputSha256?: string;
+    readonly reads: readonly Pick<ModelToolCall, "name" | "arguments">[];
+  } | undefined>;
+  /** Project the model schema and argument binder together for this request. */
+  bindInputs?(inputs: readonly WorkspaceInput[], grant: CapabilityGrant): Pick<RuntimeTool<TInput>, "inputSchema" | "parse"> | undefined;
+  /** Host-owned scope, never a grant. Base operations need no method selection. */
+  readonly scopeRole?: "base" | "context" | "input" | "delivery" | "orchestration";
+  /** Can construct a new artifact from supplied content without an existing file. */
+  readonly createsArtifactsFromContent?: boolean;
+  /** Result content for semantic assessment. Preparation/context never becomes delivered data. */
+  readonly assessmentResult?: import("../runtime/result-assessment.ts").ToolResultAssessment;
   /** Host registration only; never supplied in model arguments. */
   readonly observation?: ToolObservationAdapter<TInput>;
   /** Existing executor's authorized immutable-file capture, for composed tools. */
   captureInputDependencies?(context: ToolExecutionContext, paths: readonly (string | ObservationInputReference)[]): Promise<readonly ObservationDependency[]>;
   readonly artifactVerification?: readonly import("../acceptance/verification-capabilities.ts").ArtifactVerificationCapability[];
-  readonly name: string;
   /** Registration and Grant do not imply successful Skill loading. */
   readonly requiresSkillActivation?: Pick<SkillActivation, "skillId" | "contentHash" | "packageHash">;
   /** Trusted loader metadata. Consulted only after its execution succeeds;
@@ -105,7 +131,6 @@ export interface RuntimeTool<TInput = unknown> {
   readonly schemaVersion?: string;
   /** May narrow an already-granted Tool to its immutable resource/scope binding. */
   isAvailableInGrant?(grant: CapabilityGrant): boolean;
-  readonly description: string;
   /**
    * Host-owned effect on the observed resource, independent of replay safety.
    * Read tools may persist Runtime audit/results, but cannot mutate user or
@@ -113,7 +138,6 @@ export interface RuntimeTool<TInput = unknown> {
    */
   readonly effect?: "read" | "write";
   readonly source?: ToolSourceDescriptor;
-  readonly inputSchema: JsonSchema;
   readonly boundedContent?: BoundedToolContent;
   readonly executionMode: "parallel" | "exclusive";
   readonly replaySafe: boolean;
@@ -173,6 +197,7 @@ export interface MaterializedTools {
 export class ToolRegistry {
   private readonly tools = new Map<string, RuntimeTool<unknown>>();
   private readonly plugins: readonly ToolExecutionPlugin[];
+  private readonly temporalContext?: () => import("../runtime/runtime-clock.ts").EffectiveTemporalContext;
 
   /** Host-owned effect metadata; consulting it does not grant tool access. */
   effectOf(name: string): RuntimeTool["effect"] { return this.tools.get(name)?.effect; }
@@ -182,11 +207,17 @@ export class ToolRegistry {
   operationNameOf(name: string): string { return this.tools.get(name)?.executionDelegate?.name ?? name; }
 
   withTools(tools: readonly RuntimeTool<unknown>[]): ToolRegistry {
-    return new ToolRegistry([...this.tools.values(), ...tools], { plugins: this.plugins });
+    return new ToolRegistry([...this.tools.values(), ...tools], { plugins: this.plugins, temporalContext: this.temporalContext });
   }
 
-  constructor(tools: readonly RuntimeTool<unknown>[], options: { readonly plugins?: readonly ToolExecutionPlugin[] } = {}) {
+  /** Kernel dispatch projection; cloning tools retains the same current-state reader. */
+  withTemporalContext(temporalContext: () => import("../runtime/runtime-clock.ts").EffectiveTemporalContext): ToolRegistry {
+    return new ToolRegistry([...this.tools.values()], { plugins: this.plugins, temporalContext });
+  }
+
+  constructor(tools: readonly RuntimeTool<unknown>[], options: { readonly plugins?: readonly ToolExecutionPlugin[]; readonly temporalContext?: () => import("../runtime/runtime-clock.ts").EffectiveTemporalContext } = {}) {
     this.plugins = Object.freeze([...(options.plugins ?? [])]);
+    this.temporalContext = options.temporalContext;
     const pluginIds = new Set<string>();
     for (const plugin of this.plugins) {
       if (pluginIds.has(plugin.id)) throw new TypeError(`Duplicate tool execution plugin: ${plugin.id}`);
@@ -211,8 +242,8 @@ export class ToolRegistry {
 
   materialize(
     grant: CapabilityGrant,
-    options: { readonly decisionLedger?: readonly RuntimeDecisionCommit[]; readonly contentBudget?: ToolContentBudget; readonly skillActivations?: readonly SkillActivation[];
-      readonly currentSkillActivations?: () => readonly SkillActivation[] } = {},
+    options: { readonly workspaceInputs?: readonly WorkspaceInput[]; readonly decisionLedger?: readonly RuntimeDecisionCommit[]; readonly contentBudget?: ToolContentBudget; readonly skillActivations?: readonly SkillActivation[];
+      readonly currentSkillActivations?: () => readonly SkillActivation[]; readonly visibleToolNames?: ReadonlySet<string> } = {},
   ): MaterializedTools {
     const available = (tool: RuntimeTool<unknown>, scope: CapabilityGrant, activations: readonly SkillActivation[] | undefined) =>
       scope.allowedToolNames.has(tool.name)
@@ -223,7 +254,15 @@ export class ToolRegistry {
         && activation.packageHash === tool.requiresSkillActivation!.packageHash) === true)
       && (tool.isAvailableInGrant?.(scope) ?? true);
     const authorized = [...this.tools.values()].filter(tool => available(tool, grant, options.skillActivations));
-    const visible = authorized.filter(tool => grant.directToolNames?.has(tool.name) !== false);
+    const missingInputs = new Set<string>();
+    const visible = authorized.flatMap(tool => {
+      if (grant.directToolNames?.has(tool.name) === false) return [];
+      const bound = tool.bindInputs?.((options.workspaceInputs ?? []).filter(input => inputStillGranted(input, grant)), grant);
+      if (tool.bindInputs && !bound) missingInputs.add(tool.name);
+      if (options.visibleToolNames?.has(tool.name) === false) return [];
+      if (!tool.bindInputs) return [tool];
+      return bound ? [{ ...tool, inputSchema: bound.inputSchema, parse: bound.parse }] : [];
+    });
     const candidatesFor = (skillId?: string, scope = grant) => visible.filter(tool => tool.skillActionIdentity
       && (skillId === undefined || tool.skillActionIdentity.skillId === skillId)
       && scope.directToolNames?.has(tool.name) !== false
@@ -235,7 +274,8 @@ export class ToolRegistry {
     const definitionFor = (tool: RuntimeTool<unknown>): ModelToolDefinition => {
       // Dynamic authoring budgets and committed positions belong in Runtime
       // context. Tool definitions stay stable across recovery revisions.
-      return { name: tool.name, description: tool.description, inputSchema: tool.inputSchema };
+      return { name: tool.name, description: tool.description, inputSchema: tool.inputSchema,
+        ...(tool.source?.transport === "mcp" ? { decisionContextTransport: "runtime" as const } : {}) };
     };
     return {
       boundedContentTools: new Map(visible.flatMap(tool => tool.boundedContent === undefined ? [] : [[tool.name, tool.boundedContent] as const])),
@@ -247,22 +287,28 @@ export class ToolRegistry {
         const tool = byName.get(call.name);
         if (tool === undefined) {
           const registered = this.tools.get(call.name);
+          if (missingInputs.has(call.name)) throw invocationDenied("No authorized input Result is bound to this operation", {
+            code: "missing_bound_input", phase: "prepare", toolName: call.name, operationToolName: call.name,
+          });
           const hidden = authorized.some(tool => tool.name === call.name);
+          const outsideWork = hidden && options.visibleToolNames?.has(call.name) === false;
+          const delegatedOnly = hidden && !outsideWork;
           const required = registered?.requiresSkillActivation;
           const root = required && grant.skillExecutionRoots.find(root => root.skillId === required.skillId);
           const hostAllowed = grant.allowedToolNames.has(call.name)
             && (registered?.executionDelegate === undefined || grant.allowedToolNames.has(registered.executionDelegate.name));
           const changed = required && root?.packageHash !== undefined && root.packageHash !== required.packageHash;
           const unbound = registered?.isAvailableInGrant?.(grant) === false;
-          const code = hidden ? "direct_invocation_not_allowed" : !hostAllowed ? "tool_not_authorized"
+          const code = outsideWork ? "outside_current_work_scope" : delegatedOnly ? "direct_invocation_not_allowed" : !hostAllowed ? "tool_not_authorized"
             : changed ? "skill_package_changed" : unbound ? "skill_binding_unbound" : required ? "skill_binding_inactive" : "tool_not_authorized";
-          const candidates = hidden ? candidatesFor() : [];
-          throw invocationDenied(hidden ? "This interface is delegated-only; use a current named Skill action and its native schema. The original task and inputs remain valid."
+          const candidates = delegatedOnly ? candidatesFor() : [];
+          throw invocationDenied(outsideWork ? "This operation is outside the current admitted work. Correct the current-work decision rather than retrying or widening its tools."
+            : delegatedOnly ? "This interface is delegated-only; use a current named Skill action and its native schema. The original task and inputs remain valid."
             : `Tool "${call.name}" is not available in this run`, {
             code, phase: "prepare", toolName: call.name, operationToolName: registered?.executionDelegate?.name ?? call.name,
             ...(required ? { binding: { state: !hostAllowed || unbound ? "unbound" : changed ? "changed" : "inactive",
               skillId: required.skillId, packageHash: required.packageHash } } : {}),
-            ...(hidden ? { candidates,
+            ...(delegatedOnly ? { candidates,
               binding: { state: candidates.length ? "active" : "inactive" },
             } : {}),
           });
@@ -319,7 +365,8 @@ export class ToolRegistry {
           }
         }
         const execute = async (suppliedContext: ToolExecutionContext): Promise<unknown> => {
-          const context: ToolExecutionContext = { ...suppliedContext };
+          const context: ToolExecutionContext = { ...suppliedContext,
+            ...(this.temporalContext === undefined ? {} : { temporalContext: this.temporalContext() }) };
           const assertCurrentActivation = (): void => {
             if (context.grant.directToolNames?.has(tool.name) === false || !context.grant.allowedToolNames.has(tool.name)
               || tool.executionDelegate && !context.grant.allowedToolNames.has(operation.name)
@@ -395,44 +442,10 @@ export class ToolRegistry {
           try {
             assertCurrentActivation();
             for (const policyTool of tool.executionDelegate === undefined ? [tool] : [tool, operation]) {
-              for (const plugin of this.plugins) {
-                let decision;
-                try {
-                  decision = await plugin.evaluate({
-                    call: policyTool === tool ? call : { ...call, name: operation.name, arguments: input },
-                    tool: policyTool, input, context,
-                  });
-                } catch {
-                  throw new AppError(
-                    "TOOL_POLICY_DENIED",
-                    `Tool execution plugin ${plugin.id}@${plugin.version} failed closed`,
-                    403,
-                    { pluginId: plugin.id, pluginVersion: plugin.version, toolName: tool.name, policyCode: "host_policy_failed_closed" },
-                  );
-                }
-                if (decision?.decision === "allow") continue;
-                if (decision?.decision === "deny") {
-                  throw new AppError(
-                    "TOOL_POLICY_DENIED",
-                    decision.reason,
-                    403,
-                    {
-                      pluginId: plugin.id,
-                      pluginVersion: plugin.version,
-                      toolName: tool.name,
-                      policyCode: decision.code,
-                      ...(decision.ruleId === undefined ? {} : { ruleId: decision.ruleId }),
-                      ...(decision.diagnostic === undefined ? {} : { invocationDiagnostic: boundedInvocationDiagnostic(decision.diagnostic) }),
-                    },
-                  );
-                }
-                throw new AppError(
-                  "TOOL_POLICY_DENIED",
-                  `Tool execution plugin ${plugin.id}@${plugin.version} returned an invalid decision`,
-                  403,
-                  { pluginId: plugin.id, pluginVersion: plugin.version, toolName: tool.name, policyCode: "host_policy_invalid_decision" },
-                );
-              }
+              await evaluateToolExecutionPolicies(this.plugins, {
+                call: policyTool === tool ? call : { ...call, name: operation.name, arguments: input },
+                tool: policyTool, input, context,
+              }, tool.name);
             }
             phase = "preflight";
             await tool.preflight?.(context, input);
@@ -451,7 +464,7 @@ export class ToolRegistry {
           } catch (error) {
             // Only an executor/observation boundary can prove no effect began.
             // Remote exceptions and timeouts without that proof stay unknown.
-            if (failureEffectState(error) === "not_started") throw failBeforeEffect(error,
+            if (actionFailedBeforeExecution(error)) throw failBeforeEffect(error,
               error instanceof AppError && error.code === "TOOL_EXECUTION_ERROR" ? "launch" : "preflight");
             throw error;
           }
@@ -570,5 +583,45 @@ function assertDeclaredFieldValues(
         { toolName, decisionId, policyCode: "decision_binding_conflict", field },
       );
     }
+  }
+}
+
+/** Same pre-effect host policy for registered tools and versioned kernel controls. */
+export async function evaluateToolExecutionPolicies(plugins: readonly ToolExecutionPlugin[], input: ToolExecutionPluginInput,
+  diagnosticToolName = input.tool.name): Promise<void> {
+  for (const plugin of plugins) {
+    let decision;
+    try {
+      decision = await plugin.evaluate(input);
+    } catch {
+      throw new AppError(
+        "TOOL_POLICY_DENIED",
+        `Tool execution plugin ${plugin.id}@${plugin.version} failed closed`,
+        403,
+        { pluginId: plugin.id, pluginVersion: plugin.version, toolName: diagnosticToolName, policyCode: "host_policy_failed_closed" },
+      );
+    }
+    if (decision?.decision === "allow") continue;
+    if (decision?.decision === "deny") {
+      throw new AppError(
+        "TOOL_POLICY_DENIED",
+        decision.reason,
+        403,
+        {
+          pluginId: plugin.id,
+          pluginVersion: plugin.version,
+          toolName: diagnosticToolName,
+          policyCode: decision.code,
+          ...(decision.ruleId === undefined ? {} : { ruleId: decision.ruleId }),
+          ...(decision.diagnostic === undefined ? {} : { invocationDiagnostic: boundedInvocationDiagnostic(decision.diagnostic) }),
+        },
+      );
+    }
+    throw new AppError(
+      "TOOL_POLICY_DENIED",
+      `Tool execution plugin ${plugin.id}@${plugin.version} returned an invalid decision`,
+      403,
+      { pluginId: plugin.id, pluginVersion: plugin.version, toolName: diagnosticToolName, policyCode: "host_policy_invalid_decision" },
+    );
   }
 }

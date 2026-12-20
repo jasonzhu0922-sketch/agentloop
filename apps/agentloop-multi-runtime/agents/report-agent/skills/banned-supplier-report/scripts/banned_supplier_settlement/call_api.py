@@ -1,4 +1,4 @@
-"""禁入供应商取数旧入口；JR_RPT 系列统一由平台 connector 完成。"""
+"""禁入供应商取数旧入口；JR_RPT 系列统一由平台 client 完成。"""
 from __future__ import annotations
 
 import argparse
@@ -10,7 +10,7 @@ AUDIT_FLAG_API = "S_BZ_OC_995"
 
 def _disabled(api_name: str):
     raise RuntimeError(
-        "脚本内取数已停用：请使用 report-eplat-connector.ctool 调用 "
+        "脚本内取数已停用：请使用 Report Data MCP 调用 "
         f"{api_name}，保存 JSON/CSV 后以对应离线参数交给 main.py"
     )
 
@@ -67,7 +67,7 @@ def fetch_report_data(company_code, period_start, period_end,
 
 def main():
     parser = argparse.ArgumentParser(
-        description="禁入供应商取数旧入口；请改用 report-eplat-connector.ctool",
+        description="禁入供应商取数旧入口；请改用 Report Data MCP",
         allow_abbrev=False,
     )
     parser.parse_args()

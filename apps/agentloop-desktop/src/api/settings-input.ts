@@ -14,7 +14,7 @@ function strings(value: unknown, max = 100) {
   for (const v of value) string(v);
 }
 export function mcpInput(value: unknown): LocalRuntimeMcpServerInput {
-  const s = record(value, ["id", "displayName", "key", "transport", "url", "protocolVersion", "timeoutMs", "auth", "toolAllowlist", "toolBlocklist", "trust", "aliases", "capabilities"]);
+  const s = record(value, ["id", "displayName", "key", "transport", "url", "protocolVersion", "timeoutMs", "auth", "toolAllowlist", "toolBlocklist", "trust", "aliases", "operationCapabilities"]);
   string(s.id, 200, true); string(s.displayName, 100); string(s.key); string(s.url, 4096); string(s.protocolVersion, 100, true);
   if (s.transport !== "http" || (s.timeoutMs !== undefined && (!Number.isSafeInteger(s.timeoutMs) || Number(s.timeoutMs) < 100 || Number(s.timeoutMs) > 60_000))) throw new HttpError(400, "mcp_configuration_invalid");
   let endpoint: URL; try { endpoint = new URL(s.url as string); } catch { throw new HttpError(400, "mcp_configuration_invalid"); }
@@ -22,7 +22,7 @@ export function mcpInput(value: unknown): LocalRuntimeMcpServerInput {
   if (!["http:", "https:"].includes(endpoint.protocol) || endpoint.username || endpoint.password || endpoint.search || endpoint.hash) throw new HttpError(400, "mcp_url_must_not_contain_credentials_or_query");
   for (const k of ["toolAllowlist", "toolBlocklist", "aliases"]) if (s[k] !== undefined) strings(s[k]);
   if (s.trust !== undefined && !["trusted", "untrusted"].includes(s.trust as string)) throw new HttpError(400, "mcp_configuration_invalid");
-  if (s.capabilities !== undefined && (!Array.isArray(s.capabilities) || s.capabilities.length > 30)) throw new HttpError(400, "mcp_configuration_invalid");
+  if (s.operationCapabilities !== undefined && (!Array.isArray(s.operationCapabilities) || s.operationCapabilities.length > 30)) throw new HttpError(400, "mcp_configuration_invalid");
   const a = record(s.auth, ["kind", "token", "value", "password", "headerName", "username", "parameterName", "headers", "headerNames"]);
   const authFields: Record<string, string[]> = { none: [], bearer: ["token"], api_key_header: ["headerName", "value"], basic: ["username", "password"], query_parameter: ["parameterName", "value"], custom_headers: ["headers", "headerNames"] };
   if (typeof a.kind !== "string" || !Object.hasOwn(authFields, a.kind)) throw new HttpError(400, "mcp_configuration_invalid");

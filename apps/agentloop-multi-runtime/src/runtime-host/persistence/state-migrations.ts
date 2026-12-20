@@ -48,6 +48,14 @@ const MIGRATIONS: readonly SchemaMigration[] = [
     if (!(database instanceof AppDatabase)) throw new SchemaMigrationError("Run input migration requires an AppDatabase facade");
     await database.installRunInputSchema();
   } },
+  { id: "runtime/0018_history_search", definition: "portable-derived-history-documents-and-lexical-postings:v1", apply: async database => {
+    if (!(database instanceof AppDatabase)) throw new SchemaMigrationError("History search migration requires an AppDatabase facade");
+    await database.installHistorySearchSchema();
+  } },
+  { id: "runtime/0019_action_records_without_safety_policy", definition: "archive-retired-action-classification;drop-replay-policy-and-effect-state:v1", apply: async database => {
+    if (!(database instanceof AppDatabase)) throw new SchemaMigrationError("Action record migration requires an AppDatabase facade");
+    await database.installActionRecordSchema();
+  } },
 ];
 
 export async function migrateRuntimeState(database: SqlConnection): Promise<void> {

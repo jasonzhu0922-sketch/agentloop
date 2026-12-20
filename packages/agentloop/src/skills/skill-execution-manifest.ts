@@ -156,11 +156,14 @@ function parseAction(value: unknown, observationEnabled: boolean): SkillExecutio
   if (action.replayPolicy !== "never" && action.replayPolicy !== "safe") throw new Error(`Skill executor action ${id} must declare replayPolicy never/safe`);
   if (action.timeoutMs !== undefined && (!Number.isSafeInteger(action.timeoutMs) || (action.timeoutMs as number) < 100 || (action.timeoutMs as number) > 300_000)) throw new Error(`Skill executor action ${id} timeoutMs must be an integer between 100 and 300000`);
   const producesEvidenceKinds = optionalEvidenceKinds(action.producesEvidenceKinds, id);
+  if (producesEvidenceKinds.length && inputs.some(entry => entry.evidenceInput !== undefined && !entry.required)) {
+    throw new Error("Skill executor action publishing evidence requires every evidenceInput");
+  }
   const computationInputs = action.computationInputs === undefined ? undefined
     : array(action.computationInputs, `Skill executor action ${id} computationInputs`, 1, 16)
       .map(name => identifier(name, `Skill executor action ${id} computation input`));
   if (computationInputs !== undefined && (new Set(computationInputs).size !== computationInputs.length
-    || computationInputs.some(name => !inputs.some(input => input.name === name && input.evidenceInput !== undefined)))) {
+    || computationInputs.some(name => !inputs.some(input => input.name === name && input.required && input.evidenceInput !== undefined)))) {
     throw new Error(`Skill executor action ${id} computationInputs must be unique declared evidenceInput names`);
   }
   const decisionBinding = parseDecisionBinding(action.decisionBinding, inputs, id);
@@ -309,9 +312,6 @@ function parseInput(value: unknown): SkillExecutionInput {
   const evidenceInput = input.evidenceInput;
   if (evidenceInput !== undefined && evidenceInput !== "immutable_workspace_artifact") {
     throw new Error("Skill executor action input evidenceInput must be immutable_workspace_artifact");
-  }
-  if (evidenceInput !== undefined && input.required !== true) {
-    throw new Error("Skill executor action evidenceInput must be required");
   }
   if (evidenceInput !== undefined && (input.serialization !== "text" || input.schema.type !== "string")) throw new Error("Skill executor evidenceInput requires a text string path");
   return {

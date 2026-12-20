@@ -194,18 +194,20 @@ test("registry inherits and overrides history capability; legacy defaults and op
   } } }), /encrypted reasoning/);
 });
 
-test("RunService forwards reasoning capability through wrappers and keeps original results available to assessment", async () => {
+test("RunService forwards reasoning capability through wrappers and supplies selected results and denies assessment execution-history reads", async () => {
   const database = new AppDatabase(":memory:");
-  let turns = 0; let historyRead = false;
+  let turns = 0; let selectedResultChecked = false;
   try {
     const runs = new RunService({ database, skills: new SkillService(database), plannerFactory: singleStepTestPlanner, assessmentMode: "model",
       tools: [{ name: "inspect", description: "Inspect a generic source", effect: "read", inputSchema: { type: "object" },
         parse: value => value, execute: async () => ({ measured: 42, unknown: "B remains unverified" }) }],
       assessorFactory: () => ({ assess: async (input, signal, emit) => {
-        const result = await input.contextReads!.execute({ id: "assessment-original", name: "read_result", arguments: {
-          resultId: input.decisionWorkingSet!.history!.anchor.resultId, view: "producer_exchange", toolCallId: "source-1", pointer: "/outcome/result",
-        } }, signal);
-        assert.match(result, /42/); historyRead = true;
+        const values = input.resultSet!.entries.flatMap(entry => entry.values.map(value => value.content));
+        assert.ok(values.some(value => value.includes("42") && value.includes("B remains unverified")));
+        await assert.rejects(input.contextReads!.execute({ id: "assessment-history", name: "read_result", arguments: {
+          resultId: input.decisionWorkingSet?.history?.anchor.resultId, view: "producer_exchange", toolCallId: "source-1", pointer: "/outcome/result",
+        } }, signal), /only selected result contents|execution history/);
+        selectedResultChecked = true;
         return approvingTestAssessor().assess(input, signal, emit);
       } }),
       modelFactory: () => ({ ...model, reasoningHistoryPolicy: "releasable", reasoningVisibility: "hidden", complete: async request => {
@@ -217,7 +219,7 @@ test("RunService forwards reasoning capability through wrappers and keeps origin
     });
     const run = await runs.execute("owner", "Inspect subject A and summarize it briefly");
     assert.equal(run.status, "completed", run.output);
-    assert.equal(turns, 2); assert.equal(historyRead, true);
+    assert.equal(turns, 2); assert.equal(selectedResultChecked, true);
     const events = await runs.events("owner", run.id);
     assert.ok(events.some(e => e.type === "context.assembled" && (e.data.decisionWorkingSet as any)?.absorbedExchangeCount === 1));
     assert.equal(JSON.stringify(events).includes("private native continuation"), false, "client event paths do not expose private reasoning");

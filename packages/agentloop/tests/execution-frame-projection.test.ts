@@ -28,13 +28,46 @@ test("model frame omits only exact duplicated guidance and retains the complete 
   assert.equal(decision.loopStepFrame.currentStage.toolUsePolicy, view.instruction);
 });
 
+test("completion guidance uses the offered submission protocol only for ready registered files", () => {
+  const target = { targetId: "report", deliveryTargetId: "report", purpose: "Weekly report", kind: "html",
+    path: "report.html", versionId: "v1", bytes: 100, sha256: "a".repeat(64), observedByToolCallId: "write", registeredArtifactRef: "ar_file" };
+  const ready = { ...view, nextAction: "submit_completion_candidate", workProducts: { ...view.workProducts, deliveryTargets: [target] } };
+  const decision = strategy.prepareModelStep({ ...input, currentDecisionView: ready });
+  for (const protocol of ["text", "control", "deliveries"] as const) {
+    const stage = projectLoopStepFrameForPrompt(decision, protocol).currentStage;
+    assert.equal(stage.registeredFiles?.[0]?.artifactRef, "ar_file");
+    assert.match(stage.submission!, protocol === "text" ? /assistant text without tool calls/ : /submit_step_candidate/);
+    assert.match(stage.submission!, /do not register unchanged files again/);
+    assert.equal(stage.submission!.includes("artifactRefs"), protocol === "deliveries");
+  }
+  const blocked = strategy.prepareModelStep({ ...input, currentDecisionView: { ...ready,
+    candidateReadiness: { readyForAssessment: false, blockedBy: ["unread_results"] } } });
+  assert.equal(projectLoopStepFrameForPrompt(blocked, "text").currentStage.submission, undefined);
+});
+
+test("a source or computed result has a submission path without repeating its producer", () => {
+  for (const nextAction of ["evidence_acquisition", "analysis", "submit_completion_candidate"] as const) {
+    const ready = { ...view, nextAction, candidateReadiness: { readyForAssessment: true, blockedBy: [] } };
+    const decision = strategy.prepareModelStep({ ...input, currentDecisionView: ready });
+    const before = structuredClone(decision);
+    assert.match(projectLoopStepFrameForPrompt(decision, "text").currentStage.submission!, /assistant text without tool calls/);
+    assert.match(projectLoopStepFrameForPrompt(decision, "control").currentStage.submission!, /submit_step_candidate alone/);
+    assert.match(projectLoopStepFrameForPrompt(decision, "text").currentStage.submission!, /Runtime publishes the Result/);
+    assert.equal(projectLoopStepFrameForPrompt(decision).currentStage.submission, undefined, "old callers do not gain an assumed protocol");
+    assert.deepEqual(decision, before);
+  }
+  const blocked = strategy.prepareModelStep({ ...input, currentDecisionView: { ...view,
+    candidateReadiness: { readyForAssessment: false, blockedBy: ["missing_tool_evidence"] } } });
+  assert.equal(projectLoopStepFrameForPrompt(blocked, "text").currentStage.submission, undefined);
+});
+
 for (const currentDecisionView of [undefined, view]) {
   test(`convergence keeps its unique policy (view=${currentDecisionView !== undefined})`, () => {
     const decision = strategy.prepareModelStep({ ...input, convergenceOnly: true, currentDecisionView });
     const projected = projectLoopStepFrameForPrompt(decision);
     assert.equal(projected.mode, "terminal_candidate");
     assert.equal(projected.currentStage.toolUsePolicy, decision.loopStepFrame.currentStage.toolUsePolicy);
-    assert.match(projected.currentStage.toolUsePolicy!, /Run-authorized catalog remains available/);
+    assert.match(projected.currentStage.toolUsePolicy!, /Use available tools only for missing evidence/);
     assert.deepEqual(decision.toolCatalog.availableToolNames, ["inspect"]);
   });
 }
@@ -95,7 +128,7 @@ for (const withContext of [false, true]) {
         const content = request.runtimeContext!.content;
         const frame = readLoopStepFrame(content)!;
         const policy = JSON.parse(content.match(/<prompt_projection_policy source="server">\n([^\n]+)\n/)![1]!);
-        assert.deepEqual(frame, JSON.parse(JSON.stringify(projectLoopStepFrameForPrompt(captured!))));
+        assert.deepEqual(frame, JSON.parse(JSON.stringify(projectLoopStepFrameForPrompt(captured!, "text"))));
         assert.deepEqual(policy, captured!.promptProjection);
         assert.equal(Object.hasOwn(frame, "projectionIntent"), false);
         assert.equal(Object.hasOwn(frame.currentStage, "toolUsePolicy"), !withContext);
@@ -128,7 +161,7 @@ for (const streaming of [false, true]) {
           toolCalls: [{ id: "read-A", name: "inspect", arguments: {} }] };
       }
       assert.equal(frame.mode, "terminal_candidate");
-      assert.match(frame.currentStage.toolUsePolicy, /Run-authorized catalog remains available/);
+      assert.match(frame.currentStage.toolUsePolicy, /Use available tools only for missing evidence/);
       const result = request.messages.find(message => message.role === "tool" && message.toolCallId === "read-A");
       assert.ok(result);
       assert.deepEqual(JSON.parse(result.content), { scope: "A", value: 42, caveat: "B remains unknown" });

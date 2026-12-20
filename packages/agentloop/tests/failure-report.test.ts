@@ -162,10 +162,34 @@ test("exhausted assessment adds exactly one tool-free report without reassessmen
   assert.equal(events.some((event) => event.type === "loop.completed" || event.type === "candidate.approved"), false);
 });
 
+test("failure-report preflight failure is distinguished from a failed model request", async () => {
+  const events: RuntimeEvent[] = [];
+  const grant = createCapabilityGrant({ runId: "report-preflight", actorUserId: "user", depth: 0, allowedToolNames: [], allowedSkillIds: [] });
+  await assert.rejects(runAgentLoop({
+    runId: grant.runId, systemPrompt: "Test", input: "Test", grant,
+    tools: new ToolRegistry([]), maxSteps: 1, candidateRepairAssessmentLimit: 0,
+    model: { limits: TEST_MODEL_LIMITS, complete: async () => ({ content: "UNVERIFIED_DRAFT", finishReason: "stop", toolCalls: [] }) },
+    evaluateCandidate: async () => ({ approved: false, feedback: "Missing evidence" }),
+    failureReportContext: async () => { throw new Error("preflight fixture"); },
+    emit: event => { events.push(event); },
+  }), (error: unknown) => {
+    assert.ok(error instanceof AppError);
+    assert.equal(error.code, "STEP_NOT_COMPLETED");
+    assert.equal(error.details?.partialOutput, "本次处理未完成，暂时无法提供可靠结果。");
+    return true;
+  });
+  const unavailable = events.find(event => event.type === "failure_report.unavailable");
+  assert.ok(unavailable);
+  assert.equal(unavailable.data.modelRequestStarted, false);
+  assert.equal(unavailable.data.failureClass, "Error");
+  assert.equal(events.some(event => event.type === "model.request.started" && event.data.purpose === "failure_report"), false);
+});
+
 for (const mode of ["empty", "tool", "dsml_text", "length", "provider_error", "cancelled"] as const) {
   test(`failure reporting handles ${mode} without exposing rejected drafts or claiming success`, async () => {
     const controller = new AbortController();
     let calls = 0;
+    const events: RuntimeEvent[] = [];
     const grant = createCapabilityGrant({ runId: `report-${mode}`, actorUserId: "user", depth: 0, allowedToolNames: [], allowedSkillIds: [] });
     await assert.rejects(runAgentLoop({
       runId: grant.runId, systemPrompt: "Test", input: "Test", grant,
@@ -184,6 +208,7 @@ for (const mode of ["empty", "tool", "dsml_text", "length", "provider_error", "c
         } satisfies ModelResponse;
       } },
       evaluateCandidate: async () => ({ approved: false, feedback: "Missing evidence" }),
+      emit: event => { events.push(event); },
     }), (error: unknown) => {
       assert.ok(error instanceof AppError);
       if (mode === "cancelled") {
@@ -193,6 +218,10 @@ for (const mode of ["empty", "tool", "dsml_text", "length", "provider_error", "c
         assert.equal(error.code, "STEP_NOT_COMPLETED");
         assert.equal(error.details?.partialOutput, "本次处理未完成，暂时无法提供可靠结果。");
         assert.doesNotMatch(String(error.details?.partialOutput), /UNVERIFIED_DRAFT|UNSAFE_PARTIAL|PROVIDER_SECRET|DSML/);
+        const unavailable = events.find(event => event.type === "failure_report.unavailable");
+        assert.ok(unavailable);
+        assert.equal(unavailable.data.failureClass, mode === "provider_error" ? "Error" : "MODEL_ERROR");
+        assert.equal(unavailable.data.modelRequestStarted, true);
       }
       return true;
     });
@@ -207,6 +236,10 @@ test("failed Run persists its report in both snapshot and Outcome, never a deliv
     let reports = 0;
     const runs = new RunService({
       database, skills: new SkillService(database), plannerFactory: singleStepTestPlanner,
+      recoveryPlannerFactory: () => ({ decide: async ({ action }) => ({
+        actionId: action.id, expectedActionRevision: action.revision, decision: "fail",
+        rationale: "The requested source is unavailable.", evidenceRefs: [],
+      }) }),
       assessmentMode: "model",
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
         if ((request.runtimeContext?.content ?? "").includes("<runtime_failure_report>")) {

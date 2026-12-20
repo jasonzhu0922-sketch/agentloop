@@ -6,7 +6,7 @@ import { resolveCapabilityRequirements } from "../../agentloop/src/planning/capa
 
 function project(key: string, connectionId: string, operationId: string, mode: "read" | "write" = "read") {
   const instance: ConnectorInstance = {
-    definition: { manifest: { schema: "agentloop.connectorManifest/v1", key, version: "1.0.0", displayName: "fixture", description: "fixture", agentloopSdk: "*" }, capabilities: [] },
+    definition: { manifest: { schema: "agentloop.connectorManifest/v1", key, version: "1.0.0", displayName: "fixture", description: "fixture", agentloopSdk: "*" }, capabilities: [{ id: "fixture.inspect", category: "read", label: "Fixture", description: "Fixture operation", risk: "low", replaySafe: true }] },
     connection: { id: connectionId, connectorKey: key, ownerType: "user", ownerId: "owner", scopes: [], credentialRef: "fixture", status: "active" },
     operations: [{ id: operationId, capabilityId: "fixture.inspect", mode, inputSchema: { type: "object" }, executionMode: "parallel", replaySafe: true }],
     execute: async () => ({ operationId, data: {} }), mapEvidence: () => [],
@@ -38,7 +38,7 @@ test("normalization does not collide across different connector identities", () 
 test("explicit Connector service and account names resolve only to an unambiguous authorized source", () => {
   const instance = (id: string, displayName: string): ConnectorInstance => ({
     definition: { manifest: { schema: "agentloop.connectorManifest/v1", key: "126-mail", version: "1.0.0",
-      displayName: "126 邮箱", aliases: ["126mail", "126 邮箱"], description: "Mail", agentloopSdk: "*" }, capabilities: [] },
+      displayName: "126 邮箱", aliases: ["126mail", "126 邮箱"], description: "Mail", agentloopSdk: "*" }, capabilities: [{ id: "email.count", category: "read", label: "Count", description: "Count messages", risk: "low", replaySafe: true }] },
     connection: { id, connectorKey: "126-mail", displayName, ownerType: "user", ownerId: "owner", scopes: [], credentialRef: "fixture", status: "active" },
     operations: [{ id: "email.count", capabilityId: "email.count", mode: "read", inputSchema: { type: "object" }, executionMode: "parallel", replaySafe: true }],
     execute: async () => ({ operationId: "email.count", data: {} }), mapEvidence: () => [],
@@ -50,7 +50,7 @@ test("explicit Connector service and account names resolve only to an unambiguou
   const both = [...first, ...tools(instance("second", "工作邮箱"))];
   const resolve = (reference: string, available = first) => resolveCapabilityRequirements([{ kind: "tool_source", reference }], [], available);
   for (const reference of ["126 邮箱", "126mail", "我的邮箱", "126-mail", "first"]) {
-    assert.deepEqual(resolve(reference), { missing: [], skillIds: [], toolSourceIds: ["connector.126-mail.first"] });
+    assert.deepEqual(resolve(reference), { missing: [], skillIds: [], toolSourceIds: ["connector.126-mail.first"], toolNames: [] });
   }
   assert.equal(first[0]!.source!.aliases!.filter((alias) => alias === "126 邮箱").length, 1);
   assert.deepEqual(resolve("126 邮箱", both).missing, [{ kind: "tool_source", reference: "126 邮箱" }]);

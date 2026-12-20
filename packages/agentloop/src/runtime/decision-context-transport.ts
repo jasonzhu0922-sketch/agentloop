@@ -9,32 +9,37 @@ export function decisionContextEvidenceReferences(calls: readonly ModelToolCall[
 
 /** Native argument encoding of existing progress updates; never passed to a host Tool. */
 export const DECISION_CONTEXT_ARGUMENT = "_agentloopContext";
-export function decisionContextToolDefinitions(tools: readonly ModelToolDefinition[], hasObservations: boolean) {
+export function decisionContextToolDefinitions(tools: readonly ModelToolDefinition[]) {
   const names = new Set<string>();
   const definitions = tools.map(tool => {
+    // Kernel control already submits its typed decision and evidence once.
+    if (tool.name === "resolve_temporal_scope") return tool;
+    // MCP arguments are the remote tool's business contract. Runtime context
+    // is already available in the model request and must not enter that object.
+    if (tool.decisionContextTransport === "runtime") return tool;
     const schema = tool.inputSchema as Record<string, unknown>;
     const properties = schema.properties as Record<string, unknown> | undefined;
     // Host-owned collisions and non-object schemas remain opaque.
     if (schema.type !== "object" || properties?.[DECISION_CONTEXT_ARGUMENT] !== undefined) return tool;
     names.add(tool.name);
-    return { ...tool, inputSchema: { ...schema, required: [...new Set([...(Array.isArray(schema.required) ? schema.required : []), DECISION_CONTEXT_ARGUMENT])],
+    return { ...tool, inputSchema: { ...schema,
       properties: { ...properties, [DECISION_CONTEXT_ARGUMENT]: {
-      type: "object", additionalProperties: false, required: ["decision"],
+      type: "object", additionalProperties: false,
       properties: { decision: { type: "object" },
-        ...(hasObservations ? { updates: { type: "array", items: { type: "object" } } } : {}),
+        updates: { type: "array", items: { type: "object" } },
       },
     } } } };
   });
   return { names, definitions, protocol: names.size === 0 ? undefined : JSON.stringify({
     argument: DECISION_CONTEXT_ARGUMENT,
-    instruction: "For every tool exposing this argument, follow this shared schema. Runtime validates decision and evidence semantics before accepting updates; this envelope is stripped before domain parsing/execution. No maintenance call is needed.",
-    schema: decisionContextSchema(hasObservations),
+    instruction: "This argument is optional. Use it only for a new interpretation, conflict, commitment or semantic update needed by later work. Do not restate Runtime-owned goals, progress or receipts for an ordinary action. Runtime validates evidence before accepting updates and strips this envelope before domain execution.",
+    schema: decisionContextSchema(),
   }) };
 }
 /** Full shared protocol is presented once per request, outside domain schemas. */
-export function decisionContextSchema(hasObservations: boolean) {
+export function decisionContextSchema() {
   return {
-      type: "object", additionalProperties: false, required: ["decision"],
+      type: "object", additionalProperties: false,
       // Bounds and authority are checked by the durable reducer. Keep native
       // types/required fields here; long repeated descriptions and bounds on
       // every domain Tool inflated otherwise identical host requests.
@@ -44,9 +49,9 @@ export function decisionContextSchema(hasObservations: boolean) {
           purpose: { type: "string" }, evidence: { type: "array", items: { type: "string" } },
           disposition: { type: "string", enum: ["carry", "retain"] },
         } },
-        // No local evidence exists on the first decision. User authority and
-        // prior-Run prose are never synthetically converted into local Results.
-        ...(hasObservations ? { updates: { type: "array", items: {
+        // Syntax is stable; the reducer requires committed, request-visible,
+        // same-Run/Plan/Step evidence. Schema presence grants no evidence.
+        updates: { type: "array", items: {
         type: "object", additionalProperties: false,
         // One explicit content disposition, shared by execution and recovery.
         required: ["id", "category", "text", "scope", "certainty", "evidence", "disposition"],
@@ -61,7 +66,7 @@ export function decisionContextSchema(hasObservations: boolean) {
           resolves:{type:"array",items:{type:"string"}},
           version:{type:"object",additionalProperties:false,required:["path","versionId"],properties:{path:{type:"string"},versionId:{type:"string"}}},
         },
-      } } } : {}),
+      } },
       },
   };
 }
@@ -76,7 +81,10 @@ export function decisionContextArgumentDecisions(calls: readonly ModelToolCall[]
   });
 }
 export function toolCallWithoutDecisionContext(call: ModelToolCall, names: ReadonlySet<string>): ModelToolCall {
-  if (!names.has(call.name) || !isRecord(call.arguments) || !(DECISION_CONTEXT_ARGUMENT in call.arguments)) return call;
+  // A typed kernel control already owns its decision. Discard the reserved
+  // transport wrapper if supplied; never adopt its updates or pass it to the control.
+  if ((!names.has(call.name) && call.name !== "resolve_temporal_scope") || !isRecord(call.arguments)
+    || !(DECISION_CONTEXT_ARGUMENT in call.arguments)) return call;
   const { [DECISION_CONTEXT_ARGUMENT]: _, ...args } = call.arguments;
   return { ...call, arguments: args };
 }

@@ -12,7 +12,7 @@ export type HumanLoopStatus = "open" | "answered" | "superseded" | "cancelled" |
 
 export type HumanLoopResponseSchema =
   | { readonly type: "select"; readonly minSelections: number; readonly maxSelections: number; readonly options: readonly { readonly id: string; readonly label: string; readonly description?: string; readonly evidenceRefs?: readonly string[]; readonly identityRefs?: readonly string[] }[] }
-  | { readonly type: "form"; readonly fields: readonly { readonly id: string; readonly label: string; readonly valueType: "text" | "textarea" | "date" | "number" | "file_ref"; readonly required: boolean; readonly description?: string; readonly maxLength?: number }[] }
+  | { readonly type: "form"; readonly fields: readonly { readonly id: string; readonly label: string; readonly valueType: "text" | "textarea" | "date" | "number" | "file_ref" | "source_files"; readonly minFiles?: number; readonly maxFiles?: number; readonly required: boolean; readonly description?: string; readonly maxLength?: number }[] }
   | { readonly type: "confirm"; readonly acceptLabel: string; readonly rejectLabel: string; readonly requireReasonOnReject?: boolean };
 
 export interface HumanLoopRequirement {
@@ -90,7 +90,7 @@ export class HumanLoopRepository {
     await this.database.transaction(async () => {
       request = await this.require(input.requestId);
       if (request.runId !== input.runId || request.status !== "open" || request.revision !== input.expectedRevision) throw new AppError("CONFLICT", "Human-in-the-Loop request changed before response", 409);
-      validateResponse(request.responseSchema, input.value);
+      validateHumanLoopResponse(request.responseSchema, input.value);
       const updated = await this.database.records.update("human_loop_requests", { id: input.requestId, status: "open", revision: input.expectedRevision }, row => ({ status: "answered" as const, revision: row.revision + 1, resolved_at: now }));
       if (updated !== 1) throw new AppError("CONFLICT", "Human-in-the-Loop request changed before response", 409);
       await this.database.records.insert("human_loop_responses", { id, request_id: input.requestId, run_id: input.runId,
@@ -209,17 +209,25 @@ function validateRequirement(value: HumanLoopRequirement): void {
         || option.identityRefs.some((ref) => typeof ref !== "string" || !ref)))
     )
   )) throw badRequest("Human-in-the-Loop select schema is invalid");
-  if (schema.type === "form" && (!Array.isArray(schema.fields) || schema.fields.length === 0 || schema.fields.some((field) => !field || typeof field.id !== "string" || !field.id || typeof field.label !== "string" || !field.label || typeof field.required !== "boolean" || !["text", "textarea", "date", "number", "file_ref"].includes(field.valueType)))) throw badRequest("Human-in-the-Loop form schema is invalid");
+  if (schema.type === "form" && (!Array.isArray(schema.fields) || schema.fields.length === 0 || schema.fields.some((field) => !field || typeof field.id !== "string" || !field.id || typeof field.label !== "string" || !field.label || typeof field.required !== "boolean" || !["text", "textarea", "date", "number", "file_ref", "source_files"].includes(field.valueType)))) throw badRequest("Human-in-the-Loop form schema is invalid");
+  if (schema.type === "form" && schema.fields.some(field => field.valueType === "source_files" && (
+    !Number.isSafeInteger(field.minFiles ?? (field.required ? 1 : 0)) || !Number.isSafeInteger(field.maxFiles ?? 20)
+    || (field.minFiles ?? (field.required ? 1 : 0)) < (field.required ? 1 : 0) || (field.maxFiles ?? 20) < 1 || (field.maxFiles ?? 20) > 20
+    || (field.maxFiles ?? 20) < (field.minFiles ?? (field.required ? 1 : 0))))) throw badRequest("Invalid source file count");
   if (schema.type === "confirm" && (!schema.acceptLabel || !schema.rejectLabel)) throw badRequest("Human-in-the-Loop confirm schema is invalid");
   const resume = value.resume;
   if (!resume || !["continue_step", "replan_step", "recovery_review", "run_input"].includes(resume.mode) || (resume.targetStepId !== undefined && (typeof resume.targetStepId !== "string" || !resume.targetStepId))) throw badRequest("Human-in-the-Loop resume is invalid");
 }
-function validateResponse(schema: HumanLoopResponseSchema, value: unknown): void { if (schema.type === "select") { if (!Array.isArray(value) || value.length < schema.minSelections || value.length > schema.maxSelections || value.some((x) => typeof x !== "string") || new Set(value).size !== value.length || value.some((x) => !schema.options.some((option) => option.id === x))) throw badRequest("Human-in-the-Loop selection is invalid"); return; } if (schema.type === "confirm") { if (value === true) return; if (value && typeof value === "object" && !Array.isArray(value) && (value as { accepted?: unknown }).accepted === false) {
+export function validateHumanLoopResponse(schema: HumanLoopResponseSchema, value: unknown): void { if (schema.type === "select") { if (!Array.isArray(value) || value.length < schema.minSelections || value.length > schema.maxSelections || value.some((x) => typeof x !== "string") || new Set(value).size !== value.length || value.some((x) => !schema.options.some((option) => option.id === x))) throw badRequest("Human-in-the-Loop selection is invalid"); return; } if (schema.type === "confirm") { if (value === true) return; if (value && typeof value === "object" && !Array.isArray(value) && (value as { accepted?: unknown }).accepted === false) {
   const reason = (value as { reason?: unknown }).reason;
   if (schema.requireReasonOnReject && (typeof reason !== "string" || !reason.trim())) throw badRequest("Human-in-the-Loop rejection reason is required");
   if (reason !== undefined && (typeof reason !== "string" || reason.length > 20_000)) throw badRequest("Human-in-the-Loop rejection reason is invalid");
   return;
-} throw badRequest("Human-in-the-Loop confirmation is invalid"); } if (!value || typeof value !== "object" || Array.isArray(value)) throw badRequest("Human-in-the-Loop form is invalid"); const form = value as Record<string, unknown>; for (const field of schema.fields) { const answer = form[field.id]; if (field.required && (typeof answer !== "string" || !answer.trim())) throw badRequest(`Human-in-the-Loop field ${field.id} is required`); if (typeof answer === "string" && answer.length > (field.maxLength ?? 20_000)) throw badRequest(`Human-in-the-Loop field ${field.id} is too long`); } }
+} throw badRequest("Human-in-the-Loop confirmation is invalid"); } if (!value || typeof value !== "object" || Array.isArray(value)) throw badRequest("Human-in-the-Loop form is invalid"); const form = value as Record<string, unknown>; for (const field of schema.fields) { const answer = form[field.id]; if (field.valueType === "source_files") {
+  if (!Array.isArray(answer) || answer.length < (field.minFiles ?? (field.required ? 1 : 0)) || answer.length > (field.maxFiles ?? 20)
+    || answer.some(id => typeof id !== "string" || !id) || new Set(answer).size !== answer.length) throw badRequest(`Human-in-the-Loop field ${field.id} requires valid source references`);
+  continue;
+} if (field.required && (typeof answer !== "string" || !answer.trim())) throw badRequest(`Human-in-the-Loop field ${field.id} is required`); if (typeof answer === "string" && answer.length > (field.maxLength ?? 20_000)) throw badRequest(`Human-in-the-Loop field ${field.id} is too long`); } }
 async function appendEvent(database: RuntimePersistenceInput, runId: string, type: string, payload: Record<string, unknown>, createdAt: number): Promise<void> {
   await appendRunEvent(database, runId, { type, data: payload, createdAt });
 }

@@ -38,6 +38,7 @@ test('workspace rejects stale reads across file, Run and Runtime switches and re
   const workspace = createArtifactWorkspace({ element, api: path => { requests.push(path); return pending.promise; }, onOpen: () => { element('details').hidden = false; } });
   const first = turn('run A', [artifact('one'), artifact('two')]); workspace.render(first, 'runtime A');
   const oldRead = pending; const firstSelect = workspace.select('one');
+  assert.equal(element('details').hidden, false, 'selecting a file opens its preview');
   assert.match(element('artifact-download').href, /run%20A\/artifacts\/one\/download\?runtimeId=runtime%20A$/);
   pending = deferred(); const secondSelect = workspace.select('two');
   pending.resolve({ kind: 'text', name: 'two.md', mimeType: 'text/markdown', text: '# latest', truncated: false }); await secondSelect;

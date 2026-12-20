@@ -61,8 +61,8 @@ export class AssessmentCheckpoints {
         const recovery = (await this.state.records.find("run_recovery_states", { run_id: runId }))[0];
         if (recovery) throw new AppError("CONFLICT", "Cannot replace another pending recovery with an assessment checkpoint", 409);
         await this.state.records.insert("runtime_actions", { id, run_id: runId, plan_id: checkpoint.planId, step_id: checkpoint.stepId,
-          kind: "recovery_review", state: "recovery_required", attempt: 0, max_attempts: 0, replay_policy: "safe", fence: 0, revision: 1,
-          metadata_json: JSON.stringify({ reason: ASSESSMENT_INCOMPLETE, checkpoint }), effect_state: "not_started", created_at: now, updated_at: now });
+          kind: "recovery_review", state: "recovery_required", attempt: 0, max_attempts: 0,  fence: 0, revision: 1,
+          metadata_json: JSON.stringify({ reason: ASSESSMENT_INCOMPLETE, checkpoint }),  created_at: now, updated_at: now });
         await this.state.records.insert("run_recovery_states", { run_id: runId, action_id: id, state: "waiting_recovery", updated_at: now });
       }
       await appendRunEvent(this.state, runId, { type: "assessment.incomplete", createdAt: now, data: {

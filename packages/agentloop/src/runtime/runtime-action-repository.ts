@@ -5,12 +5,6 @@ import { ascending, recordTransaction, runtimePersistence, type RuntimePersisten
 import { appendRunEvent, appendRunEvents } from "../storage/repositories/run-event-sequencer.ts";
 import { randomUUID } from "node:crypto";
 import { AppError } from "../shared/errors.ts";
-import {
-  failureEffectState,
-  failedResultEffectState,
-  completedToolEffectState,
-  type RuntimeActionEffectState,
-} from "./action-effect.ts";
 import type { RuntimeResultRecord } from "./runtime-result.ts";
 import { runtimePerformanceSpan, withRuntimePerformanceContext } from "../diagnostics/runtime-performance.ts";
 import { classifyToolOperationOutcome, type ToolOperationOutcome } from './tool-operation-outcome.ts';
@@ -29,8 +23,6 @@ export type RuntimeActionState =
   | "failed"
   | "recovery_required";
 
-export type ReplayPolicy = "safe" | "idempotent" | "unsafe";
-
 const LEGACY_ACTIONLESS_RUN_GRACE_MS = 60_000;
 
 export interface RuntimeActionRecord {
@@ -42,7 +34,7 @@ export interface RuntimeActionRecord {
   readonly state: RuntimeActionState;
   readonly attempt: number;
   readonly maxAttempts: number;
-  readonly replayPolicy: ReplayPolicy;
+
   readonly deadlineAt?: number;
   readonly leaseUntil?: number;
   readonly fence: number;
@@ -50,7 +42,7 @@ export interface RuntimeActionRecord {
   readonly metadata: Readonly<Record<string, unknown>>;
   readonly resultRef?: string;
   readonly errorCode?: string;
-  readonly effectState: RuntimeActionEffectState;
+
   readonly createdAt: number;
   readonly updatedAt: number;
   readonly closedAt?: number;
@@ -62,7 +54,7 @@ export interface InterruptedRunRecord {
   readonly planId?: string;
   readonly stepId?: string;
   readonly reason: "legacy_state_incomplete" | "deadline_expired" | "worker_lease_expired";
-  readonly replayPolicy?: ReplayPolicy;
+
   readonly fence?: number;
 }
 
@@ -75,7 +67,7 @@ interface RuntimeActionRow {
   state: RuntimeActionState;
   attempt: number;
   max_attempts: number;
-  replay_policy: ReplayPolicy;
+
   deadline_at: number | null;
   lease_until: number | null;
   fence: number;
@@ -83,7 +75,7 @@ interface RuntimeActionRow {
   metadata_json: string;
   result_ref: string | null;
   error_code: string | null;
-  effect_state: RuntimeActionEffectState;
+
   created_at: number;
   updated_at: number;
   closed_at: number | null;
@@ -109,13 +101,12 @@ export class RuntimeActionRepository {
     planId?: string;
     stepId?: string;
     kind: Exclude<RuntimeActionKind, "recovery_review">;
-    replayPolicy: ReplayPolicy;
+
     deadlineMs: number;
     metadata?: Readonly<Record<string, unknown>>;
     /** A resolved operation may still report a semantic failure, such as a nonzero command exit. */
     resultFailureCode?: (value: unknown) => string | undefined;
-    /** A completed operation receipt may prove its effect boundary despite an operation failure. */
-    resultFailureEffectState?: (value: unknown) => RuntimeActionEffectState;
+
     /** Commit an observed return value with its Action, including operation failures. */
     prepareResult?: (value: T, action: RuntimeActionRecord) => Promise<RuntimeResultRecord>;
     /**
@@ -131,7 +122,7 @@ export class RuntimeActionRepository {
       ...(typeof input.metadata?.requestId === "string" ? { requestId: input.metadata.requestId } : {}),
     }, async () => {
       const action = await runtimePerformanceSpan("action.dispatch", {
-        category: "action", actionKind: input.kind, replayPolicy: input.replayPolicy,
+        category: "action", actionKind: input.kind,
         ...(typeof input.metadata?.toolName === "string" ? { toolName: input.metadata.toolName } : {}),
       }, async () => await this.dispatch(input));
       return await withRuntimePerformanceContext({ actionId: action.id }, async () => {
@@ -150,12 +141,12 @@ export class RuntimeActionRepository {
           await runtimePerformanceSpan("action.commit_result", { category: "action", actionKind: input.kind }, async () =>
             await this.commitResult(action.id, action.fence, result, resultFailureCode === undefined ? undefined : {
               code: resultFailureCode,
-              effectState: input.resultFailureEffectState?.(value) ?? failedResultEffectState(value),
+
             }, toolOperationOutcome));
           return value;
         } catch (error) {
           await runtimePerformanceSpan("action.fail", { category: "action", actionKind: input.kind, code: errorCode(error) },
-            async () => await this.fail(action.id, action.fence, errorCode(error), failureEffectState(error)));
+            async () => await this.fail(action.id, action.fence, errorCode(error)));
           throw error;
         }
       });
@@ -167,7 +158,7 @@ export class RuntimeActionRepository {
     planId?: string;
     stepId?: string;
     kind: Exclude<RuntimeActionKind, "recovery_review">;
-    replayPolicy: ReplayPolicy;
+
     deadlineMs: number;
     metadata?: Readonly<Record<string, unknown>>;
   }): Promise<RuntimeActionRecord> {
@@ -199,12 +190,12 @@ export class RuntimeActionRepository {
         }
       }
       await this.database.records.insert("runtime_actions", { id, run_id: input.runId, plan_id: input.planId ?? null, step_id: input.stepId ?? null,
-        kind: input.kind, state: "dispatched", attempt: 1, max_attempts: 1, replay_policy: input.replayPolicy, deadline_at: deadlineAt,
-        lease_until: deadlineAt, fence: 1, revision: 1, metadata_json: JSON.stringify(metadata), effect_state: "not_started", created_at: now, updated_at: now });
+        kind: input.kind, state: "dispatched", attempt: 1, max_attempts: 1,  deadline_at: deadlineAt,
+        lease_until: deadlineAt, fence: 1, revision: 1, metadata_json: JSON.stringify(metadata),  created_at: now, updated_at: now });
       await appendRunEvents(this.database, input.runId, [
         { type: "action.created", data: {
           actionId: id, kind: input.kind, planId: input.planId, stepId: input.stepId,
-          replayPolicy: input.replayPolicy, effectState: "not_started", deadlineAt,
+
         }, createdAt: now },
         { type: "action.leased", data: { actionId: id, fence: 1, leaseUntil: deadlineAt }, createdAt: now },
         { type: "action.dispatched", data: { actionId: id, fence: 1 }, createdAt: now },
@@ -235,15 +226,15 @@ export class RuntimeActionRepository {
           || legacyReason === "assessment_incomplete" || legacyReason === "assessment_continuation")) continue;
         if (!stranded) {
           await this.database.records.update("runtime_actions", { id: action.id, state: action.state, fence: action.fence, revision: action.revision }, row =>
-            ({ state: "failed" as const, lease_until: expired ? null : row.lease_until, error_code: "EXECUTION_AUTHORITY_LOST", effect_state: "unknown" as const,
+            ({ state: "failed" as const, lease_until: expired ? null : row.lease_until, error_code: "EXECUTION_AUTHORITY_LOST",
               revision: row.revision + 1, updated_at: now, closed_at: now }));
           if (legacyPaused) await this.database.records.remove("run_recovery_states", { run_id: runId, action_id: action.id });
           await this.appendEvent(runId, "action.interrupted", { actionId: action.id, fence: action.fence,
             reason: legacyPaused ? legacyReason ?? "worker_lease_expired" : action.deadline_at !== null && action.deadline_at <= now ? "deadline_expired" : "worker_lease_expired",
-            ...(legacyPaused ? { migratedFrom: "waiting_recovery" } : {}), effectState: "unknown" }, now);
+            ...(legacyPaused ? { migratedFrom: "waiting_recovery" } : {}), }, now);
         }
         interrupted.push({ runId, actionId: action.id, ...(action.plan_id === null ? {} : { planId: action.plan_id }),
-          ...(action.step_id === null ? {} : { stepId: action.step_id }), replayPolicy: action.replay_policy, fence: action.fence,
+          ...(action.step_id === null ? {} : { stepId: action.step_id }),  fence: action.fence,
           reason: legacyPaused ? legacyReason === "legacy_state_incomplete" ? "legacy_state_incomplete" : "worker_lease_expired" :
             action.deadline_at !== null && action.deadline_at <= now ? "deadline_expired" : "worker_lease_expired" });
       }
@@ -258,9 +249,9 @@ export class RuntimeActionRepository {
       const actions = await this.database.records.find("runtime_actions", { run_id: runId, state: "dispatched" });
       for (const action of actions) {
         const changed = await this.database.records.update("runtime_actions", { id: action.id, state: "dispatched", revision: action.revision }, row =>
-          ({ state: "failed" as const, lease_until: null, error_code: code, effect_state: "unknown" as const, revision: row.revision + 1, updated_at: now, closed_at: now }));
+          ({ state: "failed" as const, lease_until: null, error_code: code,  revision: row.revision + 1, updated_at: now, closed_at: now }));
         if (changed !== 1) continue;
-        await this.appendEvent(runId, "action.failed", { actionId: action.id, fence: action.fence, code, effectState: "unknown" }, now);
+        await this.appendEvent(runId, "action.failed", { actionId: action.id, fence: action.fence, code, }, now);
         cancelled += 1;
       }
     });
@@ -274,7 +265,7 @@ export class RuntimeActionRepository {
       const changed = await this.database.records.update("runtime_actions", { id: actionId, kind: "recovery_review", state: "recovery_required", revision: row.revision }, value =>
         ({ state: "succeeded" as const, revision: value.revision + 1, updated_at: now, closed_at: now }));
       if (changed !== 1) throw new AppError("CONFLICT", "Recovery review is no longer pending", 409);
-      await this.appendEvent(row.run_id, "action.result_committed", { actionId, fence: row.fence, effectState: "applied" }, now);
+      await this.appendEvent(row.run_id, "action.result_committed", { actionId, fence: row.fence, }, now);
     });
   }
 
@@ -284,9 +275,9 @@ export class RuntimeActionRepository {
     readonly stepId?: string;
     readonly reason: string;
     readonly metadata?: Readonly<Record<string, unknown>>;
-    readonly replayPolicy?: ReplayPolicy;
+
   }): Promise<RuntimeActionRecord> {
-    return this.requireRecoveryReviewWithPolicy(input, input.replayPolicy ?? "unsafe");
+    return this.requireReview(input);
   }
 
   /** Persist an internal repair boundary without pausing the Run for UI-driven recovery. */
@@ -296,11 +287,7 @@ export class RuntimeActionRepository {
     readonly stepId: string;
     readonly metadata?: Readonly<Record<string, unknown>>;
   }): Promise<RuntimeActionRecord> {
-    return this.requireRecoveryReviewWithPolicy(
-      { ...input, reason: "assessment_failed_boundary" },
-      "unsafe",
-      false,
-    );
+    return this.requireReview({ ...input, reason: "assessment_failed_boundary" }, false);
   }
 
   async requireHumanLoopResume(input: {
@@ -309,7 +296,7 @@ export class RuntimeActionRepository {
     readonly stepId?: string;
     readonly metadata?: Readonly<Record<string, unknown>>;
   }): Promise<RuntimeActionRecord> {
-    return this.requireRecoveryReviewWithPolicy({ ...input, reason: "human_loop_requested" }, "safe");
+    return this.requireReview({ ...input, reason: "human_loop_requested" });
   }
 
   /**
@@ -342,7 +329,7 @@ export class RuntimeActionRepository {
       await this.appendEvent(previous.run_id, "action.result_committed", {
         actionId: previous.id,
         fence: previous.fence,
-        effectState: "applied",
+
       }, now);
       actionId = await this.createRecoveryReview({
         runId: input.runId,
@@ -350,20 +337,20 @@ export class RuntimeActionRepository {
         stepId: input.stepId,
         reason: "human_loop_requested",
         metadata: input.metadata,
-        replayPolicy: "safe",
+
         createdAt: now,
       });
     });
     return await this.require(actionId);
   }
 
-  private async requireRecoveryReviewWithPolicy(input: {
+  private async requireReview(input: {
     readonly runId: string;
     readonly planId?: string;
     readonly stepId?: string;
     readonly reason: string;
     readonly metadata?: Readonly<Record<string, unknown>>;
-  }, replayPolicy: ReplayPolicy, pauseRun = true): Promise<RuntimeActionRecord> {
+  }, pauseRun = true): Promise<RuntimeActionRecord> {
     const now = Date.now();
     let actionId = "";
     await this.database.transaction(async () => {
@@ -379,7 +366,7 @@ export class RuntimeActionRepository {
         stepId: input.stepId,
         reason: input.reason,
         metadata: input.metadata,
-        replayPolicy,
+
         createdAt: now,
       });
       if (!pauseRun) {
@@ -390,7 +377,7 @@ export class RuntimeActionRepository {
   }
 
   private async commitResult(actionId: string, fence: number, runtimeResult?: RuntimeResultRecord,
-    failure?: { readonly code: string; readonly effectState: RuntimeActionEffectState }, toolOperationOutcome?: ToolOperationOutcome): Promise<void> {
+    failure?: { readonly code: string }, toolOperationOutcome?: ToolOperationOutcome): Promise<void> {
     const now = Date.now();
     await recordTransaction(this.database, async () => {
       const row = await this.requireRow(actionId);
@@ -409,19 +396,17 @@ export class RuntimeActionRepository {
       }
       const metadata = JSON.parse(row.metadata_json) as Record<string, unknown>;
       const resultRef = runtimeResult?.ref.resultId;
-      const effectState = failure?.effectState ?? (toolOperationOutcome
-        ? completedToolEffectState(runtimeResult?.payload.content, toolOperationOutcome.status) : 'applied');
       const nextMetadata = { ...metadata, ...(runtimeResult ? { runtimeResult } : {}),
         ...(toolOperationOutcome ? { toolOperationOutcome } : {}) };
       const changed = await this.database.records.update("runtime_actions", { id: actionId, state: "dispatched", fence, revision: row.revision }, value =>
-        ({ state: failure === undefined ? "succeeded" as const : "failed" as const, lease_until: null, error_code: failure?.code ?? null, effect_state: effectState,
+        ({ state: failure === undefined ? "succeeded" as const : "failed" as const, lease_until: null, error_code: failure?.code ?? null,
           result_ref: resultRef ?? null, metadata_json: JSON.stringify(nextMetadata),
           revision: value.revision + 1, updated_at: now, closed_at: now }));
       if (changed !== 1) throw new AppError("CONFLICT", "Runtime Action lease was lost before result commit", 409);
       await this.appendEvent(row.run_id, failure === undefined ? "action.result_committed" : "action.failed", {
         actionId,
         fence,
-        effectState,
+
         ...(toolOperationOutcome ? { operationStatus: toolOperationOutcome.status } : {}),
         ...(failure === undefined ? {} : { code: failure.code }),
         ...(resultRef === undefined ? {} : { resultRef }),
@@ -433,15 +418,15 @@ export class RuntimeActionRepository {
     actionId: string,
     fence: number,
     code: string,
-    effectState: RuntimeActionEffectState,
+
   ): Promise<void> {
     const now = Date.now();
     await recordTransaction(this.database, async () => {
       const row = await this.requireRow(actionId);
       const changed = await this.database.records.update("runtime_actions", { id: actionId, state: "dispatched", fence, revision: row.revision }, value =>
-        ({ state: "failed" as const, lease_until: null, error_code: code, effect_state: effectState, revision: value.revision + 1, updated_at: now, closed_at: now }));
+        ({ state: "failed" as const, lease_until: null, error_code: code,  revision: value.revision + 1, updated_at: now, closed_at: now }));
       if (changed !== 1) return;
-      await this.appendEvent(row.run_id, "action.failed", { actionId, fence, code, effectState }, now);
+      await this.appendEvent(row.run_id, "action.failed", { actionId, fence, code }, now);
     });
   }
 
@@ -451,7 +436,7 @@ export class RuntimeActionRepository {
     readonly stepId?: string;
     readonly reason: string;
     readonly metadata?: Readonly<Record<string, unknown>>;
-    readonly replayPolicy: ReplayPolicy;
+
     readonly createdAt: number;
   }): Promise<string> {
     const id = randomUUID();
@@ -459,12 +444,12 @@ export class RuntimeActionRepository {
     // diagnostics must not change a human-input boundary into an interruption.
     const metadata = { ...(input.metadata ?? {}), reason: input.reason };
     await this.database.records.insert("runtime_actions", { id, run_id: input.runId, plan_id: input.planId ?? null, step_id: input.stepId ?? null,
-      kind: "recovery_review", state: "recovery_required", attempt: 0, max_attempts: 0, replay_policy: input.replayPolicy, fence: 0, revision: 1,
-      metadata_json: JSON.stringify(metadata), effect_state: "not_started", created_at: input.createdAt, updated_at: input.createdAt });
+      kind: "recovery_review", state: "recovery_required", attempt: 0, max_attempts: 0,  fence: 0, revision: 1,
+      metadata_json: JSON.stringify(metadata),  created_at: input.createdAt, updated_at: input.createdAt });
     await this.appendEvent(input.runId, "action.created", {
       actionId: id,
       kind: "recovery_review",
-      effectState: "not_started",
+
       ...(input.planId === undefined ? {} : { planId: input.planId }),
       ...(input.stepId === undefined ? {} : { stepId: input.stepId }),
     }, input.createdAt);
@@ -513,7 +498,7 @@ function toRuntimeActionRecord(row: RuntimeActionRow): RuntimeActionRecord {
     state: row.state,
     attempt: row.attempt,
     maxAttempts: row.max_attempts,
-    replayPolicy: row.replay_policy,
+
     ...(row.deadline_at === null ? {} : { deadlineAt: row.deadline_at }),
     ...(row.lease_until === null ? {} : { leaseUntil: row.lease_until }),
     fence: row.fence,
@@ -521,7 +506,7 @@ function toRuntimeActionRecord(row: RuntimeActionRow): RuntimeActionRecord {
     metadata: JSON.parse(row.metadata_json) as Record<string, unknown>,
     ...(row.result_ref === null ? {} : { resultRef: row.result_ref }),
     ...(row.error_code === null ? {} : { errorCode: row.error_code }),
-    effectState: row.effect_state,
+
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     ...(row.closed_at === null ? {} : { closedAt: row.closed_at }),

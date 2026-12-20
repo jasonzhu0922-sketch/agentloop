@@ -1,4 +1,5 @@
 import { RouterIntegrations, loadHostIntegrationTools } from "./service/router-integrations.ts";
+import { HostDispatchStore } from "./persistence/host-dispatch-store.ts";
 import { loadRouterRunSettings, runtimeOptionsFromSettings } from "./service/router-run-settings.ts";
 import { assertRunSettingsPlacement } from "../shared/run-settings-contracts.ts";
 import { modelPolicyFingerprint } from "../platform/release-policy.ts";
@@ -65,10 +66,10 @@ const deploymentAssessmentMode = configuredAssessmentMode(process.env.AGENTLOOP_
 if (process.env.AGENTLOOP_PROMPT_LAYOUT !== undefined) assertPromptLayout(process.env.AGENTLOOP_PROMPT_LAYOUT);
 const { assessmentMode, promptLayout } = runtimeOptionsFromSettings(platformRunSettings, {
   ...(deploymentAssessmentMode === undefined ? {} : { assessmentMode: deploymentAssessmentMode }),
-  ...(process.env.AGENTLOOP_PROMPT_LAYOUT === undefined ? {} : { promptLayout: process.env.AGENTLOOP_PROMPT_LAYOUT as "legacy" | "stable-prefix-v1" | "history-prefix-v1" }),
+  ...(process.env.AGENTLOOP_PROMPT_LAYOUT === undefined ? {} : { promptLayout: process.env.AGENTLOOP_PROMPT_LAYOUT as "legacy" | "stable-prefix-v1" | "history-prefix-v1" | "history-prefix-v2" }),
 });
 const activeRunSettings = { revision: platformRunSettings?.saved ? platformRunSettings.revision : 0,
-  assessmentMode: assessmentMode ?? "auto_approve", ...(promptLayout === undefined ? {} : { promptLayout: promptLayout as "legacy" | "stable-prefix-v1" | "history-prefix-v1" }) };
+  assessmentMode: assessmentMode ?? "model", ...(promptLayout === undefined ? {} : { promptLayout: promptLayout as "legacy" | "stable-prefix-v1" | "history-prefix-v1" | "history-prefix-v2" }) };
 if (promptLayout !== undefined) assertPromptLayout(promptLayout);
 const heartbeatIntervalMs = positiveInteger(process.env.HEARTBEAT_INTERVAL_MS, 5_000);
 const logColorOptions = terminalLogColorOptions();
@@ -121,7 +122,9 @@ if (platformRunSettings?.saved) assertRunSettingsPlacement(platformRunSettings, 
   ? (await centralModels!.configurationForValidation()) : JSON.parse(await readFile(providerConfigPath, "utf8")));
 let providerConfigMtimeMs = centralModels ? 0 : (await stat(providerConfigPath)).mtimeMs;
 // The Router owns registration/credentials; only the bound Host materializes MCP tools.
+const integrationLedger = new HostDispatchStore(runtimeState, runtimeId);
 const integrationClient = new RouterIntegrations({ routerUrl, runtimeId, token: runtimeDispatchToken,
+  executionForRun: async (runId, actorUserId) => await integrationLedger.ownerForRun(runId) === actorUserId ? integrationLedger.envelopeForRun(runId) : undefined,
   ...(agentHostConfig ? { binding: { ...executionScope(agentHostConfig.deployment), runtimeId, protocolVersion: 2 } } : {}) });
 const hostIntegrations = await loadHostIntegrationTools({ client: integrationClient, mcpConfigPath: mcpServersConfigPath,
   webDisabled: process.env.WEB_SEARCH_DISABLED === "1", webOptions: webToolsOptionsFromEnvironment(process.env),
@@ -140,9 +143,13 @@ const runtime = await createAgentRuntime({ runtimeId, state: runtimeState, catal
   archiveRoot: resolve(appRoot, process.env.RUNTIME_ARCHIVE_ROOT ?? "./data/runtime-archives"),
   skillOptions: { packageStoreRoot: skillPackageStoreRoot, skillDirectories },
   runOptions: {
-    planningDraftProtocol: "v2", stepCandidateControl: true,
+    computerCommandEnvironment: {
+      RUNTIME_PYTHON: process.env.RUNTIME_PYTHON ?? "python3",
+      NODE_PATH: process.env.NODE_PATH ?? "",
+    },
+    stepCandidateControl: true,
     ...(assessmentMode === undefined ? {} : { assessmentMode }),
-    ...(promptLayout === undefined ? {} : { promptLayout: promptLayout as "legacy" | "stable-prefix-v1" | "history-prefix-v1" }),
+    ...(promptLayout === undefined ? {} : { promptLayout: promptLayout as "legacy" | "stable-prefix-v1" | "history-prefix-v1" | "history-prefix-v2" }),
     requireExplicitModel: true,
     ...(process.env.AGENT_TIME_ZONE ? { timeZone: process.env.AGENT_TIME_ZONE } : {}),
     modelFactory: (onRetry, modelKey) => { if (!modelKey) throw new Error("model_required"); return centralModels ? centralModels.create(modelKey, onRetry) : providers.create(modelKey, onRetry); },
@@ -150,6 +157,11 @@ const runtime = await createAgentRuntime({ runtimeId, state: runtimeState, catal
     stepExecutionStrategy, practiceProfileCatalog,
     ...(planTemplateObserver === undefined ? {} : { planningExtensions: [planTemplateObserver.extension()] }),
     runEventLogSink: line => process.stdout.write(`${runtimeLogLabel} ${colorizeTerminalLogLine(line, logColorOptions)}\n`),
+  },
+  executorRequirements: {
+    pythonModules: requiredRuntimePythonModules(process.env.RUNTIME_REQUIRED_PYTHON_MODULES),
+    nodeModules: requiredRuntimeNodeModules(process.env.RUNTIME_REQUIRED_NODE_MODULES),
+    commands: requiredRuntimeCommands(process.env.RUNTIME_REQUIRED_COMMANDS),
   },
   platformTools: hostIntegrations.tools,
   maxConcurrentRuns, attachmentToken: agentHostConfig ? runtimeDispatchToken : routerAttachmentToken, attachmentBaseUrl: routerUrl,
@@ -173,11 +185,11 @@ const routerSkills = agentHostConfig ? new RouterSkillCatalog({ routerUrl,
   warn: message => process.stderr.write(`${runtimeLogLabel} ${message}\n`),
 }) : undefined;
 async function refreshProviderConfiguration(): Promise<LlmProviderRegistry> {
-  if (centralModels) { providers = await centralModels.refresh(); if (promptLayout) assertRunSettingsPlacement({ assessmentMode: assessmentMode ?? "auto_approve", promptLayout }, centralModels.configurationForValidation()); runs.setModelKeys(providers.modelKeys()); return providers; }
+  if (centralModels) { providers = await centralModels.refresh(); if (promptLayout) assertRunSettingsPlacement({ assessmentMode: assessmentMode ?? "model", promptLayout }, centralModels.configurationForValidation()); runs.setModelKeys(providers.modelKeys()); return providers; }
   const currentMtimeMs = (await stat(providerConfigPath)).mtimeMs;
   if (currentMtimeMs === providerConfigMtimeMs) return providers;
   if (agentHostConfig && modelPolicyFingerprint(JSON.parse(await readFile(providerConfigPath, "utf8"))) !== policyFingerprint) throw new Error("immutable_release_model_policy_changed");
-  if (promptLayout) assertRunSettingsPlacement({ assessmentMode: assessmentMode ?? "auto_approve", promptLayout }, JSON.parse(await readFile(providerConfigPath, "utf8")));
+  if (promptLayout) assertRunSettingsPlacement({ assessmentMode: assessmentMode ?? "model", promptLayout }, JSON.parse(await readFile(providerConfigPath, "utf8")));
   const next = await LlmProviderRegistry.fromConfigFile(providerConfigPath);
   providers = next;
   providerConfigMtimeMs = currentMtimeMs;
@@ -190,12 +202,13 @@ const reconcileOwnedRuns = async (): Promise<void> => {
 };
 await reconcileOwnedRuns();
 const server = createRuntimeHostHttpServer(runtimeHost, {
+  executorVerification: runtime.executorVerification,
   dispatchToken: runtimeDispatchToken,
   capabilityCatalog: runtime.capabilityCatalog,
   integrationProbe: { runtimeId, ...(agentHostConfig ? { binding: { ...executionScope(agentHostConfig.deployment), runtimeId, protocolVersion: 2 } } : {}) },
   refresh: async () => { await refreshProviderConfiguration(); },
   providers: async () => { await refreshProviderConfiguration(); return centralModels ?? providers; },
-  models: async () => (await refreshProviderConfiguration()).modelCatalog().map(({ key, displayName }) => ({ key, displayName, ...(centralModels ? { isDefault: key === centralModels.defaultModelKey() } : {}), supportsRuntimePromptLayout: true, supportedPromptLayouts: ["legacy", "stable-prefix-v1", "history-prefix-v1"] as const })),
+  models: async () => (await refreshProviderConfiguration()).modelCatalog().map(({ key, displayName }) => ({ key, displayName, ...(centralModels ? { isDefault: key === centralModels.defaultModelKey() } : {}), supportsRuntimePromptLayout: true, supportedPromptLayouts: ["legacy", "stable-prefix-v1", "history-prefix-v1", "history-prefix-v2"] as const })),
 });
 server.listen(port, host, () => {
   process.stdout.write(`AgentLoop Runtime Host ${runtimeId} listening on http://${host}:${port}; discovered ${skillDirectorySync.discoveredSkills.length} Skill package(s) from ${skillDirectories.join(", ")}\n`);
@@ -230,7 +243,7 @@ function shutdown(): void {
       if (!ready) return;
       clearInterval(drainTimer); clearInterval(heartbeatTimer); clearInterval(reconciliationTimer);
       server.close(() => {
-        void runtime.close().then(() => planTemplateObserver?.close()).then(() => runtimeState.close()).then(() => database.close())
+        void runtime.close().then(() => mcpIntegration.close?.()).then(() => planTemplateObserver?.close()).then(() => runtimeState.close()).then(() => database.close())
           .then(() => { process.exitCode = 0; }).catch(error => { process.stderr.write(`Runtime retained: ${String(error)}\n`); process.exitCode = 1; });
       });
     }).catch(error => process.stderr.write(`Runtime drain check failed: ${String(error)}\n`));

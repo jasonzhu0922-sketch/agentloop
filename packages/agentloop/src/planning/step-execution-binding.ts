@@ -11,12 +11,16 @@ import type {
   PlanningToolSummary,
   SourceKind,
   StepExecutionBinding,
+  RuntimeStepExecutionBinding,
 } from "./contracts.ts";
+import { CAPABILITY_DEFINITIONS, isMethodCapability } from "./capability-catalog.ts";
 import type { UploadedSourceSummary } from "../runtime/contracts.ts";
 import type { PrivateSkill } from "../skills/skill-service.ts";
 import { hasSkillSourceContract } from "../skills/agentloop-metadata.ts";
+import { executionToolScope } from "../runtime/execution-tool-scope.ts";
+import type { CanonicalRunState } from "../runtime/canonical-run-state.ts";
 import { resolveCapabilityRequirements } from "./capability-requirements.ts";
-import { ARTIFACT_CHECK_EVIDENCE, builtinArtifactVerificationCapabilities, type ArtifactVerificationCapability } from "../acceptance/verification-capabilities.ts";
+import { ARTIFACT_CHECK_EVIDENCE, type ArtifactVerificationCapability } from "../acceptance/verification-capabilities.ts";
 
 const ARTIFACT_EVIDENCE_KINDS = new Set<EvidenceKind>([
   "artifact_path",
@@ -38,6 +42,7 @@ const SOURCE_EVIDENCE_KINDS = new Set<EvidenceKind>([
 
 export function createStepExecutionBinding(input: {
   readonly step: PlanStepProposal;
+  readonly state?: CanonicalRunState;
   /** Runtime materialization of the immutable artifact instances owned by targetIds. */
   readonly artifactTargets?: readonly ArtifactTarget[];
   readonly availableToolNames: ReadonlySet<string>;
@@ -46,16 +51,25 @@ export function createStepExecutionBinding(input: {
   readonly availableCapabilities: readonly PlanningCapability[];
   readonly evidenceContract?: EvidenceContract;
 }): StepExecutionBinding {
-  const requiredCapabilities = uniqueStrings(input.step.requiredCapabilities);
+  const requiredCapabilities = uniqueStrings(input.step.requiredCapabilities).filter(id =>
+    id !== "authorized_tool_use" || !input.step.requiredCapabilities.some(isMethodCapability));
   const requiredToolSourceIds = uniqueStrings(input.step.sourceConstraint?.requiredToolSourceIds ?? []);
   const requiredUploadedSourceIds = uniqueStrings(input.step.sourceConstraint?.requiredUploadedSourceIds ?? []);
   const requiredVisibleDirectoryIds = uniqueStrings(input.step.sourceConstraint?.requiredVisibleDirectoryIds ?? []);
+  // Optional operations can participate in this method under the same grant
+  // and source constraints. They neither supply required evidence nor block admission.
+  const optional = (input.availableSkills ?? []).filter(skill => input.step.skillIds.includes(skill.id))
+    .flatMap(skill => skill.agentLoop?.optionalToolCapabilities ?? []).filter(id => id !== "authorized_tool_use");
   const resolvedToolNames = resolveToolNamesForCapabilities(
-    requiredCapabilities,
+    [...requiredCapabilities, ...optional],
     input.availableToolNames,
     input.availableTools,
     requiredToolSourceIds,
   );
+  const ownsGoal = input.state && input.step.targetIds?.length && Object.values(input.state.targets)
+    .every(target => target.status === "accepted" || input.step.targetIds!.includes(target.targetId));
+  const named = ownsGoal ? resolveCapabilityRequirements(input.state!.intent.turnResolution?.requiredCapabilityReferences ?? [],
+    [], (input.availableTools ?? []).filter(tool => input.availableToolNames.has(tool.name))).toolNames : [];
   const evidenceKinds = uniqueEvidenceKinds(input.evidenceContract?.requiredKinds ?? []);
   const capabilityById = new Map(input.availableCapabilities.map((capability) => [capability.id, capability]));
   const evidenceProducers = evidenceKinds.flatMap((evidenceKind) => requiredCapabilities.flatMap((capabilityId) => {
@@ -86,12 +100,12 @@ export function createStepExecutionBinding(input: {
     ...(input.step.executionContexts?.length ? { executionContexts: input.step.executionContexts } : {}),
     ...((input.step.inputResultRefs?.length ?? 0) === 0 ? {} : { inputResultRefs: input.step.inputResultRefs }),
     requiredCapabilities,
-    resolvedToolNames,
+    resolvedToolNames: uniqueStrings([...resolvedToolNames, ...named, ...evidenceProducers.flatMap(producer => producer.resolvedToolNames)]),
     evidenceProducers,
-    sourceKinds: inferSourceKinds(requiredCapabilities, evidenceKinds),
-    sideEffect: requiredCapabilities.includes("authorized_tool_use")
+    sourceKinds: inferSourceKinds(requiredCapabilities, evidenceKinds, capabilityById),
+    sideEffect: optional.length > 0 || requiredCapabilities.includes("authorized_tool_use")
       ? authorizedToolSideEffect((input.availableTools ?? []).filter(tool => resolvedToolNames.includes(tool.name)))
-      : inferSideEffect(requiredCapabilities),
+      : strongestSideEffect(requiredCapabilities.flatMap(id => capabilityById.get(id)?.sideEffect ? [capabilityById.get(id)!.sideEffect] : [])),
     evidenceKinds,
     targetIds,
     ...(artifactTargets.length === 0 ? {} : { artifactTargets }),
@@ -151,68 +165,58 @@ export function stepHasSourceKind(step: Pick<PlanStep, "executionBinding">, kind
   return step.executionBinding.sourceKinds.includes(kind);
 }
 
-export function planningCapabilitiesFromToolNames(
-  toolNames: readonly string[],
-  sources?: readonly UploadedSourceSummary[],
-): PlanningCapability[] {
-  const available = new Set(toolNames);
-  return CAPABILITY_DEFINITIONS
-    .filter((definition) => capabilityIsAvailableForSources(definition.id, sources))
-    .map((definition) => ({
-      ...definition,
-      resolvedToolNames: resolveToolNamesForCapabilities([definition.id], available),
-    }))
-    .filter((definition) => definition.resolvedToolNames.length > 0 || definition.id === "conversation_delivery")
-    .map(({ resolvedToolNames: _resolvedToolNames, ...definition }) => definition.id === "artifact_acceptance"
-      ? bindArtifactEvidenceCapabilities(definition, builtinArtifactVerificationCapabilities()) : definition);
+/** The registered kernel operation is composed only with a source repository.
+ * Callers supply the live authorized tools and source summaries, never history. */
+export function uploadReader(tools: readonly PlanningToolSummary[]) {
+  return tools.find(tool => tool.name === "read_source" && !tool.source
+    && tool.capabilities?.some(capability => capability.id === "uploaded_source_read"));
 }
 
-/**
- * Merges kernel capabilities with host-declared source vocabulary. The host
- * owns vocabulary registration; the kernel only binds declared IDs to Tools.
- */
+export function uploadInputFacts(sources: readonly UploadedSourceSummary[], tools: readonly PlanningToolSummary[]) {
+  const reader = uploadReader(tools);
+  return sources.map(({ id, originalName, mimeType, status, chunkCount, truncated }) => ({
+    id, originalName, mimeType, status, chunkCount, truncated,
+    extractedText: status !== "ready" ? "not_ready" : chunkCount <= 0 ? "empty"
+      : reader ? "readable" : "reader_unavailable",
+  }));
+}
+
+/** Current candidates derive exclusively from registered, allowed operations. */
 export function planningCapabilitiesFromTools(
   tools: readonly PlanningToolSummary[],
   sources?: readonly UploadedSourceSummary[],
 ): PlanningCapability[] {
-  const staticCapabilities = planningCapabilitiesFromToolNames(tools.map((tool) => tool.name), sources);
-  const verifierIndex = staticCapabilities.findIndex(capability => capability.id === "artifact_acceptance");
-  if (verifierIndex >= 0) staticCapabilities[verifierIndex] = bindArtifactEvidenceCapabilities(staticCapabilities[verifierIndex]!,
-    tools.find(tool => tool.name === "verify_artifact_acceptance")?.artifactVerification
-      ?? builtinArtifactVerificationCapabilities());
-  if (tools.length > 0) staticCapabilities.push({
+  const catalog = new Map(CAPABILITY_DEFINITIONS.map(item => [item.id, item]));
+  const available = new Map<string, PlanningCapability>();
+  for (const tool of tools) for (const declaration of tool.capabilities ?? []) {
+    if (!capabilityIsAvailableForSources(declaration.id, sources)) continue;
+    const definition = catalog.get(declaration.id);
+    const current = available.get(declaration.id);
+    const capability: PlanningCapability = current ?? definition ?? {
+      id: declaration.id, category: declaration.category,
+      ...(declaration.label === undefined ? {} : { label: declaration.label }),
+      ...(declaration.description === undefined ? {} : { description: declaration.description }),
+      produces: operationCapabilityEvidenceKinds(declaration.producesEvidenceKinds),
+      sourceKinds: operationCapabilitySourceKinds(declaration.sourceKinds),
+      sideEffect: authorizedToolSideEffect([tool]), risk: tool.effect === "read" ? "medium" : "high",
+    };
+    available.set(declaration.id, { ...capability,
+      ...(tool.source === undefined ? {} : { sideEffect: strongestSideEffect([capability.sideEffect, authorizedToolSideEffect([tool])]) }),
+      sourceIds: uniqueStrings([...(capability.sourceIds ?? []), ...(tool.source ? [tool.source.id] : [])]) });
+  }
+  const verifier = available.get("artifact_acceptance");
+  if (verifier) available.set(verifier.id, bindArtifactEvidenceCapabilities(verifier,
+    tools.filter(tool => tool.capabilities?.some(item => item.id === verifier.id)).flatMap(tool => tool.artifactVerification ?? [])));
+  if (tools.length > 0) available.set("authorized_tool_use", {
     id: "authorized_tool_use", category: "tool_use", label: "Use Run-authorized Tools",
-    description: "Use the existing Run-authorized Tool catalog without selecting a mandatory source or granting additional operation authority.",
+    description: "Explicitly select the entire current Run-authorized catalog.",
     produces: ["source_summary", "explicit_caveats"], sourceKinds: [],
-    sourceIds: [...new Set(tools.flatMap(tool => tool.source === undefined ? [] : [tool.source.id]))],
+    sourceIds: uniqueStrings(tools.flatMap(tool => tool.source ? [tool.source.id] : [])),
     sideEffect: authorizedToolSideEffect(tools), risk: "high",
   });
-  const dynamic = new Map<string, PlanningCapability>();
-  for (const tool of tools) {
-    const source = tool.source;
-    if (source === undefined) continue;
-    for (const capability of source.capabilities) {
-      const current = dynamic.get(capability.id);
-      if (current === undefined) {
-        dynamic.set(capability.id, {
-          id: capability.id,
-          category: capability.category,
-          ...(capability.label === undefined ? {} : { label: capability.label }),
-          ...(capability.description === undefined ? {} : { description: capability.description }),
-          sourceIds: [source.id],
-          produces: toolSourceCapabilityEvidenceKinds(capability.producesEvidenceKinds),
-          sourceKinds: toolSourceCapabilitySourceKinds(capability.sourceKinds),
-          sideEffect: "external_read",
-          risk: "medium",
-        });
-        continue;
-      }
-      if (!current.sourceIds?.includes(source.id)) {
-        dynamic.set(capability.id, { ...current, sourceIds: [...(current.sourceIds ?? []), source.id] });
-      }
-    }
-  }
-  return [...staticCapabilities, ...dynamic.values()];
+  const delivery = catalog.get("conversation_delivery")!;
+  available.set(delivery.id, delivery);
+  return [...available.values()];
 }
 
 function bindArtifactEvidenceCapabilities(
@@ -227,7 +231,7 @@ function bindArtifactEvidenceCapabilities(
   ])] };
 }
 
-function toolSourceCapabilityEvidenceKinds(values: readonly string[] | undefined): EvidenceKind[] {
+function operationCapabilityEvidenceKinds(values: readonly string[] | undefined): EvidenceKind[] {
   const supported = new Set<EvidenceKind>([
     "source_summary", "source_urls", "schema_summary", "record_counts", "table_coverage",
     "structured_extraction_artifact", "artifact_path", "artifact_non_empty",
@@ -238,19 +242,19 @@ function toolSourceCapabilityEvidenceKinds(values: readonly string[] | undefined
   return uniqueEvidenceKinds(declared.filter((value): value is EvidenceKind => supported.has(value as EvidenceKind)));
 }
 
-function toolSourceCapabilitySourceKinds(values: readonly string[] | undefined): SourceKind[] {
+function operationCapabilitySourceKinds(values: readonly string[] | undefined): SourceKind[] {
   const supported = new Set<SourceKind>([
     "api", "database", "dataset", "document", "repository", "rubric", "uploaded_source",
-    "visible_directory", "workspace_file", "web", "conversation_workset", "generated_artifact",
+    "visible_directory", "workspace_file", "web", "runtime_result", "conversation_workset", "generated_artifact",
   ]);
-  const declared = values ?? ["web"];
+  const declared = values ?? [];
   return uniqueStrings(declared.filter((value): value is SourceKind => supported.has(value as SourceKind))) as SourceKind[];
 }
 
 const SKILL_SOURCE_PROVIDER_CAPABILITY_PREFIX = "skill_source_provider.";
 
 /**
- * The Runtime selects source-provider Skills before planning. Their declared
+ * Runtime discovers candidate source-provider Skills. Their declared
  * evidence interface is then available to the Planner and is added to every
  * bound leaf by Admission; the Planner never needs to reconstruct it.
  */
@@ -290,9 +294,7 @@ export function planningCapabilitiesForSelectedSkills(input: {
   const selectedSkills = input.availableSkills.filter((skill) =>
     selected.has(skill.id) || selected.has(skill.name)
   );
-  const toolCapabilities = input.availableTools === undefined
-    ? planningCapabilitiesFromToolNames(input.availableToolNames, input.sources)
-    : planningCapabilitiesFromTools(input.availableTools, input.sources);
+  const toolCapabilities = planningCapabilitiesFromTools(input.availableTools ?? [], input.sources);
   return [...toolCapabilities, ...planningCapabilitiesFromSkills(selectedSkills)];
 }
 
@@ -421,11 +423,7 @@ export function unresolvedToolSourceIds(
 }
 
 export function capabilityRequiresTool(capability: string): boolean {
-  if (capability === "authorized_tool_use") return true;
-  if (capability === "external_api_call") return true;
-  if (capability === "custom_tool_call") return true;
-  const binding = CAPABILITY_TOOL_BINDINGS[capability];
-  return binding !== undefined && binding.length > 0;
+  return capability !== "conversation_delivery" && !capability.startsWith(SKILL_SOURCE_PROVIDER_CAPABILITY_PREFIX);
 }
 
 export function unknownPlanningCapabilities(
@@ -433,11 +431,10 @@ export function unknownPlanningCapabilities(
   availableTools: readonly PlanningToolSummary[] = [],
   declaredCapabilities: readonly PlanningCapability[] = [],
 ): string[] {
-  const dynamic = dynamicCapabilityIds(availableTools);
-  const declared = new Set(declaredCapabilities.map((capability) => capability.id));
-  return uniqueStrings(capabilities).filter((capability) =>
-    CAPABILITY_TOOL_BINDINGS[capability] === undefined && !dynamic.has(capability) && !declared.has(capability)
-  );
+  const known = new Set([...CAPABILITY_DEFINITIONS.map(item => item.id), "authorized_tool_use",
+    ...availableTools.flatMap(tool => (tool.capabilities ?? []).map(item => item.id)),
+    ...declaredCapabilities.map(item => item.id)]);
+  return uniqueStrings(capabilities).filter(capability => !known.has(capability));
 }
 
 export function unsatisfiedToolCapabilities(
@@ -446,11 +443,8 @@ export function unsatisfiedToolCapabilities(
   availableTools: readonly PlanningToolSummary[] = [],
   requiredToolSourceIds: readonly string[] = [],
 ): string[] {
-  const dynamic = dynamicCapabilityIds(availableTools);
-  return uniqueStrings(capabilities).filter((capability) =>
-    (capabilityRequiresTool(capability) || dynamic.has(capability))
-    && resolveToolNamesForCapabilities([capability], availableToolNames, availableTools, requiredToolSourceIds).length === 0
-  );
+  return uniqueStrings(capabilities).filter(capability => capabilityRequiresTool(capability)
+    && resolveToolNamesForCapabilities([capability], availableToolNames, availableTools, requiredToolSourceIds).length === 0);
 }
 
 export function resolveToolNamesForCapabilities(
@@ -459,94 +453,18 @@ export function resolveToolNamesForCapabilities(
   availableTools: readonly PlanningToolSummary[] = [],
   requiredToolSourceIds: readonly string[] = [],
 ): string[] {
-  const resolved = new Set<string>();
-  for (const capability of capabilities) {
-    if (capability === "authorized_tool_use") {
-      for (const tool of availableTools) {
-        if (availableToolNames.has(tool.name)) resolved.add(tool.name);
-      }
-      continue;
-    }
-    if (capability === "external_api_call") {
-      for (const toolName of availableToolNames) {
-        if (isExternalApiToolName(toolName)) resolved.add(toolName);
-      }
-      continue;
-    }
-    if (capability === "custom_tool_call") {
-      for (const toolName of availableToolNames) {
-        if (!CORE_WORKSPACE_TOOL_NAMES.has(toolName) && !isExternalApiToolName(toolName)) resolved.add(toolName);
-      }
-      continue;
-    }
-    const definition = CAPABILITY_TOOL_BINDINGS[capability];
-    if (definition !== undefined) {
-      for (const toolName of definition) {
-        if (availableToolNames.has(toolName)) resolved.add(toolName);
-      }
-      continue;
-    }
-    for (const tool of availableTools) {
-      if (
-        availableToolNames.has(tool.name)
-        && tool.source?.capabilities.some((declared) => declared.id === capability)
-      ) {
-        resolved.add(tool.name);
-      }
-    }
-  }
-  if (requiredToolSourceIds.length === 0) return [...resolved];
-  const required = new Set(requiredToolSourceIds);
-  const sourceByTool = new Map(availableTools.map((tool) => [tool.name, tool.source?.id]));
-  // A ToolSource constraint binds the external provenance that a step must
-  // use; it is not an allow-list for Runtime-owned tools. Skill activation,
-  // workspace I/O, and artifact verification have no ToolSource identity and
-  // must remain available alongside the constrained external Tool.
-  return [...resolved].filter((toolName) => {
-    const sourceId = sourceByTool.get(toolName);
-    return sourceId === undefined || required.has(sourceId);
-  });
+  const requested = new Set(capabilities), sources = new Set(requiredToolSourceIds);
+  return availableTools.filter(tool => availableToolNames.has(tool.name)
+    && (sources.size === 0 || tool.source === undefined || sources.has(tool.source.id))
+    && (requested.has("authorized_tool_use") || tool.capabilities?.some(item => requested.has(item.id))))
+    .map(tool => tool.name);
 }
 
-function dynamicCapabilityIds(tools: readonly PlanningToolSummary[]): ReadonlySet<string> {
-  return new Set(tools.flatMap((tool) => tool.source?.capabilities.map((capability) => capability.id) ?? []));
-}
-
-function isExternalApiToolName(toolName: string): boolean {
-  return /(?:^mcp_|_mcp_|api|http|request|query|search|fetch|maps?|email|send|publish|collect|proof|source)/iu.test(toolName)
-    && !CORE_WORKSPACE_TOOL_NAMES.has(toolName);
-}
-
-function inferSourceKinds(capabilities: readonly string[], evidenceKinds: readonly EvidenceKind[]): SourceKind[] {
-  const kinds = new Set<SourceKind>();
-  for (const capability of capabilities) {
-    const match = capability.match(/^skill_source_provider\.([a-z]+)\./u);
-    if (match !== null && isSkillSourceKind(match[1])) kinds.add(match[1]);
-  }
-  if (
-    capabilities.includes("uploaded_source_read")
-    || capabilities.includes("uploaded_source_materialization")
-    || capabilities.includes("uploaded_table_extraction")
-  ) kinds.add("uploaded_source");
-  if (capabilities.includes("visible_directory_read") || capabilities.includes("visible_table_extraction")) kinds.add("visible_directory");
-  if (capabilities.includes("web_research")) kinds.add("web");
-  if (capabilities.includes("external_api_call")) kinds.add("web");
-  if (capabilities.includes("runtime_result_json_materialization")) kinds.add("workspace_file");
-  if (capabilities.includes("workspace_file_read") || capabilities.includes("workspace_structured_artifact_read") || capabilities.includes("workspace_table_computation") || capabilities.includes("workspace_artifact_write")) kinds.add("workspace_file");
-  if (evidenceKinds.some((kind) => SOURCE_EVIDENCE_KINDS.has(kind)) && kinds.size === 0) {
-    kinds.add("conversation_workset");
-  }
-  if (evidenceKinds.some((kind) => ARTIFACT_EVIDENCE_KINDS.has(kind))) kinds.add("generated_artifact");
+function inferSourceKinds(capabilities: readonly string[], evidenceKinds: readonly EvidenceKind[], definitions: ReadonlyMap<string, PlanningCapability>): SourceKind[] {
+  const kinds = new Set<SourceKind>(capabilities.flatMap(id => definitions.get(id)?.sourceKinds ?? []));
+  if (evidenceKinds.some(kind => SOURCE_EVIDENCE_KINDS.has(kind)) && kinds.size === 0) kinds.add("conversation_workset");
+  if (evidenceKinds.some(kind => ARTIFACT_EVIDENCE_KINDS.has(kind))) kinds.add("generated_artifact");
   return [...kinds];
-}
-
-function isSkillSourceKind(value: string): value is SourceKind {
-  return value === "api"
-    || value === "database"
-    || value === "dataset"
-    || value === "document"
-    || value === "repository"
-    || value === "rubric";
 }
 
 /** Unknown effects remain conservatively described; metadata never grants access. */
@@ -556,31 +474,9 @@ function authorizedToolSideEffect(tools: readonly PlanningToolSummary[]): Capabi
   return tools.some(tool => tool.source !== undefined) ? "external_read" : tools.length > 0 ? "workspace_read" : "none";
 }
 
-function inferSideEffect(capabilities: readonly string[]): CapabilitySideEffect {
-  if (capabilities.includes("external_side_effect")) return "external_write";
-  if (
-    capabilities.includes("workspace_artifact_write")
-    || capabilities.includes("workspace_table_computation")
-    || capabilities.includes("runtime_result_json_materialization")
-    || capabilities.includes("uploaded_source_materialization")
-    || capabilities.includes("artifact_acceptance")
-  ) return "workspace_write";
-  if (capabilities.includes("custom_tool_call")) return "workspace_write";
-  if (capabilities.includes("web_research")) return "external_read";
-  if (capabilities.includes("external_api_call")) return "external_read";
-  if (capabilities.includes("skill_local_script_execution")) return "external_read";
-  if (
-    capabilities.includes("uploaded_source_read")
-    || capabilities.includes("uploaded_table_extraction")
-    || capabilities.includes("visible_directory_read")
-    || capabilities.includes("visible_table_extraction")
-    || capabilities.includes("workspace_file_read")
-    || capabilities.includes("workspace_structured_artifact_read")
-    || capabilities.includes("skill_instruction_load")
-  ) {
-    return "workspace_read";
-  }
-  return "none";
+function strongestSideEffect(effects: readonly CapabilitySideEffect[]): CapabilitySideEffect {
+  const order: readonly CapabilitySideEffect[] = ["external_write", "workspace_write", "external_read", "workspace_read", "none"];
+  return order.find(effect => effects.includes(effect)) ?? "none";
 }
 
 function uniqueEvidenceKinds(values: readonly EvidenceKind[]): EvidenceKind[] {
@@ -598,28 +494,6 @@ function normalizeSourceMatchText(value: string): string {
     .replace(/[^\p{L}\p{N}]+/gu, "");
 }
 
-const CORE_WORKSPACE_TOOL_NAMES = new Set([
-  "read_source",
-  "materialize_source_file",
-  "visible_index_directory",
-  "visible_find_files",
-  "visible_read_file",
-  "visible_read_files",
-  "visible_search_text",
-  "visible_extract_tables",
-  "computer_list_directory",
-  "computer_find_files",
-  "computer_search_text",
-  "computer_read_file",
-  "computer_inspect_table",
-  "computer_compute_table",
-  "computer_write_file",
-  "computer_patch_file",
-  "computer_run_command",
-  "convert_artifact",
-  "verify_artifact_acceptance",
-  "load_skill",
-]);
 
 function capabilityIsAvailableForSources(
   capability: string,
@@ -637,231 +511,43 @@ function isTabularUpload(extension: string): boolean {
   return extension === ".csv" || extension === ".xlsx" || extension === ".xlsm";
 }
 
-const CAPABILITY_TOOL_BINDINGS: Record<string, readonly string[]> = {
-  authorized_tool_use: [],
-  uploaded_source_read: ["read_source"],
-  uploaded_source_materialization: ["materialize_source_file"],
-  uploaded_table_extraction: ["extract_source_tables"],
-  visible_directory_read: [
-    "visible_index_directory",
-    "visible_find_files",
-    "visible_read_file",
-    "visible_read_files",
-    "visible_search_text",
-  ],
-  visible_table_extraction: ["visible_extract_tables"],
-  web_research: ["websearch", "webfetch"],
-  workspace_file_read: [
-    "computer_list_directory",
-    "computer_find_files",
-    "computer_search_text",
-    "computer_read_file",
-  ],
-  workspace_structured_artifact_read: [
-    "computer_read_file",
-    "computer_inspect_table",
-  ],
-  workspace_table_computation: ["computer_compute_table"],
-  workspace_command_computation: ["computer_run_command"],
-  skill_local_script_execution: ["computer_run_command"],
-  workspace_artifact_write: [
-    "computer_write_file",
-    "computer_patch_file",
-    "computer_run_command",
-    "convert_artifact",
-  ],
-  runtime_result_json_materialization: ["materialize_result_json"],
-  external_api_call: [],
-  custom_tool_call: [],
-  artifact_acceptance: ["verify_artifact_acceptance"],
-  skill_instruction_load: ["load_skill"],
-  conversation_delivery: [],
-};
+// These generic workspace operations can create a new file from supplied content.
+// Patch and conversion operations require an existing input.
+export function supportsDirectFileCreation(tools: readonly PlanningToolSummary[]): boolean {
+  return tools.some(tool => tool.createsArtifactsFromContent === true);
+}
 
-const CAPABILITY_DEFINITIONS: readonly PlanningCapability[] = [
-  {
-    id: "uploaded_source_read",
-    category: "information_retrieval",
-    label: "Read uploaded source",
-    produces: ["source_summary", "explicit_caveats"],
-    sourceKinds: ["uploaded_source"],
-    sideEffect: "none",
-    risk: "low",
-    constraints: ["requires uploaded source grant"],
-  },
-  {
-    id: "uploaded_source_materialization",
-    category: "source_materialization",
-    label: "Materialize uploaded source original",
-    description: "Copy authorized immutable uploaded-source bytes into the current Runtime workspace for file-level processing.",
-    produces: ["source_summary"],
-    sourceKinds: ["uploaded_source", "workspace_file"],
-    sideEffect: "workspace_write",
-    risk: "low",
-    constraints: ["requires a ready uploaded source grant and Runtime workspace"],
-  },
-  {
-    id: "uploaded_table_extraction",
-    category: "structured_extraction",
-    label: "Extract uploaded table",
-    produces: ["source_summary", "schema_summary", "record_counts", "structured_extraction_artifact", "explicit_caveats"],
-    sourceKinds: ["uploaded_source"],
-    sideEffect: "workspace_write",
-    risk: "low",
-    constraints: ["requires at least one authorized tabular uploaded source"],
-  },
-  {
-    id: "visible_directory_read",
-    category: "information_retrieval",
-    label: "Read visible directory",
-    produces: ["source_summary", "explicit_caveats"],
-    sourceKinds: ["visible_directory"],
-    sideEffect: "workspace_read",
-    risk: "low",
-    constraints: ["requires visible directory grant"],
-  },
-  {
-    id: "visible_table_extraction",
-    category: "structured_extraction",
-    label: "Extract visible table",
-    produces: ["source_summary", "schema_summary", "record_counts", "structured_extraction_artifact", "explicit_caveats"],
-    sourceKinds: ["visible_directory"],
-    sideEffect: "workspace_read",
-    risk: "low",
-    constraints: ["requires a visible-directory table source selected by Runtime tools"],
-  },
-  {
-    id: "web_research",
-    category: "information_retrieval",
-    label: "Research web sources",
-    produces: ["source_summary", "source_urls", "explicit_caveats"],
-    sourceKinds: ["web"],
-    sideEffect: "external_read",
-    risk: "medium",
-  },
-  {
-    id: "workspace_file_read",
-    category: "information_retrieval",
-    label: "Read workspace files",
-    produces: ["source_summary", "explicit_caveats"],
-    sourceKinds: ["workspace_file"],
-    sideEffect: "workspace_read",
-    risk: "low",
-  },
-  {
-    id: "workspace_structured_artifact_read",
-    category: "structured_data",
-    label: "Read structured workspace artifact",
-    // This capability can inspect an extraction that was already produced by
-    // another operation.  It cannot itself attest that an extraction happened:
-    // a generic JSON read is not a source-bound extraction receipt.
-    produces: ["source_summary", "schema_summary", "record_counts", "table_coverage", "explicit_caveats"],
-    sourceKinds: ["workspace_file"],
-    sideEffect: "workspace_read",
-    risk: "low",
-    constraints: ["requires a durable structured artifact produced by an earlier step"],
-  },
-  {
-    id: "workspace_artifact_write",
-    category: "artifact_production",
-    label: "Write workspace artifact",
-    produces: ["artifact_path", "artifact_non_empty"],
-    sourceKinds: ["workspace_file", "generated_artifact"],
-    sideEffect: "workspace_write",
-    risk: "medium",
-  },
-  {
-    id: "runtime_result_json_materialization",
-    category: "structured_extraction",
-    label: "Materialize Runtime Result as JSON",
-    description: "Write an authorized JSON Runtime Result into a hash-bound, Runtime-owned workspace extraction artifact.",
-    produces: ["structured_extraction_artifact", "artifact_path", "artifact_non_empty"],
-    sourceKinds: ["workspace_file"],
-    sideEffect: "workspace_write",
-    risk: "low",
-    constraints: ["requires an authorized JSON Runtime Result from the current Plan step"],
-  },
-  {
-    id: "workspace_table_computation",
-    category: "structured_data",
-    label: "Compute over explicitly selected table records",
-    produces: ["source_summary", "schema_summary", "record_counts", "table_coverage", "explicit_caveats"],
-    sourceKinds: ["workspace_file"],
-    sideEffect: "workspace_write",
-    risk: "low",
-    constraints: ["requires explicit table array selections and source version"],
-  },
-  {
-    id: "workspace_command_computation",
-    category: "structured_data",
-    label: "Compute over hash-bound workspace inputs",
-    description: "Run a generic workspace command that emits a standard computation artifact bound to immutable input references.",
-    produces: ["explicit_caveats"],
-    sourceKinds: ["workspace_file"],
-    sideEffect: "workspace_write",
-    risk: "medium",
-    constraints: ["requires computer_run_command and immutable workspace input references"],
-  },
-  {
-    id: "skill_local_script_execution",
-    category: "skill_execution",
-    label: "Execute selected Skill local script",
-    description: "Run a selected Skill's bounded local query or analysis script without asserting that it creates a user-visible workspace artifact.",
-    produces: ["explicit_caveats"],
-    sourceKinds: [],
-    sideEffect: "none",
-    risk: "medium",
-    constraints: ["requires computer_run_command and a selected Skill declaring executionProfiles: local_script"],
-  },
-  {
-    id: "external_api_call",
-    category: "external_integration",
-    label: "Call external API capability",
-    produces: ["source_summary", "explicit_caveats"],
-    sourceKinds: ["web"],
-    sideEffect: "external_read",
-    risk: "medium",
-    constraints: ["requires an authorized external API Tool"],
-  },
-  {
-    id: "artifact_acceptance",
-    category: "artifact_verification",
-    label: "Record current artifact evidence",
-    produces: ["artifact_path", "artifact_non_empty", "artifact_acceptance", "explicit_caveats"],
-    sourceKinds: ["generated_artifact"],
-    sideEffect: "workspace_read",
-    risk: "low",
-  },
-  {
-    id: "skill_instruction_load",
-    category: "skill_application",
-    label: "Load selected Skill instructions",
-    produces: [],
-    sourceKinds: ["workspace_file"],
-    sideEffect: "workspace_read",
-    risk: "low",
-    constraints: ["requires selected Skill binding"],
-  },
-  {
-    id: "custom_tool_call",
-    category: "external_integration",
-    label: "Use authorized custom tool",
-    produces: ["explicit_caveats"],
-    sourceKinds: ["workspace_file"],
-    sideEffect: "workspace_write",
-    risk: "medium",
-    constraints: ["requires an authorized custom Tool outside the core catalog"],
-  },
-  {
-    id: "conversation_delivery",
-    category: "conversation_delivery",
-    label: "Deliver conversation answer",
-    // Conversation delivery becomes durable only when TerminalCommitter writes
-    // the RunOutcome.  It does not manufacture an artifact-style receipt
-    // before assessment, which would create a second completion authority.
-    produces: ["explicit_caveats"],
-    sourceKinds: ["conversation_workset"],
-    sideEffect: "none",
-    risk: "low",
-  },
-];
+
+
+
+/** Compile current-work obligations independently from local method selection. */
+export function createGoalStepExecutionBinding(input: Parameters<typeof createStepExecutionBinding>[0] & {
+  readonly state: CanonicalRunState;
+}): RuntimeStepExecutionBinding {
+  const fixed = createStepExecutionBinding(input);
+  const { intent } = input.state;
+  const tools = (input.availableTools ?? []).filter(tool => input.availableToolNames.has(tool.name));
+  const uniqueOperations = (fixed.requiredToolSourceIds ?? []).flatMap(id => {
+    const options = tools.filter(tool => tool.source?.id === id);
+    return options.length === 1 && !options[0]!.capabilities?.length ? [options[0]!.name] : [];
+  });
+  const binding: RuntimeStepExecutionBinding = {
+    ...fixed, schema: "agentloop.stepExecutionBinding/v2", sideEffect: "unknown",
+    methodSelection: { kind: "at_dispatch", intentId: intent.id, intentRevision: intent.revision },
+    resolvedToolNames: uniqueStrings([...fixed.resolvedToolNames, ...uniqueOperations]),
+  };
+  // A validator may only name operations available to this work. Never
+  // resolve the entire catalog as a surrogate method for a named operation.
+  const scope = new Set(executionToolScope({ state: input.state, step: { executionBinding: binding }, tools }).names);
+  const evidenceProducers = [...binding.evidenceProducers];
+  for (const evidenceKind of binding.evidenceKinds) {
+    for (const capability of input.availableCapabilities) {
+      if (!capability.produces.includes(evidenceKind) || binding.requiredCapabilities.includes(capability.id)) continue;
+      const resolvedToolNames = tools.filter(tool => scope.has(tool.name) && (capability.id === "authorized_tool_use"
+        ? !tool.capabilities?.length && binding.resolvedToolNames.includes(tool.name)
+        : tool.capabilities?.some(item => item.id === capability.id))).map(tool => tool.name);
+      if (resolvedToolNames.length) evidenceProducers.push({ evidenceKind, capabilityId: capability.id, resolvedToolNames });
+    }
+  }
+  return { ...binding, evidenceProducers };
+}

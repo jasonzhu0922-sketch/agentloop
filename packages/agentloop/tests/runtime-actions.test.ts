@@ -1,3 +1,4 @@
+import { registeredTestTools } from "./registered-runtime-tools.ts";
 import { testOwner } from "./runtime-test-helpers.ts";
 import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
@@ -13,7 +14,54 @@ import { AppError } from "../src/shared/errors.ts";
 import { ToolRegistry } from "../src/tools/tool-registry.ts";
 import { ComputerExecutor } from "../src/computer/computer-executor.ts";
 
-test("Action failures preserve the explicit pre-effect boundary and otherwise fail closed", async () => {
+test("a failed invocation does not block a corrected operation across replacement Steps and reopen", async t => {
+  const root = await fs.mkdtemp(join(tmpdir(), "action-correction-")), file = join(root, "runtime.sqlite");
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  let database = new AppDatabase(file), actions = new RuntimeActionRepository(database), executions = 0;
+  const runId = "corrected-operation";
+  await database.prepare("INSERT INTO runs(id,owner_user_id,depth,allow_dangerous_tools,status,input,created_at) VALUES(?,?,0,1,'running',?,?)")
+    .run(runId, testOwner().user.id, "Correct the rejected parameters", Date.now());
+  for (const planId of ["old-plan", "replacement-plan"]) await database.prepare(
+    "INSERT INTO plans(id,run_id,version,goal,selected_skill_ids_json,status,created_at,updated_at) VALUES(?,?,1,?,'[]','running',?,?)")
+    .run(planId, runId, "Use the returned error to correct the operation", Date.now(), Date.now());
+  const input = { runId, planId: "old-plan", stepId: "old-step", kind: "tool_call" as const, deadlineMs: 10000,
+    metadata: { toolName: "first_interface", toolCallId: "old-call", methodBinding: { operationToolName: "registered_operation" } } };
+  await assert.rejects(actions.execute(input, async () => { executions++; throw new Error("request failed"); }), /request failed/);
+  const failed = (await actions.list(runId))[0];
+  assert.equal(failed.state, "failed");
+  assert.equal(Object.hasOwn(failed, "effectState"), false);
+  assert.equal(Object.hasOwn(failed, "replayPolicy"), false);
+  await database.close(); database = new AppDatabase(file); actions = new RuntimeActionRepository(database);
+  try {
+    assert.equal(await actions.execute({ ...input, planId: "replacement-plan", stepId: "replacement-step",
+      metadata: { ...input.metadata, toolName: "second_interface", toolCallId: "corrected-call" } },
+      async () => { executions++; return "corrected result"; }), "corrected result");
+    assert.equal(executions, 2);
+    assert.deepEqual((await actions.list(runId)).map(action => action.state), ["failed", "succeeded"]);
+  } finally { await database.close(); }
+});
+
+test("caller diagnostics cannot replace the repository-owned Human-in-the-Loop control reason", async () => {
+  const database = new AppDatabase(":memory:");
+  try {
+    const runId = "waiting-input-control-reason";
+    await database.prepare(`
+      INSERT INTO runs(id, owner_user_id, depth, allow_dangerous_tools, status, input, created_at)
+      VALUES (?, ?, 0, 0, 'running', ?, ?)
+    `).run(runId, testOwner().user.id, "Process the specified inputs", Date.now() - 120_000);
+    const actions = new RuntimeActionRepository(database);
+    const action = await actions.requireHumanLoopResume({ runId,
+      metadata: { reason: "missing_input", inputReason: "missing_input" } });
+    assert.equal(action.metadata.reason, "human_loop_requested");
+    assert.equal(action.metadata.inputReason, "missing_input");
+    const event = await database.prepare("SELECT payload_json FROM run_events WHERE run_id = ? AND type = 'action.recovery_required'").get(runId) as { payload_json: string };
+    assert.equal(JSON.parse(event.payload_json).reason, action.metadata.reason);
+    assert.deepEqual(await actions.reconcileRunningRuns([runId]), []);
+    assert.equal((await actions.list(runId))[0]!.state, "recovery_required");
+  } finally { await database.close(); }
+});
+
+test("Action failures preserve executor errors without inferring a safety classification", async () => {
   const database = new AppDatabase(":memory:");
   try {
     const owner = testOwner();
@@ -37,26 +85,26 @@ test("Action failures preserve the explicit pre-effect boundary and otherwise fa
 
     await assert.rejects(
       () => actions.execute(
-        { runId, kind: "tool_call", replayPolicy: "unsafe", deadlineMs: 1_000 },
+        { runId, kind: "tool_call",  deadlineMs: 1_000 },
         () => prepared.execute({ grant }),
       ),
       (error: unknown) => error instanceof AppError && error.code === "FORBIDDEN",
     );
     await assert.rejects(
-      () => actions.execute({ runId, kind: "tool_call", replayPolicy: "unsafe", deadlineMs: 1_000 }, async () => {
+      () => actions.execute({ runId, kind: "tool_call",  deadlineMs: 1_000 }, async () => {
         throw new AppError("TOOL_EXECUTION_ERROR", "The operation may have started", 500);
       }),
       (error: unknown) => error instanceof AppError && error.code === "TOOL_EXECUTION_ERROR",
     );
 
     assert.equal(executions, 0);
-    assert.deepEqual((await actions.list(runId)).map((action) => action.effectState).sort(), ["not_started", "unknown"]);
+    assert.deepEqual((await actions.list(runId)).map(action => action.errorCode), ["FORBIDDEN", "TOOL_EXECUTION_ERROR"]);
   } finally {
     await database.close();
   }
 });
 
-test("a command spawn failure records not_started instead of an unknown unsafe effect", async () => {
+test("a command spawn failure preserves the executor error", async () => {
   const workspace = await fs.mkdtemp(join(tmpdir(), "agentloop-spawn-failure-"));
   const database = new AppDatabase(":memory:");
   try {
@@ -70,19 +118,19 @@ test("a command spawn failure records not_started instead of an unknown unsafe e
     const executor = new ComputerExecutor(workspace);
     await assert.rejects(
       () => actions.execute(
-        { runId, kind: "tool_call", replayPolicy: "unsafe", deadlineMs: 1_000 },
+        { runId, kind: "tool_call",  deadlineMs: 1_000 },
         () => executor.runCommand({ command: "agentloop-command-does-not-exist", args: [], cwd: ".", timeoutMs: 1_000 }),
       ),
       (error: unknown) => error instanceof AppError && error.code === "TOOL_EXECUTION_ERROR",
     );
-    assert.equal((await actions.list(runId))[0]?.effectState, "not_started");
+    assert.equal((await actions.list(runId))[0]?.errorCode, "TOOL_EXECUTION_ERROR");
   } finally {
     await database.close();
     await fs.rm(workspace, { recursive: true, force: true });
   }
 });
 
-test("operation-failure receipts distinguish a bounded observed effect from an unbounded command", async () => {
+test("operation-failure receipts remain failed without blocking another invocation", async () => {
   const database = new AppDatabase(":memory:");
   try {
     const owner = testOwner();
@@ -94,18 +142,18 @@ test("operation-failure receipts distinguish a bounded observed effect from an u
     const actions = new RuntimeActionRepository(database);
     const failedOperation = () => "TOOL_OPERATION_FAILED";
     await actions.execute(
-      { runId, kind: "tool_call", replayPolicy: "unsafe", deadlineMs: 1_000, resultFailureCode: failedOperation },
+      { runId, kind: "tool_call",  deadlineMs: 1_000, resultFailureCode: failedOperation },
       async () => ({ executionReceipt: {
         startState: "started", effectScope: "workspace", workspaceFileChanges: { coverage: "complete", count: 0 },
       } }),
     );
     await actions.execute(
-      { runId, kind: "tool_call", replayPolicy: "unsafe", deadlineMs: 1_000, resultFailureCode: failedOperation },
+      { runId, kind: "tool_call",  deadlineMs: 1_000, resultFailureCode: failedOperation },
       async () => ({ executionReceipt: {
         startState: "started", effectScope: "unbounded", workspaceFileChanges: { coverage: "complete", count: 0 },
       } }),
     );
-    assert.deepEqual((await actions.list(runId)).map((action) => action.effectState).sort(), ["applied", "unknown"]);
+    assert.deepEqual((await actions.list(runId)).map(action => action.errorCode), ["TOOL_OPERATION_FAILED", "TOOL_OPERATION_FAILED"]);
   } finally {
     await database.close();
   }
@@ -128,7 +176,7 @@ test("an expired dispatched Action is fenced and reported as execution authority
     const action = await actions.dispatch({
       runId,
       kind: "model_turn",
-      replayPolicy: "safe",
+      
       deadlineMs: 1_000,
       metadata: { phase: "execution" },
     });
@@ -170,7 +218,7 @@ test("terminal Runs fence new Actions from a stale executor", async () => {
 
     const actions = new RuntimeActionRepository(database);
     await assert.rejects(
-      () => actions.dispatch({ runId, kind: "tool_call", replayPolicy: "unsafe", deadlineMs: 1_000 }),
+      () => actions.dispatch({ runId, kind: "tool_call",  deadlineMs: 1_000 }),
       (error: unknown) => error instanceof AppError && error.code === "CONFLICT",
     );
     assert.equal((await actions.list(runId)).length, 0);
@@ -195,7 +243,7 @@ test("a resolved tool Action records a returned nonzero exit as operation failur
     const value = await actions.execute({
       runId,
       kind: "tool_call",
-      replayPolicy: "safe",
+      
       deadlineMs: 1_000,
       resultFailureCode: toolOperationFailureCode,
     }, async () => ({ exitCode: 2, stdout: "", stderr: "syntax error" }));
@@ -211,12 +259,12 @@ test("a resolved tool Action records a returned nonzero exit as operation failur
     `).get(runId) as { type: string; payload_json: string };
     assert.equal(event.type, "action.failed");
     assert.equal(JSON.parse(event.payload_json).code, "TOOL_OPERATION_FAILED");
-    assert.equal(JSON.parse(event.payload_json).effectState, "unknown");
+    assert.equal(Object.hasOwn(JSON.parse(event.payload_json), "effectState"), false);
 
     const successValue = await actions.execute({
       runId,
       kind: "tool_call",
-      replayPolicy: "safe",
+      
       deadlineMs: 1_000,
       resultFailureCode: toolOperationFailureCode,
     }, async () => ({ exitCode: 0, stdout: "ok", stderr: "" }));
@@ -298,7 +346,7 @@ test("reconciliation reports a pre-canonical Run stranded after a succeeded reso
       await actions.execute({
         runId,
         kind: "planning",
-        replayPolicy: "safe",
+        
         deadlineMs: 1_000,
         metadata: { purpose: "conversation_turn_resolver" },
       }, async () => ({ resolved: true }));
@@ -388,7 +436,7 @@ test("recovery reconciliation ignores orphaned legacy Actions whose Run no longe
     const action = await actions.dispatch({
       runId,
       kind: "planning",
-      replayPolicy: "safe",
+      
       deadlineMs: 1_000,
       metadata: { phase: "planning" },
     });

@@ -49,6 +49,23 @@ test("plural delivery tracks every accepted version and reopens when any changes
   assert.equal(changed.targets.pdf?.status, "open");
 });
 
+test("focused domain context mode is validated and preserved in persisted Run protocol", async t => {
+  const database = new AppDatabase(":memory:");
+  t.after(async () => { await database.close(); });
+  await database.ready();
+  await new RunRepository(database).insertRun({ id: "domain-context-run", ownerUserId: "user-1", allowDangerousTools: false,
+    input: "query data", createdAt: 1 });
+  const state = createCanonicalRunState({ runId: "domain-context-run", userInput: "query data", now: 1,
+    executionProtocol: { planningDraft: "v2", stepCandidateControl: false,
+      domainContext: { mode: "focused-v1", extensionId: "data-agent" } },
+    understanding: understandTask({ objective: "query data" }) });
+  const repository = new CanonicalRunStateRepository(database);
+  await repository.create(state);
+  const restored = await repository.get(state.runId);
+  assert.deepEqual(restored.executionProtocol?.domainContext, { mode: "focused-v1", extensionId: "data-agent" });
+  assert.equal(restored.executionProtocol?.planningDraft, "v2");
+});
+
 function understanding() {
   return understandTask({
     objective: "基于上传资料生成中文 PPTX，并保留无法核验的信息",
@@ -533,7 +550,7 @@ test("terminal delivery retains an approved file review after an unrelated Plan 
     state: recordCanonicalStepResult(state, "produce", { ...reviewed, publishedResult: published.result }, 6), reason: "step_published" });
   plan = published.plan;
   const action = await new RuntimeActionRepository(database).dispatch({ runId: state.runId, planId: plan.id,
-    stepId: "followup", kind: "planning", replayPolicy: "safe", deadlineMs: 1000 });
+    stepId: "followup", kind: "planning",  deadlineMs: 1000 });
   const replacement = { ...plan.steps[1]!, id: "followup.repair", position: 2, role: "repair" as const };
   await assert.rejects(plans.validateRevision({ planId: plan.id,
     proposal: { ...plan, steps: [{ ...plan.steps[0]!, objective: "Changed reviewed contract" }, replacement] },

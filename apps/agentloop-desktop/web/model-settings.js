@@ -47,15 +47,14 @@ function required(value, label, validate) {
 /** Edits one model without losing provider extensions or omitted defaults. */
 export function createModelParameterForm(model, definition, schema, { editable, onChange, preset, advancedOpen = false, onAdvancedToggle = () => {} }) {
   const root = node('div', 'model-parameter-form'); const basic = node('div', 'model-form-grid'); root.append(basic);
-  const advanced = node('details', 'model-advanced'); advanced.open = advancedOpen; advanced.ontoggle = () => onAdvancedToggle(advanced.open); advanced.append(node('summary', '', '高级设置 · 标识、协议与扩展参数'));
+  const advanced = node('details', 'model-advanced'); advanced.open = advancedOpen; advanced.ontoggle = () => onAdvancedToggle(advanced.open); advanced.append(node('summary', '', '高级设置 · 协议与扩展参数'));
   const advancedGrid = node('div', 'model-form-grid'); advanced.append(advancedGrid);
   const controls = new Map();
   for (const [key, title, hint] of [
     ['displayName', '模型显示名称', '用于对话中的模型选择。'],
     ['providerModel', '服务模型 ID', '填写服务商要求的准确 ID，区分大小写。'],
-    ['key', '模型标识', '本机唯一的小写标识；修改后，原有模型引用需要重新选择。'],
-  ]) controls.set(key, field(key === 'key' ? advancedGrid : basic, key, title, input(model[key]), hint, key !== 'key'));
-  controls.get('key').maxLength = 100; controls.get('displayName').maxLength = 100; controls.get('providerModel').maxLength = 160;
+  ]) controls.set(key, field(basic, key, title, input(model[key]), hint, true));
+  controls.get('displayName').maxLength = 100; controls.get('providerModel').maxLength = 160;
   const defaultProtocol = preset?.defaultProtocol ?? definition.defaultProtocol;
   controls.set('protocol', field(advancedGrid, 'protocol', '调用协议', select(definition.protocols.map(value => ({ value, label: value === 'responses' ? 'Responses' : 'Chat Completions' })), model.protocol, `服务默认（${defaultProtocol}）`)));
   const toggleThinking = preset?.thinkingControl === 'toggle';
@@ -88,7 +87,7 @@ export function createModelParameterForm(model, definition, schema, { editable, 
   const sdkOptions = node('textarea', 'desktop-json'); sdkOptions.rows = 4; sdkOptions.spellcheck = false;
   sdkOptions.value = JSON.stringify(model.providerOptions ?? {}, null, 2);
   field(advanced, 'providerOptions', 'Provider SDK 扩展参数', sdkOptions, `填写 ${definition.label} SDK 的选项，例如 SDK 文档中的 providerOptions.${definition.namespace} 对象内容；显式 SDK 选项优先于统一思考强度。`);
-  const managed = new Set([...controls.keys(), 'providerOptions']);
+  const managed = new Set([...controls.keys(), 'providerOptions', 'key']);
   const extensions = node('textarea', 'desktop-json'); extensions.rows = 5; extensions.spellcheck = false;
   extensions.value = JSON.stringify(Object.fromEntries(Object.entries(model).filter(([key]) => !managed.has(key))), null, 2);
   field(advanced, 'extensions', '其他已保存参数 / 请求扩展', extensions, '原有参数完整保留。仅在需要厂商扩展或维护已有思考配置时编辑；服务地址和凭据请在连接区填写。');
@@ -100,7 +99,7 @@ export function createModelParameterForm(model, definition, schema, { editable, 
   function read(validate = false) {
     const extra = jsonObject(extensions.value, '其他参数');
     if (Object.keys(extra).some(key => managed.has(key) || ['apiKey', 'apiKeyEnv', 'baseUrl', 'kind', 'providerKey'].includes(key))) throw new Error('其他参数包含表单管理的字段，请在对应表单中编辑。');
-    const result = { ...extra };
+    const result = { ...extra, key: model.key };
     // Selecting a portable level replaces the old controls in the submitted
     // draft. Other edits must preserve the exact saved thinking configuration.
     if (controls.get('reasoning')?.value) for (const key of legacyThinkingKeys) delete result[key];
@@ -112,8 +111,8 @@ export function createModelParameterForm(model, definition, schema, { editable, 
       if (choice === 'true' || choice === 'false') result.enableThinking = choice === 'true';
       else if (choice === 'provider-default') result.reasoning = 'provider-default';
     }
-    for (const key of ['key', 'displayName', 'providerModel']) result[key] = required(controls.get(key).value, key === 'providerModel' ? '服务模型 ID' : key === 'key' ? '模型标识' : '模型显示名称', validate);
-    if (validate && !/^[a-z0-9]+(?:[.-][a-z0-9]+)*$/.test(result.key)) throw new Error('模型标识只能使用小写字母、数字、点和短横线。');
+    result.displayName = required(controls.get('displayName').value, '模型显示名称', validate);
+    result.providerModel = required(controls.get('providerModel').value, '服务模型 ID', validate);
     const protocol = controls.get('protocol').value;
     if (protocol) result.protocol = protocol;
     if (validate && !definition.protocols.includes(protocol || defaultProtocol)) throw new Error('当前 Provider 不支持所选协议，请修改调用协议。');
@@ -303,8 +302,8 @@ export function installModelSettings({ api, element, refreshModels, status, mana
   element('provider-delete').onclick = () => { if (loading || !snapshot?.editable || selected < 0) return; providers.splice(selected, 1); selected = providers.length ? 0 : -1; selectedModel = providers[0]?.models.length ? 0 : -1; markDirty(); render(); };
   element('model-add').onclick = () => {
     try {
-      flush(); let count = 1; const keys = new Set(providers.flatMap(provider => provider.models.map(model => model.key))); while (keys.has(`model-${count}`)) count++;
-      providers[selected].models.push({ key: `model-${count}`, displayName: '新模型', providerModel: '' }); selectedModel = providers[selected].models.length - 1; modelAdvancedOpen = false;
+      flush();
+      providers[selected].models.push({ key: `model-${crypto.randomUUID()}`, displayName: '新模型', providerModel: '' }); selectedModel = providers[selected].models.length - 1; modelAdvancedOpen = false;
       markDirty(); render();
     } catch (error) { message(error.message, true); }
   };

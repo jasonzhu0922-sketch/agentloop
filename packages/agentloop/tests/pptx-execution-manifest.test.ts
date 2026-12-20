@@ -82,6 +82,7 @@ test("PPTX executors publish deterministic native build, inspection, and unified
   assert.deepEqual(entrypoints[0].actions.find(action => action.id === "assemble")?.args,
     ["assemble", "{{assembly-path}}", "{{spec-path}}", "{{report-path}}"]);
   assert.deepEqual({ ...entrypoints[0], actions: entrypoints[0].actions.filter(action => action.id !== "assemble") }, {
+    schemaVersion: "agentloop.skillExecutors/v2",
     id: "native-pptx",
     description: "Build and inspect editable PPTX files through a versioned package-owned pptxgenjs API contract instead of runtime API probing.",
     command: "node",

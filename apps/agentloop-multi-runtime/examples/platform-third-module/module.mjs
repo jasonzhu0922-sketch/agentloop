@@ -4,7 +4,7 @@ export default {
   prepare() {
     return {
       runOptions: { systemPrompt: "这是合成示例模块。只回答用户当前问题；没有业务数据连接，不声称访问过企业系统。" },
-      selectSkills: async () => [],
+      skillSelection: [],
     };
   },
 };

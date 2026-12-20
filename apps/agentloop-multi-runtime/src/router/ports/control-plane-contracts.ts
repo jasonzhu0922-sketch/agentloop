@@ -125,6 +125,8 @@ export interface ControlPlaneRepository {
   authorizeConversation?(tenantId: string, userId: string, conversationId: string, agentId?: string): Promise<import("../../platform/contracts.ts").AgentExecutionScope>;
   authorizeAssignment?(id: string, tenantId: string, userId: string): Promise<StoredAssignment | undefined>;
   assignment(id: string): Promise<StoredAssignment | undefined>;
+  prepareHumanLoopResourceImport?(assignmentId: string, requestId: string, revision: number, attachmentIds: readonly string[]): Promise<void>;
+  finishHumanLoopResourceImport?(assignmentId: string, requestId: string, revision: number): Promise<void>;
   unsettledAssignments(afterId: string, limit: number): Promise<readonly StoredAssignment[]>;
 }
 

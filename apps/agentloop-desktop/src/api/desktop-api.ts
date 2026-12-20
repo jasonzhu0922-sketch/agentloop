@@ -247,7 +247,22 @@ export class DesktopApi {
       if (request.method === "POST" && url.pathname === "/api/web-search-configuration") {
         json(response, 200, { webSearch: await manager.configureWebSearch(webSearchInput(await readJson(request))) }); return;
       }
-      if (request.method === "GET" && url.pathname === "/api/models") { json(response, 200, { models: await runtime.models() }); return; }
+      if (request.method === "GET" && url.pathname === "/api/models") {
+        const models = await runtime.models();
+        const settings = await manager.modelConfiguration();
+        const displayNames: Record<string, string> = {};
+        if (settings.editable) {
+          const available = new Set(models);
+          for (const provider of settings.configuration.providers) {
+            for (const model of provider.models) {
+              const key = `local:${model.key}`;
+              if (available.has(key)) displayNames[key] = model.displayName;
+            }
+          }
+        }
+        json(response, 200, { models, ...(Object.keys(displayNames).length ? { displayNames } : {}) });
+        return;
+      }
       if (request.method === "GET" && url.pathname === "/api/conversations") { json(response, 200, { conversations: (await runtime.conversations(context)).map(conversation => withRuntimeIdentity(runtimeId, conversation)) }); return; }
       if (request.method === "POST" && url.pathname === "/api/runs") {
         const body = await readJson(request);
@@ -345,7 +360,7 @@ export class DesktopApi {
       const [, id, action] = deviceMcp;
       const b = await readJson(request);
       if (action === "remove") { fields(b, []); await manager.removeDeviceMcpServer(id!); json(response, 200, { removed: true }); return true; }
-      fields(b, ["server"]); json(response, 200, await manager.testDeviceMcpServer(mcpInput({ ...(record(b.server, ["id", "displayName", "key", "transport", "url", "protocolVersion", "timeoutMs", "auth", "toolAllowlist", "toolBlocklist", "trust", "aliases", "capabilities"])), id }))); return true;
+      fields(b, ["server"]); json(response, 200, await manager.testDeviceMcpServer(mcpInput({ ...(record(b.server, ["id", "displayName", "key", "transport", "url", "protocolVersion", "timeoutMs", "auth", "toolAllowlist", "toolBlocklist", "trust", "aliases", "operationCapabilities"])), id }))); return true;
     }
     const skillRemoval = /^\/api\/skills\/([a-zA-Z0-9_-]{1,200})\/remove$/.exec(path);
     if (skillRemoval && post) { fields(await readJson(request), []); await manager.removeSkill(skillRemoval[1]!); json(response, 200, { removed: true }); return true; }

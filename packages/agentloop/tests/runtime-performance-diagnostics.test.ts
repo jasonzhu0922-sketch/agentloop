@@ -81,7 +81,7 @@ test("Action diagnostics separate dispatch, tool body, prepare and commit withou
     const actions = new RuntimeActionRepository(database);
     const value = await diagnostics.runWithContext({ runId, stepId: "step-1", toolCallId: "tool-call-1" }, async () =>
       await actions.execute({
-        runId, stepId: "step-1", kind: "tool_call", replayPolicy: "safe", deadlineMs: 1_000,
+        runId, stepId: "step-1", kind: "tool_call",  deadlineMs: 1_000,
         metadata: { toolCallId: "tool-call-1", toolName: "delayed_tool" },
         prepareResult: async () => { await delay(7); return undefined as never; },
       }, async () => { await delay(13); return "ok"; }));

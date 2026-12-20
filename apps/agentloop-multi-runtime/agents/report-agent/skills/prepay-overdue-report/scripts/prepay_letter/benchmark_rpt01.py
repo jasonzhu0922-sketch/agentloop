@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Benchmark concurrent YFZK_RPT01 calls through Connector SDK."""
+"""Benchmark concurrent YFZK_RPT01 calls through ReportDataClient SDK."""
 from __future__ import annotations
 
 import argparse
@@ -20,10 +20,10 @@ SKILL_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(SKILL_DIR))
 
 from scripts.reporting.sandbox_paths import runtime_output_path
-from scripts.fetch_connector_inputs import (
-    ConnectorCaller,
+from scripts.fetch_mcp_inputs import (
+    McpCaller,
     _busi_types,
-    _default_call_connector,
+    _default_call_mcp,
     _invoke,
     _rpt01_params,
     document_rows,
@@ -104,7 +104,7 @@ def benchmark_rpt01(
     latency_factor: float = 3.0,
     cooldown_seconds: float = 0.0,
     continue_on_failure: bool = False,
-    call_connector: ConnectorCaller | None = None,
+    call_mcp: McpCaller | None = None,
 ) -> dict[str, Any]:
     """Run synchronized RPT01 calls and return metrics without row data."""
     company_codes = _parse_company_codes(
@@ -122,7 +122,7 @@ def benchmark_rpt01(
     if cooldown_seconds < 0:
         raise ValueError("cooldown_seconds 不能小于 0")
 
-    caller = call_connector or _default_call_connector()
+    caller = call_mcp or _default_call_mcp()
     busi_types = busi_types or []
     levels = _unique_values(sorted(worker_levels))
     level_results: list[dict[str, Any]] = []
@@ -241,8 +241,8 @@ def benchmark_rpt01(
         estimated_max = max(candidates) if candidates else None
 
     return {
-        "connector_id": "report-eplat-connector",
-        "ctool_id": "YFZK_RPT01",
+        "source": "finance-reports",
+        "operation": "YFZK_RPT01",
         "started_at": started_at,
         "period": period,
         "company_codes": company_codes,
@@ -260,7 +260,7 @@ def benchmark_rpt01(
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="通过 Connector SDK 梯度压测 YFZK_RPT01 并发")
+        description="通过 ReportDataClient SDK 梯度压测 YFZK_RPT01 并发")
     parser.allow_abbrev = False
     parser.add_argument(
         "--company-code", action="append", required=True,

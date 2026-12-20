@@ -1,3 +1,4 @@
+import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
@@ -188,7 +189,7 @@ test('a deterministic minimum read capacity failure stops before another model t
   await assert.rejects(runAgentLoop({runId:'capacity-stop',input:'Read required source',systemPrompt:'Preserve evidence',maxSteps:4,deferFailureReport:true,
     contextPolicy:{budgetStrategy:'headroom-v1'},
     grant:createCapabilityGrant({runId:'capacity-stop',actorUserId:'owner',allowedToolNames:['read_source'],allowedSkillIds:[]}),
-    tools:new ToolRegistry([{name:'read_source',description:'Read required source',effect:'read',inputSchema:{type:'object'},replaySafe:true,parse:v=>v,
+    tools:new ToolRegistry([{ capabilities: builtinToolCapabilities("uploaded_source_read"), name:'read_source',description:'Read required source',effect:'read',inputSchema:{type:'object'},replaySafe:true,parse:v=>v,
       execute:async()=>{reads++;throw new AppError('BAD_REQUEST','Minimum receipt exceeds capacity',400,{reason:'read_capacity_insufficient',sourcePreserved:true});}}]),
     model:{limits:{contextWindowTokens:64000,maxOutputTokens:2000},complete:async()=>{models++;return {content:'',toolCalls:[{id:'read',name:'read_source',arguments:{}}],finishReason:'tool_calls'};}}}),
     (error:any)=>{assert.equal(error.details.reason,'read_capacity_insufficient');assert.equal(error.details.nextAction,'batch_required_input_or_increase_capacity');return true;});

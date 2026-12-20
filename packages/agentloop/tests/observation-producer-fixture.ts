@@ -71,7 +71,7 @@ export async function observationFixture(t: TestContext, options: { executor?: C
   const tracker: NonNullable<AgentLoopOptions["actionTracker"]> = { executeToolCall: async (input, operation) => {
     let resultRef: RuntimeResultRef | undefined;
     const value = await actions.execute({ runId: grant.runId, planId: grant.planId, stepId: grant.stepId, kind: "tool_call",
-      replayPolicy: input.replaySafe ? "safe" : "unsafe", deadlineMs: 10_000, metadata: { toolCallId: input.toolCallId, toolName: input.toolName },
+      deadlineMs: 10_000, metadata: { toolCallId: input.toolCallId, toolName: input.toolName },
       ...(input.publishesRuntimeResult ? { prepareResult: async (value: unknown, action: { id: string }) => {
         const result = createRuntimeResult({ kind: "tool", producer: { ...observationScope, actionId: action.id, toolCallId: input.toolCallId, toolName: input.toolName },
           value, publication: { status: "committed" } }); resultRef = result.ref; return result;

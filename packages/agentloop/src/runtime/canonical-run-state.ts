@@ -1,12 +1,13 @@
+import { ARTIFACT_REQUIREMENT_KINDS } from "../planning/evaluation-contract.ts";
 import { commitPlanningAdmission } from "../planning/progressive-plan.ts";
 import { randomUUID } from "node:crypto";
 import { AppError } from "../shared/errors.ts";
 import type { ConversationTurnResolution, ExecutionPlan, FailedBoundary, SkillComplianceAssessment, StepEvidence } from "../planning/contracts.ts";
-import type { StructuredTaskUnderstanding } from "./task-intent.ts";
+import { understandTask, type StructuredTaskUnderstanding, type ConversationTaskIntent } from "./task-intent.ts";
 import type { WorkProductObservationState } from "./work-product-observations.ts";
 import type { WorkProductSemantics } from "./work-product-semantics.ts";
 import type { RuntimeDeliveryClaim } from "./contracts.ts";
-import { reviseTemporalScope, type RuntimeClock } from "./runtime-clock.ts";
+import { resolveTemporalScope, reviseTemporalScope, type RuntimeClock, type ResolvedTemporalScope } from "./runtime-clock.ts";
 
 export type CanonicalRunPhase =
   | "understood"
@@ -72,6 +73,8 @@ export interface CanonicalStepProgress {
 
 export interface CanonicalDeliveryTarget {
   readonly temporalScopeVersion?: number;
+  /** Initial late adoption cannot retroactively scope legacy unversioned claims. */
+  readonly requiresExplicitTemporalScopeVersion?: boolean;
   /** Admitted result obligations survive replacement of their producing Step. */
   readonly requirements?: readonly import("../planning/contracts.ts").SuccessCriterion[];
   readonly targetId: string;
@@ -115,8 +118,8 @@ export interface CanonicalDeliveryTarget {
 
 export interface CanonicalRunState {
   readonly planningState?: import("../planning/progressive-plan.ts").RunPlanningState;
-  /** Optional on historical Runs; absence preserves legacy control behavior. */
-  readonly executionProtocol?: { readonly planningDraft: "v1" | "v2"; readonly stepCandidateControl: boolean; readonly candidateDeliveries?: "artifact-ref-v1"; readonly planAdmission?: "progressive-v1" };
+  /** Historical records remain inspectable; only the current protocol executes. */
+  readonly executionProtocol?: { readonly orchestration?: "goal-execution-v1"; readonly workTransitions?: "v1"; readonly planningDraft: "v2"; readonly stepCandidateControl: boolean; readonly candidateDeliveries?: "artifact-ref-v1"; readonly planAdmission?: "progressive-v1"; readonly assessment?: "result-context-v1"; readonly localDecisions?: "deferred-v1"; readonly domainContext?: { readonly mode: "focused-v1"; readonly extensionId: string } };
   /** Absent on historical snapshots; those snapshots are readable but cannot use an older evaluator. */
   readonly evaluationContractVersion?: "agentloop.goalEvaluationContract/v1";
   /** Absent only on legacy Runs, which retain the historical model assessment. */
@@ -195,10 +198,12 @@ export function createCanonicalRunState(input: {
     openedAt: now,
   }));
   const state: CanonicalRunState = Object.freeze({
-    ...(input.executionProtocol === undefined && input.planningState === undefined ? {} : { executionProtocol: Object.freeze({ planningDraft: "v1" as const, stepCandidateControl: false, ...input.executionProtocol, ...(input.planningState ? { planAdmission: "progressive-v1" as const } : {}) }) }),
+    executionProtocol: Object.freeze({ planningDraft: "v2" as const, stepCandidateControl: false,
+      ...input.executionProtocol,
+      ...(input.planningState ? { orchestration: "goal-execution-v1" as const, workTransitions: "v1" as const, planAdmission: "progressive-v1" as const } : {}) }),
     ...(input.planningState === undefined ? {} : { planningState: input.planningState }),
     evaluationContractVersion: "agentloop.goalEvaluationContract/v1" as const,
-    assessmentMode: input.assessmentMode ?? "auto_approve",
+    assessmentMode: input.assessmentMode ?? "model",
     schema: "agentloop.canonicalRunState/v1",
     stateId: randomUUID(),
     runId: input.runId,
@@ -282,6 +287,7 @@ function deliveryInventoryMismatchIds(
         || peer.action !== target.action
         || peer.kind !== target.kind
         || peer.format !== target.format
+        || peer.recommendedFormat !== target.recommendedFormat
         || peer.surface !== target.surface;
     }).map((target) => target.targetId),
     ...right.filter((target) => !left.some((candidate) => candidate.targetId === target.targetId)).map((target) => target.targetId),
@@ -367,6 +373,49 @@ export function amendCanonicalIntent(state: CanonicalRunState, input: {
   return result;
 }
 
+/** First adoption is an execution decision, independent of Plan recovery. */
+/** A global interpretation covers every target unless the formal intent
+ * explicitly limits its applicability. Never infer independence from age. */
+function invalidateTemporalClaims(state: CanonicalRunState, scope: ResolvedTemporalScope) {
+  const affected = new Set(scope.targetIds ?? Object.keys(state.targets));
+  if (!affected.size || [...affected].some(id => !state.targets[id])) throw conflict("Unknown time-dependent target");
+  return {
+    targets: Object.fromEntries(Object.entries(state.targets).map(([id, target]) => [id, !affected.has(id) ? target : { ...target,
+      status: "open" as const, temporalScopeVersion: scope.interpretationVersion ?? 1, requiresExplicitTemporalScopeVersion: true }])),
+    gaps: state.gaps.map(gap => gap.targetId === undefined || !affected.has(gap.targetId)
+      ? gap : { ...gap, status: "open" as const, resolvedAt: undefined }),
+  };
+}
+
+export function adoptInitialTemporalScope(state: CanonicalRunState, input: {
+  readonly scope: Readonly<Record<string, unknown>>;
+  readonly adoption: NonNullable<ResolvedTemporalScope["adoption"]>;
+}, now = Date.now()): CanonicalRunState {
+  assertMutable(state);
+  const turn = state.intent.turnResolution;
+  if (!turn || !state.intent.runtimeClock) throw conflict("Temporal adoption requires the persisted Run clock and resolution");
+  const pending = turn.pendingTemporalRequirements ?? [];
+  const previous = turn.temporalScope;
+  const temporalObligations = turn.decisionObligations?.filter(item => item.kind === "temporal_scope" && item.status === "pending") ?? [];
+  const authorized = previous ? [previous.expression] : pending.map(item => item.expression);
+  const sourceQuotes = previous ? [] : temporalObligations.map(item => item.sourceQuote);
+  const expression = String(input.scope.expression);
+  if (!authorized.includes(expression) && !sourceQuotes.some(quote => quote.includes(expression))) throw conflict("Select a verbatim time expression from the pending requirement or unresolved decision source");
+  const scope = resolveTemporalScope(input.scope, state.intent.runtimeClock, [...authorized, ...sourceQuotes]);
+  if (previous) {
+    if (previous.startInclusive === scope.startInclusive && previous.endExclusive === scope.endExclusive && previous.timeZone === scope.timeZone) return state;
+    throw conflict("An adopted interval requires the explicit temporalScopeRevision protocol");
+  }
+  if (!input.adoption.evidenceRefs.length) throw conflict("Initial temporal adoption requires authorized evidence");
+  const coveredExpressions = pending.filter(item => item.expression === scope.expression).map(item => item.expression);
+  const targetIds = pending.find(item => item.expression === scope.expression)?.targetIds;
+  const adopted = { ...scope, ...(targetIds ? { targetIds } : {}), adoption: { ...input.adoption, coveredExpressions } };
+  const advanced = next(state, invalidateTemporalClaims(state, adopted), now);
+  return { ...advanced, intent: { ...state.intent, turnResolution: { ...turn, temporalScope: adopted,
+    pendingTemporalRequirements: pending.filter(item => !coveredExpressions.includes(item.expression)),
+    ...(temporalObligations.length ? { decisionObligations: (turn.decisionObligations ?? []).filter(item => item.kind !== "temporal_scope") } : {}) } } };
+}
+
 /** Recovery candidate only; the ordinary canonical transaction adopts it with
  * the revised Plan. Prior Results/claims and the immutable clock stay intact. */
 export function proposeTemporalScopeRevision(state: CanonicalRunState, revision: NonNullable<import("../planning/contracts.ts").PlanProposal["temporalScopeRevision"]>): CanonicalRunState {
@@ -377,19 +426,51 @@ export function proposeTemporalScopeRevision(state: CanonicalRunState, revision:
     [intent.userInput, intent.originalUserInput ?? intent.userInput]);
   const rangeChanged = temporalScope.corrections?.at(-1)?.rangeChanged === true;
   return { ...state, intent: { ...intent, turnResolution: { ...intent.turnResolution, temporalScope } },
-    ...(rangeChanged ? {
-      targets: Object.fromEntries(Object.entries(state.targets).map(([id, target]) => [id, { ...target, status: "open" as const, temporalScopeVersion: temporalScope.interpretationVersion }])),
-      gaps: state.gaps.map(gap => gap.targetId === undefined ? gap : { ...gap, status: "open" as const, resolvedAt: undefined }),
-    } : {}),
+    ...(rangeChanged ? invalidateTemporalClaims(state, temporalScope) : {}),
   };
 }
 
 /** Only invalidated accepted target producers can retire for reassessment. */
 export function temporalReassessmentStepIds(state: CanonicalRunState, plan: Pick<ExecutionPlan, "steps">): readonly string[] {
   const scope = state.intent.turnResolution?.temporalScope;
-  if (!scope?.corrections?.some(correction => correction.rangeChanged)) return [];
+  if (!scope || (!scope.adoption && !scope.corrections?.some(correction => correction.rangeChanged))) return [];
   return plan.steps.filter(step => step.status === "completed" && step.retiredAt === undefined
-    && step.executionBinding.targetIds.some(id => state.targets[id]?.status === "open" && state.targets[id]?.temporalScopeVersion === scope.interpretationVersion)).map(step => step.id);
+    && step.executionBinding.targetIds.some(id => state.targets[id]?.status === "open" && state.targets[id]?.temporalScopeVersion === scope.interpretationVersion
+      && (scope.corrections?.some(correction => correction.rangeChanged)
+        || state.targets[id]!.claims.some(claim => claim.stepId === step.id && claim.temporalScopeVersion === undefined)))).map(step => step.id);
+}
+
+/** Project the application-confirmed empty branch for admission. The target keeps
+ * its identity, requirements, gaps and time scope. Only reviseCanonicalPlan
+ * may persist it, together with the admitted replacement Step. */
+export function selectEmptyDelivery(state: CanonicalRunState): CanonicalRunState {
+  assertMutable(state);
+  assertCanonicalDeliveryTargetInventory(state);
+  const resolution = state.intent.turnResolution;
+  const family = resolution?.taskIntent.deliverables[0];
+  const target = family && state.targets[family.targetId];
+  if (!resolution || !family || !target || family.action !== "create"
+    || resolution.taskIntent.deliverables.length !== 1 || target.surface !== "workspace_artifact"
+    || target.status !== "open" || target.claims.length || target.artifactBinding || target.artifactBindings?.length
+    || state.intent.understanding.evidence.uploadedInput) {
+    throw conflict("A confirmed empty outcome is not an admitted delivery alternative");
+  }
+  const purpose = "Application delivery contract for a verified empty result: the complete deliverable is an inline finding for the requested subject and period. No report file or attachments are produced. Verify the full scope against the source Results.";
+  const taskIntent: ConversationTaskIntent = { ...resolution.taskIntent, operation: "answer",
+    deliverables: [{ targetId: family.targetId, purpose, action: "none",
+      surface: "conversation", kind: "none", expectedArtifactCount: 1 }] };
+  const understanding = understandTask({ objective: resolution.effectiveGoal, userConstraints: resolution.userConstraints,
+    resolvedTaskIntent: taskIntent, evidenceDemand: state.intent.understanding.evidence.need,
+    practiceProfiles: state.intent.understanding.practiceProfiles });
+  // The retired file Step retains every original check. Carry business
+  // obligations, but never require a path for an inline observation.
+  const { format, requirements, ...retained } = target;
+  const applicable = requirements?.filter(c => !ARTIFACT_REQUIREMENT_KINDS.has(c.id));
+  const selected: CanonicalRunState = { ...state,
+    intent: { ...state.intent, turnResolution: { ...resolution, taskIntent }, understanding },
+    targets: { [target.targetId]: { ...retained, purpose, requirements: applicable, surface: "conversation", kind: "none", expectedCount: 1 } } };
+  assertCanonicalDeliveryTargetInventory(selected);
+  return selected;
 }
 
 export function reviseCanonicalPlan(
@@ -454,6 +535,18 @@ export function canonicalGapRepairAttempts(gap: CanonicalGoalGap): number {
   return gap.repairAttempts ?? Math.max(0, (gap.repairStepIds?.length ?? 1) - 1);
 }
 
+/** Continue a rejected leaf under the same Plan. Keep the open gap,
+ * failed assessment and its evidence until an independent re-evaluation. */
+export function resumeCanonicalRepair(state: CanonicalRunState, stepId: string, gapId: string, now = Date.now()): CanonicalRunState {
+  assertMutable(state);
+  const step = requiredStep(state, stepId);
+  const gap = state.gaps.find(item => item.id === gapId && item.stepId === stepId && item.status === "open");
+  if (!gap || step.status !== "repairable" || gap.repairPrerequisite === "external_change")
+    throw conflict("Step no longer has this local repair opportunity");
+  return next(state, { phase: "executing", steps: replaceStep(state, { ...step, status: "running", updatedAt: now }),
+    gaps: state.gaps.map(item => item !== gap ? item : { ...item, repairAttempts: canonicalGapRepairAttempts(item) + 1 }) }, now);
+}
+
 export function startCanonicalStep(state: CanonicalRunState, stepId: string, now = Date.now()): CanonicalRunState {
   assertMutable(state);
   const step = requiredStep(state, stepId);
@@ -499,12 +592,15 @@ export function recordCanonicalAssessment(
   const targets = Object.fromEntries(Object.entries(state.targets).map(([targetId, target]) => {
     if (!acceptedTargetIds.has(targetId)) return [targetId, target];
     const claim = evidence.deliveryCandidate?.deliveryClaims.find((candidate) => candidate.targetId === targetId);
+    const scope = state.intent.turnResolution?.temporalScope;
+    const scopeVersion = !scope || scope.targetIds && !scope.targetIds.includes(targetId) ? {}
+      : { temporalScopeVersion: scope.interpretationVersion ?? 1 };
     return [targetId, Object.freeze({
       ...target,
       status: "accepted" as const,
-      ...(state.intent.turnResolution?.temporalScope === undefined ? {} : { temporalScopeVersion: state.intent.turnResolution.temporalScope.interpretationVersion ?? 1 }),
+      ...scopeVersion,
       claims: Object.freeze([...target.claims, {
-        ...(state.intent.turnResolution?.temporalScope === undefined ? {} : { temporalScopeVersion: state.intent.turnResolution.temporalScope.interpretationVersion ?? 1 }),
+        ...scopeVersion,
         stepId: assessment.stepId,
         assessmentId: assessment.id,
         ...(target.surface === "conversation" ? { output: evidence.deliveryCandidate!.output } : {}),
@@ -770,6 +866,7 @@ function bindTargetOwners(
 export function acceptedCanonicalDelivery(target: CanonicalDeliveryTarget): CanonicalDeliveryTarget["claims"][number] | undefined {
   if (target.status !== "accepted") return undefined;
   return [...target.claims].reverse().find((claim) => claim.assessmentId.length > 0
+    && (!target.requiresExplicitTemporalScopeVersion || claim.temporalScopeVersion !== undefined)
     && (target.temporalScopeVersion === undefined || (claim.temporalScopeVersion ?? 1) === target.temporalScopeVersion)
     && (target.surface !== "conversation" || (claim.output?.trim().length ?? 0) > 0)
     && deliveryClaimMatchesCurrentTargetBinding(target, { ...claim, targetId: target.targetId }));
@@ -794,7 +891,7 @@ export function canonicalDeliveryPlanScope(state: CanonicalRunState, targetIds =
   };
 }
 
-function deliveryClaimMatchesCurrentTargetBinding(
+export function deliveryClaimMatchesCurrentTargetBinding(
   target: CanonicalDeliveryTarget | undefined,
   claim: RuntimeDeliveryClaim | undefined,
 ): boolean {

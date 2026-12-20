@@ -6,7 +6,7 @@ import { deriveSkillLifecycle, recoverySkillLoads, type SkillActivation } from "
 import { ContextAssembler } from "../src/runtime/context-assembler.ts";
 import { modelInvocationComposition } from "../src/runtime/model-streaming.ts";
 import { ToolRegistry, type RuntimeTool } from "../src/tools/tool-registry.ts";
-import { failureEffectState } from "../src/runtime/action-effect.ts";
+import { actionFailedBeforeExecution } from "../src/runtime/action-effect.ts";
 import type { ModelInvocation, RuntimeEvent } from "../src/runtime/contracts.ts";
 import { reconstructRecoveryTranscript } from "../src/runtime/recovery-transcript.ts";
 
@@ -180,6 +180,6 @@ for (const boundary of ["queued", "preflight", "plugin"]) test(`same-package rel
   const prepared = registry.materialize(grant, { skillActivations: derive(events).active, currentSkillActivations: () => derive(events).active })
     .prepare({ id: "inspect", name: "inspect", arguments: {} });
   if (boundary === "queued") events.push(...load(0, "a2"));
-  await assert.rejects(() => prepared.execute({ grant }), (error: any) => error.details?.executionReceipt?.startState === "not_started" && failureEffectState(error) === "not_started");
+  await assert.rejects(() => prepared.execute({ grant }), (error: any) => error.details?.executionReceipt?.startState === "not_started" && actionFailedBeforeExecution(error));
   assert.equal(effects, 0);
 });

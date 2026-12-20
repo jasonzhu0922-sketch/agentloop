@@ -44,7 +44,6 @@ interface StepRow {
   dependencies_json: string;
   role: "fact_acquisition" | "produce" | "deliver" | "repair" | null;
   refinement_state: "not_refinable" | "pending_facts" | "ready_to_refine" | "refining" | "refined";
-  required_facts_json: string;
   skill_ids_json: string;
   required_capabilities_json?: string;
   recommended_tool_names_json?: string;
@@ -95,9 +94,10 @@ export class PlanRepository {
   }
 
   private async insertStep(planId: string, step: PlanStep): Promise<void> {
+    // Legacy TiDB tables require the retired column on insert. It carries no step data.
     await this.database.records.insert("plan_steps", { plan_id: planId, step_id: step.id, kind: step.kind, parent_step_id: step.parentId ?? null,
       position: step.position, objective: step.objective, dependencies_json: JSON.stringify(step.dependencies), role: step.role ?? null,
-      refinement_state: step.refinementState, required_facts_json: JSON.stringify(step.requiredFacts), skill_ids_json: JSON.stringify(step.skillIds),
+      refinement_state: step.refinementState, required_facts_json: "[]", skill_ids_json: JSON.stringify(step.skillIds),
       required_capabilities_json: JSON.stringify(step.requiredCapabilities), recommended_tool_names_json: "[]", execution_binding_json: JSON.stringify(step.executionBinding),
       evidence_contract_json: step.evidenceContract === undefined ? null : JSON.stringify(step.evidenceContract),
       success_criteria_json: JSON.stringify(step.successCriteria), status: step.status });
@@ -170,6 +170,17 @@ export class PlanRepository {
     });
   }
 
+  async resumeFailedStep(planId: string, version: number, stepId: string): Promise<void> {
+    await this.database.transaction(async () => {
+      const plan = await this.get(planId);
+      if (plan.version !== version || !plan.steps.some(step => step.id === stepId && step.retiredAt === undefined && step.status === "failed"))
+        throw new AppError("CONFLICT", "Failed Step changed before recovery admission", 409);
+      await this.database.records.update("plan_steps", { plan_id: planId, step_id: stepId, status: "failed" },
+        () => ({ status: "running" as const, error: null, finished_at: null }));
+      await this.markPlan(planId, "running");
+    });
+  }
+
   async failStep(planId: string, stepId: string, error: string): Promise<ExecutionPlan> {
     return await this.database.transaction(async () => {
       const now = Date.now();
@@ -189,10 +200,11 @@ export class PlanRepository {
       attempt: assessment.attempt, assessment_profile: assessment.assessmentProfile ?? "result_judged", assessment_method: assessment.assessmentMethod ?? "model",
       approved: assessment.approved ? 1 : 0, criteria_json: JSON.stringify(assessment.criteria), skills_json: JSON.stringify(assessment.skills),
       claim_dependencies_json: JSON.stringify(assessment.claimDependencies ?? []),
-      inspection_json: assessment.approvalPolicy === undefined && assessment.evidenceReferenceAudit === undefined && assessment.concernResolutions === undefined && assessment.evaluationContractDigest === undefined && assessment.boundResultAssessment === undefined && assessment.reviewBinding === undefined ? null
+      inspection_json: assessment.approvalPolicy === undefined && assessment.evidenceReferenceAudit === undefined && assessment.concernResolutions === undefined && assessment.evaluationContractDigest === undefined && assessment.publicationIdentityDigest === undefined && assessment.boundResultAssessment === undefined && assessment.reviewBinding === undefined ? null
         : JSON.stringify({ schema: "agentloop.assessmentInspection/v1", evidenceReferenceAudit: assessment.evidenceReferenceAudit,
           approvalPolicy: assessment.approvalPolicy, boundResultAssessment: assessment.boundResultAssessment, reviewBinding: assessment.reviewBinding,
-          concernResolutions: assessment.concernResolutions, evaluationContractDigest: assessment.evaluationContractDigest }),
+          concernResolutions: assessment.concernResolutions, evaluationContractDigest: assessment.evaluationContractDigest,
+          publicationIdentityDigest: assessment.publicationIdentityDigest }),
       evidence_digest: assessment.evidenceDigest, feedback: assessment.feedback,
       failed_boundary_json: assessment.failedBoundary === undefined ? null : JSON.stringify(assessment.failedBoundary),
       decision_bindings_json: JSON.stringify(assessment.decisionBindings ?? []), created_at: assessment.createdAt });
@@ -222,6 +234,7 @@ export class PlanRepository {
         ...(referenceState?.evidenceReferenceAudit === undefined ? {} : { evidenceReferenceAudit: referenceState.evidenceReferenceAudit }),
         ...(referenceState?.concernResolutions === undefined ? {} : { concernResolutions: referenceState.concernResolutions }),
         ...(referenceState?.evaluationContractDigest === undefined ? {} : { evaluationContractDigest: referenceState.evaluationContractDigest }),
+        ...(referenceState?.publicationIdentityDigest === undefined ? {} : { publicationIdentityDigest: referenceState.publicationIdentityDigest }),
         evidenceDigest: row.evidence_digest,
         feedback: row.feedback,
         ...(row.failed_boundary_json === null ? {} : { failedBoundary: JSON.parse(row.failed_boundary_json) }),
@@ -347,7 +360,6 @@ export class PlanRepository {
         objective: step.objective,
         dependencies: step.dependencies,
         refinementState: step.refinementState,
-        requiredFacts: step.requiredFacts,
         skillIds: step.skillIds,
         requiredCapabilities: step.requiredCapabilities,
         executionBinding: step.executionBinding,
@@ -451,7 +463,10 @@ function toStep(row: StepRow): PlanStep {
   if (executionBinding.evaluationContract !== undefined) assertGoalEvaluationContract(executionBinding.evaluationContract,
     JSON.parse(row.success_criteria_json), executionBinding.artifactTargets ?? []);
   if (
-    executionBinding.schema !== "agentloop.stepExecutionBinding/v1"
+    !["agentloop.stepExecutionBinding/v1", "agentloop.stepExecutionBinding/v2"].includes(executionBinding.schema)
+    || (executionBinding.schema === "agentloop.stepExecutionBinding/v2" && (executionBinding.sideEffect !== "unknown" || executionBinding.methodSelection?.kind !== "at_dispatch"
+      || typeof executionBinding.methodSelection.intentId !== "string" || !Number.isSafeInteger(executionBinding.methodSelection.intentRevision)
+      || executionBinding.methodSelection.intentRevision < 1))
     || !Array.isArray(executionBinding.requiredCapabilities)
     || !Array.isArray(executionBinding.targetIds)
     || !Array.isArray(executionBinding.evidenceProducers)
@@ -470,7 +485,6 @@ function toStep(row: StepRow): PlanStep {
     dependencies: JSON.parse(row.dependencies_json),
     ...(row.role === null ? {} : { role: row.role }),
     refinementState: row.refinement_state ?? "not_refinable",
-    requiredFacts: row.required_facts_json === undefined ? [] : JSON.parse(row.required_facts_json),
     skillIds: JSON.parse(row.skill_ids_json),
     requiredCapabilities: executionBinding.requiredCapabilities,
     executionBinding,
@@ -526,7 +540,6 @@ function samePlanStepDefinition(left: PlanStep, right: PlanStep): boolean {
     && JSON.stringify(left.dependencies) === JSON.stringify(right.dependencies)
     && left.role === right.role
     && left.refinementState === right.refinementState
-    && JSON.stringify(left.requiredFacts) === JSON.stringify(right.requiredFacts)
     && JSON.stringify(left.skillIds) === JSON.stringify(right.skillIds)
     && JSON.stringify(left.requiredCapabilities) === JSON.stringify(right.requiredCapabilities)
     && JSON.stringify(left.executionBinding) === JSON.stringify(right.executionBinding)

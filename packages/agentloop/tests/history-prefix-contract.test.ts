@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { OpenAICompatibleModel, ResponsesModel, InMemoryResponsesReasoningContinuationStore } from "../src/runtime/models.ts";
 import { ContextAssembler } from "../src/runtime/context-assembler.ts";
@@ -26,6 +27,88 @@ function exchange(index: number): ModelMessage[] {
 function response(responses: boolean, extra = {}) {
   return new Response(JSON.stringify(responses ? { status: "completed", output_text: "OK", ...extra } : { choices: [{ finish_reason: "stop", message: { content: "OK" } }], ...extra }), { headers: { "content-type": "application/json" } });
 }
+
+for (const Model of [OpenAICompatibleModel, ResponsesModel]) test(`${Model.name}: verified domain Result replaces duplicate body in the wire tail`, async t => {
+  const { committedEventsForMessages } = await import("./runtime-test-helpers.ts");
+  const { deriveCurrentDecisionView } = await import("../src/runtime/current-decision-view.ts");
+  const { createResultTool } = await import("../src/tools/result-tool.ts");
+  const runId = base.runId;
+  const scope = { runId, intentId: "intent-A", planId: "plan-A", planVersion: 1, stepId: "leaf-A", canonicalRevision: 3 };
+  const originalView = deriveCurrentDecisionView({ runId });
+  const identity = { ...originalView.identity, ...scope,
+    canonicalState: { stateId: "state-A", runId, intentId: scope.intentId, revision: 3 } };
+  const view = { ...originalView, identity };
+  const marker = "FULL_QUERY_RESULT_FIXTURE";
+  const resultRef = { schema: "agentloop.resultRef/v1" as const, resultId: "rr_aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" };
+  const payload = JSON.stringify({ value: 42, detail: `${marker} `.repeat(200) });
+  const version = createHash("sha256").update(payload).digest("hex");
+  const messages: ModelMessage[] = [...base.messages,
+    { role: "assistant", content: "", toolCalls: [{ id: "query-A", name: "inspect", arguments: { q: "A" } }],
+      executionHistoryBasis: { identity, toolEffects: { inspect: "read" } } },
+    { role: "tool", toolCallId: "query-A", name: "inspect", content: payload, resultRef, isError: false,
+      executionOutcome: { operationStatus: "succeeded", invocationStatus: "completed" } }];
+  const events = committedEventsForMessages(messages);
+  const commit = events.find(event => event.type === "tool.result_committed")!;
+  const completed = events.find(event => event.type === "tool.completed")!;
+  Object.assign(commit.data, { resultSha256: version, invocationStatus: "completed", operationStatus: "succeeded" });
+  const projection = { schema: "agentloop.domainContextProjection/v1" as const, extensionId: "fixture", scope, revision: "1",
+    content: '{"value":42,"nextDecision":"review coverage"}', needs: [], coveredResultSourceIds: ["value"],
+    sources: [{ id: "value", sourceId: resultRef.resultId, selection: "/value", version,
+      scope: JSON.stringify({ runId, intentId: scope.intentId }), kind: "result_body" as const, precision: "exact" as const }] };
+  const read = createResultTool({} as never);
+  const tools = [...definitions, { name: read.name, description: read.description, inputSchema: read.inputSchema }];
+  const responses = Model === ResponsesModel;
+  const wire: any[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => { wire.push(JSON.parse(String(init.body))); return response(responses); });
+  const model = new Model({ ...settings, promptLayout: "history-prefix-v1" });
+  let canRead = true;
+  const assembler = new ContextAssembler({ runId, model, systemPrompt: base.systemPrompt, systemPromptSections: base.systemPromptSections,
+    runtimeContext: { phase: "execution", content: "Current authority" }, decisionEvents: () => events,
+    currentSkillInstructions: () => [{ name: "fixture", body: "CURRENT_EXACT_SKILL", bodySha256: "fixture-sha",
+      sourceToolCallId: "fixture-load", activation: { skillId: "fixture", contentHash: "fixture-sha", actorUserId: "owner", runId } }],
+    verifyDomainResultRead: async input => canRead && input.resultId === resultRef.resultId && input.version === version
+      && input.toolCallId === completed.data.toolCallId && input.selections.join() === "/value" });
+  assembler.setCurrentDecisionView(view);
+  const send = async (value: typeof projection, status: "current" | "stale" = "current", requestMessages = messages) => {
+    assembler.setDomainContextProjection(value, { status });
+    const assembled = await assembler.assemble(requestMessages, tools);
+    await model.complete({ ...base, tools, messages: assembled.messages, runtimeContext: assembled.runtimeContext });
+    return { tokens: assembled.estimatedInputTokens, basis: assembler.decisionWorkingSet?.semanticBasisDigest };
+  };
+  const before = await send({ ...projection, coveredResultSourceIds: [] });
+  const after = await send(projection);
+  const stale = await send(projection, "stale");
+  const changed = await send({ ...projection, scope: { ...scope, planVersion: 2 } });
+  const stillNeeded = await send({ ...projection, needs: projection.sources });
+  const reasoning = responses ? undefined : await send(projection, "current", messages.map(message => message.role === "assistant"
+    ? { ...message, reasoningContent: "private provider continuation" } : message));
+  const mixed = [messages[0], { ...messages[1], toolCalls: [{ id: "query-A", name: "inspect", arguments: { q: "A" } },
+    { id: "query-B", name: "inspect", arguments: { q: "B" } }] }, messages[2],
+    { ...messages[2], toolCallId: "query-B", content: "UNCOVERED_SIBLING" }] as ModelMessage[];
+  await send(projection, "current", mixed);
+  canRead = false;
+  const denied = await send(projection);
+  assert.equal(after.basis, before.basis);
+  assert.ok(after.tokens < before.tokens);
+  assert.equal(stale.basis, before.basis);
+  assert.equal(changed.basis, before.basis);
+  assert.equal(stillNeeded.basis, before.basis);
+  if (reasoning) assert.equal(reasoning.basis, before.basis);
+  assert.equal(denied.basis, before.basis);
+  assert.match(JSON.stringify(wire[0]), new RegExp(marker));
+  assert.doesNotMatch(JSON.stringify(wire[1]), new RegExp(marker));
+  for (const body of wire.slice(2)) assert.ok(JSON.stringify(body).includes(marker), "the original Result remains available in fallback");
+  const items = (body: any) => responses ? body.input : body.messages;
+  assert.deepEqual(wire[0].instructions ?? items(wire[0])[0], wire[1].instructions ?? items(wire[1])[0]);
+  assert.match(JSON.stringify(wire[1].instructions ?? items(wire[1])[0]), /CURRENT_EXACT_SKILL/);
+  assert.match(JSON.stringify(wire.at(-2)), /UNCOVERED_SIBLING/);
+  assert.deepEqual(wire[0].tools, wire[1].tools);
+  const tail = items(wire[1]).at(-1);
+  assert.ok(["system", "developer"].includes(tail.role));
+  assert.match(JSON.stringify(tail), /review coverage/);
+  t.diagnostic(JSON.stringify({ baselineEstimatedTokens: before.tokens, candidateEstimatedTokens: after.tokens,
+    baselineWireBytes: Buffer.byteLength(JSON.stringify(wire[0])), candidateWireBytes: Buffer.byteLength(JSON.stringify(wire[1])) }));
+});
 const content = (item: any) => typeof item.content === "string" ? item.content : item.content.map((part: any) => part.text).join("");
 
 for (const Model of [OpenAICompatibleModel, ResponsesModel]) test(`${Model.name}: stable native tool history precedes one current high-priority tail in actual SDK wire`, async t => {
@@ -61,7 +144,7 @@ for (const Model of [OpenAICompatibleModel, ResponsesModel]) test(`${Model.name}
   assert.equal(diagnostics.historyContinuity.change, "append");
   assert.ok(diagnostics.historyContinuity.commonPrefixItems >= 3);
   assert.ok(diagnostics.components.orderedPrefix.commonPrefixBytesLowerBound > 15000);
-  assert.deepEqual(diagnostics.changedComponents.sort(), ["history", "orderedPrefix", "runtimeState"].sort());
+  assert.deepEqual(diagnostics.changedComponents.sort(), ["history", "orderedPrefix", "runtimeState", "runtimeDynamic"].sort());
   assert.doesNotMatch(JSON.stringify(diagnostics), /long exact evidence|publish scope A|fixture-key/);
 });
 

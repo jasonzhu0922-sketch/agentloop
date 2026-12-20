@@ -59,7 +59,7 @@ description: 读取部署配置的 Eplat 人事法人汇总报表原始行。用
 
 本 Skill 是人事法人汇总报表的只读取数边界。它把受控月份、指标和组织选择编译为固定表 `BSTAMSHR00.V_FAWHZHSS0401` 的只读 DB2 查询，并通过 Eplat 返回原始行。它不执行模型提供的 SQL，也不计算分布占比、变化、排名或管理结论。
 
-部署从 Runtime 私有配置文件读取 `HR_REPORT_EPLAT_URL`、`HR_REPORT_EPLAT_CLIENT_ID`、`HR_REPORT_EPLAT_CLIENT_SECRET` 和 `HR_REPORT_EPLAT_MODEL_ID`。凭据不属于 Skill 包、命令参数或模型上下文。
+Report Data MCP 服务从自身部署配置读取 HR Eplat 地址和凭据。Skill 只通过平台选定的 `report-data` MCP 获取结果，不接收上游连接参数或凭据。
 
 ## 使用边界
 
@@ -70,7 +70,7 @@ description: 读取部署配置的 Eplat 人事法人汇总报表原始行。用
 ## 受控流程
 
 1. 未指定月份时先调用 `latest-period`，不要按系统日期假设数据库已有数据。
-2. 用户点名公司时调用 `resolve-organizations --query`，保留用户原始的组织表述和范围限定，不自行添加“总部”等限定词。组织名称只按 `org-hierarchy.json` 中完整 `baseName`、`hqName` 或 `alias` 匹配；不得猜测代码。返回 `ambiguous` 或 `no_match` 时不要查询。
+2. 用户点名公司时调用 `resolve-organizations --query`，保留用户原始的组织表述和范围限定，不自行添加“总部”等限定词。组织名称由 Report Data MCP 按服务端组织目录的完整名称或别名匹配；不得猜测代码。返回 `ambiguous` 或 `no_match` 时不要查询。
 3. 调用 `query-report --request-json`。请求只允许月份范围、指标目录中的精确名称、可选组织选择回执，或无点名组织时的 `full_company` / `headquarters` / `both` 范围。
 4. 点名组织的查询必须原样携带 resolver 返回的 `codes` 和 `selectionToken`。无令牌、代码变化或令牌不匹配都会被拒绝。
 5. 保留工具返回的完整查询回执文件引用，交给 `hr-report-analysis/analyze-report`。通过 `computer_run_command` 执行时使用 `stdoutRef.path` 指向的完整原始文件；`stdout` 可能只是预览。不要猜测路径，也不要手工复制部分行作为分析输入。
@@ -88,4 +88,4 @@ description: 读取部署配置的 Eplat 人事法人汇总报表原始行。用
 ## 按需参考
 
 - 需要指标值、数据粒度和组织口径时，读取 [数据语义](references/data-semantics.md)。
-- 需要理解源 Skill 的组织映射时，读取 [组织层级映射](references/org-hierarchy.json)。
+- 组织映射由 Report Data MCP 管理；以组织匹配操作返回的选择回执为准。

@@ -1,0 +1,145 @@
+{
+  "schema": "agentloop.skillExecutors/v2",
+  "executors": [
+    {
+      "id": "report",
+      "description": "按指定月份将全部或指定共享中心的报支账套清单导出为 Excel（XLSX），保留代码、名称、本位币和共享中心。",
+      "command": "python3",
+      "script": "scripts/export.py",
+      "actions": [
+        {
+          "id": "prepare-inputs",
+          "description": "获取账套列表所缺分页或确认清单已齐。",
+          "inputs": [
+            {
+              "name": "request",
+              "description": "Structured request object; Runtime serializes it once to JSON for the declared script.",
+              "required": true,
+              "serialization": "json",
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "period"
+                ],
+                "properties": {
+                  "period": {
+                    "type": "string",
+                    "description": "账套月份 YYYYMM",
+                    "minLength": 6,
+                    "maxLength": 6
+                  },
+                  "region": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160,
+                    "description": "仅指定地区时传入共享中心分部全称"
+                  }
+                }
+              }
+            },
+            {
+              "name": "input-file",
+              "description": "materialize_result_json 生成的正式 MCP Result bundle 文件；超过 32 个 Results 时先物化各批的物化回执，形成带文件哈希的索引 bundle；禁止手工拼接。",
+              "required": false,
+              "serialization": "text",
+              "schema": {
+                "type": "string",
+                "minLength": 1
+              },
+              "evidenceInput": "immutable_workspace_artifact"
+            }
+          ],
+          "args": [
+            "prepare-inputs",
+            "--request-json",
+            "{{request}}",
+            "--input-file",
+            "{{input-file}}"
+          ],
+          "result": "需要调用的 MCP 精确参数及缺失范围，或 ready。",
+          "effect": "read",
+          "replayPolicy": "never"
+        },
+        {
+          "id": "generate",
+          "description": "校验清单并写入 XLSX 文件。",
+          "inputs": [
+            {
+              "name": "request",
+              "description": "Structured request object; Runtime serializes it once to JSON for the declared script.",
+              "required": true,
+              "serialization": "json",
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "period"
+                ],
+                "properties": {
+                  "period": {
+                    "type": "string",
+                    "description": "账套月份 YYYYMM",
+                    "minLength": 6,
+                    "maxLength": 6
+                  },
+                  "region": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160,
+                    "description": "仅指定地区时传入共享中心分部全称"
+                  }
+                }
+              }
+            },
+            {
+              "name": "output",
+              "description": "工作区新建 .xlsx 文件路径",
+              "required": true,
+              "serialization": "text",
+              "schema": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            {
+              "name": "input-file",
+              "description": "materialize_result_json 生成的正式 MCP Result bundle 文件；超过 32 个 Results 时先物化各批的物化回执，形成带文件哈希的索引 bundle；禁止手工拼接。",
+              "required": true,
+              "serialization": "text",
+              "schema": {
+                "type": "string",
+                "minLength": 1
+              },
+              "evidenceInput": "immutable_workspace_artifact"
+            }
+          ],
+          "args": [
+            "generate",
+            "--request-json",
+            "{{request}}",
+            "--output",
+            "{{output}}",
+            "--input-file",
+            "{{input-file}}"
+          ],
+          "result": "包含真实状态、模式、计数和文件哈希的结构化回执",
+          "producesEvidenceKinds": [
+            "source_summary",
+            "record_counts"
+          ],
+          "effect": "write",
+          "replayPolicy": "never",
+          "deliveryOutputs": [
+            {
+              "id": "report",
+              "pathInputs": [
+                "output"
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

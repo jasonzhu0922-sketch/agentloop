@@ -133,7 +133,7 @@ test("Steer can reuse an explicitly bound published fact from an archived comple
     const repository = new RuntimeResultRepository(database);
     const read = (actorUserId = "owner") => repository.readAuthorized({ runId: "r", planId: "p", stepId: "new", resultId: result.ref.resultId, actorUserId });
     assert.equal(await read(), undefined);
-    await new RuntimeActionRepository(database).execute({ runId: "r", planId: "p", kind: "planning", replayPolicy: "safe", deadlineMs: 1000,
+    await new RuntimeActionRepository(database).execute({ runId: "r", planId: "p", kind: "planning",  deadlineMs: 1000,
       onDispatched: async action => { await database.prepare("INSERT INTO plan_step_retirements(plan_id, step_id, action_id, reason, retired_at) VALUES ('p', 'old', ?, 'steer', 2)").run(action.id); } }, async () => undefined);
     assert.equal((await read())?.payload.content, "confirmed fact");
     assert.equal(await read("other"), undefined);
@@ -437,3 +437,23 @@ async function insertCurrentPlan(database: AppDatabase, input: {
     evidenceKinds: [],
   }));
 }
+
+test('intent history reader requires actual consumer ownership and canonical published conversation Results', async () => {
+  const database = new AppDatabase(':memory:');
+  try {
+    await database.prepare("INSERT INTO conversations(id, owner_user_id, title, created_at, updated_at) VALUES ('history-reader', 'owner', 'History', 1, 1)").run();
+    const r = await insertRunOutcome(database, { runId: 'producer', owner: 'owner', conversationId: 'history-reader', status: 'completed', output: 'exact old value', now: 1 });
+    const failed = await insertRunOutcome(database, { runId: 'failed-producer', owner: 'owner', conversationId: 'history-reader', status: 'failed', output: 'unpublished attempt', now: 1 });
+    await insertCurrentPlan(database, { runId: 'consumer', planId: 'consumer-plan', stepId: 'consume', owner: 'owner', conversationId: 'history-reader', resultId: r.ref.resultId, now: 2 });
+    const repository = new RuntimeResultRepository(database);
+    const args = { actorUserId: 'owner', conversationId: 'history-reader', runId: 'consumer', resultId: r.ref.resultId };
+    assert.equal((await repository.readConversationPublishedResult(args))?.payload.content, 'exact old value');
+    for (const changed of [{ actorUserId: 'foreign' }, { conversationId: 'foreign' }, { runId: 'producer' }, { runId: 'missing' }, { resultId: failed.ref.resultId }, { resultId: 'arbitrary' }])
+      assert.equal(await repository.readConversationPublishedResult({ ...args, ...changed }), undefined);
+    await database.prepare("UPDATE run_outcomes SET result_json = ? WHERE run_id = 'producer'").run(JSON.stringify({ ...r, publication: { status: 'committed' } }));
+    assert.equal(await repository.readConversationPublishedResult(args), undefined);
+    await database.prepare("UPDATE run_outcomes SET result_json = ? WHERE run_id = 'producer'").run(JSON.stringify(r));
+    await database.prepare("UPDATE runs SET owner_user_id = 'foreign' WHERE id = 'producer'").run();
+    assert.equal(await repository.readConversationPublishedResult(args), undefined);
+  } finally { database.close(); }
+});

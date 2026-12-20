@@ -1,3 +1,4 @@
+import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -224,7 +225,7 @@ test("failed patch recovery survives the real loop transcript and next model dec
   const result = await runAgentLoop({ runId: "run-recovery", systemPrompt: "Repair the source.", input: "Repair needle.",
     grant: { actorUserId: "user", runId: "run-recovery", depth: 0, allowedToolNames: new Set(["computer_patch_file"]),
       allowedSkillIds: new Set(), visibleDirectories: [], uploadedSources: [], skillExecutionRoots: [] },
-    tools: new ToolRegistry([{ name: "computer_patch_file", description: "Patch a file", inputSchema: { type: "object" },
+    tools: new ToolRegistry([{ capabilities: builtinToolCapabilities("workspace_artifact_write"),  name: "computer_patch_file", description: "Patch a file", inputSchema: { type: "object" },
       parse: value => value as Parameters<ComputerExecutor["patchFile"]>[0], execute: async (_context, value) => executor.patchFile(value) }]),
     maxSteps: 4,
     emit: event => { if (event.type === "tool.failed") failedEvent = event; },
@@ -278,7 +279,7 @@ test("generation and in-place transformation retain operation results without cr
   const state = (result: unknown) => deriveRuntimeStepEvidenceState({ policy,
     evidence: [{ toolCallId: "operation", toolName: "computer_run_command", isError: false, result: JSON.stringify(result) }] })!;
   assert.equal(state(generation).pendingComputation, undefined);
-  assert.equal(state(generation).nextAction, "acquire_source_evidence");
+  assert.equal(Object.hasOwn(state(generation)!, "nextAction"), false);
   assert.match(state(generation).instruction, /Do not repeat a successful mutation solely/i);
   assert.ok(state(generation).missingToolEvidenceKinds.includes("source_summary"), "Rejected computation cannot satisfy the evidence requirement");
   await assert.rejects(() => executor.runCommand({ command: "trusted-node", args: ["generate.cjs"], cwd: ".", timeoutMs: 2000,
@@ -299,4 +300,16 @@ test("generation and in-place transformation retain operation results without cr
     computationInputs: [{ path: "spec.json" }] });
   assert.deepEqual(computed.computationReceipt?.facts, { double: 4 });
   assert.equal(computed.computationEvidenceError, undefined);
+  await executor.writeFile("save.cjs", `const value=JSON.parse(require('fs').readFileSync('spec.json')).value;require('fs').writeFileSync('derived.json',JSON.stringify({double:value*2}));console.log('saved');`, "create");
+  const saved = await executor.runCommand({ command: "trusted-node", args: ["save.cjs"], cwd: ".", timeoutMs: 2000,
+    computationInputs: [{ path: "spec.json" }] });
+  assert.equal(saved.exitCode, 0);
+  assert.equal(saved.computationReceipt, undefined);
+  assert.deepEqual(saved.computationEvidenceFailure, { kind: "invalid_output", remedy: "repair_command_contract" });
+  assert.match(saved.computationEvidenceError!, /expectedSha256/);
+  const output = saved.fileChanges.find(change => change.path === "derived.json");
+  assert.ok(output?.sha256);
+  assert.equal(state(saved).pendingComputation, undefined);
+  assert.ok(state(saved).missingToolEvidenceKinds.includes("source_summary"));
+  assert.equal(await readFile(join(root, output.path), "utf8"), '{"double":4}');
 });

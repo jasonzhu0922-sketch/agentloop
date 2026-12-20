@@ -61,8 +61,7 @@ test("trusted directory CLI persists unpublished business Agents idempotently wi
   await mkdir(evidence, { recursive: true }); await page.screenshot({ path: join(evidence, "registered-unpublished-agents.png"), fullPage: true });
   await page.locator("#agents tr").filter({hasText:"HR Agent"}).getByRole("button",{name:"详情",exact:true}).click();
   await page.getByRole("tab", { name: "部署版本", exact: true }).click();
-  await page.getByRole("heading", { name: "当前部署", exact: true }).waitFor();
-  await page.getByText("尚未发布", { exact: true }).waitFor();
+  await page.getByRole("heading", { name: "尚未部署", exact: true }).waitFor();
   await page.screenshot({ path: join(evidence, "agent-settings.png"), fullPage: true });
   assert.deepEqual(errors, []);
 });

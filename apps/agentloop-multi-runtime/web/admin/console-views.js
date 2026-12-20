@@ -53,32 +53,28 @@ export function overview(snapshot, summary, audits, accountError) {
 export function agentsTable(snapshot, query = "") {
   const rows = snapshot.agents.filter(a => `${a.displayName} ${a.agentId}`.toLowerCase().includes(query.toLowerCase()));
   return table(["Agent", "当前版本", "服务状态", "部署实例", "能力", "操作"], rows.length ? rows.map(a => {
-    const active = snapshot.active.find(v => v.agentId === a.agentId), deployments = snapshot.deployments.filter(d => d.agentId === a.agentId);
+    const active = snapshot.active.find(v => v.agentId === a.agentId), deployments = snapshot.deployments.filter(d => d.agentId === a.agentId && d.releaseId === active?.releaseId);
     const builtin = snapshot.builtinAgents?.find(value => value.agentId === a.agentId);
     return `<tr><td><div class="resource-name"><span class="resource-symbol">${icon("agent")}</span><div><strong>${e(a.displayName)}</strong><small>${e(a.agentId)}</small></div></div></td><td>${builtin ? '内置通用配置<small>兼容执行</small>' : mono(active?.releaseId)}</td><td>${builtin ? badge("已启用", "green") : active?.enabled ? badge("已启用", "green") : badge(active ? "已禁用" : "未发布", "neutral")}</td><td>${builtin ? builtin.runtimeIds.length : deployments.length} 个实例</td><td>${(a.capabilities || []).map(c => badge(c, "blue")).join(" ") || '<span class="muted">—</span>'}</td><td class="actions"><button class="link-button" data-agent="${e(a.agentId)}">详情</button>${active?.enabled ? `<button class="link-button text-danger" data-disable-agent="${e(a.agentId)}">禁用</button>` : ""}</td></tr>`;
   }).join("") : `<tr><td colspan="6">${empty("尚未注册业务 Agent", snapshot.legacyGeneral ? "通用助手通过兼容入口提供服务。业务 Agent 完成受信任部署注册后，将显示在这里。" : "通过受信任的部署配置注册 Agent、Release 与实例后，即可管理服务。", "agent")}</td></tr>`, "agents");
 }
-export function releasesTable(snapshot, filter = "all") {
-  const releases = snapshot.releases.filter(r => filter === "all" || r.agentId === filter);
-  return table(["运行版本", "发布状态", "依赖引用", "模型", "兼容实例", "操作"], releases.length ? releases.map(r => {
-    const active = snapshot.active.find(a => a.agentId === r.agentId && a.releaseId === r.releaseId && a.enabled), deployments = snapshot.deployments.filter(d => d.agentId === r.agentId && d.releaseId === r.releaseId);
-    return `<tr><td><strong>${e(r.releaseId)}</strong><small>${e(r.agentId)}</small></td><td>${active ? badge("当前服务版本", "green") : badge("可切换版本", "blue")}</td><td><span class="resource-id mono">Kernel ${e(r.kernel)}</span><small class="resource-id">Skill ${e(r.skills)}</small></td><td>${badge("平台通用", "blue")}</td><td>${deployments.length} 个实例</td><td class="actions"><button class="link-button" data-release-detail="${e(JSON.stringify([r.agentId, r.releaseId]))}">版本详情</button><button class="link-button" data-release="${e(JSON.stringify([r.agentId, r.releaseId]))}" ${active || !deployments.length ? "disabled" : ""}>${active ? "使用中" : "切换到此版本"}</button></td></tr>`;
-  }).join("") : `<tr><td colspan="6">${empty("尚未部署此 Agent", "目前仅完成目录注册。接入私有业务包和独立执行实例后，可在这里启用服务。", "box")}</td></tr>`);
-}
-/** Current release remains current even while offline or disabled. Liveness never promotes history. */
 export function agentDeploymentsMarkup(snapshot, agentId) {
   const active = snapshot.active.find(value => value.agentId === agentId);
-  const releases = snapshot.releases.filter(value => value.agentId === agentId);
-  const deployments = snapshot.deployments.filter(value => value.agentId === agentId);
-  const current = deployments.filter(value => value.releaseId === active?.releaseId);
-  const history = deployments.filter(value => value.releaseId !== active?.releaseId);
-  const instances = rows => table(["实例", "运行版本", "状态"], rows.map(deployment => {
-    const node = effectiveRuntimes(snapshot).find(value => value.id === deployment.runtimeId);
-    return `<tr><td>${mono(deployment.runtimeId)}</td><td>${e(deployment.releaseId)}</td><td>${statusBadge(node?.status || "offline")}</td></tr>`;
-  }).join(""));
-  const currentReleases = releases.filter(value => value.releaseId === active?.releaseId);
-  const historicalReleases = releases.filter(value => value.releaseId !== active?.releaseId);
-  return `<div class="agent-current-deployment"><h3>当前部署</h3><p class="section-intro">当前服务版本及对应实例。已有会话仍使用其绑定版本。</p>${currentReleases.length ? releasesTable({ ...snapshot, releases: currentReleases }, agentId) : empty("尚未发布", "发布后在此显示当前部署。")}${current.length ? instances(current) : ""}</div>${historicalReleases.length || history.length ? `<details class="agent-deployment-history"><summary>历史部署 <span class="count">${history.length} 个实例</span></summary><p class="section-intro">保留用于历史会话追溯和版本切换，不计入当前能力目录。</p>${historicalReleases.length ? releasesTable({ ...snapshot, releases: historicalReleases }, agentId) : ""}${history.length ? instances(history) : ""}</details>` : ""}`;
+  const release = snapshot.releases.find(value => value.agentId === agentId && value.releaseId === active?.releaseId);
+  if (!release) return empty("尚未部署", "部署后可查看当前部署包及实例。");
+
+  const deployments = snapshot.deployments.filter(value => value.agentId === agentId && value.releaseId === release.releaseId);
+  const runtimes = new Map(effectiveRuntimes(snapshot).map(node => [node.id, node]));
+  const packagedDate = release.packagedAt
+    ? new Date(release.packagedAt).toLocaleDateString("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" })
+    : "未记录";
+  return `<div class="agent-current-deployment"><h3>当前部署</h3>
+    ${table(["部署包 SHA-256", "打包更新日期"], `<tr><td>${mono(release.module.sha256)}</td><td>${e(packagedDate)}</td></tr>`)}
+    <h3>实例</h3>
+    ${deployments.length ? table(["实例", "状态"], deployments.map(({ runtimeId }) =>
+      `<tr><td>${mono(runtimeId)}</td><td>${statusBadge(runtimes.get(runtimeId)?.status || "offline")}</td></tr>`).join(""))
+      : empty("暂无实例", "实例注册后将在此显示。")}
+  </div>`;
 }
 export function accessTable(snapshot, query = "") {
   const rows = userAgentAccess(snapshot).filter(g => `${g.userId} ${g.tenantId} ${g.agentId} ${snapshot.agents.find(a => a.agentId === g.agentId)?.displayName || ""}`.toLowerCase().includes(query.toLowerCase()));

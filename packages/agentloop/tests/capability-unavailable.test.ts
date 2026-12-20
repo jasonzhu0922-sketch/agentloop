@@ -1,3 +1,5 @@
+import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
+import { registeredTestTools } from "./registered-runtime-tools.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -40,19 +42,19 @@ test("only the authorized catalog resolves required Skill names, source aliases 
     { kind: "skill", reference: "table-analysis" }, { kind: "tool_source", reference: "asset-service" },
     { kind: "tool", reference: "query_records" },
   ], [{ id: "private-skill-1", name: "table-analysis" }], [{
-    name: "query_records", description: "Read records.", source: { id: "source-1", aliases: ["asset-service"], capabilities: [] },
+    name: "query_records", description: "Read records.", capabilities: [], source: { id: "source-1", aliases: ["asset-service"],  },
   }]);
-  assert.deepEqual(result, { missing: [], skillIds: ["private-skill-1"], toolSourceIds: ["source-1"] });
+  assert.deepEqual(result, { missing: [], skillIds: ["private-skill-1"], toolSourceIds: ["source-1"], toolNames: ["query_records"] });
   assert.equal(resolveCapabilityRequirements([{ kind: "tool_source", reference: "shared" }], [], [
-    { name: "first", description: "", source: { id: "one", aliases: ["shared"], capabilities: [] } },
-    { name: "second", description: "", source: { id: "two", aliases: ["shared"], capabilities: [] } },
+    { name: "first", description: "", capabilities: [], source: { id: "one", aliases: ["shared"],  } },
+    { name: "second", description: "", capabilities: [], source: { id: "two", aliases: ["shared"],  } },
   ]).missing.length, 1);
 });
 
 test("a classified business subject is not a mandatory provider merely because it contains a source alias", () => {
   const tools = [{ name: "mcp_baowu_main_data_mcp_baowu_search_company_accounts", description: "Search company accounts.",
-    source: { id: "baowu-main-data-mcp", displayName: "宝武帐套查询", aliases: ["帐套", "公司帐套", "帐套查询"],
-      toolName: "baowu_search_company_accounts", capabilities: [] } }];
+    capabilities: [], source: { id: "baowu-main-data-mcp", displayName: "宝武帐套查询", aliases: ["帐套", "公司帐套", "帐套查询"],
+      toolName: "baowu_search_company_accounts",  } }];
   const input = "生成5600帐套9月份的预付账款超期提示报告";
   const base = { input, effectiveGoal: input, allowedTools: tools, workset: undefined };
   assert.deepEqual(requiredToolSourceIdsForConversationTurn({ ...base,
@@ -83,9 +85,8 @@ test(`report first draft reaches admission once without inventing a directory pr
   } as PrivateSkill;
   const tools = [
     { name: "mcp_baowu_main_data_mcp_baowu_search_company_accounts", description: "Search company accounts.",
-      source: { id: "baowu-main-data-mcp", aliases: ["帐套", "公司帐套", "帐套查询"], transport: "mcp", capabilities: [] } },
-    ...["load_skill", "computer_run_command", "computer_write_file", "register_artifacts", "verify_artifact_acceptance"]
-      .map(name => ({ name, description: name })),
+      capabilities: [], source: { id: "baowu-main-data-mcp", aliases: ["帐套", "公司帐套", "帐套查询"], transport: "mcp",  } },
+    ...registeredTestTools(["load_skill", "computer_run_command", "computer_write_file", "register_artifacts", "verify_artifact_acceptance"]),
   ];
   const deliverable = { targetId, purpose: "5600账套9月份的预付账款超期提示报告", expectedArtifactCount: 1,
     action: "create", kind: "document", surface: "workspace_artifact" } as const;
@@ -113,7 +114,7 @@ test(`report first draft reaches admission once without inventing a directory pr
         targetIds: [targetId], execution: { kind: "skills", bindings: [{ skillId: skill.id, role: "primary_builder",
           reason: "账套代码已明确提供，业务取数和DOCX生成由本Skill入口完成。" }] } }],
     } }] };
-  } }, { draftProtocol: "v2", maxPlanningTurns: 1 });
+  } }, { maxPlanningTurns: 1 });
   const proposal = await planner.plan(task, undefined, event => { events.push(event); });
   const plan = admitPlan({ ...task, proposal, availableToolNames: new Set(task.availableToolNames),
     availableCapabilities: [...planningCapabilitiesFromTools(tools), ...planningCapabilitiesFromSkills([skill])] });
@@ -130,7 +131,7 @@ test(`report first draft reaches admission once without inventing a directory pr
       && producer.skillId === skill.id && producer.resolvedToolNames.includes("computer_run_command")));
     assert.equal(plan.steps[0]!.evidenceContract?.requiredKinds.includes("record_counts"), false,
       "an available evidence kind does not become an extra task requirement");
-    assert.equal(plan.steps[0]!.requiredFacts.length, 0, "Runtime must not invent domain facts");
+    assert.equal(Object.hasOwn(plan.steps[0]!, "requiredFacts"), false, "Runtime must not invent domain facts");
     const base = { ...task, proposal, availableToolNames: new Set(task.availableToolNames),
       availableCapabilities: [...planningCapabilitiesFromTools(tools), ...planningCapabilitiesFromSkills([skill])] };
     assert.throws(() => admitPlan({ ...base, proposal: { ...proposal, selectedSkillIds: [], selectedSkillRoles: [],
@@ -157,7 +158,7 @@ test("RunService preserves the resolver's empty resource requirements through fi
   try {
     const runs = new RunService({ database, skills: new SkillService(database),
       tools: [{ name: "mcp_baowu_search_company_accounts", description: "Search company accounts.",
-        source: { id: "baowu-main-data-mcp", aliases: ["帐套", "公司帐套", "帐套查询"], transport: "mcp", capabilities: [] },
+        capabilities: [], source: { id: "baowu-main-data-mcp", aliases: ["帐套", "公司帐套", "帐套查询"], transport: "mcp",  },
         inputSchema: { type: "object", properties: {} }, parse: value => value,
         execute: async () => { toolCalls++; throw Error("Directory lookup is not needed"); } }],
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, async complete(request) {
@@ -165,8 +166,7 @@ test("RunService preserves the resolver's empty resource requirements through fi
         assert.equal(request.tools[0]?.name, "resolve_conversation_turn");
         return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
           mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
-          taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "create_artifact", requiresExecution: true,
-            deliverables: [{ targetId: "report", purpose: goal, expectedArtifactCount: 1, action: "create", kind: "document", surface: "workspace_artifact" }] },
+          taskIntent: { operation: "create_artifact", deliverables: [{ targetId: "report", purpose: goal, kind: "document" }] },
           evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: ["账套代码为5600", "业务期间为9月份"],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         } }] };
@@ -175,6 +175,7 @@ test("RunService preserves the resolver's empty resource requirements through fi
         planned++;
         assert.deepEqual(task.canonicalState.intent.requiredToolSourceIds, []);
         assert.deepEqual(task.canonicalState.intent.turnResolution?.requiredCapabilityReferences, []);
+        assert.deepEqual(task.explicitlyRequiredSkillIds, []);
         assert.equal(task.availableTools?.some(tool => tool.source?.id === "baowu-main-data-mcp"), true,
           "removing an invented obligation does not remove the authorized tool");
         throw new AppError("PLANNING_ERROR", "verification_stop_at_first_planning_boundary", 422,
@@ -192,10 +193,10 @@ test("RunService preserves the resolver's empty resource requirements through fi
 
 test("required MCP source resolves by its host-approved display name and rejects ambiguous labels", () => {
   const tool = { name: "mcp_baowu_main_data_mcp_baowu_search_company_accounts", description: "",
-    source: { id: "baowu-main-data-mcp", displayName: "宝武帐套数据查询mcp", toolName: "baowu_search_company_accounts", transport: "mcp", capabilities: [] } };
+    capabilities: [], source: { id: "baowu-main-data-mcp", displayName: "宝武帐套数据查询mcp", toolName: "baowu_search_company_accounts", transport: "mcp",  } };
   assert.deepEqual(resolveCapabilityRequirements([
     { kind: "tool_source", reference: "宝武帐套数据查询mcp" },
-  ], [], [tool]), { missing: [], skillIds: [], toolSourceIds: ["baowu-main-data-mcp"] });
+  ], [], [tool]), { missing: [], skillIds: [], toolSourceIds: ["baowu-main-data-mcp"], toolNames: [] });
   assert.deepEqual(resolveCapabilityRequirements([
     { kind: "tool_source", reference: "宝武帐套数据查询mcp" },
   ], [], [tool, { ...tool, name: "mcp_other_baowu_search_company_accounts", source: { ...tool.source, id: "other-mcp" } }]).missing,
@@ -214,8 +215,7 @@ test("an explicitly required Skill without optional role metadata reaches planni
     const model: ModelAdapter = { limits: TEST_MODEL_LIMITS, async complete() {
       return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
         mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
-        taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "analysis", requiresExecution: true,
-          deliverables: [{ targetId: "answer", purpose: goal, expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] },
+        taskIntent: { operation: "analysis" },
         evidenceStrategy: "source_grounded", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
         userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [{ kind: "skill", reference: "data-analysis" }],
       } }] };
@@ -224,6 +224,7 @@ test("an explicitly required Skill without optional role metadata reaches planni
       plannerFactory: () => ({ plan: async (task) => {
         reached = true;
         assert.ok(task.availableSkills.some((skill) => skill.id === requested.id));
+        assert.deepEqual(task.explicitlyRequiredSkillIds, [requested.id]);
         throw new AppError("PLANNING_ERROR", "explicit skill reached planning", 422);
       } }),
     });
@@ -246,8 +247,7 @@ test("a named metadata-free Skill is bound and actually loaded by the execution 
     const model: ModelAdapter = { limits: TEST_MODEL_LIMITS, async complete(invocation) {
       if (invocation.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
         mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
-        taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "analysis", requiresExecution: true,
-          deliverables: [{ targetId: "answer", purpose: goal, expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] },
+        taskIntent: { operation: "analysis" },
         evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
         userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [{ kind: "skill", reference: "data-analysis" }],
       } }] };
@@ -285,7 +285,7 @@ test("whole-goal admission rejects a plan that substitutes another Skill for a u
   const proposal = { goal, selectedSkillIds: [other.id], steps: [{ id: "answer", objective: "分析销售额", dependencies: [], role: "deliver" as const,
     skillIds: [other.id], targetIds: ["answer"], requiredCapabilities: ["conversation_delivery"],
     successCriteria: [{ id: "answer", description: "完成分析", source: "planner" as const }] }] };
-  const base = { runId, canonicalState, availableSkills: [skill, other], availableToolNames: new Set(["load_skill"]) };
+  const base = { runId, canonicalState, availableSkills: [skill, other], availableToolNames: new Set(["load_skill"]), availableTools: registeredTestTools(new Set(["load_skill"])) };
   assert.throws(() => admitPlan({ ...base, proposal }), /Plan does not bind user-required Skill discovered:data-analysis/);
   const plan = admitPlan({ ...base, proposal: { ...proposal, selectedSkillIds: [skill.id], steps: [{ ...proposal.steps[0]!, skillIds: [skill.id] }] } });
   assert.deepEqual(plan.selectedSkillIds, [skill.id]);
@@ -303,7 +303,7 @@ test("an end-to-end primary analysis Skill can bind its own verified API source 
   const understanding = understandTask({ objective: goal, evidenceDemand: "source_grounded", resolvedTaskIntent: taskIntent });
   const canonicalState = createCanonicalRunState({ runId, userInput: goal, understanding, now: 1,
     turnResolution: { taskIntent, requiredCapabilityReferences: [{ kind: "skill", reference: "data-analysis" }] } as any });
-  const tools = [{ name: "load_skill", description: "Load Skill" }, { name: "computer_run_command", description: "Run Skill script" }];
+  const tools = [{ capabilities: builtinToolCapabilities("skill_instruction_load"),  name: "load_skill", description: "Load Skill" }, { capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"),  name: "computer_run_command", description: "Run Skill script" }];
   const capability = `skill_source_provider.api.${skill.id}`;
   const plan = admitPlan({ runId, canonicalState, availableSkills: [skill], availableTools: tools,
     availableToolNames: new Set(tools.map((tool) => tool.name)),
@@ -318,30 +318,30 @@ test("an end-to-end primary analysis Skill can bind its own verified API source 
 
 test("source-native tool references require an unambiguous authorized identity and honor requested sources", () => {
   const tools = [
-    { name: "mcp_primary_query_records", description: "", source: { id: "primary", toolName: "query_records", aliases: ["primary-data"], capabilities: [] } },
-    { name: "mcp_secondary_query_records", description: "", source: { id: "secondary", toolName: "query_records", capabilities: [] } },
+    { name: "mcp_primary_query_records", description: "", capabilities: [], source: { id: "primary", toolName: "query_records", aliases: ["primary-data"],  } },
+    { name: "mcp_secondary_query_records", description: "", capabilities: [], source: { id: "secondary", toolName: "query_records",  } },
   ];
   const required = { kind: "tool", reference: "query_records" } as const;
   assert.deepEqual(resolveCapabilityRequirements([required], [], tools).missing, [required]);
   assert.deepEqual(resolveCapabilityRequirements([required], [], tools.slice(0, 1)), {
-    missing: [], skillIds: [], toolSourceIds: ["primary"],
+    missing: [], skillIds: [], toolSourceIds: ["primary"], toolNames: ["mcp_primary_query_records"],
   });
   // Source requirements may follow the tool requirement in the resolver output.
   assert.deepEqual(resolveCapabilityRequirements([required, { kind: "tool_source", reference: "primary-data" }], [], tools), {
-    missing: [], skillIds: [], toolSourceIds: ["primary"],
+    missing: [], skillIds: [], toolSourceIds: ["primary"], toolNames: ["mcp_primary_query_records"],
   });
   assert.deepEqual(resolveCapabilityRequirements([required, { kind: "tool_source", reference: "unavailable" }], [], []).missing, [
     required, { kind: "tool_source", reference: "unavailable" },
   ]);
   assert.deepEqual(resolveCapabilityRequirements([{ kind: "tool", reference: tools[1]!.name }], [], tools), {
-    missing: [], skillIds: [], toolSourceIds: ["secondary"],
+    missing: [], skillIds: [], toolSourceIds: ["secondary"], toolNames: ["mcp_secondary_query_records"],
   });
   // A matching suffix alone is not source identity evidence.
-  const withoutProvenance = [{ name: "mcp_primary_query_records", description: "", source: { id: "primary", capabilities: [] } }];
+  const withoutProvenance = [{ name: "mcp_primary_query_records", description: "", capabilities: [], source: { id: "primary",  } }];
   assert.deepEqual(resolveCapabilityRequirements([required], [], withoutProvenance).missing, [required]);
   assert.deepEqual(resolveCapabilityRequirements([
     required, { kind: "tool_source", reference: "primary" },
-  ], [], [{ ...tools[0]!, source: { id: "primary", toolName: "other_query", capabilities: [] } }, tools[1]!]).missing, [required]);
+  ], [], [{ ...tools[0]!, capabilities: [], source: { id: "primary", toolName: "other_query",  } }, tools[1]!]).missing, [required]);
   assert.deepEqual(requiredToolSourceIdsForConversationTurn({
     input: "Use query_records.", effectiveGoal: "Query records.", allowedTools: tools.slice(0, 1),
     resolution: { requiredCapabilityReferences: [required] } as any, workset: undefined,
@@ -380,8 +380,7 @@ test("MCP discovery preserves native tool identity through RunService availabili
     const model: ModelAdapter = { limits: TEST_MODEL_LIMITS, async complete() {
       return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
         mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
-        taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "lookup", requiresExecution: true,
-          deliverables: [{ targetId: "answer", purpose: goal, expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] },
+        taskIntent: { operation: "lookup" },
         evidenceStrategy: "source_grounded", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [],
         requiredCapabilityReferences: [{ kind: "tool_source", reference: "asset-service" }, { kind: "tool", reference: "query_records" }],
       } }] };
@@ -426,8 +425,7 @@ test("missing mandatory capabilities persist a readable terminal outcome before 
       return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
         mode: "execute", relation: continuation ? "continue_prior" : "new_goal", inputMode: "none", effectiveGoal: continuation ? "继续此前任务" : goal,
         ...(continuation ? { targetGoalCandidateId: "goal_candidate_1" } : {}),
-        taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "lookup", requiresExecution: true,
-          deliverables: [{ targetId: "answer", purpose: goal, expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] },
+        taskIntent: { operation: "lookup" },
         evidenceStrategy: "source_grounded", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
         userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: continuation ? [] : requirements,
       } }] };
@@ -486,8 +484,7 @@ test("available providers and reuse of a bound Result reach planning; refreshing
         mode: "execute", relation: reuse ? "refine_prior" : "new_goal", inputMode: reuse ? "prior_result" : "none",
         ...(reuse ? { targetGoalCandidateId: "goal_candidate_1", resultCandidateId: "result_candidate_1" } : {}),
         effectiveGoal: goal,
-        taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "answer", requiresExecution: true,
-          deliverables: [{ targetId: "answer", purpose: goal, expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] },
+        taskIntent: { operation: "answer" },
         evidenceStrategy: reuse ? "none" : "source_grounded", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
         userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [{ kind: "tool_source", reference: source }],
       } }] };
@@ -495,7 +492,7 @@ test("available providers and reuse of a bound Result reach planning; refreshing
     const runs = new RunService({ database, skills: new SkillService(database), workspaceRoot: workspace,
       modelFactory: () => model, assessorFactory: () => approvingTestAssessor(),
       tools: [{ name: "available_query", description: "Query records.",
-        source: { id: "available-source", aliases: ["available-service"], capabilities: [] },
+        capabilities: [], source: { id: "available-source", aliases: ["available-service"],  },
         inputSchema: { type: "object" }, executionMode: "parallel", replaySafe: true,
         parse: (input) => input, execute: async () => { throw new Error("No tool should execute in this test"); } }],
       plannerFactory: () => ({ plan: async (task) => {
@@ -546,4 +543,10 @@ test("an Assessment with no repair path ends the loop without granting retry gra
   assert.equal(assessments, 1);
   assert.equal(events.some((event) => event.type === "loop.candidate_repair_grace_granted"), false);
   assert.equal(events.filter((event) => event.type === "candidate.repair_stopped").length, 1);
+});
+
+test("omitting the mandatory method decision cannot silently authorize substitution", async () => {
+  const { parseRequiredCapabilityReferences } = await import("../src/planning/capability-requirements.ts");
+  assert.equal(parseRequiredCapabilityReferences(undefined), undefined);
+  assert.deepEqual(parseRequiredCapabilityReferences([]), []);
 });

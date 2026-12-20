@@ -1,3 +1,4 @@
+import { registeredTestTools } from "./registered-runtime-tools.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -21,18 +22,18 @@ async function seed(state: RuntimePersistence) {
   await state.records.insert("runs", { id: runId, owner_user_id: "owner", depth: 0, allow_dangerous_tools: 0,
     status: "running", input: "reuse a checked result", created_at: 1 });
   const canonical = createCanonicalRunState({ runId, userInput: "reuse a checked result", understanding: understandTask({ objective: "reuse a checked result" }) });
-  const plan = admitPlan({ runId, canonicalState: canonical, availableSkills: [], availableToolNames: new Set(), proposal: {
+  const plan = admitPlan({ runId, canonicalState: canonical, availableSkills: [], availableToolNames: new Set(), availableTools: registeredTestTools(new Set()), proposal: {
     goal: canonical.intent.userInput, selectedSkillIds: [], steps: [{ id: "source", objective: "collect once", dependencies: [], skillIds: [], requiredCapabilities: [], successCriteria: [{ id: "source", description: "collect", source: "task" }] },
       { id: "failed", objective: "use source", dependencies: ["source"], skillIds: [], requiredCapabilities: [], successCriteria: [{ id: "answer", description: "answer", source: "task" }] },
       { id: "dependent", objective: "deliver the repaired answer", dependencies: ["failed"], skillIds: [], requiredCapabilities: [], successCriteria: [{ id: "delivery", description: "deliver", source: "task" }] }],
   } });
   const plans = new PlanRepository(state); await plans.create(plan);
   const actions = new RuntimeActionRepository(state); let result = createRuntimeResult({ kind: "tool", producer: { runId }, value: {}, publication: { status: "committed" } });
-  await actions.execute({ runId, planId: plan.id, stepId: "failed", kind: "tool_call", replayPolicy: "safe", deadlineMs: 1_000,
+  await actions.execute({ runId, planId: plan.id, stepId: "failed", kind: "tool_call",  deadlineMs: 1_000,
     metadata: { toolCallId: "collect-once", toolName: "collect" }, prepareResult: async (value, action) => result = createRuntimeResult({ kind: "tool",
       producer: { runId, planId: plan.id, stepId: "failed", actionId: action.id, toolCallId: "collect-once", toolName: "collect" }, value, publication: { status: "committed" } }),
   }, async () => ({ rows: [42] }));
-  const revision = admitPlan({ runId, canonicalState: canonical, currentPlan: plan, availableSkills: [], availableToolNames: new Set(), availableResultRefs: [result.ref], proposal: {
+  const revision = admitPlan({ runId, canonicalState: canonical, currentPlan: plan, availableSkills: [], availableToolNames: new Set(), availableTools: registeredTestTools(new Set()), availableResultRefs: [result.ref], proposal: {
     goal: plan.goal, shape: "recovery_patch", selectedSkillIds: [], retainedStepIds: ["source"], steps: [
       { id: "failed.repair", objective: "reuse source", dependencies: ["source"], inputResultRefs: [result.ref], skillIds: [], requiredCapabilities: [], successCriteria: [{ id: "answer", description: "answer", source: "task" }] },
       // This represents a dependent replacement generated when its failed
@@ -41,7 +42,7 @@ async function seed(state: RuntimePersistence) {
       { id: "dependent.revision.2", objective: "deliver the repaired answer", dependencies: ["failed.repair"], inputResultRefs: [result.ref], skillIds: [], requiredCapabilities: [], successCriteria: [{ id: "delivery", description: "deliver", source: "task" }] },
     ],
   } });
-  const recovery = await actions.dispatch({ runId, planId: plan.id, stepId: "failed", kind: "planning", replayPolicy: "safe", deadlineMs: 1_000 });
+  const recovery = await actions.dispatch({ runId, planId: plan.id, stepId: "failed", kind: "planning",  deadlineMs: 1_000 });
   await plans.revise({ planId: plan.id, proposal: revision, retiredStepIds: ["failed", "dependent"], reason: "repair", actionId: recovery.id });
   const results = new RuntimeResultRepository(state);
   // A ref copied into a replacement Plan is deliberately not executable until

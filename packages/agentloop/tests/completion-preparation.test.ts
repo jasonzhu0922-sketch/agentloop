@@ -126,7 +126,8 @@ test("repeated read observations cannot repeatedly extend the execution budget",
     model: { limits: TEST_MODEL_LIMITS, complete: async () => ({ content: "", finishReason: "tool_calls",
       toolCalls: [{ id: `read-${reads}`, name: read.name, arguments: {} }] }) },
     emit: event => { events.push(event); },
-  }), (error: any) => error.code === "RUN_LIMIT_EXCEEDED");
+  }), (error: any) => error.code === "STEP_NOT_COMPLETED"
+    && error.details?.reason === "unchanged_observation_after_synthesis_request");
   assert.equal(reads, 3, "two budgeted turns plus one observation-consumption turn");
   assert.equal(events.filter(event => event.type === "loop.final_convergence_grace_granted"
     && event.data.reason === "completion_observation_consumed").length, 1);

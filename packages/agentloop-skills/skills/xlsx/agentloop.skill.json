@@ -17,6 +17,10 @@
     ],
     "sourceKinds": [],
     "qaKinds": [],
-    "requiredSkills": []
+    "requiredSkills": [],
+    "requiredToolCapabilities": [
+      "workspace_artifact_write",
+      "workspace_command_computation"
+    ]
   }
 }

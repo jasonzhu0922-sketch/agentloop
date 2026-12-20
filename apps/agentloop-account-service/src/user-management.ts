@@ -15,6 +15,10 @@ export async function installAccountManagementSchema(database: SqlConnection) {
       id TEXT PRIMARY KEY, actor_user_id TEXT NOT NULL, actor_tenant_id TEXT NOT NULL,
       target_user_id TEXT NOT NULL, action TEXT NOT NULL, created_at ${timestamp} NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS ac_user_attributes (
+      user_id TEXT PRIMARY KEY REFERENCES mr_identity_users(id) ON DELETE CASCADE,
+      user_number TEXT NOT NULL
+    );
   `);
   await installClientPresenceSchema(database);
 }
@@ -34,6 +38,18 @@ export class AccountUserManagement {
     if (!row || Number(row.enabled) !== 1) throw new IdentityError(403, "account_disabled_or_unknown");
   }
 
+  async attributes(subject: { userId: string; tenantId: string }) {
+    await this.assertEnabled(subject);
+    const row = await this.database.prepare("SELECT user_number FROM ac_user_attributes WHERE user_id = ?").get<{ user_number: string }>(subject.userId);
+    const user = await this.database.prepare("SELECT email FROM mr_identity_users WHERE id = ?").get<{ email: string }>(subject.userId);
+    return { email: user!.email, ...(row ? { userNumber: row.user_number } : {}) };
+  }
+
+  private async writeNumber(userId: string, userNumber: string) {
+    await this.database.prepare("DELETE FROM ac_user_attributes WHERE user_id = ?").run(userId);
+    if (userNumber) await this.database.prepare("INSERT INTO ac_user_attributes(user_id, user_number) VALUES (?, ?)").run(userId, userNumber);
+  }
+
   async summary(audience?: { administratorIds: readonly string[]; role: "platform" | "administrator" }) {
     const filter = audienceFilter(audience, "u.id");
     const row = await this.database.prepare(`SELECT COUNT(*) AS total,
@@ -48,17 +64,18 @@ export class AccountUserManagement {
     const filter = audienceFilter(audience, "u.id");
     if (!["all", "enabled", "disabled"].includes(state)) throw new IdentityError(400, "invalid_user_query");
     if (query.length > 254 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100 || !Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000) throw new IdentityError(400, "invalid_user_query");
-    const rows = await this.database.prepare(`SELECT u.id, u.email, u.created_at, p.display_name, m.tenant_id,
+    const rows = await this.database.prepare(`SELECT u.id, u.email, u.created_at, p.display_name, m.tenant_id, a.user_number,
       COALESCE(s.enabled, 1) AS enabled,
       (SELECT COUNT(*) FROM mr_identity_sessions t WHERE t.user_id = u.id AND t.expires_at > ?) AS session_count
       FROM mr_identity_users u JOIN mr_identity_memberships m ON m.user_id = u.id AND m.role = 'owner'
       LEFT JOIN mr_identity_profiles p ON p.user_id = u.id LEFT JOIN ac_user_states s ON s.user_id = u.id
-      WHERE (LOWER(u.email) LIKE ? OR LOWER(COALESCE(p.display_name, '')) LIKE ?)
+      LEFT JOIN ac_user_attributes a ON a.user_id = u.id
+      WHERE (LOWER(u.email) LIKE ? OR LOWER(COALESCE(p.display_name, '')) LIKE ? OR LOWER(COALESCE(a.user_number, '')) LIKE ?)
       AND (? = 'all' OR COALESCE(s.enabled, 1) = ?)
       AND ${filter.sql}
       ORDER BY u.created_at DESC, u.id, m.tenant_id LIMIT ? OFFSET ?`).all<{
-        id: string; email: string; created_at: number; display_name: string | null; tenant_id: string; enabled: number; session_count: number;
-      }>(Date.now(), `%${query.trim().toLowerCase()}%`, `%${query.trim().toLowerCase()}%`, state, state === "disabled" ? 0 : 1, ...filter.params, limit + 1, offset);
+        id: string; email: string; created_at: number; display_name: string | null; user_number: string | null; tenant_id: string; enabled: number; session_count: number;
+      }>(Date.now(), `%${query.trim().toLowerCase()}%`, `%${query.trim().toLowerCase()}%`, `%${query.trim().toLowerCase()}%`, state, state === "disabled" ? 0 : 1, ...filter.params, limit + 1, offset);
     const page = rows.slice(0, limit);
     const presence = page.length ? await this.database.prepare(`SELECT s.user_id, p.client_type, COUNT(*) AS connections
       FROM ac_client_presence p JOIN mr_identity_sessions s ON s.token_hash = p.session_hash
@@ -71,24 +88,31 @@ export class AccountUserManagement {
         return { online: connections > 0, connections };
       };
       return { userId: row.id, tenantId: row.tenant_id, email: row.email,
-        displayName: row.display_name ?? "", createdAt: Number(row.created_at), enabled: Number(row.enabled) === 1, activeSessionCount: Number(row.session_count),
+        displayName: row.display_name ?? "", userNumber: row.user_number ?? "", createdAt: Number(row.created_at), enabled: Number(row.enabled) === 1, activeSessionCount: Number(row.session_count),
         presence: { web: client("web"), desktop: client("desktop"), observedAt: now, ttlMs: CLIENT_PRESENCE_TTL_MS } };
     }),
       hasMore: rows.length > limit, ...(rows.length > limit ? { nextOffset: offset + limit } : {}) };
   }
 
   async create(identity: Pick<IdentityService, "createAccount">, actor: Principal, body: Record<string, unknown>) {
+    const userNumber = validateUserNumber(body.userNumber);
     const principal = await identity.createAccount(body.email, body.password, body.displayName,
-      target => this.audit(actor, target.userId, "user.create"));
-    return { user: { ...principal, enabled: true, activeSessionCount: 0 } };
+      async target => { if (userNumber) await this.writeNumber(target.userId, userNumber); await this.audit(actor, target.userId, "user.create"); });
+    return { user: { ...principal, userNumber: userNumber ?? "", enabled: true, activeSessionCount: 0 } };
   }
 
   async update(actor: Principal, userId: string, body: Record<string, unknown>, protectedUsers: readonly string[]) {
+    const userNumber = validateUserNumber(body.userNumber);
     if (body.enabled !== undefined && typeof body.enabled !== "boolean") throw new IdentityError(400, "invalid_enabled");
     if (body.displayName !== undefined && (typeof body.displayName !== "string" || body.displayName.trim().length < 2 || body.displayName.trim().length > 40 || /[\u0000-\u001f\u007f-\u009f]/u.test(body.displayName))) throw new IdentityError(400, "invalid_display_name");
     if (body.enabled === false && protectedUsers.includes(userId)) throw new IdentityError(409, "protected_administrator");
     await this.database.transaction(async () => {
       await this.requireUser(userId);
+      if (userNumber !== undefined) {
+        if (this.database.dialect === "postgres") await this.database.prepare("SELECT id FROM mr_identity_users WHERE id = ? FOR UPDATE").get(userId);
+        await this.writeNumber(userId, userNumber);
+        await this.audit(actor, userId, "user.number.update");
+      }
       if (body.enabled !== undefined) {
         // Lock the account row on PG so concurrent state updates cannot lose the audit/state pair.
         if (this.database.dialect === "postgres") await this.database.prepare("SELECT id FROM mr_identity_users WHERE id = ? FOR UPDATE").get(userId);
@@ -134,6 +158,12 @@ export class AccountUserManagement {
     await this.database.prepare("INSERT INTO ac_user_audit(id, actor_user_id, actor_tenant_id, target_user_id, action, created_at) VALUES (?, ?, ?, ?, ?, ?)")
       .run(randomUUID(), actor.userId, actor.tenantId, userId, action, Date.now());
   }
+}
+
+function validateUserNumber(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string" || value.length > 120 || (value !== "" && !/^[\x21-\x2b\x2d-\x7e]+$/.test(value))) throw new IdentityError(400, "invalid_user_number");
+  return value;
 }
 
 function audienceFilter(audience: { administratorIds: readonly string[]; role: "platform" | "administrator" } | undefined, column: string) {

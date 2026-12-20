@@ -15,6 +15,9 @@ import { modelInvocationComposition } from "../src/runtime/model-streaming.ts";
 import type { ModelAdapter, ModelMessage, RuntimeEvent } from "../src/runtime/contracts.ts";
 import type { ExecutionHistoryBasis } from "../src/runtime/execution-history-projection.ts";
 import { committedEventsForMessages } from "./runtime-test-helpers.ts";
+import { OpenAICompatibleModel, ResponsesModel } from "../src/runtime/models.ts";
+import { withPromptLayout } from "../src/runtime/prompt-configuration.ts";
+import { renderPromptBlocks } from "../src/runtime/prompt-sections.ts";
 
 const identity = { runId: "action-decision", planId: "plan", stepId: "leaf", eventWatermark: 1,
   reducerVersion: "v1" as const, viewId: "view", decisionBasisDigest: "basis" };
@@ -51,10 +54,11 @@ const assembler = () => {
 
 test("normal action schema carries current progress from the first decision; semantic changes remain optional", () => {
   const tools = [{ name: "inspect", description: "Read", inputSchema: { type: "object", required: ["selection"], properties: { selection: { type: "string" } } } }];
-  const offered = decisionContextToolDefinitions(tools, false);
+  const offered = decisionContextToolDefinitions(tools);
   const schema = offered.definitions[0].inputSchema as any;
-  assert.deepEqual(schema.required, ["selection", "_agentloopContext"]);
-  assert.equal(schema.properties._agentloopContext.properties.updates, undefined);
+  assert.deepEqual(schema.required, ["selection"]);
+  assert.equal(schema.properties._agentloopContext.properties.updates.type, "array");
+  assert.equal(schema.properties._agentloopContext.required, undefined);
   const call = (pair(1)[0] as any).toolCalls[0];
   assert.deepEqual(toolCallWithoutDecisionContext(call, offered.names).arguments, { selection: "A" });
   assert.ok(call.arguments._agentloopContext.decision, "native arguments remain unchanged for Provider continuation");
@@ -138,6 +142,109 @@ test("undeclared repeated writes remain separate effects and never acquire a gue
   assert.equal(derive(changed).view.currentDecision!.priorMatchingSuccess, undefined, "same arguments after a version change do not establish reusable success");
 });
 
+test("the committed frontier locates identical opaque commands without inventing source equivalence or dropping effects", () => {
+  const messages = [...pair(1, decision(), { stdout: "group totals", exitCode: 0 }, { tool: "mutate", args: { command: "python3", args: ["analysis.py"] } }),
+    ...pair(2, decision([], { remaining: "Generate the report" }), { stdout: "group totals", exitCode: 0 },
+      { tool: "mutate", args: { args: ["analysis.py"], command: "python3" } })];
+  const result = derive(messages);
+  const prior = result.view.latestCommittedAction!.toolCalls[0].priorMatchingInvocation!;
+  assert.equal(prior.count, 1);
+  assert.equal(prior.toolCallId, "source1");
+  assert.equal(prior.resultRef?.resultId, ref(1).resultId);
+  assert.equal(prior.operationStatus, "succeeded");
+  assert.equal(prior.sourceEquivalence, "not_established");
+  assert.equal(result.view.currentDecision!.priorMatchingSuccess, undefined);
+  assert.equal(result.view.currentEvidence!.length, 2, "opaque identical writes remain distinct exact Results");
+  const changed = [...messages, ...pair(3, decision(), { stdout: "different totals" },
+    { tool: "mutate", args: { command: "python3", args: ["different.py"] } })];
+  assert.equal(derive(changed).view.latestCommittedAction!.toolCalls[0].priorMatchingInvocation, undefined);
+  const unknown = structuredClone(messages);
+  Object.assign(unknown[1], { isError: true, executionOutcome: { invocationStatus: "failed", operationStatus: "unknown" } });
+  const unknownResult = derive(unknown);
+  assert.equal(unknownResult.view.latestCommittedAction!.toolCalls[0].priorMatchingInvocation!.operationStatus, "unknown");
+  assert.equal(unknownResult.archived.has("source1"), false, "a navigation match never authorizes replay or release of unknown effects");
+});
+
+test("parallel ordinary calls need no annotation while a malformed optional sibling still cannot retire evidence", () => {
+  const optionalBasis = { ...basis, contextDecisionRequired: false };
+  const first = pair(1, decision(), {}, { basis: optionalBasis });
+  const second = pair(2, decision(["source1"], { disposition: "carry" }), {}, { basis: optionalBasis });
+  const sibling = pair(3, decision(), {}, { basis: optionalBasis });
+  const ordinary = (sibling[0] as any).toolCalls[0];
+  delete ordinary.arguments._agentloopContext;
+  (second[0] as any).toolCalls.push(ordinary);
+  const messages = [...first, ...second, sibling[1]];
+  const valid = derive(messages);
+  assert.equal(valid.rejections.length, 0);
+  assert.equal(valid.reconciledToolCallIds.has("source1"), true);
+  ordinary.arguments._agentloopContext = { decision: "invalid" };
+  const invalid = derive(messages);
+  assert.ok(invalid.rejections.some(entry => entry.reason === "invalid_action_decision"));
+  assert.equal(invalid.reconciledToolCallIds.has("source1"), false);
+});
+
+test("ordinary execution consumes exact committed Results without model progress annotations or a maintenance call", async () => {
+  let turns = 0, reads = 0;
+  const tools = new ToolRegistry([reader, { name: "inspect", description: "Read the selected value", effect: "read", replaySafe: true,
+    inputSchema: { type: "object", required: ["selection"], properties: { selection: { type: "string" } } },
+    parse: value => value, execute: async () => { reads++; return { value: 42, caveat: "B remains unknown" }; } }]);
+  const events: RuntimeEvent[] = [];
+  const result = await runAgentLoop({ runId: identity.runId, input: "Read A only; explain its value and preserve uncertainty about B.",
+    tools, grant: createCapabilityGrant({ runId: identity.runId, planId: "plan", stepId: "leaf", depth: 0,
+      allowedToolNames: ["inspect", "read_result"], allowedSkillIds: [] }),
+    systemPrompt: "Use the current user requirement and exact committed Results.", maxSteps: 3,
+    emit: event => { events.push(event); }, model: { ...model, complete: async request => {
+      turns++;
+      if (turns === 1) {
+        const schema = request.tools.find(tool => tool.name === "inspect")!.inputSchema as any;
+        assert.deepEqual(schema.required, ["selection"]);
+        return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "read-A", name: "inspect", arguments: { selection: "A" } }] };
+      }
+      const presented = JSON.stringify({ runtime: request.runtimeContext?.content, messages: request.messages });
+      assert.match(presented, /42/);
+      assert.match(presented, /B remains unknown/);
+      assert.match(request.runtimeContext!.content, /latestCommittedAction/);
+      assert.match(request.runtimeContext!.content, /read-A/);
+      return { content: "A is 42. B remains unknown.", finishReason: "stop", toolCalls: [] };
+    } } });
+  assert.equal(reads, 1);
+  assert.equal(turns, 2);
+  assert.match(result.output, /42/);
+  const checkpoint = events.find(event => event.type === "assistant.committed" && (event.data.toolCalls as any[])?.length)!;
+  assert.equal((checkpoint.data.executionHistoryBasis as ExecutionHistoryBasis).contextDecisionRequired, false);
+  assert.equal(events.some(event => event.type === "tool.rejected"), false);
+});
+
+for (const Model of [OpenAICompatibleModel, ResponsesModel]) test(`${Model.name}: SDK wire keeps ordinary inputs sufficient and current Results privileged without changing schemas`, async t => {
+  const sent: any[] = [];
+  const responses = Model === ResponsesModel;
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+    sent.push(JSON.parse(String(init.body)));
+    return Response.json(responses
+      ? { status: "completed", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "Observed.", annotations: [] }] }] }
+      : { choices: [{ finish_reason: "stop", message: { content: "Observed." } }] });
+  });
+  const adapter = withPromptLayout(new Model({ baseUrl: "https://execution-wire.example.test/v1", apiKey: "fixture-only", model: "fixture",
+    contextWindowTokens: 128000, maxOutputTokens: 4096, maxAttempts: 1 }), "history-prefix-v1");
+  const definitions = decisionContextToolDefinitions([{ name: "inspect", description: "Read a selected value", inputSchema: {
+    type: "object", additionalProperties: false, required: ["selection"], properties: { selection: { type: "string" } },
+  } }]).definitions;
+  const fixed = renderPromptBlocks([{ key: "system.base", stability: "stable", content: "Fixed execution rules." }]);
+  for (const value of ["No local Result yet", "EXACT_COMMITTED_VALUE_42"]) await adapter.complete({
+    runId: "execution-wire", phase: "execution", systemPrompt: fixed.content, systemPromptSections: fixed.promptSections,
+    runtimeContext: { id: `execution-wire:${value}`, phase: "execution", ...renderPromptBlocks([{ key: "runtime.base", content: value }]) }, messages: [{ role: "user", content: "Read A; retain uncertainty about B." }],
+    tools: definitions,
+  });
+  assert.deepEqual(sent[0].tools, sent[1].tools, "the first observation changes dynamic state, not ordinary tool syntax");
+  const parameters = responses ? sent[1].tools[0].parameters : sent[1].tools[0].function.parameters;
+  assert.deepEqual(parameters.required, ["selection"]);
+  assert.equal(parameters.properties._agentloopContext.required, undefined);
+  const tail = (responses ? sent[1].input : sent[1].messages).at(-1);
+  assert.ok(["system", "developer"].includes(tail.role));
+  assert.match(JSON.stringify(tail), /EXACT_COMMITTED_VALUE_42/);
+  assert.equal(sent[1].promptLayout, undefined);
+});
+
 test("partial and unknown effects retain honest progress and native continuation across restart and HIL", async () => {
   for (const mode of ["unknown", "pending", "reasoning", "cancelled"]) {
     const messages = [...pair(1), ...pair(2, decision(["source1"], { progress: "Preparation observed", remaining: "The effect still needs evidence" }), {},
@@ -213,7 +320,7 @@ test("an ordinary model turn consumes committed progress and returns the answer 
     systemPrompt: "Use current progress and exact results", maxSteps: 2, emit: event => { events.push(event); },
     model: { ...model, complete: async request => {
       turns++; assert.match(request.runtimeContext!.content, /A=42 has been read/);
-      assert.ok((request.tools[0].inputSchema as any).required.includes("_agentloopContext"));
+      assert.ok(!(request.tools[0].inputSchema as any).required?.includes("_agentloopContext"));
       return { content: "A=42; B remains unknown; no publication.", finishReason: "stop", toolCalls: [] };
     } } });
   assert.match(result.output, /A=42/); assert.equal(turns, 1); assert.equal(effects, 0);
@@ -227,4 +334,78 @@ test("a completed action never closes a canonical assessment gap or changes a us
   const state = deriveDecisionWorkingSet({ runId: identity.runId, currentView: current, messages: pair(1, decision([], { progress: "The model claims everything is done", remaining: "None claimed" })) });
   assert.equal(state.view.currentDecision!.authority, "model");
   assert.deepEqual(current, before); assert.equal(current.currentGap.assessmentGaps[0].status, "open");
+});
+
+function progressFor(events: RuntimeEvent[], bound = false) {
+  const view = deriveCurrentDecisionView({ runId: identity.runId });
+  return deriveDecisionWorkingSet({ runId: identity.runId, records: committedDecisionRecords(events), messages: [],
+    currentView: { ...view, identity, contract: { ...view.contract, resultBindings: bound
+      ? [{ schema: "agentloop.resultBinding/v1", relation: "dependency", result: ref(1) }] : [] } } });
+}
+
+test("a rejected argument leaves sibling receipts intact without claiming an unresolved effect", () => {
+  const [one, two] = [pair(1), pair(2)];
+  const assistant = { ...one[0], toolCalls: [one[0], two[0]].flatMap(m => m.role === "assistant" ? m.toolCalls ?? [] : []) };
+  const events = committedEventsForMessages([assistant, two[1]]);
+  const rejected: RuntimeEvent = { type: "tool.rejected", data: { toolCallId: "source1", toolName: "inspect", failurePhase: "prepare" } };
+  events.splice(1, 0, rejected);
+  const projected = progressFor(events);
+  assert.ok(projected.unsafeEffectToolCallIds.has("source1"));
+  assert.equal(projected.view.progress?.state, "ready_for_assessment");
+  assert.deepEqual(projected.view.latestCommittedAction?.toolCalls.map(c => c.invocationStatus), ["rejected", "completed"]);
+  assert.equal(progressFor([...events, ...committedEventsForMessages(pair(3))]).view.progress?.state, "ready_for_assessment");
+  for (const failurePhase of ["execute", "runtime"]) {
+    assert.equal(progressFor([{ ...rejected, data: { ...rejected.data, failurePhase } }]).view.progress?.state, "ready_for_assessment");
+  }
+});
+
+test("bound Action receipts and identity conflicts stay visible without an effect classification", () => {
+  const carried = (): RuntimeEvent => ({ type: "tool.completed", data: {
+    toolCallId: "source1", toolName: "mutate", result: "ok", resultRef: ref(1), operationStatus: "succeeded",
+    toolReceipt: { execution: { actionId: "action", attempt: 1, fence: 1, } },
+  } });
+  const applied = carried();
+  assert.equal(progressFor([applied], true).view.progress?.state, "ready_for_assessment");
+  assert.ok(progressFor([applied], true).unsafeEffectToolCallIds.has("source1"));
+  assert.equal(progressFor([applied]).view.progress?.state, "ready_for_assessment");
+  assert.equal(progressFor([applied, applied], true).view.progress?.state, "ready_for_assessment");
+  assert.equal(progressFor([carried()], true).view.progress?.state, "ready_for_assessment");
+  const messages = pair(1, decision(), {}, { tool: "mutate" });
+  const events = [committedEventsForMessages(messages)[0], carried()];
+  const projection = deriveDecisionWorkingSet({ runId: identity.runId, messages, records: committedDecisionRecords(events),
+    currentView: { ...deriveCurrentDecisionView({ runId: identity.runId }), identity }, materializeObservations: true });
+  assert.equal(projection.view.progress?.state, "ready_for_assessment");
+  assert.equal(projection.archived.has("source1"), true);
+});
+
+test("a same-argument lookup is navigation, only a matching Runtime synthesis request governs one complete batch", () => {
+  const first = committedEventsForMessages(pair(1));
+  const second = committedEventsForMessages(pair(2, decision(), { value: 43 })).map(e => ({ ...e, data: { ...e.data, step: 2 } }));
+  const events = [...first, ...second];
+  const requested = (step: number): RuntimeEvent => ({ type: "runtime.observation_synthesis_requested",
+    data: { step, progressBasisDigest: "receipt" } });
+  const state = (events: RuntimeEvent[]) => progressFor(events).view.progress?.state;
+  assert.equal(progressFor(events).view.latestCommittedAction?.toolCalls.at(-1)?.priorMatchingInvocation?.count, 1);
+  assert.equal(state(events), "ready_for_assessment");
+  assert.equal(state([...events, requested(1)]), "ready_for_assessment");
+  assert.equal(state([...events.slice(0, -1), requested(2), events.at(-1)!]), "ready_for_assessment");
+  assert.equal(state([...events, requested(2)]), "repeated_observation");
+  for (const finishReason of ["length", "stop"]) {
+    assert.equal(state([...events, requested(2), { type: "assistant.committed", data: { finishReason, toolCalls: [] } }]), "ready_for_assessment");
+  }
+  assert.equal(state([...events, requested(2), ...committedEventsForMessages(pair(3))]), "ready_for_assessment");
+});
+
+test("a committed reader selection error stays visible without promoting a read repair to effect recovery", () => {
+  const event = (toolName: string): RuntimeEvent => ({ type: "tool.failed", data: {
+    toolCallId: "source1", toolName, failurePhase: "execute", recoverableRead: true,
+    resultReadDiagnostic: { schema: "agentloop.resultReadDiagnostic/v1", namespace: "runtime_result_envelope",
+      resultId: ref(2).resultId, view: "result", pointer: "/rows", reason: "array_item_too_large", version: "a".repeat(64) },
+  } });
+  for (const tool of ["inspect", "mutate"]) {
+    const batch = committedEventsForMessages(pair(1, decision(), {}, { tool }));
+    const result = progressFor([batch[0], event(tool), ...committedEventsForMessages(pair(3))]);
+    assert.equal(result.view.progress?.state, tool === "inspect" ? "ready_for_assessment" : "ready_for_assessment");
+    assert.ok(result.unsafeEffectToolCallIds.has("source1"));
+  }
 });

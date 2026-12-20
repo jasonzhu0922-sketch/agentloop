@@ -18,7 +18,7 @@ const normalize = value => JSON.parse(JSON.stringify(value));
 const flatten = node => [node, ...node.children.flatMap(flatten)];
 const source = await readFile(new URL('../web/model-settings.js', import.meta.url), 'utf8');
 function module() {
-  return runInNewContext(source.replace(/export /g, '') + '\n({ createModelParameterForm, installModelSettings })', { document: { createElement: tag => new Element(tag) }, structuredClone, URL, console });
+  return runInNewContext(source.replace(/export /g, '') + '\n({ createModelParameterForm, installModelSettings })', { document: { createElement: tag => new Element(tag) }, structuredClone, crypto, URL, console });
 }
 const sample = { key: 'chat', displayName: '工作模型', providerModel: 'upstream-Model', protocol: 'chat-completions', contextWindowTokens: 64000, maxOutputTokens: 4096, temperature: 0,
   vendorFlag: { nested: ['preserve', 1] }, reasoningVisibility: 'hidden' };
@@ -31,6 +31,9 @@ test('ordinary edits preserve unknown extensions, zero values and omitted defaul
   const editor = form(); assert.deepEqual(normalize(editor.read(true)), sample);
   editor.controls.get('displayName').value = '新名称'; editor.controls.get('reasoning').value = 'medium';
   const result = normalize(editor.read(true));
+  assert.equal(textarea(editor, 'key'), undefined);
+  assert.equal(result.key, sample.key);
+  assert.equal(JSON.parse(textarea(editor, 'extensions').value).key, undefined);
   assert.equal(result.displayName, '新名称'); assert.equal(result.reasoning, 'medium'); assert.equal(result.temperature, 0); assert.deepEqual(result.vendorFlag, sample.vendorFlag);
   assert.equal(Object.hasOwn(result, 'providerOptions'), false); assert.equal(Object.hasOwn(result, 'timeoutMs'), false);
 });

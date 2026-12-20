@@ -25,18 +25,42 @@ for(const count of [0,1,3])test(`Agent workspace with ${count} authorized choice
  assert.equal(await page.locator('a[href*="admin"]').count(),0);
  if(count>0) await page.getByRole('button',{name:'通用助手的历史',exact:false}).first().waitFor();
  if(count===0){assert.equal(await page.locator('#agent-picker-trigger').isDisabled(),true);assert.equal(await page.locator('#input').isDisabled(),true);assert.equal(await page.locator('#submit').isDisabled(),true);await page.getByRole('heading',{name:'还没有可用的助手'}).waitFor();}
- else if(count===1){assert.equal(await page.locator('#agent-picker-trigger').getAttribute('aria-haspopup'),null);await page.locator('#agent-picker-trigger').click();assert.equal(await page.locator('#agent-picker').isVisible(),false);await page.screenshot({path:'/tmp/platform-agent-single-20261205.png',fullPage:true});}
+ else if(count===1){assert.equal(await page.locator('#agent-picker-trigger').getAttribute('aria-haspopup'),null);await page.locator('.agent-workspace-card').click();assert.equal(await page.locator('#agent-picker').isVisible(),false);await page.screenshot({path:'/tmp/platform-agent-single-20261205.png',fullPage:true});}
  else{
  await page.locator('#input').fill('General draft remains here');
+ const track=page.locator('.agent-workspace-track');
+ await page.locator('.agent-workspace-viewport').hover();
+ await page.waitForFunction(()=>document.querySelector('.agent-workspace-track').getAnimations().some(a=>a.playState==='running'));
+ await page.mouse.move(900,400);
+ const paused=await track.evaluate(node=>getComputedStyle(node).transform);
+ await page.waitForTimeout(250);assert.equal(await track.evaluate(node=>getComputedStyle(node).transform),paused);
+ assert.equal(await page.locator('#agent-select').inputValue(),'general-agent');assert.equal(await page.locator('#input').inputValue(),'General draft remains here');
+ await page.locator('.agent-workspace-viewport').hover();
+ await page.waitForFunction(()=>document.querySelector('.agent-workspace-track').style.transform==='translateX(-100%)');
+ // Reaching the last card reverses direction without selecting any Agent.
+ await page.waitForFunction(()=>document.querySelector('.agent-workspace-track').style.transform==='translateX(-200%)');
+ await page.waitForFunction(()=>document.querySelector('.agent-workspace-track').style.transform==='translateX(-100%)');
+ await page.mouse.move(900,400);
+ await page.emulateMedia({reducedMotion:'reduce'});await page.locator('.agent-workspace-viewport').hover();
+ const reduced=await track.evaluate(node=>getComputedStyle(node).transform);
+ await page.waitForTimeout(1400);assert.equal(await track.evaluate(node=>getComputedStyle(node).transform),reduced);
+ await page.mouse.move(900,400);await page.emulateMedia({reducedMotion:'no-preference'});
+ await page.screenshot({path:'/tmp/agent-carousel-hover.png'});
+ await page.locator('.agent-workspace-card[data-agent-id="hr-agent"]').click();
+ await page.getByRole('button',{name:'人事助手的历史',exact:false}).first().waitFor();assert.equal(await page.locator('#agent-select').inputValue(),'hr-agent');
+ // Keyboard browsing shares the same explicit selection path and restores the saved draft.
+ await page.waitForFunction(()=>document.querySelector('.agent-workspace-viewport').getAttribute('aria-busy')==='false');
+ await page.locator('.agent-workspace-viewport').focus();await page.keyboard.press('ArrowLeft');await page.keyboard.press('Enter');
+ await page.getByRole('button',{name:'通用助手的历史',exact:false}).first().waitFor();assert.equal(await page.locator('#input').inputValue(),'General draft remains here');
  await page.locator('#agent-picker-trigger').click();await page.locator('#agent-picker').waitFor();assert.equal(await page.locator('.agent-choice').count(),3);
  await page.screenshot({path:'/tmp/platform-agent-picker-20261205.png',fullPage:true});
- await page.getByRole('button',{name:'切换到人事助手'}).click();await page.getByRole('button',{name:'人事助手的历史',exact:false}).first().waitFor();
+ await page.locator('#agent-picker').getByRole('button',{name:'切换到人事助手'}).click();await page.getByRole('button',{name:'人事助手的历史',exact:false}).first().waitFor();
  assert.equal(await page.locator('#input').inputValue(),'');
  assert.equal(await page.getByRole('button',{name:'通用助手的历史',exact:false}).count(),0);assert.equal(await page.getByRole('button',{name:'经营报告的历史',exact:false}).count(),0);
- await page.locator('#agent-picker-trigger').click();await page.locator('#agent-search').fill('报告');assert.equal(await page.locator('.agent-choice').count(),1);await page.getByRole('button',{name:'切换到经营报告'}).click();await page.getByRole('button',{name:'经营报告的历史',exact:false}).first().waitFor();
+ await page.locator('#agent-picker-trigger').click();await page.locator('#agent-search').fill('报告');assert.equal(await page.locator('.agent-choice').count(),1);await page.locator('#agent-picker').getByRole('button',{name:'切换到经营报告'}).click();await page.getByRole('button',{name:'经营报告的历史',exact:false}).first().waitFor();
  assert.equal(await page.locator('#agent-select').inputValue(),'report-agent');assert.ok(models.includes('hr-agent'));assert.ok(models.includes('report-agent'));
  await page.locator('#model-select').selectOption('fixture');await page.locator('#input').fill('Synthetic report task');await page.locator('#submit').click();await page.waitForFunction(()=>document.querySelector('#input').value==='');assert.equal(tasks[0].agentId,'report-agent');
- await page.setViewportSize({width:390,height:844});await page.getByRole('button',{name:'切换助手',exact:true}).click();await page.getByRole('button',{name:'切换到通用助手'}).click();assert.equal(await page.locator('#agent-select').inputValue(),'general-agent');assert.equal(await page.locator('#input').inputValue(),'General draft remains here');assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+ await page.setViewportSize({width:390,height:844});await page.getByRole('button',{name:'切换助手',exact:true}).click();await page.locator('#agent-picker').getByRole('button',{name:'切换到通用助手'}).click();assert.equal(await page.locator('#agent-select').inputValue(),'general-agent');assert.equal(await page.locator('#input').inputValue(),'General draft remains here');assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
  }
  assert.deepEqual(errors,[]);
  }finally{await browser.close();server.closeAllConnections();await new Promise(r=>server.close(r));}

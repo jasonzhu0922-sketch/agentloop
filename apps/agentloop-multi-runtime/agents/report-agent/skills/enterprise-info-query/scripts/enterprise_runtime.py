@@ -9,10 +9,10 @@ WRITE_ZONE_ENV_VARS = {"runtime_output": "OUTPUT_DIR", "sandbox_temp": "TEMP_DIR
 
 def get_current_datetime() -> str:
     try:
-        from connectors import call_connector
+        from mcp_client import call_mcp
 
-        current_datetime = call_connector(
-            connector_id="time_service",
+        current_datetime = call_mcp(
+            source="time_service",
             operation="get_current_datetime",
             arguments={},
         )

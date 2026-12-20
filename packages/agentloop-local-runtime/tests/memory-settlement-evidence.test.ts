@@ -27,8 +27,8 @@ test("settlement preserves rejected requests, valid empty results and nonempty r
     { exitCode: 0, stdout: JSON.stringify({ status: "completed", row_count: 0, dataset: { rows: [] } }) },
     { exitCode: 0, stdout: JSON.stringify({ status: "completed", row_count: 180, dataset: { rows: [{ value: "RAW_ROW_VALUE" }] } }) },
   ];
-  for (const [index, result] of results.entries()) await db.prepare(`INSERT INTO runtime_actions(id,run_id,kind,state,attempt,max_attempts,replay_policy,fence,revision,metadata_json,created_at,updated_at)
-    VALUES (?,'r','tool_call','succeeded',1,1,'safe',1,1,?,?,?)`).run(`result-${index}`, JSON.stringify({ toolName: "resource.query", runtimeResult: { payload: { content: JSON.stringify(result) } } }), index + 1, index + 1);
+  for (const [index, result] of results.entries()) await db.prepare(`INSERT INTO runtime_actions(id,run_id,kind,state,attempt,max_attempts,fence,revision,metadata_json,created_at,updated_at)
+    VALUES (?,'r','tool_call','succeeded',1,1,1,1,?,?,?)`).run(`result-${index}`, JSON.stringify({ toolName: "resource.query", runtimeResult: { payload: { content: JSON.stringify(result) } } }), index + 1, index + 1);
   const value = (await read())!, observations = settlementMethodView(value).observations;
   assert.equal(observations[0]!.status, "failed");
   const diagnostics = observations[0]!.details!.resultDiagnostics as any[];
@@ -110,8 +110,8 @@ test("delivery statement and request survive a later empty probe without becomin
   const final = { schema: "agentloop.runtimeResult/v1", kind: "run", publication: { status: "published" }, producer: { runId: "r" }, ref: { resultId: "outcome" }, inputs: [],
     payload: { content: "Delivered all six sections.\n| Internal value |\n| PRIVATE_ROW |\n```text\nPRIVATE_FILE_BODY\n```\nThe optional reference search returned no matches. token=private-value" } };
   await db.prepare("UPDATE run_outcomes SET result_json=? WHERE run_id='r'").run(JSON.stringify(final));
-  await db.prepare(`INSERT INTO runtime_actions(id,run_id,kind,state,attempt,max_attempts,replay_policy,fence,revision,metadata_json,created_at,updated_at)
-    VALUES ('probe','r','tool_call','succeeded',1,1,'safe',1,1,?,1,1)`).run(JSON.stringify({ toolName: "reference.search", runtimeResult: { payload: { content: JSON.stringify({ row_count: 0 }) } } }));
+  await db.prepare(`INSERT INTO runtime_actions(id,run_id,kind,state,attempt,max_attempts,fence,revision,metadata_json,created_at,updated_at)
+    VALUES ('probe','r','tool_call','succeeded',1,1,1,1,?,1,1)`).run(JSON.stringify({ toolName: "reference.search", runtimeResult: { payload: { content: JSON.stringify({ row_count: 0 }) } } }));
   const value = (await read())!, view = settlementMethodView(value);
   assert.equal(value.taskRequest!.authority, "user_request");
   assert.match(value.taskRequest!.text, /six-section/);
@@ -142,8 +142,8 @@ test("method handoff binds only to later dispatched actions in the exact admitte
   // cannot manufacture another method identity in the evidence reader.
   await event("prompt_augmentation.activated", { stepId: "s1", augmentationIds: [], augmentations: [{ ...augmentation, provenance: { ...augmentation.provenance, bindings: [{ memoryRevisionId: "revision", knowledgeId: "inactive" }] } }] });
   for (const [id, step] of [["before", "s1"], ["after", "s1"], ["other-step", "s2"], ["unplanned", "s1"]]) {
-    await db.prepare(`INSERT INTO runtime_actions(id,run_id,plan_id,step_id,kind,state,attempt,max_attempts,replay_policy,fence,revision,metadata_json,created_at,updated_at)
-      VALUES (?,'r','p',?,'tool_call','succeeded',1,1,'safe',1,1,?,1,1)`).run(id, step, JSON.stringify({ toolName: "workflow.execute", toolCallId: id }));
+    await db.prepare(`INSERT INTO runtime_actions(id,run_id,plan_id,step_id,kind,state,attempt,max_attempts,fence,revision,metadata_json,created_at,updated_at)
+      VALUES (?,'r','p',?,'tool_call','succeeded',1,1,1,1,?,1,1)`).run(id, step, JSON.stringify({ toolName: "workflow.execute", toolCallId: id }));
   }
   const value = await read();
   const action = (id: string) => value!.observations!.find(item => item.sourceRefs.some(ref => ref.type === "action" && ref.sourceId === id))!;
@@ -163,8 +163,8 @@ test("large executions retain middle actions and method handoffs after the forme
     if (i === 205) await event("prompt_augmentation.activated", {stepId: "s", augmentationIds: ["late-method"], augmentations: [{id: "late-method", source: "local_memory",
       provenance: {schema: "agentloop.memoryMethodHandoff/v1", projectionId: "projection", bindings: [{memoryRevisionId: "revision", knowledgeId: "path"}]}}]});
     await event("tool.planned", {toolCallId: `call-${i}`, arguments: {command: "python3", args: ["scripts/workflow.py", "verify", "--item"]}});
-    await db.prepare(`INSERT INTO runtime_actions(id,run_id,plan_id,step_id,kind,state,attempt,max_attempts,replay_policy,fence,revision,metadata_json,created_at,updated_at)
-      VALUES (?,'r','p','s','tool_call','succeeded',1,1,'safe',1,1,?,?,?)`).run(`action-${i}`, JSON.stringify({toolName: "workflow.execute", toolCallId: `call-${i}`}), i + 1, i + 1);
+    await db.prepare(`INSERT INTO runtime_actions(id,run_id,plan_id,step_id,kind,state,attempt,max_attempts,fence,revision,metadata_json,created_at,updated_at)
+      VALUES (?,'r','p','s','tool_call','succeeded',1,1,1,1,?,?,?)`).run(`action-${i}`, JSON.stringify({toolName: "workflow.execute", toolCallId: `call-${i}`}), i + 1, i + 1);
   }
   for (let i = 0; i < 12; i++) {
     await db.prepare(`INSERT INTO skill_compliance_assessments(id,plan_id,step_id,attempt,approved,criteria_json,skills_json,evidence_digest,feedback,created_at)
@@ -191,8 +191,8 @@ test("method paths place the user decision between the actions it actually separ
   await event("tool.planned", { toolCallId: "after", arguments: { command: "inspect" } });
   await db.prepare("UPDATE run_events SET created_at=seq*10 WHERE run_id='r'").run();
   for (const [id, at] of [["before", 10], ["after", 30]] as const) {
-    await db.prepare(`INSERT INTO runtime_actions(id,run_id,kind,state,attempt,max_attempts,replay_policy,fence,revision,metadata_json,created_at,updated_at)
-      VALUES (?,'r','tool_call','succeeded',1,1,'safe',1,1,?,?,?)`).run(id, JSON.stringify({ toolName: "workflow.execute", toolCallId: id }), at, at);
+    await db.prepare(`INSERT INTO runtime_actions(id,run_id,kind,state,attempt,max_attempts,fence,revision,metadata_json,created_at,updated_at)
+      VALUES (?,'r','tool_call','succeeded',1,1,1,1,?,?,?)`).run(id, JSON.stringify({ toolName: "workflow.execute", toolCallId: id }), at, at);
   }
   const value = (await read())!;
   assert.deepEqual(value.observations!.map(row => row.sourceRefs[0]!.sourceId), ["before", "r:2", "after"]);
@@ -246,8 +246,8 @@ for (const [domain, purpose, finding, nextAction] of [
 test("unresolvable interpretation references stay an explicit gap and cannot supply execution support", async t => {
   const { db, event, read } = await setup(t);
   await event("tool.planned", { toolCallId: "insight", arguments: {} });
-  await db.prepare(`INSERT INTO runtime_actions(id,run_id,kind,state,attempt,max_attempts,replay_policy,fence,revision,metadata_json,created_at,updated_at)
-    VALUES ('insight','r','tool_call','succeeded',1,1,'safe',1,1,?,1,1)`).run(JSON.stringify({ toolName: "record_execution_insight", toolCallId: "insight",
+  await db.prepare(`INSERT INTO runtime_actions(id,run_id,kind,state,attempt,max_attempts,fence,revision,metadata_json,created_at,updated_at)
+    VALUES ('insight','r','tool_call','succeeded',1,1,1,1,?,1,1)`).run(JSON.stringify({ toolName: "record_execution_insight", toolCallId: "insight",
       runtimeResult: { payload: { content: JSON.stringify({ schema: "agentloop.executionInsight/v1", authority: "model_interpretation",
         purpose: "Find a source", finding: "UNSUPPORTED_FINDING", resultIds: ["missing-result"], informationStatus: "fulfilled" }) } } }));
   const observation = (await read())!.observations![0]!;
@@ -340,8 +340,8 @@ test("structured reads retain root and late selectors within the Runtime's 20-qu
   const { db, event, read } = await setup(t);
   const queries = Array.from({ length: 20 }, (_, i) => ({ sourcePointer: i ? `/section_${i}` : "", value: i === 19 ? [] : ["RAW_VALUE"], totalItems: i === 19 ? 0 : 1, nextOffset: null }));
   await event("tool.planned", { toolCallId: "read", arguments: { path: "source.json", queries: queries.map(row => ({ pointer: row.sourcePointer })) } });
-  await db.prepare(`INSERT INTO runtime_actions(id,run_id,kind,state,attempt,max_attempts,replay_policy,fence,revision,metadata_json,created_at,updated_at)
-    VALUES ('read','r','tool_call','succeeded',1,1,'safe',1,1,?,1,1)`).run(JSON.stringify({ toolName: "computer_read_json", toolCallId: "read",
+  await db.prepare(`INSERT INTO runtime_actions(id,run_id,kind,state,attempt,max_attempts,fence,revision,metadata_json,created_at,updated_at)
+    VALUES ('read','r','tool_call','succeeded',1,1,1,1,?,1,1)`).run(JSON.stringify({ toolName: "computer_read_json", toolCallId: "read",
       runtimeResult: { payload: { content: JSON.stringify({ schema: "agentloop.jsonRead/v1", queries }) } } }));
   const evidence = (await read())!;
   const profile = evidence.observations![0]!.details!.resultProfile as any[];
@@ -363,8 +363,8 @@ test("Runtime stop decisions bind earlier failed observations and only knowledge
   const result = createRuntimeResult({ kind: "tool", producer: { runId: "r", planId: "p", stepId: "s1", actionId: "failed-operation", toolName: "resource.inspect" },
     value: { exitCode: 1 }, publication: { status: "committed" } });
   await event("tool.planned", { toolCallId: "failed-operation", arguments: {} });
-  await db.prepare(`INSERT INTO runtime_actions(id,run_id,plan_id,step_id,kind,state,attempt,max_attempts,replay_policy,fence,revision,metadata_json,created_at,updated_at)
-    VALUES ('failed-operation','r','p','s1','tool_call','failed',1,1,'safe',1,1,?,1,1)`).run(JSON.stringify({ toolName: "resource.inspect", toolCallId: "failed-operation", runtimeResult: result }));
+  await db.prepare(`INSERT INTO runtime_actions(id,run_id,plan_id,step_id,kind,state,attempt,max_attempts,fence,revision,metadata_json,created_at,updated_at)
+    VALUES ('failed-operation','r','p','s1','tool_call','failed',1,1,1,1,?,1,1)`).run(JSON.stringify({ toolName: "resource.inspect", toolCallId: "failed-operation", runtimeResult: result }));
   const activate = async (stepId: string, name: string) => {
     const augmentation = { id: name, source: "local_memory", provenance: { schema: "agentloop.memoryMethodHandoff/v1", projectionId: name,
       bindings: [{ memoryRevisionId: name, knowledgeId: name }] } };

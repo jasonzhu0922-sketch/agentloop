@@ -35,7 +35,7 @@ export function uploadedSourceObservation(toolName: string, result: string): {
     || !Array.isArray(value.chunks) || value.chunks.length === 0 || !Array.isArray(receipt.sourceRefs)) return undefined;
   const indexes: number[] = [];
   for (const chunk of value.chunks) {
-    if (!chunk || !Number.isInteger(chunk.chunkIndex) || chunk.chunkIndex < 0 || typeof chunk.content !== "string"
+    if (!chunk || !Number.isInteger(chunk.chunkIndex) || chunk.chunkIndex < 0 || chunk.kind === "metadata" || typeof chunk.content !== "string" || !chunk.content.trim()
       || typeof chunk.sha256 !== "string" || createHash("sha256").update(chunk.content).digest("hex") !== chunk.sha256
       || !receipt.sourceRefs.some((ref: any) => ref?.sourceId === value.sourceId
         && ref.chunkIndex === chunk.chunkIndex && ref.sha256 === chunk.sha256)) return undefined;
@@ -45,8 +45,27 @@ export function uploadedSourceObservation(toolName: string, result: string): {
   return { sourceId: value.sourceId, sourceSha256: value.sourceSha256, chunkIndexes: indexes };
 }
 
-export function matchesCurrentUploadedSource(toolName: string, result: string, sources: readonly UploadedSourceSummary[]): boolean {
+export function currentUploadObservation(toolName: string, result: string, sources: readonly UploadedSourceSummary[]) {
+  if (!sources.length) return undefined;
   const observation = uploadedSourceObservation(toolName, result);
-  return observation !== undefined && sources.some(source => source.id === observation.sourceId
-    && source.status === "ready" && source.sha256 === observation.sourceSha256);
+  return observation && sources.some(source => source.id === observation.sourceId
+    && source.status === "ready" && source.sha256 === observation.sourceSha256
+    && observation.chunkIndexes.every(index => index < source.chunkCount)) ? observation : undefined;
+}
+
+export function currentUploadedSourceId(toolName: string, result: string, sources: readonly UploadedSourceSummary[]): string | undefined {
+  return currentUploadObservation(toolName, result, sources)?.sourceId;
+}
+
+/** Original-byte access and table extraction cannot fill missing text windows. */
+export function uploadTextCoverage(source: UploadedSourceSummary,
+  observations: readonly NonNullable<ReturnType<typeof currentUploadObservation>>[]) {
+  const indexes = new Set(observations.filter(item => item.sourceId === source.id && item.sourceSha256 === source.sha256)
+    .flatMap(item => item.chunkIndexes).filter(index => index < source.chunkCount));
+  return { readChunks: indexes.size, totalChunks: source.chunkCount, truncated: source.truncated,
+    completeExtractedText: source.status === "ready" && source.chunkCount > 0 && indexes.size === source.chunkCount };
+}
+
+export function matchesCurrentUploadedSource(toolName: string, result: string, sources: readonly UploadedSourceSummary[]): boolean {
+  return currentUploadedSourceId(toolName, result, sources) !== undefined;
 }

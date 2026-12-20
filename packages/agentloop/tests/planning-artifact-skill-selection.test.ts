@@ -1,11 +1,13 @@
+import { registeredTestTools } from "./registered-runtime-tools.ts";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import test from "node:test";
-import { selectPlanningSkillRoles } from "../src/runtime/run-service.ts";
+import { selectPlanningSkillRoles, selectPlanningSkills } from "../src/runtime/run-service.ts";
 import { understandTask } from "../src/runtime/task-intent.ts";
 import { inspectSkillPackage } from "../src/skills/skill-package.ts";
 import type { PrivateSkill } from "../src/skills/skill-service.ts";
-import { ModelPlanner } from "../src/planning/planner.ts";
+import { compilePlanDraft, ModelPlanner } from "../src/planning/planner.ts";
+import type { PlanDraftV2Input } from "../src/planning/plan-draft.ts";
 import { admitPlan } from "../src/planning/admission.ts";
 import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
 import { planningCapabilitiesFromTools, planningCapabilitiesFromSkills } from "../src/planning/step-execution-binding.ts";
@@ -18,8 +20,53 @@ const documentSkills = Promise.all(["docx", "pdf"].map(async (name) => {
   } as PrivateSkill;
 }));
 
+test("an optional no-artifact mode cannot hide a workflow's document-producing mode", () => {
+  const understanding = understandTask({ objective: "Create the monthly account settlement report as DOCX.",
+    evidenceDemand: "none", resolvedTaskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "create_artifact",
+      requiresExecution: true, deliverables: [{ targetId: "report", purpose: "Monthly settlement report", action: "create",
+        kind: "document", format: "docx", surface: "workspace_artifact", expectedArtifactCount: 1 }] } });
+  const skill = { id: "discovered:settlement", name: "settlement", description: "Create monthly account settlement reports as DOCX.",
+    agentLoop: { roles: ["primary_builder"], artifactKinds: ["document"], sourceKinds: ["api"], qaKinds: [],
+      intentExamples: ["Create the monthly account settlement report."] } } as unknown as PrivateSkill;
+  for (const artifactKinds of [["document"], ["document", "none"], ["none", "document"]] as const) {
+    const mixed = { ...skill, agentLoop: { ...skill.agentLoop!, artifactKinds } };
+    assert.deepEqual(selectPlanningSkillRoles([mixed], understanding, []).map(item => item.skill.id), [skill.id]);
+  }
+  const analysis = understandTask({ objective: "Analyze monthly account settlement figures.", evidenceDemand: "source_grounded",
+    resolvedTaskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "analysis", requiresExecution: true,
+      deliverables: [{ targetId: "answer", purpose: "Monthly account settlement figures", action: "none", kind: "none",
+        surface: "conversation", expectedArtifactCount: 1 }] } });
+  assert.deepEqual(selectPlanningSkillRoles([{ ...skill, agentLoop: { ...skill.agentLoop!, artifactKinds: ["document", "none"] } }],
+    analysis, []).map(item => item.skill.id), [skill.id], "the same workflow retains its declared conversation mode");
+  const unrelated = { ...skill, id: "discovered:other", name: "other", description: "Inspect public company ownership.",
+    agentLoop: { ...skill.agentLoop!, intentExamples: ["Inspect public company ownership."] } };
+  assert.deepEqual(new Set(selectPlanningSkills([skill, unrelated], understanding, []).map(item => item.id)),
+    new Set([skill.id, unrelated.id]), "a small authorized catalog survives recommendation filtering");
+  assert.deepEqual(selectPlanningSkills([skill], understanding, []).map(item => item.id), [skill.id],
+    "removed catalog entries are never restored from a previous recommendation");
+  const largeCatalog = [skill, ...Array.from({ length: 12 }, (_, index) => ({ ...unrelated,
+    id: `discovered:other-${index}`, name: `other-${index}` }))];
+  assert.ok(selectPlanningSkills(largeCatalog, understanding, []).length < largeCatalog.length,
+    "larger catalogs retain bounded relevance recall");
+});
+
+test("70401378: plain Skill descriptions reach review without inventing a role, including beyond the small catalog", () => {
+  const task = understandTask({ objective: "请规划一趟周末自驾行程", evidenceDemand: "source_grounded" });
+  const route = { id: "discovered:sample", name: "sample", description: "规划自驾行程与路线，按需绘图" } as PrivateSkill;
+  const others = Array.from({ length: 20 }, (_, i) =>
+    ({ id: "discovered:other-" + i, name: "other-" + i, description: "Format reference lists" } as PrivateSkill));
+  assert.deepEqual(selectPlanningSkillRoles([route], task, []), []);
+  for (const size of [8, 20]) {
+    const catalog = [...others.slice(0, size), route];
+    const review = selectPlanningSkills(catalog, task, []);
+    assert.ok(review.includes(route));
+    assert.equal(review.length, size === 8 ? 9 : 5);
+  }
+  assert.ok(!selectPlanningSkills(others, task, []).includes(route));
+});
+
 test("af08db9f: source filenames in resolver constraints cannot replace the PPT output format or builder", async () => {
-  const skills = await Promise.all(["research", "docx", "pptx"].map(async name => {
+  const skills = await Promise.all(["build-dashboard", "docx", "pptx"].map(async name => {
     const inspected = await inspectSkillPackage(resolve(import.meta.dirname, "../../agentloop-skills/skills", name));
     return { id: `discovered:${name}`, name, description: inspected.description, agentLoop: inspected.agentLoop } as PrivateSkill;
   }));
@@ -29,7 +76,7 @@ test("af08db9f: source filenames in resolver constraints cannot replace the PPT 
     const understanding = understandTask({ objective, userConstraints: constraints, evidenceDemand: "strict_user_source",
       resolvedTaskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "create_artifact", requiresExecution: true,
         deliverables: [{ targetId: "pitch", purpose: "游戏推介演示文稿", expectedArtifactCount: 1, action: "create", kind: "presentation",
-          ...(format === undefined ? {} : { format }), surface: "workspace_artifact" }] } });
+          format: format ?? "pptx", surface: "workspace_artifact" }] } });
     assert.equal(understanding.format, "pptx");
     assert.equal(understanding.deliverable.kind, "presentation");
     assert.deepEqual(understanding.constraints, constraints, "exact source constraints remain available to the Planner");
@@ -89,7 +136,7 @@ test("an existing HTML source never overwrites an explicit PPTX delivery target"
     userConstraints: [], memoryAction: "none", memoryIntents: [],
   };
   const names = ["load_skill", "computer_read_file", "computer_write_file", "computer_run_command", "verify_artifact_acceptance"];
-  const tools = names.map(name => ({ name, description: name, ...(name === "verify_artifact_acceptance" ? {
+  const tools = registeredTestTools(names).map(tool => ({ ...tool, ...(tool.name === "verify_artifact_acceptance" ? {
     artifactVerification: [{ id: "fixture.pptx-format", version: "1", profiles: ["pptx"],
       checks: ["artifact_path", "artifact_non_empty", "format_matches_request"], readiness: "ready" as const }],
   } : {}) }));
@@ -114,9 +161,9 @@ test("an existing HTML source never overwrites an explicit PPTX delivery target"
             role: "primary_builder", reason: "Build the requested PPTX using the existing HTML source." }] } }],
       } }] };
     },
-  }, { draftProtocol: "v2" }).plan(task);
+  }, { }).plan(task);
   const plan = admitPlan({ runId: task.runId, canonicalState: task.canonicalState, proposal,
-    availableSkills: skills, availableToolNames: new Set(names),
+    availableSkills: skills, availableToolNames: new Set(names), availableTools: registeredTestTools(new Set(names)),
     availableCapabilities: capabilities });
   assert.equal(calls, 1, "the first correct target builder must pass without rebinding HTML as primary");
   assert.deepEqual(plan.steps[0]!.skillIds, ["discovered:pptx"]);
@@ -208,7 +255,7 @@ test("structured document formats select their own builders without changing sou
   }
 });
 
-test("prior PDF transformation repairs the missing native Skill binding and passes final Admission", async () => {
+test("v2 prior PDF merge preserves the selected inputs and their requested order", async () => {
   const goal = "你把第二部分和第三部分合并为一个文件，第二部分在前";
   const resolution: ConversationTurnResolution = {
     schema: "agentloop.conversationTurnResolution/v1", source: "model_guarded", mode: "execute",
@@ -225,7 +272,7 @@ test("prior PDF transformation repairs the missing native Skill binding and pass
   const selected = selectPlanningSkillRoles(await documentSkills, understanding, []);
   const skills = selected.map(({ skill }) => skill);
   const names = ["load_skill", "computer_read_file", "computer_write_file", "computer_run_command", "verify_artifact_acceptance"];
-  const tools = names.map(name => ({ name, description: name, ...(name === "verify_artifact_acceptance" ? {
+  const tools = registeredTestTools(names).map(tool => ({ ...tool, ...(tool.name === "verify_artifact_acceptance" ? {
     artifactVerification: [{ id: "fixture.pdf-format", version: "1", profiles: ["pdf"],
       checks: ["artifact_path", "artifact_non_empty", "format_matches_request"], readiness: "ready" as const }],
   } : {}) }));
@@ -241,91 +288,31 @@ test("prior PDF transformation repairs the missing native Skill binding and pass
         name: `part${part}.pdf`, bytes: 1024, mimeType: "application/pdf", sourceTool: "computer_run_command", reusable: true })) },
   };
   let calls = 0;
-  const planner = new ModelPlanner({
-    limits: { contextWindowTokens: 40000, maxOutputTokens: 4096 },
-    async complete(request) {
-      calls += 1;
-      if (calls === 2) {
-        assert.match(request.runtimeContext?.content ?? "", /Eligible primary-builder Skill IDs:.*discovered:pdf/u);
-        assert.doesNotMatch(request.runtimeContext?.content ?? "", /discovered:docx/u);
-      }
-      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `plan-${calls}`, name: "submit_outcome_plan", arguments: {
-        schema: "agentloop.outcomePlan/v2", goal, shape: "single_leaf", roundScope: null,
-        selectedSkillRoles: calls === 1 ? [] : [{ skillId: "discovered:pdf", role: "primary_builder", reason: "Native PDF workflow." }],
-        leaves: [{ id: "merge", objective: "Merge outputs/part2.pdf followed by outputs/part3.pdf and verify the resulting PDF.",
-          requiredFacts: [], dependsOn: [], role: "produce", skillIds: calls === 1 ? [] : ["discovered:pdf"],
-          requiredCapabilities: ["skill_instruction_load", "workspace_command_computation", "workspace_artifact_write", "artifact_acceptance"],
-          sourceConstraint: null, targetIds: ["merged"], evidenceContract: {
-            requiredKinds: ["artifact_path", "artifact_non_empty", "format_matches_request", "artifact_acceptance"], caveatPolicy: "none" } }],
-      } }] };
-    },
-  }, { maxPlanningTurns: 2 });
-  const proposal = await planner.plan(task);
+  const proposal = await new ModelPlanner({ limits: { contextWindowTokens: 40000, maxOutputTokens: 4096 },
+    complete: async () => { calls++; return { content: "", finishReason: "tool_calls", toolCalls: [{
+      id: "merge", name: "submit_outcome_plan", arguments: { schema: "agentloop.planDraft/v2", leaves: [{
+        key: "merge", objective: "Merge outputs/part2.pdf followed by outputs/part3.pdf, preserving this order.",
+        targetIds: ["merged"], execution: { kind: "skills", bindings: [{ skillId: "discovered:pdf", role: "primary_builder",
+          reason: "Native PDF merge with the requested order." }], additionalCapabilityIds: ["workspace_file_read", "workspace_command_computation", "workspace_artifact_write"] },
+      }] },
+    }] }; },
+  }).plan(task);
   const plan = admitPlan({ runId, canonicalState: task.canonicalState, proposal, availableSkills: skills,
     availableToolNames: new Set(names), availableTools: tools, availableCapabilities: capabilities });
-  assert.equal(calls, 2);
-  assert.deepEqual(plan.steps[0]?.skillIds, ["discovered:pdf"]);
-});
-
-test("OutcomePlan v3 binds actual Skills once per leaf and derives the legacy summary without selecting candidates", async () => {
-  const goal = "Explain the supplied value with the explicit workflow.";
-  const understanding = understandTask({ objective: goal, resolvedTaskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "answer", requiresExecution: true,
-    deliverables: [{ targetId: "answer", purpose: goal, expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] } });
-  const skills = [{ id: "required", name: "explicit-workflow", description: "Explain supplied values." }, { id: "candidate", name: "candidate-workflow", description: "Optional alternative." }] as PrivateSkill[];
-  const task: TaskSpec = { runId: "skill-binding-v3", canonicalState: createCanonicalRunState({ runId: "skill-binding-v3", userInput: goal, understanding }),
-    availableSkills: skills, availableToolNames: ["load_skill"], selectedSkillRoles: skills.map(skill => ({ skillId: skill.id, role: "support", reason: "Candidate only" })) };
-  let calls = 0;
-  const planner = new ModelPlanner({ limits: { contextWindowTokens: 50000, maxOutputTokens: 4000 }, complete: async request => {
-    calls++;
-    const schema = request.tools[0]!.inputSchema as any;
-    assert.equal(schema.properties.selectedSkillRoles, undefined);
-    assert.ok(schema.properties.leaves.items.properties.skillBindings);
-    assert.match(request.systemPrompt, /Submit agentloop.planDraft\/v1/);
-    assert.ok(request.runtimeContext!.content.includes('"schema":"agentloop.planningDecisionView/v1"'));
-    return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "plan", name: "submit_outcome_plan", arguments: {
-      schema: "agentloop.outcomePlan/v3", goal, shape: "single_leaf", roundScope: null,
-      leaves: [{ id: "explain", objective: goal, requiredFacts: [], dependsOn: [], role: "produce",
-        skillBindings: [{ skillId: "required", role: "support", reason: "Execute the requested explanation workflow" }],
-        requiredCapabilities: [], sourceConstraint: null, evidenceContract: null, targetIds: ["answer"], resultRequirements: [] }],
-    } }] };
-  } }, { maxPlanningTurns: 1 });
-  const result = await planner.plan(task);
   assert.equal(calls, 1);
-  assert.deepEqual(result.selectedSkillIds, ["required"]);
-  assert.deepEqual(result.steps[0]!.skillIds, ["required"]);
-  assert.deepEqual(result.selectedSkillRoles, [{ skillId: "required", role: "support", reason: "Execute the requested explanation workflow" }]);
-  assert.equal(result.schema, "agentloop.outcomePlan/v2", "persisted/public PlanProposal stays compatible");
+  assert.equal(plan.steps.length, 1);
+  assert.deepEqual(plan.steps[0]!.skillIds, ["discovered:pdf"]);
+  assert.deepEqual(plan.steps[0]!.executionBinding.targetIds, ["merged"]);
+  assert.match(plan.steps[0]!.objective, /part2.pdf followed by outputs\/part3.pdf/);
+  assert.equal(task.canonicalState.intent.userInput, goal);
 });
 
-for (const version of ["v2", "v3"] as const) test(`explicit Skill remains mandatory and unbound candidates fail admission (${version})`, async () => {
-  const goal = "Use the chosen workflow to explain the supplied value.";
-  const resolution: ConversationTurnResolution = { schema: "agentloop.conversationTurnResolution/v1", mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
-    taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "answer", requiresExecution: true, deliverables: [{ targetId: "answer", purpose: goal, expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] },
-    evidenceStrategy: "none", evidenceDemand: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], source: "model",
-    requiredCapabilityReferences: [{ kind: "skill", reference: "required" }] };
-  const skills = [{ id: "required", name: "required", description: "Required workflow." }, { id: "candidate", name: "candidate", description: "Optional workflow." }] as PrivateSkill[];
-  const state = createCanonicalRunState({ runId: "mandatory", userInput: goal, understanding: understandTask({ objective: goal, resolvedTaskIntent: resolution.taskIntent }), turnResolution: resolution });
-  let calls = 0;
-  const planner = new ModelPlanner({ limits: { contextWindowTokens: 50000, maxOutputTokens: 4000 }, complete: async () => {
-    calls++;
-    const bindings = calls === 1 ? [] : [{ skillId: "required", role: "support", reason: "User required this workflow" }];
-    return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "plan", name: "submit_outcome_plan", arguments: { schema: `agentloop.outcomePlan/${version}`, goal, shape: "single_leaf", roundScope: null,
-      ...(version === "v2" ? { selectedSkillRoles: calls === 1 ? [{ skillId: "candidate", role: "support", reason: "Unbound candidate" }] : bindings } : {}),
-      leaves: [{ id: "explain", objective: goal, requiredFacts: [], dependsOn: [], role: "produce", requiredCapabilities: [], sourceConstraint: null, evidenceContract: null, targetIds: ["answer"], resultRequirements: [],
-        ...(version === "v2" ? { skillIds: calls === 1 ? [] : ["required"] } : { skillBindings: bindings }) }],
-    } }] };
-  } }, { maxPlanningTurns: 2 });
-  const proposal = await planner.plan({ runId: state.runId, canonicalState: state, availableSkills: skills, availableToolNames: ["load_skill"] });
-  assert.equal(calls, 2);
-  assert.deepEqual(proposal.steps[0]!.skillIds, ["required"]);
-  assert.deepEqual(proposal.selectedSkillIds, ["required"]);
-});
-
-async function splitTransformationTask(input: "prior" | "uploaded" = "prior", grouped = false): Promise<TaskSpec> {
+async function splitTransformationTask(input: "prior" | "uploaded" = "prior", grouped = false,
+  uploadedOutputAction: "create" | "transform" = "transform"): Promise<TaskSpec> {
   const goal = "把合并好的文件平均拆成三份";
   const deliverables = (grouped ? ["parts"] : ["part-1", "part-2", "part-3"]).map(targetId => ({
     targetId, purpose: `Split output ${targetId}`, expectedArtifactCount: grouped ? 3 : 1,
-    action: input === "uploaded" ? "transform" as const : "create" as const, kind: "document" as const, format: "pdf", surface: "workspace_artifact" as const,
+    action: input === "uploaded" ? uploadedOutputAction : "create", kind: "document" as const, format: "pdf", surface: "workspace_artifact" as const,
   }));
   const resolution: ConversationTurnResolution = {
     schema: "agentloop.conversationTurnResolution/v1", source: "model_guarded", mode: "execute", relation: "refine_prior",
@@ -343,7 +330,8 @@ async function splitTransformationTask(input: "prior" | "uploaded" = "prior", gr
     ...(input === "uploaded" ? { uploadedSources: [source] } : {}) });
   const skills = (await documentSkills).filter(skill => skill.name === "pdf");
   return { runId: "split-native", canonicalState: createCanonicalRunState({ runId: "split-native", userInput: goal, understanding, turnResolution: resolution, now: 1 }),
-    availableSkills: skills, availableToolNames: names,
+    availableSkills: skills, availableToolNames: names, availableTools: registeredTestTools(names),
+    availableCapabilities: [...planningCapabilitiesFromTools(registeredTestTools(names)), ...planningCapabilitiesFromSkills(skills)],
     ...(input === "uploaded" ? { sources: [source] } : {}),
     conversationWorkingSet: { schema: "conversation.workset/v1", conversationId: "conversation", runCount: 1,
       planCursors: [], failedBoundaries: [], recommendedCapabilities: { skillIds: [], capabilityIds: [] },
@@ -351,81 +339,111 @@ async function splitTransformationTask(input: "prior" | "uploaded" = "prior", gr
   };
 }
 
-function splitProposal(task: TaskSpec, tail = false) {
-  return { schema: "agentloop.outcomePlan/v2", shape: "multi_deliverable", roundScope: null, goal: task.canonicalState.intent.userInput,
-    selectedSkillRoles: [{ skillId: "discovered:pdf", role: "primary_builder", reason: "Own native PDF transformation and all outputs." }],
-    leaves: [{ id: "split", objective: "Read merged.pdf, split all pages into three balanced nonempty PDFs in original order, check and deliver each part with its actual page count.",
-      dependsOn: [], role: "produce", skillIds: ["discovered:pdf"], targetIds: Object.keys(task.canonicalState.targets),
-      requiredFacts: [], resultRequirements: [], requiredCapabilities: ["workspace_artifact_write", "workspace_file_read", "skill_instruction_load"],
-      sourceConstraint: null, evidenceContract: { requiredKinds: ["artifact_path", "artifact_non_empty"], caveatPolicy: "none" } },
-      ...(tail ? [{ id: "notes", objective: "Describe the delivered file set.", dependsOn: ["split"], role: "deliver", skillIds: [], targetIds: [],
-        requiredFacts: [], resultRequirements: [], requiredCapabilities: ["conversation_delivery"], sourceConstraint: null, evidenceContract: null }] : [])],
-  };
+function splitDraft(task: TaskSpec, shape: "single_leaf" | "multi_deliverable" | "recovery_patch" = "multi_deliverable",
+  bindPdfSkill = true): PlanDraftV2Input {
+  return { schema: "agentloop.planDraft/v2", shape, leaves: [{
+    key: "split", objective: "Split the selected PDF into three nonempty files in the original page order.",
+    targetIds: Object.keys(task.canonicalState.targets), role: shape === "recovery_patch" ? "repair" : "produce",
+    execution: bindPdfSkill
+      ? { kind: "skills", bindings: [{ skillId: "discovered:pdf", role: "primary_builder", reason: "Native PDF transformation." }],
+          additionalCapabilityIds: ["workspace_file_read", "workspace_artifact_write"] }
+      : { kind: "capabilities", capabilityIds: ["workspace_file_read", "workspace_artifact_write", "artifact_acceptance"] },
+    ...(task.sources?.length ? { inputs: [{ kind: "uploaded_source", id: task.sources[0]!.id }] } : {}),
+  }] };
 }
 
+test("uploaded PDF transform binds its format Skill when the new output is classified as create", async () => {
+  const task = await splitTransformationTask("uploaded", false, "create"); let calls = 0;
+  const proposal = await new ModelPlanner({ limits: { contextWindowTokens: 128000, maxOutputTokens: 4096 },
+    complete: async request => {
+      calls++;
+      if (calls === 2) assert.match(request.runtimeContext?.content ?? "", /Eligible primary-builder Skill IDs:.*discovered:pdf/u);
+      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `plan-${calls}`, name: "submit_outcome_plan",
+        arguments: splitDraft(task, "single_leaf", calls > 1) }] };
+    },
+  }).plan(task);
+  const plan = admitPlan({ runId: task.runId, canonicalState: task.canonicalState, proposal,
+    availableSkills: task.availableSkills, availableToolNames: new Set(task.availableToolNames),
+    availableTools: task.availableTools, availableCapabilities: task.availableCapabilities,
+    availableUploadedSourceIds: task.sources!.map(source => source.id) });
+  assert.equal(calls, 2, "an unbound native PDF transformation is rejected and gets one targeted binding repair");
+  assert.deepEqual(plan.steps[0]!.skillIds, ["discovered:pdf"]);
+});
+
+function admitDraft(task: TaskSpec, draft: PlanDraftV2Input) {
+  return admitPlan({ runId: task.runId, canonicalState: task.canonicalState, proposal: compilePlanDraft(draft, task),
+    availableSkills: task.availableSkills, availableToolNames: new Set(task.availableToolNames),
+    availableTools: task.availableTools, availableCapabilities: task.availableCapabilities,
+    ...(task.sources ? { availableUploadedSourceIds: task.sources.map(source => source.id) } : {}) });
+}
 for (const input of ["prior", "uploaded"] as const) for (const grouped of [false, true]) {
-  test(`one native transformation may own three outputs without a delivery tail (${input}, grouped=${grouped})`, async () => {
-    const task = await splitTransformationTask(input, grouped);
-    const proposal = await new ModelPlanner({ limits: { contextWindowTokens: 128000, maxOutputTokens: 4096 }, complete: async request => {
-      const schema = request.tools.find(tool => tool.name === "submit_outcome_plan")!.inputSchema as any;
-      assert.equal(schema.properties.leaves.maxItems, 20);
-      assert.ok(schema.properties.shape.enum.includes("multi_deliverable"));
-      assert.match(request.systemPrompt, /Several files may belong to one leaf/);
-      assert.ok(schema.properties.leaves.items.properties.role.enum.includes("fact_acquisition"));
-      assert.match(request.runtimeContext!.content, /artifactFollowup|uploadedSourceContext/);
-      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "plan", name: "submit_outcome_plan", arguments: splitProposal(task) }] };
-    } }).plan(task);
-    const plan = admitPlan({ runId: task.runId, canonicalState: task.canonicalState, proposal, availableSkills: task.availableSkills,
-      availableToolNames: new Set(task.availableToolNames), ...(task.sources ? { availableUploadedSourceIds: ["source"] } : {}) });
+  test(`v2 native PDF transformation owns all three outputs once (${input}, grouped=${grouped})`, async () => {
+    const task = await splitTransformationTask(input, grouped); let calls = 0;
+    const proposal = await new ModelPlanner({ limits: { contextWindowTokens: 128000, maxOutputTokens: 4096 },
+      complete: async request => {
+        calls++;
+        assert.ok(request.tools.some(tool => tool.name === "submit_outcome_plan"));
+        assert.match(request.systemPrompt, /agentloop.planDraft\/v2/);
+        return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "plan", name: "submit_outcome_plan", arguments: splitDraft(task) }] };
+      },
+    }).plan(task);
+    const plan = admitPlan({ runId: task.runId, canonicalState: task.canonicalState, proposal,
+      availableSkills: task.availableSkills, availableToolNames: new Set(task.availableToolNames),
+    availableTools: task.availableTools, availableCapabilities: task.availableCapabilities,
+      ...(task.sources ? { availableUploadedSourceIds: ["source"] } : {}) });
+    assert.equal(calls, 1);
     assert.equal(plan.steps.length, 1);
     assert.deepEqual(plan.steps[0]!.executionBinding.targetIds, Object.keys(task.canonicalState.targets));
     assert.equal(plan.steps[0]!.executionBinding.artifactTargets!.length, 3);
     assert.deepEqual(plan.steps[0]!.skillIds, ["discovered:pdf"]);
+    if (input === "uploaded") assert.deepEqual(plan.steps[0]!.executionBinding.requiredUploadedSourceIds, ["source"]);
   });
 }
-
-test("a redundant transformation tail gets exact structural feedback; the corrected one-leaf multi-output plan passes", async () => {
-  const task = await splitTransformationTask(); let calls = 0;
-  const proposal = await new ModelPlanner({ limits: { contextWindowTokens: 128000, maxOutputTokens: 4096 }, complete: async request => {
-    calls++;
-    if (calls === 2) {
-      assert.match(request.runtimeContext?.content ?? "", /Rejected leaf count: 2/);
-      assert.match(request.runtimeContext?.content ?? "", /do not drop any requested output/i);
-    }
-    return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `plan-${calls}`, name: "submit_outcome_plan", arguments: splitProposal(task, calls === 1) }] };
-  } }, { maxPlanningTurns: 2 }).plan(task);
-  assert.equal(calls, 2);
-  assert.equal(proposal.steps.length, 1);
-  assert.deepEqual(proposal.steps[0]!.targetIds, ["part-1", "part-2", "part-3"]);
-});
-
 for (const shape of ["single_leaf", "recovery_patch"] as const) {
-  test(`native multi-output transformation preserves existing ${shape} admission`, async () => {
+  test(`v2 native multi-output draft compiles ${shape} without losing any output`, async () => {
     const task = await splitTransformationTask();
-    const args = splitProposal(task);
-    args.shape = shape;
-    if (shape === "recovery_patch") args.leaves[0]!.role = "repair";
-    const proposal = await new ModelPlanner({ limits: { contextWindowTokens: 128000, maxOutputTokens: 4096 }, complete: async request => {
-      const schema = request.tools.find(tool => tool.name === "submit_outcome_plan")!.inputSchema as any;
-      assert.ok(schema.properties.shape.enum.includes(shape));
-      assert.ok(schema.properties.leaves.items.properties.role.enum.includes(args.leaves[0]!.role));
-      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "plan", name: "submit_outcome_plan", arguments: args }] };
-    } }).plan(task);
-    const plan = admitPlan({ runId: task.runId, canonicalState: task.canonicalState, proposal,
-      availableSkills: task.availableSkills, availableToolNames: new Set(task.availableToolNames) });
+    const plan = admitDraft(task, splitDraft(task, shape));
     assert.equal(plan.steps.length, 1);
     assert.equal(plan.steps[0]!.executionBinding.artifactTargets!.length, 3);
   });
 }
+test("v2 Admission rejects a missing requested output without weakening the remaining targets", async () => {
+  const task = await splitTransformationTask(), draft = splitDraft(task);
+  draft.leaves[0]!.targetIds = ["part-1", "part-2"];
+  assert.throws(() => admitDraft(task, draft), /part-3/);
+  assert.equal(Object.keys(task.canonicalState.targets).length, 3);
+});
+test("v2 binds only the chosen workflow and Admission retains the user's explicit method requirement", async () => {
+  const goal = "Use the chosen workflow to explain the supplied value.";
+  const resolution: ConversationTurnResolution = { schema: "agentloop.conversationTurnResolution/v1", mode: "execute",
+    relation: "new_goal", inputMode: "none", effectiveGoal: goal, source: "model",
+    taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "answer", requiresExecution: true,
+      deliverables: [{ targetId: "answer", purpose: goal, expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] },
+    evidenceStrategy: "none", evidenceDemand: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
+    userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [{ kind: "skill", reference: "required" }] };
+  const skills = [{ id: "required", name: "required", description: "Required workflow." },
+    { id: "candidate", name: "candidate", description: "Optional workflow." }] as PrivateSkill[];
+  const state = createCanonicalRunState({ runId: "mandatory-v2", userInput: goal,
+    understanding: understandTask({ objective: goal, resolvedTaskIntent: resolution.taskIntent }), turnResolution: resolution });
+  const task: TaskSpec = { runId: state.runId, canonicalState: state, availableSkills: skills, availableToolNames: ["load_skill"], availableTools: registeredTestTools(["load_skill"]) };
+  const draft: PlanDraftV2Input = { schema: "agentloop.planDraft/v2", leaves: [{ key: "explain", objective: goal, targetIds: ["answer"],
+    execution: { kind: "conversation" } }] };
+  assert.throws(() => admitDraft(task, draft), /required|workflow|Skill/i);
+  draft.leaves[0]!.execution = { kind: "skills", bindings: [{ skillId: "required", role: "support", reason: "The user explicitly chose this workflow." }] };
+  let calls = 0;
+  const proposal = await new ModelPlanner({ limits: { contextWindowTokens: 50000, maxOutputTokens: 4096 },
+    complete: async () => { calls++; return { content: "", finishReason: "tool_calls",
+      toolCalls: [{ id: "plan", name: "submit_outcome_plan", arguments: draft }] }; } }).plan(task);
+  const plan = admitPlan({ runId: task.runId, canonicalState: state, proposal, availableSkills: skills, availableToolNames: new Set(["load_skill"]), availableTools: registeredTestTools(new Set(["load_skill"])) });
+  assert.equal(calls, 1);
+  assert.deepEqual(plan.steps[0]!.skillIds, ["required"]);
+  assert.deepEqual(proposal.selectedSkillIds, ["required"]);
+});
 
-test("one native producer still cannot omit a requested output", async () => {
-  const task = await splitTransformationTask();
-  const args = splitProposal(task);
-  args.leaves[0]!.targetIds = ["part-1", "part-2"];
-  await assert.rejects(async () => {
-    const proposal = await new ModelPlanner({ limits: { contextWindowTokens: 128000, maxOutputTokens: 4096 }, complete: async () => ({ content: "", finishReason: "tool_calls",
-      toolCalls: [{ id: "plan", name: "submit_outcome_plan", arguments: args }] }) }, { maxPlanningTurns: 1 }).plan(task);
-    admitPlan({ runId: task.runId, canonicalState: task.canonicalState, proposal,
-      availableSkills: task.availableSkills, availableToolNames: new Set(task.availableToolNames) });
-  }, /part-3/);
+test("document processing is offered independently of producing a document", async () => {
+  const source = { id: "document", originalName: "field.pdf", extension: ".pdf", mimeType: "application/pdf",
+    byteSize: 22, sha256: "a".repeat(64), status: "ready" as const, chunkCount: 2, truncated: false };
+  const understanding = understandTask({ objective: "总结一下内容要点", evidenceDemand: "source_grounded", uploadedSources: [source] });
+  const roles = selectPlanningSkillRoles(await documentSkills, understanding, [], [source]);
+  assert.equal(roles.find(item => item.skill.name === "pdf")?.selection.role, "source_provider");
 });

@@ -89,6 +89,7 @@ function compactMessage(message, tier) {
     requestedModelKey: string(value.requestedModelKey, tier.text),
     modelKey: string(value.modelKey, tier.text),
     modelDisplayName: string(value.modelDisplayName, tier.text),
+    usage: compactRunUsage(value.usage),
     localRunId: string(value.localRunId, tier.text),
     localRuntimeId: string(value.localRuntimeId, tier.text),
     runtimeId: string(value.runtimeId, tier.text),
@@ -105,6 +106,12 @@ function compactMessage(message, tier) {
     events: (Array.isArray(value.events) ? value.events : []).slice(-tier.events).map((event) => compactEvent(event, tier)),
     artifacts: compactArtifacts(value.artifacts, tier),
   };
+}
+
+function compactRunUsage(usage) {
+  if (!usage || typeof usage !== "object" || Array.isArray(usage)) return undefined;
+  return Object.fromEntries(["requestCount", "cacheReadCoveredRequests", "cacheReadCoveredInputTokens", "cacheReadCoveredTokens"]
+    .filter(key => Number.isSafeInteger(usage[key]) && usage[key] >= 0).map(key => [key, usage[key]]));
 }
 
 function compactRounds(rounds) {
@@ -166,6 +173,12 @@ function compactArtifacts(artifacts, tier) {
       role: string(value.role, tier.text),
       sourceTool: string(value.sourceTool, tier.text),
       sha256: string(value.sha256, tier.text),
+      registration: value.registration?.status === "registered" ? {
+        status: "registered",
+        versionId: string(value.registration.versionId, tier.text),
+        sourceRunId: string(value.registration.sourceRunId, tier.text),
+        registeredAt: number(value.registration.registeredAt),
+      } : undefined,
       location: string(value.location, tier.text),
       previewable: value.previewable === false ? false : undefined,
     };

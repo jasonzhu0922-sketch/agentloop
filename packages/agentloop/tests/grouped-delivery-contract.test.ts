@@ -105,14 +105,14 @@ test("legacy declarations and the binding Tool resolve the same complete logical
   assert.equal(deriveWorkProductSemantics({ facts, goalId: "goal", deliveryTargets: targets, declarations: [partial] }).rejected[0].reason, "incomplete_delivery_target_set");
 });
 
-for (const assessmentMode of ["auto_approve", "model"] as const) for (const explicit of [false, true, "individual", "missing"] as const) test(`real RunService completes a three-file target in its first round (${assessmentMode}, ${explicit === "missing" ? "create only missing member" : explicit === "individual" ? "individual registration" : explicit ? "logical command binding" : "registration"})`, async () => {
+for (const assessmentMode of ["auto_approve", "model"] as const) for (const explicit of [false, true, "individual", "missing", "partial", "automatic"] as const) test(`real RunService completes a three-file target in its first round (${assessmentMode}, ${explicit === "automatic" ? "registered handles" : explicit === "partial" ? "partial selection" : explicit === "missing" ? "create only missing member" : explicit === "individual" ? "individual registration" : explicit ? "logical command binding" : "registration"})`, async () => {
   const root = await mkdtemp(join(tmpdir(), "grouped-delivery-"));
   const database = new AppDatabase(":memory:");
   let turns = 0, plans = 0;
   const goal = "Create three plain text parts";
   const paths = ["one.txt", "two.txt", "three.txt"];
   try {
-    const runs = new RunService({ database, workspaceRoot: root, skills: new SkillService(database), allowDirectWorkspaceCommands: true, assessmentMode,
+    const runs = new RunService({ database, workspaceRoot: root, skills: new SkillService(database), allowDirectWorkspaceCommands: true, assessmentMode, stepCandidateControl: explicit === "automatic" || explicit === "partial",
       assessorFactory: () => ({ assess: async input => {
         assert.equal(input.evidence.deliveryCandidate!.deliveryClaims[0].artifacts!.length, 3);
         return approvingTestAssessor().assess(input);
@@ -126,28 +126,39 @@ for (const assessmentMode of ["auto_approve", "model"] as const) for (const expl
         if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
           mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal, evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
           userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-          taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "analysis", requiresExecution: true,
-            deliverables: [{ targetId: "parts", purpose: goal, expectedArtifactCount: 3, action: "create", kind: "document", format: "txt", surface: "workspace_artifact" }] },
+          taskIntent: { deliverables: [{ targetId: "parts", purpose: goal, expectedArtifactCount: 3, kind: "document", format: "txt" }] },
         } }] };
         if (++turns === 1) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "write", name: "computer_run_command", arguments: {
           command: "node", args: ["-e", `for (const p of ${JSON.stringify(explicit === "missing" ? paths.slice(0, 2) : paths)}) require('node:fs').writeFileSync(p, 'Part ' + p)`],
-          outputBindings: explicit === true ? paths.map(path => ({ targetId: "parts", path })) : [],
+          outputBindings: (explicit === true || explicit === "automatic" ? paths : explicit === "partial" ? paths.slice(0, 2) : []).map(path => ({ targetId: "parts", path })),
         } }] };
         if (explicit === "missing" && turns === 2) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "write-missing", name: "computer_run_command", arguments: {
           command: "node", args: ["-e", `require('node:fs').writeFileSync('three.txt', 'Part three.txt')`], outputBindings: [],
         } }] };
         const offset = explicit === "missing" ? 1 : 0;
         const registerTurn = 2 + offset;
-        if (turns >= registerTurn && turns < registerTurn + (explicit === "individual" ? 3 : 1)) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `register-${turns}`, name: "register_artifacts", arguments: { files: (explicit === "individual" ? [paths[turns - registerTurn]] : paths).map(path => ({ path })) } }] };
+        if (explicit !== "automatic" && turns >= registerTurn && turns < registerTurn + (explicit === "individual" ? 3 : 1)) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `register-${turns}`, name: "register_artifacts", arguments: { files: (explicit === "individual" ? [paths[turns - registerTurn]] : paths).map(path => ({ path })) } }] };
+        if (explicit === "automatic" || explicit === "partial") {
+          const receipt = request.messages.find(item => item.role === "tool" && item.name === "register_artifacts");
+          assert.ok(receipt);
+          const artifactRefs = JSON.parse(receipt.content).artifacts.map((item: { artifactRef: string }) => item.artifactRef);
+          assert.equal(artifactRefs.length, 3);
+          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "submit", name: "submit_step_candidate",
+            arguments: { output: "Three files are ready.", deliveries: [{ targetId: "parts", artifactRefs }] } }] };
+        }
         return { content: "Three files are ready.", finishReason: "stop", toolCalls: [] };
       } }),
     });
     const run = await runs.executeConversation("owner", goal, { allowDangerousTools: true });
     const events = await runs.events("owner", run.id);
     assert.equal(run.status, "completed", JSON.stringify(events.filter(e => /failed|rejected/.test(e.type))));
-    assert.equal(plans, 1); assert.equal(turns, 3 + (explicit === "individual" ? 2 : explicit === "missing" ? 1 : 0));
+    assert.equal(plans, 1);
+    const registrations = events.filter(e => e.type === "tool.planned" && e.data.toolName === "register_artifacts");
+    assert.equal(registrations.length, explicit === "individual" ? 3 : 1);
+    assert.equal(!!registrations[0]!.data.runtimeOwned, explicit === "automatic");
+    assert.equal(turns, explicit === "automatic" ? 2 : 3 + (explicit === "individual" ? 2 : explicit === "missing" ? 1 : 0));
     assert.equal(events.some(e => e.type === "round.next.started"), false);
-    assert.equal(events.some(e => e.type === "artifact.delivery_binding.unbound"), false);
+    assert.equal(events.some(e => e.type === "artifact.delivery_binding.unbound"), explicit === "partial");
     if (explicit === "missing") {
       const writes = events.filter(e => e.type === "tool.completed" && e.data.toolName === "computer_run_command").map(e => JSON.parse(String(e.data.result)));
       assert.equal(writes.length, 2);

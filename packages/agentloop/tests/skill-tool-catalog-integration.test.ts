@@ -204,16 +204,16 @@ test("a rejected persistence commit cannot activate its successful-looking load 
   const f = await fixture(t);
   let failedCommit = false;
   const events: RuntimeEvent[] = [];
-  const execution = await execute(f, (request, turn) => {
+  await assert.rejects(execute(f, (request, turn) => {
     assert.deepEqual(actionNames(request), []);
     return turn === 1 ? invoke("uncommitted-load", "load_skill", { name: f.skills[0]!.name }) : done;
   }, { events, emit: event => {
     if (event.type === "tool.completed" && event.data.toolCallId === "uncommitted-load") {
       failedCommit = true; throw new AppError("INTERNAL_ERROR", "fixture completion commit rejected", 500);
     }
-  } });
+  } }), (error: any) => error.code === "TOOL_EXECUTION_ERROR" && error.details?.reason === "tool_result_handoff_failed");
   assert.equal(failedCommit, true);
-  assert.equal(execution.result.toolEvidence.find(item => item.toolCallId === "uncommitted-load")!.isError, true);
+  assert.equal(events.some(event => event.type === "skill.activated"), false);
   assert.equal(events.some(event => event.type === "tool.completed" && event.data.toolCallId === "uncommitted-load"), false);
   await execute(f, request => { assert.deepEqual(actionNames(request), []); return done; }, { initialEvents: events });
 });
@@ -278,7 +278,7 @@ for (const provider of ["chat-completions", "responses"] as const) test(`the ${p
   const { decisionContextToolDefinitions } = await import("../src/runtime/decision-context-transport.ts");
   const projected = decisionContextToolDefinitions([{ name: "fixture_action", description: "Read exact input", inputSchema: {
     type: "object", additionalProperties: false, required: ["request"], properties: { request: { type: "string" } },
-  } }], true);
+  } }]);
   const originalFetch = globalThis.fetch;
   let captured = false;
   globalThis.fetch = async (_url, init) => {
@@ -340,15 +340,19 @@ for (const failure of ["unknown", "denied", "cancelled", "commit-rejected"]) tes
     } },
   ]);
   const expected = f.actions.slice(0, 3).map(tool => tool.name).sort();
-  const execution = await execute(f, (request, turn) => {
+  const events: RuntimeEvent[] = [];
+  const execution = execute(f, (request, turn) => {
     assert.deepEqual(actionNames(request), turn === 1 ? [] : expected);
     if (turn === 1) return invoke("load-a", "load_skill", { name: f.skills[0]!.name });
     if (turn === 2) return invoke("load-b-failed", "load_skill", { name: failure === "unknown" ? "missing-skill" : f.skills[1]!.name });
     return done;
-  }, { registry, emit: event => {
+  }, { registry, events, emit: event => {
     if (failure === "commit-rejected" && event.type === "tool.completed" && event.data.toolCallId === "load-b-failed") throw new AppError("INTERNAL_ERROR", "failed switch commit", 500);
   } });
-  await execute(f, request => { assert.deepEqual(actionNames(request), expected); return done; }, { initialEvents: execution.events });
+  if (failure === "commit-rejected") await assert.rejects(execution, (error: any) => error.code === "TOOL_EXECUTION_ERROR" && error.details?.reason === "tool_result_handoff_failed");
+  else await execution;
+  assert.equal(events.some(event => event.type === "tool.completed" && event.data.toolCallId === "load-b-failed"), false);
+  await execute(f, request => { assert.deepEqual(actionNames(request), expected); return done; }, { initialEvents: events });
 });
 
 test("explicit retention composes active Skills; omitting it later releases the others without erasing their Results", async t => {

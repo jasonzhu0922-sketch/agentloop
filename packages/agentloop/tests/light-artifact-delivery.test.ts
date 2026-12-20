@@ -82,9 +82,9 @@ for (const goal of ["生成一份有中文标题的 HTML。", "生成 HTML，必
   const result = await new ModelPlanner({ limits: TEST_MODEL_LIMITS, complete: async request => {
     assert.match(request.systemPrompt, /Keep optional inspections nonblocking/);
     return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "plan", name: "submit_outcome_plan", arguments: {
-      schema: "agentloop.outcomePlan/v2", goal, shape: "single_leaf", roundScope: null, selectedSkillRoles: [],
-      leaves: [{ id: "produce", objective: goal, role: "produce", dependsOn: [], skillIds: [], requiredFacts: [], targetIds: ["report"], sourceConstraint: null,
-        requiredCapabilities: ["workspace_artifact_write", "artifact_acceptance"], evidenceContract: null,
+      schema: "agentloop.planDraft/v2",
+      leaves: [{ key: "produce", objective: goal, role: "produce", targetIds: ["report"],
+        execution: { kind: "capabilities", capabilityIds: ["workspace_artifact_write", "artifact_acceptance"] },
         resultRequirements: [{ id: "title", description: "中文标题符合请求", targetIds: ["report"], checks: ["html_document_boundary"], blocking: true,
           basis: { kind: "user_requirement", targetIds: ["report"], rationale: "用户要求中文标题" } }] }] } }] };
   } }).plan({ runId: state.runId, canonicalState: state, availableSkills: [], availableTools: tools, availableToolNames: tools.map(tool => tool.name) });
@@ -99,13 +99,13 @@ test("a valid subcheck does not approve a semantic property that the candidate h
   const criterion: SuccessCriterion = { id: "title", description: "Title Requested", targetId: "report", source: "task", blocking: true,
     verification: "model_judged", checks: ["html_document_boundary"] };
   const contract = compileGoalEvaluationContract({ state, targets: [target("report")], criteria: [criterion], capabilities: boundaryCapabilities() });
-  const input: StepAssessmentInput = { runId: state.runId, planId: "plan", canonicalState: state, attempt: 1, skills: [],
+  const input: StepAssessmentInput = { runId: state.runId, planId: "plan", canonicalState: { ...state, plan: { id: "plan", version: 1 }, steps: { produce: { stepId: "produce", status: "running", targetIds: [], evidenceRefs: [], updatedAt: 1, evaluationContractDigest: contract.digest } } }, attempt: 1, skills: [],
     step: { id: "produce", kind: "leaf", position: 0, status: "running", objective: state.intent.userInput, dependencies: [], skillIds: [], requiredCapabilities: [], requiredFacts: [], refinementState: "not_refinable", successCriteria: [criterion],
       executionBinding: { schema: "agentloop.stepExecutionBinding/v1", evaluationContract: contract, artifactTargets: [target("report")], requiredCapabilities: [], resolvedToolNames: [], evidenceProducers: [], sourceKinds: [], sideEffect: "none", evidenceKinds: [], targetIds: [] } },
     evidence: { candidateOutput: "The title is Wrong.", modelSteps: 1, toolCalls: [] } };
   const assessment = await new ModelStepAssessor({ limits: TEST_MODEL_LIMITS, complete: async () => ({ content: "", finishReason: "tool_calls", toolCalls: [{ id: "assess", name: "submit_assessment", arguments: {
-    criteria: [{ criterionId: "title", satisfied: false, rationale: "The title differs from the request.", evidenceRefs: ["candidateOutput"], contractCheck: { status: "valid", rationale: "Requested title" } }],
-    skills: [], claimDependencies: [], concernResolutions: [], feedback: "Use the requested title.", failedBoundary: null,
+    criteria: [{ satisfied: false, rationale: "The title differs from the request.", contractCheck: { status: "valid", rationale: "Requested title" } }],
+    feedback: "Use the requested title.", repairPrerequisite: "existing_evidence",
   } }] }) }).assess(input);
   assert.equal(assessment.approved, false);
 });
@@ -146,8 +146,7 @@ test("RunService commits delivery after acceptance, explicit binding and a reuse
         if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
           mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal, evidenceStrategy: "none",
           sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [],
-          requiredCapabilityReferences: [], taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "analysis", requiresExecution: true,
-            deliverables: [{ targetId: "report", purpose: goal, expectedArtifactCount: 1, action: "create", kind: "html", format: "html", surface: "workspace_artifact" }] },
+          requiredCapabilityReferences: [], taskIntent: { deliverables: [{ targetId: "report", purpose: goal, kind: "html", format: "html" }] },
         } }] };
         executionTurns += 1;
         if (executionTurns === 1) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "write-report", name: "computer_write_file", arguments: {
@@ -296,8 +295,7 @@ for (const rejectUnreadInput of [false, true]) test(`feedback reuses the publish
             mode: "execute", relation: followup ? "refine_prior" : "new_goal", inputMode: followup ? "prior_result" : "none",
             ...(candidate === undefined ? {} : { resultCandidateId: candidate.candidateId }), effectiveGoal: followup ? feedback : initial,
             evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-            taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "analysis", requiresExecution: true,
-              deliverables: [{ targetId: "report", purpose: followup ? feedback : initial, expectedArtifactCount: 1, action: "create", kind: "html", format: "html", surface: "workspace_artifact" }] },
+            taskIntent: { deliverables: [{ targetId: "report", purpose: followup ? feedback : initial, kind: "html", format: "html" }] },
           } }] };
         }
         if (followup && !request.messages.some(m => m.role === "tool" && m.name === "read_result")) {
@@ -366,9 +364,9 @@ test("bounded argument repair records the current contract before canonical Reco
         if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
           mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal, evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
           userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-          taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "analysis", requiresExecution: true,
-            deliverables: [{ targetId: "report", purpose: goal, expectedArtifactCount: 1, action: "create", kind: "html", format: "html", surface: "workspace_artifact" }] },
+          taskIntent: { deliverables: [{ targetId: "report", purpose: goal, kind: "html", format: "html" }] },
         } }] };
+        if (request.tools.length === 0 && request.runtimeContext?.content.includes("<runtime_failure_report>")) return { content: "File creation did not execute because its arguments were invalid.", finishReason: "stop", toolCalls: [] };
         calls++;
         return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `invalid-${calls}`, name: "computer_write_file", arguments: { path: "report.html" } }] };
       } }),
@@ -381,7 +379,8 @@ test("bounded argument repair records the current contract before canonical Reco
     assert.equal(state.steps[plan.steps[0]!.id]!.evaluationContractDigest, plan.steps[0]!.executionBinding.evaluationContract!.digest);
     assert.ok(state.gaps.some(gap => gap.origin === "execution_diagnostic"));
     const events = await runs.events("owner", run.id);
-    assert.equal(events.filter(e => e.type === "tool.rejected").length, 3);
+    assert.equal(events.filter(e => e.type === "tool.rejected").length, 2);
+    assert.equal(calls, 2, "the second no-progress argument rejection reaches Recovery without an extra model retry");
     assert.equal(events.some(e => e.type === "terminal.delivery_committed"), false);
   } finally { await database.close(); }
 }));
@@ -419,8 +418,7 @@ for (const scenario of [{ format: "html", failed: false }, { format: "csv", fail
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
           mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal, evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-          taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "analysis", requiresExecution: true,
-            deliverables: [{ targetId: "report", purpose: goal, expectedArtifactCount: 1, action: "create", kind: format === "html" ? "html" : format === "csv" ? "spreadsheet" : "document", format, surface: "workspace_artifact" }] },
+          taskIntent: { deliverables: [{ targetId: "report", purpose: goal, kind: format === "html" ? "html" : format === "csv" ? "spreadsheet" : "document" }] },
         } }] };
         if (!wrote) { wrote = true; writes++; return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "write", name: "computer_write_file", arguments: { path, content: format === "html" ? html : "收入,成本\n800,520\n", deliveryTargetId: "report" } }] }; }
         return { content: `Here is ${path}. ${failed ? "The optional browser rendering check failed." : "Browser rendering has not been checked."}`, finishReason: "stop", toolCalls: [] };

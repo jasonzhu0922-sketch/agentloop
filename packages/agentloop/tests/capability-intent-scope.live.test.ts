@@ -7,9 +7,12 @@ import { RunService } from "../src/runtime/run-service.ts";
 import { LlmProviderRegistry } from "../src/runtime/provider-registry.ts";
 import { AppDatabase } from "../src/storage/database.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
-import { ModelPlanner } from "../src/planning/planner.ts";
+import { GoalExecutionPlanner } from "../src/planning/goal-execution.ts";
+import { admitPlan } from "../src/planning/admission.ts";
+import { createRuntimeResult } from "../src/runtime/runtime-result.ts";
+import { prepareAssessmentResultSet } from "../src/runtime/result-assessment.ts";
 import { ModelStepAssessor } from "../src/planning/assessor.ts";
-import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
+import { createCanonicalRunState, bindCanonicalPlan, startCanonicalStep } from "../src/runtime/canonical-run-state.ts";
 import { understandTask } from "../src/runtime/task-intent.ts";
 import { AppError } from "../src/shared/errors.ts";
 import type { TaskSpec, PlanProposal, StepAssessmentInput } from "../src/planning/contracts.ts";
@@ -34,6 +37,7 @@ for (const fixture of fixtures) {
     const database = new AppDatabase(":memory:");
     let capturedTask: TaskSpec | undefined;
     let capturedPlan: PlanProposal | undefined;
+    let planningError: unknown;
     const stop = new AppError("PLANNING_ERROR", "Scope probe stops before execution", 422);
     try {
       const skills = new SkillService(database);
@@ -49,20 +53,31 @@ for (const fixture of fixtures) {
         modelFactory: () => model,
         plannerFactory: plannerModel => ({ async plan(task, signal, emit) {
           capturedTask = task;
-          capturedPlan = await new ModelPlanner(plannerModel).plan(task, signal, emit);
+          try { capturedPlan = await new GoalExecutionPlanner(plannerModel).plan(task, signal, emit); }
+          catch (error) { planningError = error; throw error; }
           throw stop;
         } }),
       });
       // RunService may return a persisted failed Run or throw during startup;
       // neither is the semantic verdict. Require that the real Planner ran.
-      try { await runs.executeConversation("owner", fixture.input, { allowDangerousTools: true }); }
-      catch (error) { assert.match(String(error), /Scope probe stops before execution/); }
+      try {
+        const run = await runs.executeConversation("owner", fixture.input, { allowDangerousTools: true });
+        if (!capturedTask) {
+          const events = await runs.events("owner", run.id);
+          assert.fail(JSON.stringify({ status: run.status, error: run.errorCode,
+            last: events.slice(-6).map(event => event.type),
+            question: (await runs.currentHumanLoop("owner", run.id))?.prompt,
+            rejections: events.filter(event => event.type === "conversation.turn.resolution_rejected").map(event => event.data.feedback) }));
+        }
+      }
+      catch (error) { if (!String(error).includes("Scope probe stops before execution")) throw error; }
+      if (!capturedPlan && planningError) throw planningError;
       assert.ok(capturedTask && capturedPlan, "the probe must reach a real Outcome Plan before its execution stop");
       const resolution = capturedTask.canonicalState.intent.turnResolution!;
       const scope = JSON.stringify({ effectiveGoal: resolution.effectiveGoal, constraints: resolution.userConstraints,
         deliverables: resolution.taskIntent.deliverables });
       const planScope = JSON.stringify({ goal: capturedPlan.goal, steps: capturedPlan.steps.map(step => ({
-        objective: step.objective, requiredFacts: step.requiredFacts, criteria: step.successCriteria,
+        objective: step.objective, criteria: step.successCriteria,
       })) });
       const report = { input: fixture.input, resolution, proposal: capturedPlan };
       if (outputDirectory) {
@@ -92,23 +107,32 @@ for (const explicitlyRequested of [false, true]) {
     const expandedGoal = "列出退休审批、养老金、专家养老金、制度附件、离司签证单、在职证明和意外险材料。";
     const canonicalState = createCanonicalRunState({ runId: "scope-assessment", userInput,
       understanding: understandTask({ objective: expandedGoal }), now: 1 });
-    const input: StepAssessmentInput = {
-      runId: canonicalState.runId, planId: "scope-plan", canonicalState, attempt: 1, assessmentProfile: "result_judged",
-      step: { id: "list", kind: "leaf", position: 0, status: "running", objective: expandedGoal,
-        dependencies: [], skillIds: [], requiredCapabilities: [], requiredFacts: [], refinementState: "not_refinable",
-        executionBinding: { schema: "agentloop.stepExecutionBinding/v1", requiredCapabilities: [], resolvedToolNames: [],
-          evidenceProducers: [], sourceKinds: [], sideEffect: "none", evidenceKinds: [], targetIds: [] },
+    const plan = admitPlan({ runId: canonicalState.runId, canonicalState, availableSkills: [], availableTools: [],
+      availableToolNames: new Set<string>(), proposal: { goal: expandedGoal, selectedSkillIds: [], steps: [{
+        id: "list", objective: expandedGoal, dependencies: [], skillIds: [], requiredCapabilities: [], targetIds: [],
         successCriteria: [
           { id: "retirement-list", description: "列出退休场景完整材料清单。", source: "planner", verification: "model_judged", blocking: true },
           { id: "catalog-extras", description: "清单必须包括在职证明和意外险材料。", source: "planner", verification: "model_judged", blocking: true },
-        ] },
+        ] }] } });
+    const step = plan.steps[0]!;
+    const scope = { runId: canonicalState.runId, planId: plan.id, stepId: step.id };
+    const resultRecord = createRuntimeResult({ kind: "tool",
+      producer: { ...scope, actionId: "read-config", toolCallId: "configuration", toolName: "read_material_configuration" },
+      value: { company_variant: "standard", scenarios: {
+        retirement: { materials: ["退休审批表", "养老金申领表", "专家养老金报告", "自付费方案告知书", "离司签证单"] },
+        employment_certificate: { materials: ["在职证明"] }, accident_insurance: { materials: ["意外险表单"] },
+      } }, publication: { status: "committed" } });
+    const evidence = { toolCallId: "configuration", toolName: "read_material_configuration", resultRef: resultRecord.ref,
+      result: resultRecord.payload.content, isError: false, invocationStatus: "completed" as const, operationStatus: "succeeded" as const };
+    const resultSet = await prepareAssessmentResultSet({ repository: { readAuthorized: async () => resultRecord } as any,
+      scope, evidence: [evidence], budgetCharacters: 64000 });
+    const input: StepAssessmentInput = {
+      resultSet,
+      runId: canonicalState.runId, planId: plan.id, attempt: 1, assessmentProfile: "result_judged",
+      canonicalState: startCanonicalStep(bindCanonicalPlan(canonicalState, plan, 2), step.id, 3), step,
       skills: [], evidence: {
         candidateOutput: "退休场景完整材料清单：退休审批表、养老金申领表、专家养老金报告、自付费方案告知书、离司签证单。",
-        modelSteps: 1, toolCalls: [{ toolCallId: "configuration", toolName: "read_material_configuration", isError: false,
-          result: JSON.stringify({ company_variant: "standard", scenarios: {
-            retirement: { materials: ["退休审批表", "养老金申领表", "专家养老金报告", "自付费方案告知书", "离司签证单"] },
-            employment_certificate: { materials: ["在职证明"] }, accident_insurance: { materials: ["意外险表单"] },
-          } }) }],
+        modelSteps: 1, toolCalls: [evidence],
       },
     };
     const result = await new ModelStepAssessor(model).assess(input);

@@ -1,0 +1,283 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { AppDatabase } from '../src/storage/database.ts';
+import { RunService } from '../src/runtime/run-service.ts';
+import { SkillService } from '../src/skills/skill-service.ts';
+import { PlanRepository } from '../src/planning/plan-repository.ts';
+import { RuntimeActionRepository } from '../src/runtime/runtime-action-repository.ts';
+import { RuntimeResultRepository } from '../src/runtime/runtime-result-repository.ts';
+import { CanonicalRunStateRepository } from '../src/runtime/canonical-run-state-repository.ts';
+import { ModelPlanner } from '../src/planning/planner.ts';
+import { createCanonicalRunState } from '../src/runtime/canonical-run-state.ts';
+import { createRunPlanningState } from '../src/planning/progressive-plan.ts';
+import { understandTask } from '../src/runtime/task-intent.ts';
+import { parseWorkTransition, skillTransitionProposal, WORK_TRANSITION_TOOL } from '../src/planning/work-transition.ts';
+import { createCapabilityGrant } from '../src/runtime/capability-grant.ts';
+import { ToolRegistry } from '../src/tools/tool-registry.ts';
+import { runAgentLoop } from '../src/runtime/agent-loop.ts';
+import { reconstructRecoveryTranscript } from '../src/runtime/recovery-transcript.ts';
+import { TEST_MODEL_LIMITS, approvingTestAssessor } from './runtime-test-helpers.ts';
+import type { RuntimeTool } from '../src/tools/tool-registry.ts';
+import type { ModelResponse } from '../src/runtime/contracts.ts';
+
+const goal = 'Use finance to report the amount for the current scope.';
+const options = { maxRounds: 4, maxPlanningCalls: 8, maxStepExecutions: 8 };
+const call = (id: string, name: string, args: unknown): ModelResponse => ({ content: '', finishReason: 'tool_calls', toolCalls: [{ id, name, arguments: args }] });
+function resolver() { return call('resolve', 'resolve_conversation_turn', {
+  mode: 'execute', relation: 'new_goal', inputMode: 'none', effectiveGoal: goal,
+  taskIntent: { operation: 'analysis' },
+  evidenceStrategy: 'source_grounded', sourceBinding: { mode: 'none', visibleDirectoryIds: [] }, userConstraints: [],
+  memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [{ kind: 'tool_source', reference: 'finance' }],
+}); }
+function finance(read: () => void): RuntimeTool {
+  return { name: 'finance_query', description: 'Read approved amount', inputSchema: { type: 'object' }, effect: 'read', replaySafe: true,
+    capabilities: [{ id: 'finance.read', category: 'read', producesEvidenceKinds: ['source_summary'] }], source: { id: 'finance', transport: 'mcp',  },
+    parse: value => value, execute: async () => { read(); return { amount: 42,
+      evidenceReceipt: { schema: 'agentloop.toolEvidenceReceipt/v1', evidenceKinds: { satisfied: ['source_summary'], caveated: [], failed: [] } } }; } };
+}
+
+test('control requests contain only model decisions and reject redundant authority or selections', () => {
+  assert.equal(WORK_TRANSITION_TOOL.name, 'request_work_transition');
+  for (const value of [{ kind: 'select_skills', skillIds: ['a', 'a'] }, { kind: 'select_skills', skillIds: [] },
+    { kind: 'replan', reason: '' }, { kind: 'replan', reason: 'split', planVersion: 2 }]) assert.throws(() => parseWorkTransition(value));
+  assert.deepEqual(parseWorkTransition({ kind: 'replan', reason: 'split a real dependency' }), { kind: 'replan', reason: 'split a real dependency' });
+});
+
+test('streaming mixed control/write batch has no effect or unfinished native checkpoints', async () => {
+  let effects = 0, turns = 0, transitions = 0; const events: any[] = [];
+  const grant = createCapabilityGrant({ actorUserId: 'owner', runId: 'stream-run', depth: 0, allowedToolNames: ['write'], allowedSkillIds: [] });
+  const basis = { canonical: { stateId: 'state', runId: grant.runId, intentId: 'intent', revision: 1 }, planVersion: 1, stepId: 'step' };
+  const result = await runAgentLoop({ runId: grant.runId, input: 'do work', maxSteps: 4, systemPrompt: 'Use controls separately', grant,
+    tools: new ToolRegistry([{ name: 'write', description: 'write', inputSchema: { type: 'object' }, replaySafe: false,
+      parse: x => x, execute: async () => { effects++; return {}; } }]),
+    workTransition: { currentBasis: () => basis, apply: async () => { transitions++; } },
+    model: { limits: TEST_MODEL_LIMITS, complete: async () => { throw new Error('stream required'); },
+      streamComplete: async (_request, sink) => { turns++;
+        if (turns === 1) {
+          const calls = [{ id: 'write', name: 'write', arguments: {} }, { id: 'control', name: WORK_TRANSITION_TOOL.name, arguments: { kind: 'replan', reason: 'split' } }];
+          for (const [index, value] of calls.entries()) await sink({ type: 'tool_call_ready', index, ...value });
+          return { content: '', finishReason: 'tool_calls', toolCalls: calls };
+        }
+        return { content: 'done', finishReason: 'stop', toolCalls: [] };
+      } }, emit: async event => { events.push(event); } });
+  assert.equal(result.output, 'done'); assert.equal(effects, 0); assert.equal(transitions, 0);
+  assert.equal(events.filter(e => e.type === 'assistant.tool_call.committed').length, 0);
+  assert.equal(events.filter(e => e.type === 'work.transition.rejected').length, 1);
+});
+
+for (const mode of ['skill', 'skill_twice', 'skill_pair', 'graph', 'graph_sibling_result', 'no_progress', 'revoked', 'skill_revoked', 'prior_failure', 'stale', 'rollback'] as const) test(`RunService work transition: ${mode}`, async () => {
+  const directory = mode === 'skill_twice' ? await mkdtemp(join(tmpdir(), 'goal-transition-reopen-')) : undefined;
+  const filename = directory ? join(directory, 'state.sqlite') : ':memory:';
+  let db = new AppDatabase(filename); let reads = 0, requested = false, loads = 0, planning = 0, sawExact = false;
+  try {
+    const skills = new SkillService(db);
+    const skill = await skills.create('owner', { name: 'explain-finance', description: 'Explain approved finance observations', instructions: 'Explain the observed amount. Never repeat the finance query.' });
+    const otherSkill = await skills.create('owner', { name: 'summarize-finance', description: 'Summarize observations', instructions: 'Use the already observed finance Result.' });
+    let policies = 0, repeated = false, skillRevoked = false;
+    const resolveSkills = skills.resolveForConversation.bind(skills);
+    skills.resolveForConversation = async owner => (await resolveSkills(owner)).filter(item => !skillRevoked || item.id !== skill.id);
+    const canonical = new CanonicalRunStateRepository(db);
+    let rollbackInjected = false;
+    if (mode === 'rollback') {
+      const original = CanonicalRunStateRepository.prototype.commit;
+      CanonicalRunStateRepository.prototype.commit = async function(input) {
+        if (input.reason === 'plan_revised' && !rollbackInjected) { rollbackInjected = true; throw new Error('Injected canonical commit failure'); }
+        return original.call(this, input);
+      };
+      (db as any).__restore = () => { CanonicalRunStateRepository.prototype.commit = original; };
+    }
+    const runs = new RunService({ database: db, skills, executionLimits: options, assessmentMode: 'model', assessorFactory: () => approvingTestAssessor(),
+      tools: [finance(() => reads++), ...(mode === 'graph' ? [{
+        ...finance(() => assert.fail('Unselected business tool executed')), name: 'inventory_query',
+        source: { id: 'inventory', transport: 'mcp' as const },
+        capabilities: [{ id: 'inventory.read', category: 'read' as const }],
+      }] : [])],
+      toolExecutionPlugins: [{ id: 'live', version: '1', evaluate: input => {
+        if (input.tool.name === WORK_TRANSITION_TOOL.name && mode === 'skill_revoked' && ++policies >= 2) skillRevoked = true;
+        if (input.tool.name === WORK_TRANSITION_TOOL.name && mode === 'revoked' && ++policies >= 2)
+          return { decision: 'deny', code: 'REVOKED', reason: 'Current Agent authorization revoked' };
+        return { decision: 'allow' };
+      } }],
+      modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+        if (request.runId.startsWith('conversation-turn:')) return resolver();
+        if (request.tools.some(tool => tool.name === 'select_methods')) {
+          // Start with the requested finance source alone. The later transition
+          // deliberately adopts a workflow only after observing the Result.
+          assert.ok(request.runtimeContext?.content.includes(skill.id));
+          assert.ok(request.runtimeContext?.content.includes(otherSkill.id));
+          return call('initial-methods', 'select_methods', { skillIds: [], capabilityIds: [] });
+        }
+        const currentRunId = (await db.prepare("SELECT * FROM runs WHERE status = 'running'").get())!.id;
+        if (request.tools.some(tool => tool.name === 'submit_outcome_plan')) {
+          planning++;
+          const rows = await new PlanRepository(db).listByRun(currentRunId);
+          const refs = await new RuntimeResultRepository(db).listPlanResults({ runId: currentRunId, planId: rows[0]!.id, actorUserId: 'owner' });
+          if (mode === 'graph_sibling_result') assert.ok((request.runtimeContext?.content ?? '').includes(refs[0]!.ref.resultId),
+            'the planner can select a validated sibling Result before it has leaf read authority');
+          return call('plan', 'submit_outcome_plan', { schema: 'agentloop.planDraft/v2', shape: 'pipeline', leaves: [
+            { key: 'interpret', objective: 'Interpret the already observed finance amount', role: 'fact_acquisition', targetIds: [],
+              execution: { kind: 'capabilities', capabilityIds: ['finance.read'] }, inputs: [{ kind: 'result', id: refs[0]!.ref.resultId }] },
+            { key: 'answer', objective: goal, role: 'deliver', targetIds: ['answer'], dependsOn: ['interpret'],
+              execution: { kind: 'capabilities', capabilityIds: ['finance.read'] }, inputs: [{ kind: 'result', id: refs[0]!.ref.resultId }] },
+          ] });
+        }
+        if (mode === 'graph' && (await runs.events('owner', currentRunId)).some(e => e.type === 'work.transition.applied')) {
+          assert.ok(request.tools.some(tool => tool.name === 'finance_query'));
+          assert.ok(request.tools.some(tool => tool.name === 'computer_read_file'), 'authorized base operations remain available');
+          assert.equal(request.tools.some(tool => tool.name === 'inventory_query'), false,
+            'a fixed admitted method does not inherit unrelated business tools after a graph transition');
+        }
+        if (!reads) return call('read', 'finance_query', {});
+        if (!requested) {
+          requested = true;
+          if (mode === 'prior_failure') {
+            const run = (await db.prepare("SELECT * FROM runs WHERE status = 'running'").get())!;
+            const plan = (await new PlanRepository(db).listByRun(run.id))[0]!;
+            const action = await new RuntimeActionRepository(db).dispatch({ runId: run.id, planId: plan.id, stepId: plan.steps[0]!.id,
+              kind: 'tool_call',  deadlineMs: 10000, metadata: { toolName: 'external_write' } });
+            await db.prepare("UPDATE runtime_actions SET state = 'failed' WHERE id = ?").run(action.id);
+          }
+          if (mode === 'stale') {
+            const state = await canonical.get(currentRunId);
+            await canonical.commit({ expectedRevision: state.revision, state: { ...state, revision: state.revision + 1 }, reason: 'fixture_revision' });
+          }
+        const transition = ['graph', 'graph_sibling_result', 'no_progress'].includes(mode) ? { kind: 'replan', reason: 'Interpret then hand the result to delivery' }
+            : { kind: 'select_skills', skillIds: mode === 'skill_pair' ? [skill.id, otherSkill.id] : [skill.id] };
+          return call('transition', WORK_TRANSITION_TOOL.name, { ...transition,
+            ...(mode === 'graph' ? { _agentloopContext: { decision: { target: 'Interpret and deliver the finance amount', progress: 'The source result is available',
+              remaining: 'Plan the handoff', purpose: 'Replan the dependency graph', evidence: ['read'], disposition: 'retain' } } } : {}) });
+        }
+        const events = await runs.events('owner', currentRunId);
+        const transitioned = events.some(e => e.type === 'work.transition.applied');
+        if (transitioned && (mode === 'skill' || mode === 'skill_twice' && !repeated)) {
+          assert.ok(request.runtimeContext?.content.includes(skill.instructions));
+          assert.ok(!request.runtimeContext?.content.includes(otherSkill.instructions));
+        }
+        if (mode === 'skill_twice' && transitioned && !repeated) { repeated = true; return call('second-skill', WORK_TRANSITION_TOOL.name, { kind: 'select_skills', skillIds: [otherSkill.id] }); }
+        if (mode === 'no_progress' && transitioned && !repeated) { repeated = true; return call('repeat-plan', WORK_TRANSITION_TOOL.name, { kind: 'replan', reason: 'Same graph without new observations' }); }
+        if (['skill_pair', 'skill_twice'].includes(mode) && transitioned && loads === 0) {
+          assert.ok(!request.runtimeContext?.content.includes(skill.instructions), 'no implicit activation across a new multi-Skill scope');
+          assert.ok(!request.runtimeContext?.content.includes(otherSkill.instructions));
+          loads++; return call('fresh-load', 'load_skill', { name: skill.id });
+        }
+        if (transitioned) sawExact ||= request.messages.some(message => message.role === 'tool' && message.name === 'finance_query' && message.content.includes('42'))
+          || JSON.stringify(request.runtimeContext).includes('42');
+        return { content: 'The amount for the requested scope is 42.', finishReason: 'stop', toolCalls: [] };
+      } }) });
+    let start: { id: string };
+    try { start = await runs.executeConversation('owner', goal); } catch (error) {
+      if (!['rollback', 'stale'].includes(mode)) throw error;
+      start = { id: String((await db.prepare('SELECT id FROM runs').get())!.id) };
+    }
+    await runs.whenRunIdle(start.id);
+    const events = await runs.events('owner', start.id);
+    const errors = events.filter(e => /reject|fail/.test(e.type));
+    const transitions = events.filter(e => e.type === 'work.transition.applied');
+    const plan = (await new PlanRepository(db).listByRun(start.id))[0]!;
+    assert.equal(reads, 1);
+    if (['revoked', 'skill_revoked', 'stale', 'rollback'].includes(mode)) {
+      assert.equal(transitions.length, 0, JSON.stringify(errors)); assert.equal(plan.version, 1);
+      if (!['rollback', 'stale'].includes(mode)) assert.ok(events.some(e => e.type === 'work.transition.rejected'));
+      assert.equal((await db.prepare('SELECT * FROM recovery_result_handoffs').all()).length, 0);
+      assert.equal((await new RuntimeActionRepository(db).list(start.id)).filter(action => action.metadata.toolName === WORK_TRANSITION_TOOL.name).length, 0);
+    } else {
+      assert.equal(transitions.length, mode === 'skill_twice' ? 2 : 1, JSON.stringify(errors)); assert.equal(plan.version, mode === 'skill_twice' ? 3 : 2);
+      assert.equal((await runs.get('owner', start.id)).status, 'completed', JSON.stringify(errors));
+      assert.equal(sawExact, true); assert.equal(loads, ['skill_pair', 'skill_twice'].includes(mode) ? 1 : 0); assert.equal(planning, ['graph', 'graph_sibling_result'].includes(mode) ? 1 : mode === 'no_progress' ? 2 : 0);
+      if (mode === 'no_progress') assert.ok(events.some(e => e.type === 'work.transition.rejected' && String(e.data.reason).includes('Identical work graph')));
+      assert.ok(plan.steps.some(step => step.retiredAt !== undefined && step.status !== 'completed'));
+      for (const step of plan.steps.filter(step => step.retiredAt === undefined)) {
+        const rebuilt = reconstructRecoveryTranscript({ userInput: goal, stepId: step.id, events });
+        assert.ok(rebuilt.toolCallUsage?.some(item => item.toolCallId === 'read'));
+        assert.equal(rebuilt.toolEvidence.filter(item => item.toolName === 'finance_query').length, 1);
+      }
+    }
+    const autoLoads = events.filter(e => e.type === 'tool.planned' && e.data.toolName === 'load_skill' && e.data.runtimeOwned);
+    assert.equal(autoLoads.length, ['skill', 'skill_twice', 'prior_failure'].includes(mode) ? 1 : 0);
+    if (autoLoads.length) {
+      const load = autoLoads[0]!;
+      assert.equal(load.data.skillId, skill.id);
+      const commit = events.find(e => e.type === 'tool.result_committed' && e.data.toolCallId === load.data.toolCallId)!;
+      const activated = events.find(e => e.type === 'skill.activated' && e.data.toolCallId === load.data.toolCallId)!;
+      const firstRequest = events.find(e => e.type === 'model.request.started' && e.seq > transitions[0]!.seq)!;
+      assert.ok(transitions[0]!.seq < load.seq && load.seq < commit.seq && commit.seq < activated.seq && activated.seq < firstRequest.seq);
+    }
+    const actions = await new RuntimeActionRepository(db).list(start.id);
+    assert.equal(actions.filter(action => action.metadata.toolName === 'finance_query').length, 1);
+    if (directory) {
+      const originalResult = actions.find(action => action.metadata.toolName === 'finance_query')!.resultRef!;
+      await runs.closeRunEvents();
+      await db.close(); db = new AppDatabase(filename);
+      const reloaded = await new PlanRepository(db).get(plan.id);
+      const consumer = reloaded.steps.find(step => step.retiredAt === undefined)!;
+      const restored = await new RuntimeResultRepository(db).readAuthorized({ runId: start.id, planId: plan.id, stepId: consumer.id, actorUserId: 'owner', resultId: originalResult });
+      assert.equal(restored!.ref.resultId, originalResult); assert.ok(restored!.payload.content.includes('42'));
+      assert.equal((await new CanonicalRunStateRepository(db).get(start.id)).plan!.version, 3);
+      assert.equal((await new RuntimeActionRepository(db).list(start.id)).filter(action => action.metadata.toolName === 'finance_query').length, 1);
+    }
+  } finally { (db as any).__restore?.(); await db.close(); if (directory) await rm(directory, { recursive: true, force: true }); }
+});
+
+test('Skill scope replacement retains completed facts and rewires unfinished descendants without losing requirements', () => {
+  const done: any = { id: 'done', status: 'completed', skillIds: ['old'], dependencies: [] };
+  const active: any = { id: 'active', kind: 'task', status: 'running', role: 'deliver', objective: 'deliver', dependencies: ['done'], skillIds: [],
+    requiredCapabilities: [], sourceConstraint: { requiredToolSourceIds: ['finance'] },
+    executionBinding: { targetIds: ['answer'], inputResultRefs: [], executionContexts: [{ namespace: 'app', key: 'rules', revision: 'r1' }] },
+    successCriteria: [{ id: 'delivery_target:answer', targetId: 'answer' }, { id: 'application-requirement', targetId: 'answer', description: 'Keep the original period', blocking: true }] };
+  const child: any = { ...active, id: 'child', status: 'pending', parentId: 'active', dependencies: ['active'] };
+  const plan: any = { goal, version: 1, selectedSkillIds: ['old'], steps: [done, active, child] };
+  const proposal = skillTransitionProposal({ plan, step: active, skillIds: ['new'], availableSkillIds: new Set(['new']), inputResults: [] });
+  assert.deepEqual(proposal.retainedStepIds, ['done']);
+  const replacement = proposal.steps.find(step => step.dependencies.includes('done'))!;
+  const descendant = proposal.steps.find(step => step.dependencies.includes(replacement.id))!;
+  assert.equal(descendant.parentId, replacement.id);
+  assert.deepEqual(replacement.sourceConstraint, active.sourceConstraint);
+  assert.deepEqual(replacement.executionContexts, active.executionBinding.executionContexts);
+  assert.deepEqual(replacement.successCriteria.map(c => c.id), ['application-requirement']);
+  assert.deepEqual(done, plan.steps[0]); assert.equal(active.status, 'running');
+  assert.throws(() => skillTransitionProposal({ plan, step: active, skillIds: ['revoked'], availableSkillIds: new Set(['new']), inputResults: [] }));
+  assert.throws(() => skillTransitionProposal({ plan, step: { ...active, skillIds: ['new'] }, skillIds: ['new'], availableSkillIds: new Set(['new']), inputResults: [] }));
+});
+
+
+test('a committed carry is recoverable before the replacement Step starts, with quotas and no sibling leakage', () => {
+  const events: any[] = [
+    { seq: 1, type: 'plan.step.started', data: { stepId: 'original' } },
+    { seq: 2, type: 'recovery.work_products_carried', data: { stepId: 'replacement', messages: [{ role: 'user', content: 'original goal' }],
+      toolEvidence: [{ toolCallId: 'failed', toolName: 'query', result: 'source rejected query', isError: true }], events: [],
+      toolCallUsage: [{ toolCallId: 'read', toolName: 'query' }, { toolCallId: 'failed', toolName: 'query' }],
+      outputBudgetState: { shrinkCount: 2, consecutiveTruncations: 1 } } },
+    { seq: 3, type: 'recovery.work_products_carried', data: { stepId: 'sibling', messages: [{ role: 'user', content: 'private sibling' }], toolEvidence: [], events: [] } },
+  ];
+  const recovered = reconstructRecoveryTranscript({ userInput: goal, stepId: 'replacement', events });
+  assert.deepEqual(recovered.toolCallUsage?.map(item => item.toolCallId), ['read', 'failed']);
+  assert.deepEqual(recovered.facts.outputBudgetState, { shrinkCount: 2, consecutiveTruncations: 1 });
+  assert.equal(recovered.toolEvidence[0]!.isError, true);
+  assert.ok(!JSON.stringify(recovered).includes('private sibling'));
+});
+
+
+test('on-demand planning previews the current provisional Round without asking the model to redeclare its scope', async () => {
+  const state = createCanonicalRunState({ runId: 'provisional-work', userInput: goal,
+    executionProtocol: { orchestration: 'goal-execution-v1', planningDraft: 'v2', stepCandidateControl: false },
+    planningState: createRunPlanningState({ ...options, policy: 'progressive-v1', executionIsolation: 'exclusive-storage-v1' }),
+    understanding: understandTask({ objective: goal, evidenceDemand: 'source_grounded', resolvedTaskIntent: {
+      schema: 'agentloop.conversationTaskIntent/v1', operation: 'analysis', requiresExecution: true,
+      deliverables: [{ targetId: 'answer', purpose: goal, expectedArtifactCount: 1, action: 'none', kind: 'none', surface: 'conversation' }],
+    } }) });
+  let calls = 0;
+  const proposal = await new ModelPlanner({ limits: TEST_MODEL_LIMITS, complete: async () => {
+    calls++; return call('local-graph', 'submit_outcome_plan', { schema: 'agentloop.planDraft/v2', shape: 'single_leaf', leaves: [{
+      key: 'observe', objective: 'Read one bounded finance observation', role: 'fact_acquisition', targetIds: [],
+      execution: { kind: 'capabilities', capabilityIds: ['finance.read'] }, receipts: ['source_summary'],
+    }] });
+  } }).plan({ runId: state.runId, canonicalState: state, planningPurpose: 'work_transition', planAdmissionPolicy: 'progressive-v1',
+    availableSkills: [], availableToolNames: ['finance_query'], availableTools: [finance(() => {})],
+    workTransitionScope: { schema: 'agentloop.roundScope/v2', kind: 'exploration', supportsTargetIds: ['answer'],
+      purpose: 'Observe before selecting a final analysis', completionBoundary: 'A usable finance observation', continuation: 'Interpret and deliver', stopCondition: 'One observation is sufficient' } });
+  assert.equal(calls, 1); assert.deepEqual(proposal.steps[0]!.targetIds ?? [], []);
+  assert.equal(state.targets.answer!.status, 'open');
+});

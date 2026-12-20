@@ -15,11 +15,12 @@ export function executionActivities(events, commandEvidence = {}) {
   const skillNameByToolCallId = new Map();
   for (const event of Array.isArray(events) ? events : []) {
     const data = recordValue(event?.data) || {};
-    if (event.type === "planning.skills.selected" && Array.isArray(data.skills)) {
-      for (const item of data.skills) {
-        const skill = recordValue(item);
-        const name = stringValue(skill?.id) || stringValue(skill?.name);
-        if (name) upsertSkill(skills, name, "selected", event.seq || 0);
+    if (event.type === "plan.admitted" && Array.isArray(data.steps)) {
+      for (const step of data.steps) {
+        for (const id of Array.isArray(step?.skillIds) ? step.skillIds : []) {
+          const name = stringValue(id);
+          if (name) upsertSkill(skills, name, "selected", event.seq || 0);
+        }
       }
     }
     if (event.type === "plan.step.started") {
@@ -40,9 +41,9 @@ export function executionActivities(events, commandEvidence = {}) {
     }
     const args = recordValue(data.arguments);
     if (toolName === "load_skill") {
-      const argumentName = stringValue(args?.name);
-      if (argumentName) skillNameByToolCallId.set(toolCallId, argumentName);
-      const skillName = argumentName || skillNameByToolCallId.get(toolCallId);
+      // Runtime preparation carries the admitted ID even when the loader argument is a short name.
+      const skillName = stringValue(data.skillId) || skillNameByToolCallId.get(toolCallId) || stringValue(args?.name);
+      if (skillName) skillNameByToolCallId.set(toolCallId, skillName);
       const previous = skillName ? skills.get(skillName) : undefined;
       if (skillName) {
         upsertSkill(skills, skillName, toolStatus(event.type, previous?.status || "queued"), event.seq || 0, toolCallId);

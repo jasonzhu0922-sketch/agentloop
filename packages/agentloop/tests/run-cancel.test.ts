@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { ModelAdapter, ModelInvocation, ModelResponse } from "../src/runtime/contracts.ts";
 import { RunService } from "../src/runtime/run-service.ts";
+import { CanonicalRunStateRepository } from "../src/runtime/canonical-run-state-repository.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
 import { AppDatabase } from "../src/storage/database.ts";
 import { AppError } from "../src/shared/errors.ts";
@@ -47,7 +48,7 @@ test("RunService cancels an active async model turn", async () => {
   }
 });
 
-test("a HIL continuation retains the same Run cancellation authority for its resumed model turn", { timeout: 5000 }, async () => {
+for (const source of ["button", "steer", "failed commit"] as const) test(`HIL continuation cancellation follows the committed outcome: ${source}`, { timeout: 5000 }, async () => {
   const database = new AppDatabase(":memory:");
   let release!: () => void;
   let started!: () => void;
@@ -59,7 +60,11 @@ test("a HIL continuation retains the same Run cancellation authority for its res
   try {
     const runs = new RunService({ database, skills: new SkillService(database),
       plannerFactory: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
-      modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (_request, signal) => {
+      modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (invocation, signal) => {
+        if (invocation.tools.some(tool => tool.name === "submit_run_input_decision")) {
+          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "stop", name: "submit_run_input_decision",
+            arguments: { kind: "cancel", explanation: "用户要求提前结束。" } }] };
+        }
         if (++calls === 1) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "ask", name: "request_human_loop", arguments: {
           kind: "confirmation", title: "Confirm scope", prompt: "Continue this scope?", rationale: "User choice required", evidenceRefs: [],
           responseSchema: { type: "confirm", acceptLabel: "Continue", rejectLabel: "Stop" }, resume: { mode: "continue_step" },
@@ -78,18 +83,101 @@ test("a HIL continuation retains the same Run cancellation authority for its res
     assert.ok(request);
     await runs.respondHumanLoop(owner.user.id, run.id, request.id, true, request.revision);
     await resumed;
-    const cancelled = await runs.cancel(owner.user.id, run.id);
+    if (source === "failed commit") {
+      await database.exec("CREATE TRIGGER deny_cancel BEFORE INSERT ON run_outcomes BEGIN SELECT RAISE(ABORT, 'test write failure'); END");
+    }
+    if (source !== "button") {
+      await runs.submitInput(owner.user.id, run.id, { requestId: "stop-once", text: "那算了，你提前结束吧" });
+    } else {
+      await runs.cancel(owner.user.id, run.id);
+    }
     // Release even a broken, unregistered continuation so the assertion cannot hang.
     release();
     await done;
-    assert.equal(cancelled.status, "cancelled");
-    assert.equal(abortObserved, true);
+    await runs.whenRunIdle(run.id);
+    const cancelled = await runs.get(owner.user.id, run.id);
     const events = await runs.events(owner.user.id, run.id);
+    const state = await new CanonicalRunStateRepository(database).get(run.id);
+    if (source === "failed commit") {
+      assert.equal(cancelled.status, "running");
+      assert.equal(state.terminal, undefined);
+      assert.equal((await runs.inputMessages(owner.user.id, run.id))[0].status, "accepted");
+      assert.equal((await runs.recoveryForRun(owner.user.id, run.id)).state?.state, "waiting_recovery");
+      assert.ok(events.some(event => event.type === "human_loop.resume_failed"));
+      assert.ok(!events.some(event => event.type === "run.cancelled" || event.type === "run.input.decided"));
+      return;
+    }
+    assert.equal(state.terminal?.status, "cancelled");
+    assert.equal(cancelled.status, "cancelled");
+    assert.equal(cancelled.errorCode, "user_cancelled");
+    assert.equal(abortObserved, true);
+    assert.equal(calls, 2);
+    assert.equal((await runs.recoveryForRun(owner.user.id, run.id)).state, undefined);
+    assert.equal(await runs.currentHumanLoop(owner.user.id, run.id), undefined);
+    const outcomes = await database.prepare("SELECT status, reason_code FROM run_outcomes WHERE run_id = ?").all<{status: string; reason_code: string}>(run.id);
+    assert.deepEqual(outcomes.map(row => ({ ...row })), [{ status: "cancelled", reason_code: "user_cancelled" }]);
     assert.equal(events.find(event => event.type === "run.cancellation_requested")?.data.abortedActiveExecution, true);
-    await waitForEvent(runs, owner.user.id, run.id, "model.request.failed");
-    await waitForEvent(runs, owner.user.id, run.id, "human_loop.resume_failed");
-    assert.ok(!(await runs.events(owner.user.id, run.id)).some(event => event.type === "run.completed"));
+    assert.equal(events.filter(event => event.type === "run.cancelled").length, 1);
+    assert.deepEqual(events.filter(event => ["human_loop.resume_failed", "recovery.resume_interrupted", "run.failed", "run.completed"].includes(event.type)), []);
+    if (source === "steer") {
+      const [message] = await runs.inputMessages(owner.user.id, run.id);
+      assert.equal(message.status, "applied");
+      assert.equal(message.decision?.kind, "cancel");
+      assert.ok(events.find(event => event.type === "run.input.decided")!.seq < events.find(event => event.type === "run.cancelled")!.seq);
+    } else {
+      assert.ok(events.some(event => event.type === "model.request.failed"));
+    }
   } finally { release?.(); await database.close(); }
+});
+
+for (const resumed of [false, true]) test(`Steer during a tool batch preserves the in-flight receipt and stops the remaining work (resumed=${resumed})`, { timeout: 5000 }, async () => {
+  const database = new AppDatabase(":memory:");
+  let executions = 0, turns = 0;
+  const observed: string[] = [];
+  try {
+    const runs: RunService = new RunService({
+      database, skills: new SkillService(database), plannerFactory: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
+      planningExtensions: [{ name: "observer", beforePlanning: async () => ({ kind: "none" }),
+        afterOutcome: async outcome => { observed.push(outcome.status); } }],
+      tools: [{ name: "lookup", description: "Look up one record", inputSchema: { type: "object" },
+        executionMode: "exclusive", replaySafe: true, parse: value => value, execute: async context => {
+          executions++;
+          await runs.submitInput("owner", context.grant.runId, { requestId: "stop-batch", text: "那算了，你提前结束吧" });
+          return { receipt: "one-record" };
+        } }],
+      modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+        if (request.tools.some(tool => tool.name === "submit_run_input_decision")) return {
+          content: "", finishReason: "tool_calls", toolCalls: [{ id: "stop", name: "submit_run_input_decision",
+            arguments: { kind: "cancel", explanation: "用户要求结束查询。" } }],
+        };
+        turns++;
+        if (resumed && turns === 1) return { content: "", finishReason: "tool_calls", toolCalls: [{
+          id: "confirm", name: "request_human_loop", arguments: {
+            kind: "confirmation", title: "Confirm", prompt: "Query this scope?", rationale: "Choose scope", evidenceRefs: [],
+            responseSchema: { type: "confirm", acceptLabel: "Yes", rejectLabel: "No" }, resume: { mode: "continue_step" },
+          },
+        }] };
+        return { content: "", finishReason: "tool_calls", toolCalls: ["first", "second"].map(id => ({ id, name: "lookup", arguments: {} })) };
+      } }),
+    });
+    const run = await runs.start("owner", "Look up the selected records.");
+    await runs.whenRunIdle(run.id);
+    if (resumed) {
+      const request = await runs.currentHumanLoop("owner", run.id);
+      assert.ok(request);
+      await runs.respondHumanLoop("owner", run.id, request.id, true, request.revision);
+      await runs.whenRunIdle(run.id);
+    } else {
+      assert.deepEqual(observed, ["cancelled"]);
+    }
+    assert.equal((await runs.get("owner", run.id)).status, "cancelled");
+    assert.equal(executions, 1);
+    assert.equal(turns, resumed ? 2 : 1);
+    const events = await runs.events("owner", run.id);
+    assert.ok(events.some(event => event.type === "tool.result_committed" && event.data.toolCallId === "first"));
+    assert.equal(events.filter(event => event.type === "run.cancelled").length, 1);
+    assert.ok(!events.some(event => event.type === "human_loop.resume_failed" || event.type === "recovery.resume_interrupted"));
+  } finally { await database.close(); }
 });
 
 class AbortAwareBlockingModel implements ModelAdapter {

@@ -10,7 +10,7 @@ import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
 import { understandTask } from "../src/runtime/task-intent.ts";
 import { AutoApprovedStepAssessor } from "../src/planning/assessor.ts";
 import type { StepAssessmentInput } from "../src/planning/contracts.ts";
-import { TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
+import { approvingTestAssessor, TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
 
 const goal = "Explain the completed result.";
 
@@ -20,14 +20,14 @@ function resolverCall() {
       mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
       evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
       userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-      taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "analysis", requiresExecution: true, deliverables: [] },
+      taskIntent: { operation: "analysis" },
     },
   };
 }
 
 function planner() {
   return () => ({ plan: async () => ({
-    goal, selectedSkillIds: [], steps: [{ id: "answer", objective: goal, dependencies: [], skillIds: [],
+    goal, selectedSkillIds: [], steps: [{ id: "answer", objective: goal, targetIds: ["answer"], dependencies: [], skillIds: [],
       requiredCapabilities: [], successCriteria: [{ id: "answer", description: goal, source: "task" }] }],
   }) });
 }
@@ -35,17 +35,19 @@ function planner() {
 function model(onAssessment: () => void) {
   return {
     limits: TEST_MODEL_LIMITS,
-    complete: async (request: { runId: string; phase: string }) => {
+    complete: async (request: { runId: string; phase: string; tools?: readonly { name: string; inputSchema: any }[] }) => {
       if (request.runId.startsWith("conversation-turn:")) {
         return { content: "", finishReason: "tool_calls" as const, toolCalls: [resolverCall()] };
       }
       if (request.phase === "assessment") {
         onAssessment();
+        const schema = request.tools?.find(tool => tool.name === "submit_assessment")?.inputSchema as any;
+        const count = schema?.properties?.criteria?.minItems ?? 1;
         return { content: "", finishReason: "tool_calls" as const, toolCalls: [{
           id: "assessment", name: "submit_assessment", arguments: {
-            criteria: [{ criterionId: "answer", satisfied: true, rationale: "The answer is present.", evidenceRefs: ["candidateOutput"],
-              contractCheck: { status: "valid", rationale: "It evaluates the user request." } }],
-            skills: [], feedback: "", failedBoundary: null,
+            criteria: Array.from({ length: count }, () => ({ satisfied: true, rationale: "The answer is present.",
+              contractCheck: { status: "valid", rationale: "It evaluates the user request." } })),
+            feedback: "", repairPrerequisite: "existing_evidence",
           },
         }] };
       }
@@ -54,7 +56,7 @@ function model(onAssessment: () => void) {
   };
 }
 
-test("new Runs auto-approve the pre-terminal assessment without a model call", async () => {
+test("new Runs assess the result set with the model by default", async () => {
   const database = new AppDatabase(":memory:");
   try {
     let assessmentCalls = 0;
@@ -62,42 +64,42 @@ test("new Runs auto-approve the pre-terminal assessment without a model call", a
       modelFactory: () => model(() => { assessmentCalls += 1; }) });
     const run = await runs.executeConversation("owner", goal);
     assert.equal(run.status, "completed");
-    assert.equal(assessmentCalls, 0);
+    assert.equal(assessmentCalls, 1);
     const plan = await new PlanRepository(database).getByRun(run.id);
     const assessment = (await new PlanRepository(database).assessments(plan.id))[0];
-    assert.equal(assessment?.assessmentMethod, "rule");
-    assert.equal(assessment?.approvalPolicy, "auto_approve");
+    assert.equal(assessment?.assessmentMethod, "model");
+    assert.equal(assessment?.approvalPolicy, undefined);
     const events = await runs.events("owner", run.id);
     const assessed = events.find(event => event.type === "skill.compliance.assessed")!;
-    assert.equal(assessed.data.approvalPolicy, "auto_approve");
+    assert.equal(assessed.data.approvalPolicy, "assessed");
     assert.equal(assessed.data.skillQaPerformed, false);
     const candidate = events.find(event => event.type === "candidate.approved")!;
-    assert.equal(candidate.data.approvalPolicy, "auto_approve");
-    assert.equal(candidate.data.assessmentMethod, "rule");
+    assert.equal(candidate.data.approvalPolicy, "assessed");
+    assert.equal(candidate.data.assessmentMethod, "model");
     assert.equal(candidate.data.skillQaPerformed, false);
-    assert.equal((await new CanonicalRunStateRepository(database).get(run.id)).assessmentMode, "auto_approve");
+    assert.equal((await new CanonicalRunStateRepository(database).get(run.id)).assessmentMode, "model");
   } finally {
     await database.close();
   }
 });
 
-test("an injected assessor remains disabled until model mode is explicitly selected", async () => {
+test("the injected result assessor runs under the default model assessment policy", async () => {
   const database = new AppDatabase(":memory:");
   try {
     let assessmentCalls = 0;
     const runs = new RunService({ database, skills: new SkillService(database), plannerFactory: planner(),
-      assessorFactory: () => ({ assess: async () => { assessmentCalls += 1; throw new Error("must not assess"); } }),
-      modelFactory: () => model(() => { throw new Error("must not call the model assessor"); }) });
+      assessorFactory: () => ({ assess: async input => { assessmentCalls += 1; return approvingTestAssessor().assess(input); } }),
+      modelFactory: () => model(() => { throw new Error("injected assessor owns this test"); }) });
     const run = await runs.executeConversation("owner", goal);
     assert.equal(run.status, "completed");
-    assert.equal(assessmentCalls, 0);
-    assert.equal((await new CanonicalRunStateRepository(database).get(run.id)).assessmentMode, "auto_approve");
+    assert.equal(assessmentCalls, 1);
+    assert.equal((await new CanonicalRunStateRepository(database).get(run.id)).assessmentMode, "model");
   } finally {
     await database.close();
   }
 });
 
-test("automatic approval does not reinterpret missing artifact receipts as an assessment rejection", async () => {
+test("automatic approval requires the admitted contract to evaluate a file delivery fact", async () => {
   const input = {
     runId: "automatic-artifact", planId: "plan", attempt: 1, skills: [],
     step: { id: "artifact", executionBinding: {}, successCriteria: [{
@@ -105,11 +107,7 @@ test("automatic approval does not reinterpret missing artifact receipts as an as
     }] },
     evidence: { candidateOutput: "The artifact is ready.", toolCalls: [], modelSteps: 1 },
   } as unknown as StepAssessmentInput;
-  const assessment = await new AutoApprovedStepAssessor().assess(input);
-  assert.equal(assessment.approved, true);
-  assert.equal(assessment.approvalPolicy, "auto_approve");
-  assert.ok(assessment.skills.every(skill => skill.status === "not_assessed"));
-  assert.equal(assessment.criteria[0]?.satisfied, true);
+  await assert.rejects(new AutoApprovedStepAssessor().assess(input), /re-admission is required/);
 });
 
 test("model assessment remains available as a Run-pinned opt-in", async () => {

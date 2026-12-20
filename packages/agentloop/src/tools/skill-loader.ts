@@ -1,3 +1,4 @@
+import { builtinToolCapabilities } from "../planning/capability-catalog.ts";
 import { AppError, badRequest, notFound } from "../shared/errors.ts";
 import { requireRecord, requireString, requireStringArray } from "../shared/validation.ts";
 import { formatLoadedSkill } from "../skills/skill-context.ts";
@@ -29,11 +30,13 @@ export function createSkillLoader(skills: readonly PrivateSkill[]): RuntimeTool<
     },
   };
   return {
+    capabilities: builtinToolCapabilities("skill_instruction_load"),
     name: SKILL_LOADER_TOOL_NAME,
+    assessmentResult: { kind: "context" },
     effect: "read",
     description: [
       "Load the exact authorized private Skill version bound to the current Plan step.",
-      "Use this before applying a Skill; its output injects the authoritative instructions and package-relative path base into the conversation.",
+      "Use only for a needed inactive Skill. Active instructions already include the authoritative body and package-relative path base.",
       "Successful loading switches the next request to this Skill's tools. Use retainSkills only for other currently active Skills still needed together. Failed loading preserves the current tool set; reload an unloaded Skill to switch back.",
     ].join(" "),
     inputSchema,

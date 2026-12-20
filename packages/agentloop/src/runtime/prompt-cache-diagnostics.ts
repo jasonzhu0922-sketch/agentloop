@@ -1,10 +1,57 @@
+import { isHistoryPromptLayout } from "./prompt-configuration.ts";
 import { createHash } from "node:crypto";
+import type { RuntimePromptSections } from "./contracts.ts";
 
 const sha = (text: string | Uint8Array) => createHash("sha256").update(text).digest("hex");
 const BLOCK = 1024;
 const LIMIT = 256 * 1024;
 interface Fingerprint { bytes: number; digest: string; blocks: readonly string[]; sampledBytes: number }
 interface HistoryFingerprint { count: number; hashes: readonly string[] }
+const TOOL_LIMIT = 256;
+const RUNTIME_SECTION_LIMIT = 32;
+interface ToolFingerprint { nameSha256: string; definitionSha256: string; schemaSha256: string }
+interface ToolCatalogFingerprint {
+  count: number; setSha256: string; definitionsSha256: string;
+  entries: readonly ToolFingerprint[]; comparable: boolean;
+}
+function toolCatalogFingerprint(value: unknown): ToolCatalogFingerprint {
+  const tools = Array.isArray(value) ? value : [];
+  const entries = tools.map(tool => {
+    const name = tool?.type === "function" ? tool.function?.name ?? tool.name : tool?.name;
+    return { name: typeof name === "string" ? name : undefined, definitionSha256: sha(JSON.stringify(tool)),
+      schemaSha256: sha(JSON.stringify(tool?.function?.parameters ?? tool?.parameters ?? tool?.inputSchema ?? null)) };
+  });
+  const comparable = entries.every(entry => entry.name !== undefined)
+    && new Set(entries.map(entry => entry.name)).size === entries.length;
+  const fingerprintEntry = (entry: typeof entries[number]) => ({ nameSha256: sha(entry.name ?? ""),
+    definitionSha256: entry.definitionSha256, schemaSha256: entry.schemaSha256 });
+  // Preserve wire order for append verification. Only membership/definition
+  // digests are canonicalized; neither representation is a permission source.
+  const canonical = [...entries].sort((a, b) => (a.name ?? "") < (b.name ?? "") ? -1 : (a.name ?? "") > (b.name ?? "") ? 1
+    : a.definitionSha256.localeCompare(b.definitionSha256)).map(fingerprintEntry);
+  return { count: tools.length, setSha256: sha(JSON.stringify(canonical.map(entry => entry.nameSha256))),
+    definitionsSha256: sha(JSON.stringify(canonical)), entries: entries.slice(0, TOOL_LIMIT).map(fingerprintEntry), comparable };
+}
+function compareToolCatalog(next: ToolCatalogFingerprint, old: ToolCatalogFingerprint | undefined, orderedUnchanged: boolean) {
+  const complete = next.count <= TOOL_LIMIT && (old?.count ?? 0) <= TOOL_LIMIT && next.comparable && (old?.comparable ?? true);
+  const previous = new Map(old?.entries.map(entry => [entry.nameSha256, entry.definitionSha256]));
+  const current = new Map(next.entries.map(entry => [entry.nameSha256, entry.definitionSha256]));
+  const added = next.entries.filter(entry => !previous.has(entry.nameSha256)).map(entry => entry.nameSha256);
+  const removed = old?.entries.filter(entry => !current.has(entry.nameSha256)).map(entry => entry.nameSha256) ?? [];
+  const changed = next.entries.filter(entry => previous.has(entry.nameSha256)
+    && previous.get(entry.nameSha256) !== entry.definitionSha256).map(entry => entry.nameSha256);
+  const schemas = new Map(old?.entries.map(entry => [entry.nameSha256, entry.schemaSha256]));
+  const schemaChanged = next.entries.filter(entry => schemas.has(entry.nameSha256)
+    && schemas.get(entry.nameSha256) !== entry.schemaSha256).map(entry => entry.nameSha256);
+  return { count: next.count, setSha256: next.setSha256, definitionsSha256: next.definitionsSha256,
+    entries: next.entries, entryOrder: "provider_wire", entryLimit: TOOL_LIMIT, entriesTruncated: next.count > TOOL_LIMIT,
+    comparison: old === undefined ? "initial" : !next.comparable || !old.comparable ? "unknown"
+      : next.definitionsSha256 === old.definitionsSha256 ? orderedUnchanged ? "unchanged" : "order_only"
+        : next.setSha256 === old.setSha256 ? "definitions_changed" : "membership_changed",
+    ...(old === undefined || !complete ? {} : { added, removed, changed, schemaChanged }),
+    detailComparisonComplete: complete,
+    semantics: "hashed_tool_names_and_entire_wire_definitions;not_authorization_or_provider_cache_proof" };
+}
 function fingerprint(text: string): Fingerprint {
   const bytes = Buffer.from(text);
   const sample = bytes.subarray(0, LIMIT);
@@ -15,12 +62,14 @@ function fingerprint(text: string): Fingerprint {
 
 /** Adapter-owned, bounded hashes only. No raw prompts or public scope identifiers. */
 export class PromptCacheDiagnostics {
-  private readonly entries = new Map<string, { at: number; parts: Record<string, Fingerprint>; history?: HistoryFingerprint }>();
-  observe(scope: string, wire: Record<string, unknown>, protocol: string, layout?: string): Readonly<Record<string, unknown>> {
+  private readonly entries = new Map<string, { at: number; parts: Record<string, Fingerprint>; history?: HistoryFingerprint; tools: ToolCatalogFingerprint }>();
+  observe(scope: string, wire: Record<string, unknown>, protocol: string, layout?: string,
+    sections?: { system?: RuntimePromptSections; runtime?: RuntimePromptSections }): Readonly<Record<string, unknown>> {
+    const started = performance.now();
     const now = Date.now();
     for (const [key, entry] of this.entries) if (now - entry.at > 10 * 60 * 1000) this.entries.delete(key);
     const previous = this.entries.get(scope);
-    const historyLayout = layout === "history-prefix-v1";
+    const historyLayout = isHistoryPromptLayout(layout);
     const items = (protocol === "responses" ? wire.input ?? [] : wire.messages ?? []) as Record<string, unknown>[];
     const history = historyLayout ? items.slice(protocol === "responses" ? 0 : 1, -1) : undefined;
     const historyPrint: HistoryFingerprint | undefined = history === undefined ? undefined : {
@@ -30,6 +79,26 @@ export class PromptCacheDiagnostics {
     if (historyPrint && previous?.history) {
       while (commonItems < Math.min(historyPrint.hashes.length, previous.history.hashes.length)
         && historyPrint.hashes[commonItems] === previous.history.hashes[commonItems]) commonItems++;
+    }
+    const typedParts: Record<string, string> = {};
+    if (sections?.system || sections?.runtime) {
+      for (const [owner, source] of [["system", sections.system], ["runtime", sections.runtime]] as const) {
+        const groups = new Map<string, unknown[]>();
+        for (const section of source?.sections ?? []) {
+          const group = section.key === "runtime.skills.body" ? "skillBody"
+            : `${owner}${section.stability === "stable" ? "Stable" : "Dynamic"}`;
+          if (layout === "history-prefix-v2" && section.historyPrefixV2 !== undefined) {
+            for (const [key, content] of [[`${owner}Work`, section.historyPrefixV2.stableContent], [group, section.historyPrefixV2.dynamicContent]]) {
+              const values = groups.get(key) ?? [];
+              values.push([section.key, content]); groups.set(key, values);
+            }
+          } else {
+            const values = groups.get(group) ?? [];
+            values.push([section.key, section.content]); groups.set(group, values);
+          }
+        }
+        for (const [group, values] of groups) typedParts[group] = JSON.stringify(values);
+      }
     }
     const parts = Object.fromEntries(Object.entries({
       tools: JSON.stringify(wire.tools ?? []),
@@ -44,6 +113,7 @@ export class PromptCacheDiagnostics {
           ? { instructions: wire.instructions ?? "", input: items.slice(0, -1) }
           : { messages: items.slice(0, -1) }),
       } : {}),
+      ...typedParts,
     }).map(([key, content]) => [key, fingerprint(content)]));
     const comparisons = Object.fromEntries(Object.entries(parts).map(([key, next]) => {
       const old = previous?.parts[key];
@@ -61,11 +131,31 @@ export class PromptCacheDiagnostics {
     }));
     this.entries.delete(scope);
     if (this.entries.size >= 64) this.entries.delete(this.entries.keys().next().value!);
-    this.entries.set(scope, { at: now, parts, history: historyPrint });
-    return { comparisonScope: "same_adapter_run_phase_protocol_layout", unit: "bytes_lower_bound",
+    const tools = toolCatalogFingerprint(wire.tools ?? []);
+    const toolCatalog = compareToolCatalog(tools, previous?.tools, previous?.parts.tools.digest === parts.tools.digest);
+    const runtimeSections = sections?.runtime?.sections;
+    this.entries.set(scope, { at: now, parts, history: historyPrint, tools });
+    return { comparisonScope: "same_diagnostics_store_model_run_phase_protocol_layout",
+      comparisonBoundary: "sdk_encoded_before_http_dispatch;not_provider_received_or_cache_hit", unit: "bytes_lower_bound",
       comparisonAvailable: previous !== undefined, sampleLimitBytes: LIMIT, blockBytes: BLOCK,
       components: comparisons, changedComponents: previous === undefined ? [] : Object.keys(parts).filter(key => parts[key].digest !== previous.parts[key]?.digest),
+      removedComponents: previous === undefined ? [] : Object.keys(previous.parts).filter(key => !(key in parts)),
       jsonReadEvidence: nativeJsonReadEvidence(items),
+      toolCatalog,
+      typedSectionCoverage: sections?.system || sections?.runtime
+        ? "typed_assembly_groups;wire_integrity_reported_separately_by_contextPresentation"
+        : "unknown",
+      ...(runtimeSections === undefined ? {} : { runtimeSectionSizes: {
+        accounting: "typed_section_content_bytes_before_wire_wrapping;not_provider_tokens",
+        count: runtimeSections.length, omitted: Math.max(0, runtimeSections.length - RUNTIME_SECTION_LIMIT),
+        sections: runtimeSections.slice(0, RUNTIME_SECTION_LIMIT).map(section => ({
+          keySha256: sha(section.key), stability: section.stability,
+          bytes: Buffer.byteLength(layout === "history-prefix-v2" ? section.historyPrefixV2?.dynamicContent ?? section.content : section.content),
+          ...(layout === "history-prefix-v2" && section.historyPrefixV2 !== undefined
+            ? { admittedWorkBytes: Buffer.byteLength(section.historyPrefixV2.stableContent) } : {}),
+        })),
+      } }),
+      diagnosticDurationMs: performance.now() - started,
       ...(historyPrint === undefined ? {} : { historyContinuity: {
         itemCount: historyPrint.count, commonPrefixItems: commonItems, sampleLimitItems: 4096,
         change: previous?.history === undefined ? "initial"

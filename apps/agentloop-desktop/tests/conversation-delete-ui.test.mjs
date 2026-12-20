@@ -24,7 +24,7 @@ async function fixture(preferencesStorage = new Map(), running = false, runtimeC
   }
   const elements = new Map();
   const element = id => { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id); };
-  let records = [{ id: 'first', title: '第一条会话' }, { id: 'second', title: '第二条会话' }];
+  let records = [{ id: 'first', title: '第一条会话', runCount: 12 }, { id: 'second', title: '第二条会话', runCount: 0 }];
   const runtimeRows = Array.from({ length: runtimeCount }, (_, index) => ({ id: `runtime-${String.fromCharCode(97 + index)}`, displayName: `Runtime ${String.fromCharCode(65 + index)}`, status: 'ready' }));
   let confirmed = true; let failure; let clearCount = 0;
   const requests = []; const storage = new Map(recovery.storage);
@@ -40,7 +40,7 @@ async function fixture(preferencesStorage = new Map(), running = false, runtimeC
     connectorCredentialStatus, artifactsVisible, createTurn: run => ({ ...run, events: [], lastSeq: 0 }),
     updateTurn: (turn, run) => Object.assign(turn, run),
     readRunUpdate: () => new Promise(() => {}),
-    installCapabilitySettings: noop, resetComposerInput: noop, autoResizeComposerInput: noop,
+    startDesktopPresence: noop, installCapabilitySettings: noop, resetComposerInput: noop, autoResizeComposerInput: noop,
     async fetch(path, options) {
       requests.push({ path, ...options }); const url = new URL(path, 'http://fixture'); let data;
       const rejected = recovery.failures?.get(url.pathname);
@@ -48,11 +48,13 @@ async function fixture(preferencesStorage = new Map(), running = false, runtimeC
       if (url.pathname === '/api/session') data = { csrfToken: 'fixture-csrf', accountId: 'fixture', user: { email: 'test@example.test' } };
       else if (url.pathname === '/api/runtimes') data = { runtimes: runtimeRows };
       else if (url.pathname === '/api/connectors') data = { connections: recovery.connections ?? [{ id: 'mail', displayName: 'Mail', enabled: true, moduleAvailable: true }] };
-      else if (url.pathname === '/api/models') data = { models: ['model-a', 'model-b'] };
+      else if (url.pathname === '/api/models') data = { models: ['model-a', 'model-b'], displayNames: { 'model-a': '日常助手' } };
       else if (url.pathname === '/api/sources' && options.method === 'POST') data = { source: { id: 'source-note', originalName: 'note.txt' } };
       else if (url.pathname === '/api/conversations') data = { conversations: records };
       else if (running && url.pathname === '/api/runs' && options.method === 'POST') {
         const payload = JSON.parse(options.body);
+        const conversation = records.find(item => item.id === payload.conversationId);
+        if (conversation) conversation.runCount++;
         data = { run: { id: 'run-new', status: 'running', conversationId: payload.conversationId } };
       }
       else if (running && url.pathname === '/api/conversations/first') data = { runs: [{ id: 'run-first', status: 'running', conversationId: 'first' }] };
@@ -159,6 +161,18 @@ test('sidebar conversations use a dot and highlight the selected conversation', 
   assert.equal(ui.rows()[0].children[0].children[0].className, 'session-dot');
 });
 
+test('sidebar displays the conversation turn count beside its Runtime and refreshes it after send', async () => {
+  const ui = await fixture(new Map(), true);
+  const metadata = () => ui.rows().map(row => row.querySelectorAll('span')
+    .filter(span => span.className === 'session-meta')[0].children.map(span => span.textContent));
+  assert.deepEqual(metadata(), [['本机 Runtime', '12 轮'], ['本机 Runtime', '0 轮']]);
+  await ui.rows()[1].children[0].onclick();
+  ui.element('model').value = 'model-a'; ui.element('message').value = '下一轮';
+  void ui.element('composer').onsubmit({ preventDefault() {} });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(metadata(), [['本机 Runtime', '12 轮'], ['本机 Runtime', '1 轮']]);
+});
+
 test('sidebar deletion cancellation and failure preserve the selected conversation and draft', async () => {
   const ui = await fixture(); await ui.rows()[0].children[0].onclick();
   ui.element('message').value = '未发送草稿';
@@ -256,6 +270,7 @@ test('deleting another conversation preserves current state; deleting the active
 test('composer restores conversation connectors after reload and keeps the chosen model across sessions', async () => {
   const preferences = new Map();
   const ui = await fixture(preferences);
+  assert.equal(ui.element('model').children.find(option => option.value === 'model-a').textContent, '日常助手');
   await ui.rows()[0].children[0].onclick();
   const connector = ui.element('run-connectors').querySelectorAll('input')[0];
   connector.checked = true; ui.element('run-connectors').onchange();

@@ -1,0 +1,71 @@
+[
+  {
+    "runPrefix": "f737f253",
+    "eventFile": "apps/agentloop-multi-runtime/data/runtime-archives/8c73d14c8ba7b021356699af84c16b429ae277088fd7612d162fefcd2f241f5e/dff396de8541b71db1c771124a9edbec96cdc9f77538533dc513d721f9733418/events/1-250-fe9fa109f869dbc75b38ca35e553269cef080f9c8f0fba8d9d326630bdebcd02.json",
+    "eventFileSha256": "fe9fa109f869dbc75b38ca35e553269cef080f9c8f0fba8d9d326630bdebcd02",
+    "failureSequence": 232,
+    "actionId": "44319548-0571-4c85-ab13-d885aa7d4b35",
+    "failedResultId": "rr_b0e484c6-6884-4b02-9ec6-6eec422a5a7f",
+    "sourceSha256": "d1c9e20e34ade17a9487e27a6b4e90c092751a442f46d7866c973704bd9277ec",
+    "stderr": "Traceback (most recent call last):\n  File \"<string>\", line 25, in <module>\nZeroDivisionError: division by zero\n",
+    "exitCode": 1,
+    "fileChanges": [],
+    "executionReceipt": {
+      "schema": "agentloop.commandExecutionReceipt/v1",
+      "startState": "started",
+      "completionState": "exited",
+      "effectScope": "unbounded",
+      "workspaceFileChanges": {
+        "coverage": "complete",
+        "count": 0
+      }
+    },
+    "failingExpressions": [
+      "    print(g, len(sub), '最终均值',round(statistics.mean(fs),2),'中位',statistics.median(fs),'min',min(fs),'max',max(fs),'sd',round(statistics.pstdev(fs),2),'自评均值',round(statistics.mean(ss),2),'均值差',round(statistics.mean(d),2),'优秀',ex, '优秀率',round(ex/len(sub)*100,1), '人数', len(set(r['工号'] for r in sub)))",
+      "        print(g,m,len(sub),'最终',round(statistics.mean(fs),2) if fs else None,'自评',round(statistics.mean(ss),2) if ss else None,'优秀',ex, round(ex/len(sub)*100,1))",
+      "print('n',len(fs),'均值',round(statistics.mean(fs),2),'中位',statistics.median(fs),'min',min(fs),'max',max(fs),'sd',round(statistics.pstdev(fs),2))",
+      "print('自评均值',round(statistics.mean(ss),2),'min',min(ss),'max',max(ss))",
+      "print('差均值',round(statistics.mean(d),2),'中位',statistics.median(d),'min',min(d),'max',max(d))",
+      "    print(m,len(sub),round(statistics.mean(fs),2),'优秀',ex,round(ex/len(sub)*100,1))",
+      "print('优秀最低',min(r['f'] for r in rows if r.get('绩效等级')=='优秀'),'较优秀最高',max(r['f'] for r in rows if r.get('绩效等级')=='较优秀'))"
+    ],
+    "successfulResultIds": [
+      "rr_775dd865-bebd-4d98-a254-4d685ea55ecc",
+      "rr_e4607bcc-3d30-4215-940c-75c967e8d554",
+      "rr_228e4618-8b06-4b01-9409-1c7180f8d232"
+    ]
+  },
+  {
+    "runPrefix": "969a1625",
+    "eventFile": "apps/agentloop-multi-runtime/data/runtime-archives/8c73d14c8ba7b021356699af84c16b429ae277088fd7612d162fefcd2f241f5e/3e564cfa53b622fb7105ecba9fb4e5576591d7491efb64b1dfd59f5d134fc9ed/events/1-250-5ee56334be8f735f2e7765401a63861d3cea9fed6cba4c44cde05273b5b59edb.json",
+    "eventFileSha256": "5ee56334be8f735f2e7765401a63861d3cea9fed6cba4c44cde05273b5b59edb",
+    "failureSequence": 233,
+    "actionId": "397a822b-6272-4250-a115-4bc0c9c3777f",
+    "failedResultId": "rr_da9c780c-792a-43d9-a933-438c7774ee46",
+    "sourceSha256": "d1c9e20e34ade17a9487e27a6b4e90c092751a442f46d7866c973704bd9277ec",
+    "stderr": "Traceback (most recent call last):\n  File \"<string>\", line 26, in <module>\nValueError: min() iterable argument is empty\n",
+    "exitCode": 1,
+    "fileChanges": [],
+    "executionReceipt": {
+      "schema": "agentloop.commandExecutionReceipt/v1",
+      "startState": "started",
+      "completionState": "exited",
+      "effectScope": "unbounded",
+      "workspaceFileChanges": {
+        "coverage": "complete",
+        "count": 0
+      }
+    },
+    "failingExpressions": [
+      "  print(g,'gap mean %.2f med %.2f min %.2f max %.2f neg %d'%(statistics.mean(gaps),statistics.median(gaps),min(gaps),max(gaps),sum(1 for x in gaps if x<0)))",
+      "  print(g,'excellent range %.2f-%.2f | non-excellent range %.2f-%.2f'%(min(ex),max(ex),min(no),max(no)))"
+    ],
+    "successfulResultIds": [
+      "rr_75c62e17-4fb1-4819-9db1-c272089d6246",
+      "rr_b142c9ae-c0dd-4f27-9a55-70b927f714e3",
+      "rr_12d98170-9671-4632-bc68-4ce7ac4b8834",
+      "rr_64b03cb2-85f3-4820-babd-8bebfec7a8a7",
+      "rr_a57f81bd-d2c0-4974-98b1-5190c0d72beb"
+    ]
+  }
+]

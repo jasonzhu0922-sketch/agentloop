@@ -688,7 +688,6 @@ test("execution provenance labels all supported data planes without Runtime ID i
   assert.equal(executionLocationLabel("strict_local"), "严格本地");
   assert.equal(executionLocationLabel("runtime-local-01"), "执行位置未记录");
   assert.deepEqual(executionProvenanceParts({ executionLocation: "cloud", runtimeDisplayName: "", status: "running" }), [
-    { kind: "location", label: "云端" },
     { kind: "model", label: "模型确认中" },
   ]);
   assert.deepEqual(executionProvenanceParts({ runtimeId: "runtime-internal-id", status: "completed" }), [
@@ -1053,7 +1052,7 @@ test("Web follows Desktop process folding and attaches compact artifacts to term
   assert.match(app, /message.processOpen === undefined \? isLive/);
   assert.match(app, /slice\(0, 3\)/);
   assert.match(app, /data-artifacts-toggle/);
-  assert.match(app, /尚非成功交付/);
+  assert.doesNotMatch(app, /inline-artifacts-head/);
   assert.match(html, /packages\/agentloop-conversation-ui\/conversation.css/);
   assert.match(app, /function fetchStructuredPreview\(endpoint, headers\)/);
   assert.match(html, /id="artifact-inline-preview"/);
@@ -1199,8 +1198,15 @@ test("execution details reserve the side panel for observable execution evidence
   assert.match(app, /const reasoning = isLive && message\.reasoning/);
   assert.match(app, /assistant\.reasoning = ""/);
   assert.match(app, /const process = renderProcess/);
-  assert.match(app, /class="live-step-toggle"/);
-  assert.match(app, /data-plan-toggle/);
+  // The shared process owns the admitted Plan and its visibility, including on Desktop.
+  assert.match(app, /class="process-toggle" data-process-toggle=.*aria-expanded=.*aria-controls="process-/);
+  assert.doesNotMatch(app, /live-step-toggle|data-plan-toggle/);
+  const { renderProcess } = await import("../../../packages/agentloop-conversation-ui/process.js");
+  const turn = { status: "running", events: [{ seq: 1, type: "plan.admitted", data: { steps: [{ id: "work", objective: "Merge files" }] } }] };
+  for (const open of [true, false]) {
+    const rendered = renderProcess(turn, {}, {}, open, {}, undefined, { renderMarkdown: source => source, planContent: "<p>Merge files</p>" });
+    assert.ok(rendered.includes(`data-process-plan${open ? "" : " hidden"}><p>Merge files</p>`));
+  }
   assert.doesNotMatch(app, /class="turn-planner"/);
   assert.doesNotMatch(overrides, /\.turn-planner/);
 });
@@ -1219,9 +1225,22 @@ test("Web renders Desktop compact tool calls from the shared ordered process", a
   assert.doesNotMatch(html, /主要参数：/);
 });
 
+test("execution details match Runtime preparation to the admitted ID before the first model turn", () => {
+  const events = [
+    { seq: 1, type: "planning.skills.candidates", data: { skills: [{ id: "discovered:other" }] } },
+    { seq: 2, type: "plan.admitted", data: { steps: [{ skillIds: ["discovered:pdf"] }] } },
+    { seq: 3, type: "plan.step.started", data: { skillIds: ["discovered:pdf"] } },
+    { seq: 4, type: "tool.planned", data: { runtimeOwned: true, toolName: "load_skill", toolCallId: "load", skillId: "discovered:pdf", arguments: { name: "pdf" } } },
+    { seq: 5, type: "tool.completed", data: { toolName: "load_skill", toolCallId: "load" } },
+  ];
+  assert.deepEqual(executionActivities(events).skills.map(({ name, status }) => [name, status]), [["discovered:pdf", "completed"]]);
+});
+
 test("execution details preserve loaded Skills and complete command evidence per tool call", () => {
   const events = [
-    { seq: 0, type: "planning.skills.selected", createdAt: 5, data: { skills: [{ id: "discovered:docx", name: "docx" }, { id: "discovered:review-contract", name: "review-contract" }] } },
+    { seq: 0, type: "planning.skills.selected", createdAt: 4, data: { skills: [{ id: "legacy-candidate" }] } },
+    { seq: 0, type: "planning.skills.candidates", createdAt: 5, data: { skills: [{ id: "candidate" }] } },
+    { seq: 0, type: "plan.admitted", createdAt: 6, data: { steps: [{ skillIds: ["discovered:docx", "discovered:review-contract"] }] } },
     { seq: 1, type: "assistant.tool_call.committed", createdAt: 10, data: { step: 1, toolCallId: "skill-call", name: "load_skill", arguments: { name: "discovered:docx" } } },
     { seq: 2, type: "tool.completed", createdAt: 12, data: { step: 1, toolCallId: "skill-call", toolName: "load_skill", result: "skill content" } },
     { seq: 3, type: "tool.planned", createdAt: 20, data: { step: 2, toolCallId: "command-call", toolName: "computer_run_command", arguments: { command: "python3", args: ["-c", "print('full inline script')"], cwd: "@skills/docx", timeoutMs: 30_000 } } },
@@ -1471,6 +1490,9 @@ test("Web renders resolved Human-in-the-Loop values with the labels the user sel
   assert.equal(humanLoopResponseText(selection, ["schema-fallback"]), "同意按 Schema 降级建模");
   assert.equal(humanLoopResponseText(confirmation, true), "同意降级完成");
   assert.equal(humanLoopResponseText(confirmation, { accepted: false }), "不同意降级");
+  assert.equal(humanLoopResponseText({ responseSchema: { type: "form", fields: [
+    { id: "inputs", label: "参考材料", valueType: "source_files" },
+  ] } }, { inputs: ["src_private_first", "src_private_second"] }), "参考材料: 已补充 2 个文件");
 
   const app = await readFile(new URL("../web/user/app.js", import.meta.url), "utf8");
   assert.match(app, /const responseLabel = entry\.request\?\.responseSchema\?\.type === "form" \? "已填写" : "已选择";/);
@@ -2796,12 +2818,12 @@ test("a shared state database reports active Runs only to their accepting Host",
   await database.prepare(`
     INSERT INTO runtime_actions(
       id, run_id, plan_id, step_id, kind, state, attempt, max_attempts,
-      replay_policy, deadline_at, lease_until, fence, revision, metadata_json,
+      deadline_at, lease_until, fence, revision, metadata_json,
       result_ref, error_code, created_at, updated_at, closed_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     "recovery-action-a", "shared-run-a", null, null, "recovery_review", "recovery_required", 0, 0,
-    "unsafe", null, null, 0, 1, "{}", null, null, 102, 102, null,
+    null, null, 0, 1, "{}", null, null, 102, 102, null,
   );
   await database.prepare(`
     INSERT INTO run_recovery_states(run_id, state, action_id, question, updated_at)

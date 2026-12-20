@@ -146,8 +146,39 @@ export class RedisRuntimeRecords implements RuntimePersistence, RuntimeRecords {
       }
       if (format !== null && format !== "agentloop.runtimeRecords/v2") throw new Error("Unsupported Runtime state format");
       await redis.sendCommand(["SET", `${store.prefix}:format`, "agentloop.runtimeRecords/v2", "NX"]);
+      await store.migrateActionRecords();
       return store;
     } catch (error) { await redis.close().catch(() => {}); throw error; }
+  }
+
+  /** One-way startup migration; current reads and writes use only the new record shape. */
+  private async migrateActionRecords(): Promise<void> {
+    const marker = `${this.prefix}:schema:action-records-without-policy`;
+    if (await this.redis.sendCommand(["GET", marker]) === "complete") return;
+    let cursor: string | undefined = "0";
+    do {
+      const page = await this.scan("runtime_actions", cursor, 200);
+      for (const action of page.rows) for (let attempt = 0;; attempt++) {
+        try { await this.mutate(async () => {
+        const key = this.identity("runtime_actions", action as unknown as Row);
+        const row = (await this.read(key)).data;
+        if (!row || !("replay_policy" in row || "effect_state" in row)) return;
+        const { replay_policy, effect_state, ...current } = row;
+        const metadata = JSON.parse(String(current.metadata_json));
+        current.metadata_json = JSON.stringify({ ...metadata, retiredActionPolicy: {
+          ...metadata.retiredActionPolicy,
+          ...(replay_policy === undefined ? {} : { replay_policy }),
+          ...(effect_state === undefined ? {} : { effect_state }),
+        } });
+        await this.validate("runtime_actions", current, key);
+        this.scope().writes.set(key, current);
+        }); break; } catch (error) {
+          if (!(error instanceof RuntimeStateConflict) || attempt >= 31) throw error;
+        }
+      }
+      cursor = page.cursor;
+    } while (cursor !== undefined);
+    await this.redis.sendCommand(["SET", marker, "complete"]);
   }
 
   /** Finalize only after a full export checksum comparison by the offline importer. */

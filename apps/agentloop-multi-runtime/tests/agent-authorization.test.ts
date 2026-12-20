@@ -1,10 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createHash } from "node:crypto";
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { readPlatformConfig, registerPlatformConfig } from "../src/platform/deployment-config.ts";
+import { migrateRouterState } from "../src/router/persistence/state-migrations.ts";
 import { AppDatabase } from "@zhujun/agentloop";
 import { AgentRegistry, installPlatformSchema } from "../src/platform/registry.ts";
 import { ControlPlaneStore } from "../src/router/persistence/control-plane-store.ts";
 import { platformAdminRequest } from "../src/router/admin/service/platform-admin-service.ts";
-import type { AgentDeployment, AgentRelease, AgentGrant } from "../src/platform/contracts.ts";
+import type { AgentDeployment, AgentRelease } from "../src/platform/contracts.ts";
 
 const release = (releaseId = "r1"): AgentRelease => ({ schema: "agentloop.agentRelease/v1", agentId: "example", releaseId,
   module: { specifier: "synthetic", sha256: "1".repeat(64) }, kernel: "fixture", skills: "fixture", python: "none", executionConfig: "fixture", modelKeys: ["fixture"],
@@ -21,58 +27,64 @@ async function fixture(t: test.TestContext, reportedSkills: unknown = loadedSkil
   await registry.registerRelease(release()); await registry.activate("example", "r1", "fixture");
   await registry.registerDeployment(deployment("host"));
   if (reportedSkills !== null) await registry.registerRuntimeSkills({ agentId: "example", releaseId: "r1", runtimeId: "host", storageDomainId: "private", protocolVersion: 2 }, reportedSkills);
-  const request = (body: unknown) => platformAdminRequest(registry, principal, [principal], "POST", "/v1/platform/admin/grant", body);
-  return { registry, request, db };
+  return { registry, db };
 }
 
-test("new authorization selects Agent-owned domain, checks Skill catalog and preserves existing data binding", async t => {
-  const { registry, request } = await fixture(t);
-  const snapshot = await platformAdminRequest(registry, principal, [principal], "GET", "/v1/platform/admin") as any;
-  assert.deepEqual(snapshot.authorizationOptions[0].skills, loadedSkills);
-  assert.equal(snapshot.authorizationOptions[0].configurationIssue, undefined);
-  await request({ ...grant, catalogReleaseId: "r1" });
-  assert.deepEqual(await registry.moduleAccess("tenant", "user", { agentId: "example", releaseId: "r1", storageDomainId: "private" }), { skillNames: ["first"] });
-  await assert.rejects(request({ ...grant, skillNames: ["invented"] }), /unknown_agent_skill/);
-  await assert.rejects(request({ ...grant, skillNames: "first" }), /invalid_skill_grant/);
-  await request({ ...grant, skillNames: ["*"] });
-  await registry.registerRelease({ ...release("r2"), defaultStorageDomainId: "new-private" });
-  await registry.registerDeployment(deployment("host-new", "new-private", "r2")); await registry.activate("example", "r2", "fixture");
-  await registry.registerRuntimeSkills({ agentId: "example", releaseId: "r2", runtimeId: "host-new", storageDomainId: "new-private", protocolVersion: 2 }, [{ name: "second", description: "Updated" }]);
-  await assert.rejects(request({ ...grant, catalogReleaseId: "r1" }), /agent_skill_catalog_changed/);
-  await request({ ...grant, skillNames: ["second"], catalogReleaseId: "r2" });
-  assert.equal((await registry.list<AgentGrant>("grant"))[0].storageDomainId, "private", "editing capability grants cannot relocate existing data");
-  await request({ ...grant, enabled: false, skillNames: [] });
-  await assert.rejects(registry.authorize("tenant", "user", { agentId: "example", releaseId: "r1", storageDomainId: "private" }), /agent_not_authorized/);
-  await registry.initializeGrant({ ...grant, storageDomainId: "private", skillNames: ["*"] });
-  assert.equal((await registry.list<AgentGrant>("grant"))[0].enabled, false);
+test("only unified Agent access and shared policy control authorization", async t => {
+  const { registry } = await fixture(t);
+  const scope = { agentId: "example", releaseId: "r1", storageDomainId: "private" };
+  await assert.rejects(registry.authorize("tenant", "user", scope), /agent_not_authorized/);
+  await registry.setUserAgents({ tenantId: "tenant", userId: "user", agentIds: ["example"] }, "fixture");
+  await registry.saveAgentSettings({ agentId: "example", skillNames: ["first"], expectedRevision: 0 }, "fixture");
+  assert.deepEqual(await registry.moduleAccess("tenant", "user", scope), { skillNames: ["first"] });
+  await assert.rejects(platformAdminRequest(registry, principal, [principal], "POST", "/v1/platform/admin/grant", grant), /unknown_admin_action/);
+  const snapshot = await platformAdminRequest(registry, principal, [principal], "GET", "/v1/platform/admin") as object;
+  assert.equal(Object.hasOwn(snapshot, "grants"), false);
+  await registry.setUserAgents({ tenantId: "tenant", userId: "user", agentIds: [] }, "fixture");
+  await assert.rejects(registry.moduleAccess("tenant", "user", scope), /agent_not_authorized/);
 });
 
-test("multiple domains require deployment default, never first-item selection", async t => {
-  const { registry, request } = await fixture(t);
-  await registry.registerDeployment(deployment("host-other", "other-private"));
-  assert.equal((await registry.authorizationOptions("example")).configurationIssue, "agent_default_storage_required");
-  await assert.rejects(request(grant), /agent_default_storage_required/);
-  const next = { ...release("r2"), defaultStorageDomainId: "other-private" };
-  await registry.registerRelease(next);
-  await registry.registerDeployment(deployment("v2a", "private", "r2"));
-  await registry.activate("example", "r2", "fixture");
-  await registry.registerRuntimeSkills({ agentId: "example", releaseId: "r2", runtimeId: "v2a", storageDomainId: "private", protocolVersion: 2 }, loadedSkills);
-  await assert.rejects(request(grant), /agent_default_storage_not_deployed/);
-  await registry.registerDeployment(deployment("v2b", "other-private", "r2"));
-  await request(grant); assert.equal((await registry.list<AgentGrant>("grant"))[0].storageDomainId, "other-private");
+test("platform config v2 rejects old grants instead of reviving access on restart", async t => {
+  const { registry } = await fixture(t), root = await mkdtemp(join(tmpdir(), "agent-access-config-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const config = { schema: "agentloop.platformConfig/v2" as const, legacyGeneral: false, agents: [], releases: [], deployments: [], initialActive: [] };
+  const path = join(root, "platform.json");
+  await writeFile(path, JSON.stringify(config)); assert.equal((await readPlatformConfig(path)).schema, config.schema);
+  await writeFile(path, JSON.stringify({ ...config, schema: "agentloop.platformConfig/v1" }));
+  await assert.rejects(readPlatformConfig(path), /invalid_platform_config/);
+  await assert.rejects(registerPlatformConfig(registry, { ...config, schema: "agentloop.platformConfig/v1" } as never), /invalid_platform_config/);
+  await writeFile(path, JSON.stringify({ ...config, grants: [] }));
+  await assert.rejects(readPlatformConfig(path), /legacy_agent_grants_removed/);
+  await assert.rejects(registerPlatformConfig(registry, { ...config, grants: [grant] } as never), /legacy_agent_grants_removed/);
 });
 
-test("legacy releases and grants remain readable and revocable without fabricating a catalog", async t => {
-  const { registry, request } = await fixture(t, null);
-  assert.equal((await registry.authorizationOptions("example")).skills, undefined);
-  await assert.rejects(request({ ...grant, skillNames: [] }), /agent_skill_catalog_unavailable/);
-  // Previous API clients keep their explicit domain contract.
-  await request({ ...grant, storageDomainId: "historical", skillNames: ["old-skill"] });
-  await request({ ...grant, skillNames: ["old-skill"] });
-  await assert.rejects(request({ ...grant, skillNames: ["*"] }), /agent_skill_catalog_unavailable/);
-  await registry.disable("example", "fixture");
-  await request({ ...grant, enabled: false, skillNames: [] });
-  assert.equal((await registry.list<AgentGrant>("grant"))[0].storageDomainId, "historical");
+test("multiple deployment domains require an Agent default for new sessions", async t => {
+  const { registry } = await fixture(t);
+  await registry.registerDeployment(deployment("other-host", "other-private"));
+  await registry.setUserAgents({ tenantId: "tenant", userId: "user", agentIds: ["example"] }, "fixture");
+  await assert.rejects(registry.resolve("tenant", "user", "example"), /agent_default_storage_required/);
+  await registry.saveAgentSettings({ agentId: "example", skillNames: [], storageDomainId: "other-private", expectedRevision: 0 }, "fixture");
+  assert.equal((await registry.resolve("tenant", "user", "example")).storageDomainId, "other-private");
+});
+
+test("Router migration upgrades access once, preserves revocations and removes granular grants", async t => {
+  const { registry, db } = await fixture(t);
+  const key = (user: string) => createHash("sha256").update(JSON.stringify(["tenant", user, "example"])).digest("hex");
+  await registry.put("grant", key("old"), { ...grant, userId: "old", storageDomainId: "old-domain" });
+  await registry.put("grant", key("disabled"), { ...grant, userId: "disabled", enabled: false });
+  await registry.setUserAgents({ tenantId: "tenant", userId: "user", agentIds: ["example"] }, "fixture");
+  await registry.setUserAgents({ tenantId: "tenant", userId: "user", agentIds: [] }, "fixture");
+  await registry.put("grant", key("user"), grant);
+  await migrateRouterState(db); await migrateRouterState(db);
+  assert.deepEqual(await registry.list("grant"), []);
+  assert.deepEqual(await registry.moduleAccess("tenant", "old", { agentId: "example", releaseId: "r1", storageDomainId: "private" }), { skillNames: ["*"] });
+  assert.equal((await registry.resolve("tenant", "old", "example")).storageDomainId, "private");
+  for (const user of ["user", "disabled"]) await assert.rejects(registry.resolve("tenant", user, "example"), /agent_not_authorized/);
+  const migrated = (await registry.userAgentAccess()).find(item => item.userId === "old")!;
+  assert.deepEqual(Object.keys(migrated).sort(), ["agentId", "enabled", "tenantId", "userId"]);
+  // A stale record injected after the completed upgrade is not a runtime fallback.
+  await registry.put("grant", key("ghost"), { ...grant, userId: "ghost" });
+  await assert.rejects(registry.resolve("tenant", "ghost", "example"), /agent_not_authorized/);
 });
 
 test("catalog registration rejects duplicates and metadata that could expose Skill bodies", async t => {
@@ -82,16 +94,6 @@ test("catalog registration rejects duplicates and metadata that could expose Ski
   }
   await assert.rejects(registry.registerRuntimeSkills({ agentId: "example", releaseId: "r1", runtimeId: "host", storageDomainId: "private", protocolVersion: 2 }, []), /skill-catalog_immutable/);
   await registry.registerRuntimeSkills({ agentId: "example", releaseId: "r1", runtimeId: "host", storageDomainId: "private", protocolVersion: 2 }, [...loadedSkills].reverse());
-});
-
-test("an explicitly empty catalog permits Agent access without Skills, while a directory-only Agent cannot be granted", async t => {
-  const { registry, request } = await fixture(t, []);
-  assert.deepEqual((await registry.authorizationOptions("example")).skills, []);
-  await request({ ...grant, skillNames: [] });
-  assert.deepEqual((await registry.moduleAccess("tenant", "user", { agentId: "example", releaseId: "r1", storageDomainId: "private" })).skillNames, []);
-  await registry.registerAgent({ schema: "agentloop.agentManifest/v1", agentId: "unpublished", displayName: "Unpublished", description: "Synthetic", capabilities: [] });
-  assert.deepEqual(await registry.authorizationOptions("unpublished"), { agentId: "unpublished", configurationIssue: "agent_not_published" });
-  await assert.rejects(request({ ...grant, agentId: "unpublished", skillNames: [] }), /agent_skill_catalog_unavailable|agent_not_published/);
 });
 
 test("user checklist can pre-authorize unpublished Agents without any Skill or storage configuration", async t => {
@@ -108,11 +110,11 @@ test("user checklist can pre-authorize unpublished Agents without any Skill or s
   await assert.rejects(request({ tenantId: "tenant", userId: "new-user", agentIds: ["example", "example"] }), /invalid_agent_selection/);
   assert.equal((await registry.userAgentAccess()).filter(access => access.userId === "new-user" && access.enabled).length, 2);
   await request({ tenantId: "tenant", userId: "new-user", agentIds: [], expectedAgentIds: ["pending", "example"] });
-  await registry.initializeGrant({ ...grant, userId: "new-user", storageDomainId: "private", skillNames: ["*"] });
+  assert.deepEqual(await registry.list("grant"), []);
   await assert.rejects(registry.authorize("tenant", "new-user", { agentId: "example", releaseId: "r1", storageDomainId: "private" }), /agent_not_authorized/, "bootstrap cannot resurrect access revoked through checklist");
 });
 
-test("Agent management owns shared Skill policy and new-session storage; existing Run bindings and legacy restrictions survive", async t => {
+test("Agent management owns shared Skill policy and new-session storage; existing Run bindings stay independent of shared policy", async t => {
   const { registry } = await fixture(t);
   const scope = { agentId: "example", releaseId: "r1", storageDomainId: "private" };
   for (const userId of ["one", "two"]) await registry.setUserAgents({ tenantId: "tenant", userId, agentIds: ["example"] }, "fixture");
@@ -126,13 +128,6 @@ test("Agent management owns shared Skill policy and new-session storage; existin
   await request({ agentId: "example", skillNames: ["second"], storageDomainId: "alternate", expectedRevision: 1, catalogReleaseId: "r1" });
   assert.equal((await registry.resolve("tenant", "one", "example")).storageDomainId, "alternate");
   for (const userId of ["one", "two"]) assert.deepEqual(await registry.moduleAccess("tenant", userId, scope), { skillNames: ["second"] }, "old Run scope remains authorized, Skill policy updates live");
-  await registry.grant({ ...grant, userId: "legacy", storageDomainId: "private", skillNames: ["first"] }, "fixture");
-  assert.deepEqual(await registry.moduleAccess("tenant", "legacy", scope), { skillNames: [] }, "global policy caps historical per-user grants");
-  await registry.setUserAgents({ tenantId: "tenant", userId: "legacy", agentIds: ["example"] }, "fixture");
-  assert.deepEqual(await registry.moduleAccess("tenant", "legacy", scope), { skillNames: [] }, "saving an unchanged checklist does not silently broaden legacy permissions");
-  assert.equal((await registry.resolve("tenant", "legacy", "example")).storageDomainId, "private");
-  await request({ agentId: "example", skillNames: ["*"], expectedRevision: 2, catalogReleaseId: "r1" });
-  assert.deepEqual(await registry.moduleAccess("tenant", "legacy", scope), { skillNames: ["first"] });
 });
 
 test("user checklist and Agent configuration endpoints require platform administration and reject mixed settings", async t => {
@@ -163,15 +158,4 @@ test("actual task admission follows Agent storage configuration for new sessions
   await registry.setUserAgents({ tenantId: "tenant", userId: "new-user", agentIds: [] }, "fixture");
   await assert.rejects(store.authorizeAssignment(first.id, "tenant", "new-user"), /agent_not_authorized/);
   await assert.rejects(store.reserve(task("old-session", "revoked"), options), /agent_not_authorized/);
-});
-
-test("an explicit legacy grant update keeps its original meaning after using the Agent checklist", async t => {
-  const { registry, request } = await fixture(t);
-  const scope = { agentId: "example", releaseId: "r1", storageDomainId: "private" };
-  await registry.setUserAgents({ tenantId: "tenant", userId: "new-user", agentIds: ["example"] }, "fixture");
-  assert.deepEqual(await registry.moduleAccess("tenant", "new-user", scope), { skillNames: ["*"] });
-  await request({ ...grant, userId: "new-user", storageDomainId: "private", skillNames: ["first"] });
-  assert.deepEqual(await registry.moduleAccess("tenant", "new-user", scope), { skillNames: ["first"] });
-  await request({ ...grant, userId: "new-user", storageDomainId: "private", enabled: false });
-  await assert.rejects(registry.moduleAccess("tenant", "new-user", scope), /agent_not_authorized/);
 });

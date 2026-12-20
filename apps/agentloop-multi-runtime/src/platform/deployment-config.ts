@@ -1,28 +1,41 @@
 import { verifyExternalModule } from "./module-package.ts";
-import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { assertScope, PlatformError, type AgentDeployment, type AgentGrant, type AgentManifest, type AgentRelease } from "./contracts.ts";
+import { assertScope, PlatformError, type AgentDeployment, type AgentManifest, type AgentRelease } from "./contracts.ts";
 import type { AgentRegistry } from "./registry.ts";
 import { generalAgentModule, type AgentModule } from "./agent-module.ts";
 
 export interface AgentPlatformConfig {
-  schema: "agentloop.platformConfig/v1";
+  schema: "agentloop.platformConfig/v2";
   legacyGeneral: boolean;
   agents: readonly AgentManifest[];
   releases: readonly AgentRelease[];
   deployments: readonly (AgentDeployment & { readonly maxConcurrentRuns: number })[];
-  grants: readonly AgentGrant[];
-  /** Initial active versions only. Subsequent release/rollback is durable administration. */
+  /** Legacy bootstrap selection for Agents without a current deployment. */
   initialActive: readonly { agentId: string; releaseId: string }[];
+  /** One desired current release per Agent, applied by trusted deployment configuration. */
+  currentReleases?: readonly { agentId: string; releaseId: string }[];
+}
+function assertPlatformConfig(value: unknown): asserts value is AgentPlatformConfig {
+  if (!value || typeof value !== "object") throw new PlatformError("invalid_platform_config", 400);
+  const config = value as Record<string, unknown>;
+  if (Object.hasOwn(config, "grants")) throw new PlatformError("legacy_agent_grants_removed", 400);
+  if (config.schema !== "agentloop.platformConfig/v2" || typeof config.legacyGeneral !== "boolean" || !["agents", "releases", "deployments", "initialActive"].every(key => Array.isArray(config[key]))) throw new PlatformError("invalid_platform_config", 400);
 }
 export async function readPlatformConfig(path: string): Promise<AgentPlatformConfig> {
-  const config = JSON.parse(await readFile(path, "utf8"));
-  if (config.schema !== "agentloop.platformConfig/v1" || typeof config.legacyGeneral !== "boolean" || !["agents", "releases", "deployments", "grants", "initialActive"].every(key => Array.isArray(config[key]))) throw new PlatformError("invalid_platform_config", 400);
+  const config: unknown = JSON.parse(await readFile(path, "utf8"));
+  assertPlatformConfig(config);
   return config;
 }
 export async function registerPlatformConfig(registry: AgentRegistry, config: AgentPlatformConfig, options: { localLatestReportAgent?: boolean } = {}): Promise<void> {
+  assertPlatformConfig(config);
+  const currentReleases = config.currentReleases ?? [];
+  if (!Array.isArray(currentReleases) || new Set(currentReleases.map(release => release.agentId)).size !== currentReleases.length
+    || currentReleases.some(release => !config.deployments.some(deployment =>
+      deployment.agentId === release.agentId && deployment.releaseId === release.releaseId))) {
+    throw new PlatformError("invalid_current_releases", 400);
+  }
   for (const agent of config.agents) await registry.registerAgent(agent);
   for (const release of config.releases) {
     if (options.localLatestReportAgent && release.agentId === "report-agent") await registry.registerLocalLatestRelease(release, "local-latest-report-agent");
@@ -32,9 +45,8 @@ export async function registerPlatformConfig(registry: AgentRegistry, config: Ag
     if (!Number.isSafeInteger(deployment.maxConcurrentRuns) || deployment.maxConcurrentRuns < 1) throw new PlatformError("invalid_runtime_capacity", 400);
     await registry.registerDeployment(deployment);
   }
+  for (const current of currentReleases) await registry.activate(current.agentId, current.releaseId, "deployment-config", "deploy");
   for (const active of config.initialActive) if (!await registry.get("active", active.agentId)) await registry.activate(active.agentId, active.releaseId, "deployment-bootstrap");
-  // Never resurrect revoked grants on restart. Changes use audited administration.
-  for (const grant of config.grants) await registry.initializeGrant(grant);
 }
 export async function loadAgentHostConfig(path: string, runtimeId: string): Promise<{ deployment: AgentDeployment; release: AgentRelease; module: AgentModule; moduleConfig?: Readonly<Record<string, unknown>> }> {
   const config = JSON.parse(await readFile(path, "utf8")) as { schema: string; deployment: AgentDeployment; release: AgentRelease; modulePath?: string; moduleConfig?: Readonly<Record<string, unknown>> };

@@ -18,7 +18,7 @@ export async function loadRouterRunSettings(options: { routerUrl: string; runtim
 
 /** A saved central value wins, including explicit legacy. An unsaved/old Router preserves deployment behavior. */
 export function runtimeOptionsFromSettings(settings: RunSettingsSnapshot | undefined, deployment: {
-  assessmentMode?: "auto_approve" | "model"; promptLayout?: "legacy" | "stable-prefix-v1" | "history-prefix-v1";
+  assessmentMode?: "auto_approve" | "model"; promptLayout?: "legacy" | "stable-prefix-v1" | "history-prefix-v1" | "history-prefix-v2";
 }) {
   const selected = settings?.saved ? parseRunSettings(settings) : deployment;
   return { ...selected };

@@ -7,6 +7,8 @@ import type { ToolReceipt } from "./tool-output-protocol.ts";
 
 /** Disposable projection of the existing leaf event ledger. Not Provider messages. */
 export interface CommittedDecisionRecords {
+  /** A Runtime synthesis request applies only to the last complete batch. */
+  readonly synthesisCheckpointPosition?: number;
   readonly ambiguousToolCallIds?: readonly string[];
   readonly checkpoints: readonly {
     readonly position: number;
@@ -28,7 +30,7 @@ export interface CommittedDecisionRecords {
 }
 
 export const isDecisionRecordEvent = (event: RuntimeEvent): boolean =>
-  ["assistant.committed", "tool.result_committed", "tool.completed", "tool.failed", "tool.rejected"].includes(event.type);
+  ["assistant.committed", "tool.result_committed", "tool.completed", "tool.failed", "tool.rejected", "runtime.observation_synthesis_requested"].includes(event.type);
 
 /** Only callers holding acknowledged commits may supply events here. Resolved arguments, not previews, are required. */
 export function committedDecisionRecords(events: readonly RuntimeEvent[]): CommittedDecisionRecords {
@@ -41,8 +43,23 @@ export function committedDecisionRecords(events: readonly RuntimeEvent[]): Commi
     const ref = parseRuntimeResultRef(data.resultRef);
     if (type === "tool.result_committed" && typeof data.toolCallId === "string" && ref) resultRefs.set(data.toolCallId, ref);
   }
+  let lastAssistant = -1;
+  let synthesisCheckpointPosition: number | undefined;
   events.forEach(({ type, data }, position) => {
+    if (type === "runtime.observation_synthesis_requested") {
+      const batch = checkpoints.at(-1);
+      if (batch && batch.position === lastAssistant && Number.isSafeInteger(data.step)
+        && events[lastAssistant].data.step === data.step && typeof data.progressBasisDigest === "string"
+        && batch.toolCalls.every(call => {
+          const result = observations.get(call.id);
+          return result?.name === call.name && result.executionOutcome?.operationStatus === "succeeded"
+            && !ambiguousToolCallIds.has(call.id);
+        })) synthesisCheckpointPosition = lastAssistant;
+      return;
+    }
+    if (isDecisionRecordEvent(events[position])) synthesisCheckpointPosition = undefined;
     if (type === "assistant.committed") {
+      lastAssistant = position;
       // A truncated proposal is not a complete semantic declaration. Per-call
       // commits still protect effects, but cannot authorize half a state update.
       if (data.finishReason === "length" || !Array.isArray(data.toolCalls)) return;
@@ -58,7 +75,6 @@ export function committedDecisionRecords(events: readonly RuntimeEvent[]): Commi
       || typeof data.toolCallId !== "string" || typeof data.toolName !== "string") return;
     const content = typeof data.result === "string" ? data.result : String(data.error ?? data.reason ?? "");
     const facts = toolEventOutcome(type, data);
-    const completed = type === "tool.completed";
     const operationStatus = facts.operation.status;
     const resultRef = resultRefs.get(data.toolCallId) ?? parseRuntimeResultRef(data.resultRef);
     const receipt = toolEventReceipt(type, data, resultRef, facts);
@@ -72,17 +88,17 @@ export function committedDecisionRecords(events: readonly RuntimeEvent[]): Commi
         invocationStatus: facts.invocationStatus,
         operationStatus,
         ...(typeof data.exitCode === "number" || data.exitCode === null ? { exitCode: data.exitCode } : {}),
-        ...(!completed ? { failurePhase: type === "tool.rejected" ? "prepare" as const : "execute" as const }
-          : operationStatus === "failed" ? { failurePhase: "operation" as const } : {}),
+        ...(facts.failurePhase ? { failurePhase: facts.failurePhase } : {}),
       },
     };
     // prepare may report failed + rejected. Prefer the explicit rejection.
     // Ambiguous repeated call identities are rejected by the semantic reducer.
     const previous = observations.get(data.toolCallId);
-    if (previous && type === "tool.completed") ambiguousToolCallIds.add(data.toolCallId);
+    if (previous && (type === "tool.completed" || previous.executionOutcome?.invocationStatus === "completed"
+      || previous.toolReceipt?.execution || previous.executionOutcome?.failurePhase !== "prepare")) ambiguousToolCallIds.add(data.toolCallId);
     if (!previous || type === "tool.rejected") observations.set(data.toolCallId, observation);
   });
-  return { checkpoints, observations: [...observations.values()], ambiguousToolCallIds: [...ambiguousToolCallIds] };
+  return { ...(synthesisCheckpointPosition === undefined ? {} : { synthesisCheckpointPosition }), checkpoints, observations: [...observations.values()], ambiguousToolCallIds: [...ambiguousToolCallIds] };
 }
 
 function record(value: unknown): value is Record<string, unknown> { return value !== null && typeof value === "object" && !Array.isArray(value); }

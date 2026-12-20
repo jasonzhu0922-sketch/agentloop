@@ -1,3 +1,4 @@
+import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
@@ -28,7 +29,7 @@ import { skillExecutionCwd, skillExecutionRootEnvName } from "../src/tools/skill
 
 const grant = () => createCapabilityGrant({ actorUserId: "u", runId: "r", depth: 0,
   allowedToolNames: ["computer_run_command", "skill_action"], directToolNames: ["skill_action"], allowedSkillIds: ["s"] });
-const command: RuntimeTool<{ command: string }> = {
+const command: RuntimeTool<{ command: string }> = { capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"),
   name: "computer_run_command", description: "internal", inputSchema: { type: "object" }, executionMode: "exclusive", replaySafe: false,
   parse: value => value as { command: string }, execute: async () => ({ ok: true }),
 };
@@ -245,11 +246,11 @@ test("a launched command failure keeps its started receipt and a thrown remote f
   assert.equal(result.exitCode, 7);
   assert.equal(result.executionReceipt.startState, "started");
   assert.equal(result.executionReceipt.effectScope, "unbounded");
-  const { failureEffectState } = await import("../src/runtime/action-effect.ts");
+  const { actionFailedBeforeExecution } = await import("../src/runtime/action-effect.ts");
   const remote: RuntimeTool = { ...command, execute: async () => { throw new AppError("TOOL_POLICY_DENIED", "Remote effect uncertain", 503); } };
   const directGrant = { ...f.grant, allowedToolNames: new Set([remote.name]), directToolNames: new Set([remote.name]) };
   await assert.rejects(new ToolRegistry([remote]).materialize(directGrant).prepare({ id: "remote", name: remote.name, arguments: {} }).execute({ grant: directGrant }), error => {
-    assert.equal(failureEffectState(error), "unknown"); return true;
+    assert.equal(actionFailedBeforeExecution(error), false); return true;
   });
 });
 
@@ -284,8 +285,7 @@ console.log(JSON.stringify({blocked,childBlocked:child.status!==0}));`);
 });
 
 
-test("RunService grants, persisted events and a recreated host use the explicit invocation mode", async t => {
-  const { RunService } = await import("../src/runtime/run-service.ts");
+async function admittedFixture(t: test.TestContext) {
   const f = await fixture(t);
   const database = new AppDatabase(join(f.root, "runtime.sqlite"));
   t.after(() => database.close());
@@ -299,16 +299,78 @@ test("RunService grants, persisted events and a recreated host use the explicit 
     plannerFactory: () => singleStepTestPlanner(), assessorFactory: () => approvingTestAssessor(),
     skillInvocationBindings: [{ skillId: selected.id, packageHash: selected.package!.packageHash, mode: "named-actions" as const }],
   };
+  return options;
+}
+
+test("a denied Runtime load keeps its failure receipt and never activates or retries automatically", async t => {
+  const { RunService } = await import("../src/runtime/run-service.ts");
+  const options = await admittedFixture(t);
+  const requests: ModelInvocation[] = [];
+  const runs = new RunService({ ...options,
+    toolExecutionPlugins: [{ id: "deny-load", version: "1", evaluate: ({ tool }) => tool.name === "load_skill"
+      ? { decision: "deny", code: "SKILL_REVOKED", reason: "Fixture Skill access revoked" } : { decision: "allow" } }],
+    modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+      requests.push(request);
+      return { ...done, content: "The selected Skill could not be loaded." };
+    } }),
+  });
+  const run = await runs.execute(scope.actorUserId, "Use fixture-reader", { allowDangerousTools: true });
+  const events = await runs.events(scope.actorUserId, run.id);
+  assert.equal(events.filter(e => e.type === "tool.planned" && e.data.toolName === "load_skill").length, 1);
+  assert.equal(events.filter(e => e.type === "tool.failed" && e.data.toolName === "load_skill").length, 1);
+  assert.ok(!events.some(e => e.type === "skill.activated"));
+  assert.ok(requests.length > 0);
+  assert.match(JSON.stringify(requests[0]!.messages), /SKILL_REVOKED|Fixture Skill access revoked/);
+  for (const request of requests) {
+    assert.doesNotMatch(JSON.stringify(request), /Keep the selected evidence and original question/);
+    assert.ok(!request.tools.some(tool => tool.name.startsWith("skill_")));
+  }
+});
+
+for (const Model of [OpenAICompatibleModel, ResponsesModel]) {
+  test(`${Model.name} first execution request carries one automatic Skill body and a paired receipt`, async t => {
+    const { RunService } = await import("../src/runtime/run-service.ts");
+    const options = await admittedFixture(t);
+    const responses = Model === ResponsesModel;
+    const sent: any[] = [];
+    t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+      sent.push(JSON.parse(String(init.body)));
+      const body = responses ? { id: "response-fixture", status: "completed", output_text: done.content }
+        : { choices: [{ finish_reason: "stop", message: { role: "assistant", content: done.content } }] };
+      return new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+    });
+    const provider = new Model({ baseUrl: "https://fixture.invalid/v1", apiKey: "fixture-only-key", model: "fixture-model",
+      maxAttempts: 1, contextWindowTokens: 128000, maxOutputTokens: 4096 });
+    const runs = new RunService({ ...options, promptLayout: "history-prefix-v1",
+      modelFactory: () => ({ limits: provider.limits, complete: (request, signal) => provider.complete(request, signal) }) });
+    const run = await runs.execute(scope.actorUserId, "Use fixture-reader", { allowDangerousTools: true });
+    assert.equal(run.status, "completed");
+    assert.equal(sent.length, 1);
+    const [wire] = sent;
+    assert.equal(JSON.stringify(wire).split("Keep the selected evidence and original question").length, 2);
+    assert.ok(wire.tools.some((tool: any) => (tool.name ?? tool.function.name).startsWith("skill_")));
+    const calls = responses ? wire.input.filter((x: any) => x.type === "function_call" && x.name === "load_skill")
+      : wire.messages.flatMap((x: any) => x.tool_calls ?? []).filter((x: any) => x.function.name === "load_skill");
+    assert.equal(calls.length, 1);
+    const results = responses ? wire.input.filter((x: any) => x.type === "function_call_output" && x.call_id === calls[0].call_id)
+      : wire.messages.filter((x: any) => x.role === "tool" && x.tool_call_id === calls[0].id);
+    assert.equal(results.length, 1);
+  });
+}
+
+test("RunService grants, persisted events and a recreated host use the explicit invocation mode", async t => {
+  const { RunService } = await import("../src/runtime/run-service.ts");
+  const options = await admittedFixture(t);
   for (let host = 0; host < 2; host++) {
     let turn = 0;
     const runs = new RunService({ ...options, modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       turn++;
       assert.ok(!request.tools.some(tool => tool.name === "computer_run_command"));
-      if (turn === 1) return invoke(`load-${host}`, "load_skill", { name: selected.name });
+      if (turn === 1) assert.ok(request.messages.some(m => m.role === "tool" && m.name === "load_skill"));
       const action = request.tools.find(tool => tool.name.startsWith("skill_"));
       assert.ok(action);
-      if (turn === 2) return invoke(`wrong-${host}`, "computer_run_command", { command: "fixture-node", args: ["scripts/guessed.mjs"], cwd: "@skills/fixture-reader" });
-      if (turn === 3) {
+      if (turn === 1) return invoke(`wrong-${host}`, "computer_run_command", { command: "fixture-node", args: ["scripts/guessed.mjs"], cwd: "@skills/fixture-reader" });
+      if (turn === 2) {
         assert.match(JSON.stringify(request), /direct_invocation_not_allowed/);
         return invoke(`fixed-${host}`, action.name, { input: "retained formal input" });
       }
@@ -316,7 +378,7 @@ test("RunService grants, persisted events and a recreated host use the explicit 
     } }) });
     const run = await runs.execute(scope.actorUserId, "Use fixture-reader to read the retained formal input and report the result.", { allowDangerousTools: true });
     assert.equal(run.status, "completed", JSON.stringify(await runs.events(scope.actorUserId, run.id)));
-    assert.equal(turn, 4);
+    assert.equal(turn, 3);
     const events = await runs.events(scope.actorUserId, run.id);
     const denial = events.find(event => event.type === "tool.rejected" && event.data.toolCallId === `wrong-${host}`)!;
     assert.equal((denial.data.invocationDiagnostic as any).code, "direct_invocation_not_allowed");

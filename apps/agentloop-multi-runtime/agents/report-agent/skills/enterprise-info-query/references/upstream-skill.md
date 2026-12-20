@@ -1,6 +1,6 @@
 ---
 name: enterprise-info-query
-description: "Query enterprise data via Baocloud EUSC enterprise-info connector. Supports fuzzy enterprise search; enterprise detail HTML report with credit section; credit query via creditScore and entCreditRating; upstream shareholder equity penetration HTML graph via stockReport; outbound investment HTML report via investments; financial data HTML report via zCFZBList and zYCWZBList. Annual-report is separate and not financial. Exact full enterprise name is required for all modes except fuzzy search. 股权穿透仅指上游股东穿透；对外投资请用 investments 模式."
+description: "Query enterprise data via Baocloud EUSC enterprise-info client. Supports fuzzy enterprise search; enterprise detail HTML report with credit section; credit query via creditScore and entCreditRating; upstream shareholder equity penetration HTML graph via stockReport; outbound investment HTML report via investments; financial data HTML report via zCFZBList and zYCWZBList. Annual-report is separate and not financial. Exact full enterprise name is required for all modes except fuzzy search. 股权穿透仅指上游股东穿透；对外投资请用 investments 模式."
 version: 0.1.7
 tags:
   - enterprise
@@ -14,7 +14,7 @@ tags:
   - 股权结构图
   - 信用评级
 risk: medium
-connector_id.ctool_id:
+Report Data MCP operations:
   - enterprise-info.search
   - enterprise-info.detail
   - enterprise-info.creditScore
@@ -103,11 +103,11 @@ Do not use this skill for:
 
 ## Entry Commands
 
-Use `skill.execute`; do not call external APIs directly. Connector handles auth and upstream calls.
+Use `skill.execute`; do not call external APIs directly. The platform-selected Report Data MCP service handles authentication and upstream calls.
 
-Fallback: if `skill.execute` fails. Use `connector.invoke` with this mode's enterprise-info ctool instead. All enterprise-info ctools use `busiName` as the enterprise-name argument.
+This archived upstream procedure predates the platform Report Data MCP migration. Enterprise data must go through the platform-selected `report-data` MCP client.
 
-Fallback output: after `connector.invoke`, still produce an HTML artifact when the mode normally writes one. You may read CSS/templates/field-map JSON files under this skill's `scripts/` directory to match the script report style. If the environment provides a `frontend-design` skill, you may use it to build the HTML, but it is optional.
+If the declared Skill entry fails, report its actual error and do not retry the request through direct APIs or another transport.
 
 ### 0. Fuzzy Search
 
@@ -191,7 +191,7 @@ Credit mode:
 - Returns `credit_score` and `credit_rating`.
 - Writes `html_report_output` fixed-style HTML credit report.
 
-If either connector returns no result or error, report honestly. Do not infer missing values.
+If either client returns no result or error, report honestly. Do not infer missing values.
 
 ### 3. Equity Penetration Graph
 

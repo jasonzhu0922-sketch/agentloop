@@ -1,3 +1,4 @@
+import { registeredTestTools } from "./registered-runtime-tools.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { selectPlanningSkillRoles } from "../src/runtime/run-service.ts";
@@ -45,10 +46,9 @@ test("current-events conversation can acquire and explain evidence in one admitt
   const plan = await new ModelPlanner({
     limits: { contextWindowTokens: 40000, maxOutputTokens: 4096 },
     complete: async () => ({ content: "", finishReason: "tool_calls", toolCalls: [{ id: "answer", name: "submit_outcome_plan", arguments: {
-      schema: "agentloop.outcomePlan/v2", goal: objective, shape: "single_leaf", selectedSkillRoles: [],
-      leaves: [{ id: "answer", objective, dependsOn: [], role: "deliver", skillIds: [], targetIds: ["market-analysis"],
-        requiredCapabilities: ["web_research", "conversation_delivery"],
-        evidenceContract: { requiredKinds: ["source_summary", "source_urls"], caveatPolicy: "mark_unverified_facts" } }],
+      schema: "agentloop.planDraft/v2",
+      leaves: [{ key: "answer", objective, role: "produce", targetIds: ["market-analysis"],
+        execution: { kind: "capabilities", capabilityIds: ["web_research", "conversation_delivery"] } }],
     } }] }),
   }, { maxPlanningTurns: 1 }).plan({
     runId, canonicalState: createCanonicalRunState({ runId, userInput: objective, now: 1,
@@ -56,11 +56,11 @@ test("current-events conversation can acquire and explain evidence in one admitt
         schema: "agentloop.conversationTaskIntent/v1", operation: "analysis", requiresExecution: true,
         deliverables: [{ targetId: "market-analysis", purpose: objective, expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }],
       } }),
-    }), availableSkills: [], availableToolNames: ["websearch", "webfetch"],
+    }), availableSkills: [], availableToolNames: ["websearch", "webfetch"], availableTools: registeredTestTools(["websearch", "webfetch"]),
   }, undefined, async event => { if (event.type === "planning.profile.created") profile = event.data; });
   assert.equal(profile?.planShape, "single_leaf");
   assert.equal(profile?.planTopology, undefined);
   assert.equal(plan.steps.length, 1);
-  assert.equal(plan.steps[0]?.role, "deliver");
+  assert.equal(plan.steps[0]?.role, "produce");
   assert.ok(plan.steps[0]?.requiredCapabilities.includes("web_research"));
 });

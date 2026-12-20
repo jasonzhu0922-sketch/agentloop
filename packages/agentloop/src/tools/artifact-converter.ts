@@ -1,3 +1,5 @@
+import { builtinToolCapabilities } from "../planning/capability-catalog.ts";
+import { objectJsonSchema as objectSchema } from "../shared/json-schema.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { copyFile, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, resolve } from "node:path";
@@ -279,28 +281,19 @@ export interface ConvertArtifactInput {
 
 export function createArtifactConverterTools(executor: ComputerExecutor): RuntimeTool<unknown>[] {
   return [{
+    scopeRole: "delivery",
+    capabilities: builtinToolCapabilities("workspace_artifact_write"),
     name: "convert_artifact",
     effect: "write",
-    description: [
-      "Convert an existing artifact under the workspace root to another document format; requires dangerous-tool consent.",
-      "inputPath and outputPath must be relative to the workspace root; absolute paths and @skills/@visible aliases are rejected.",
-      "Supported source formats are auto, markdown, html, docx, pptx, and txt. Supported target formats are docx, pdf, html, markdown, and txt.",
-      "A Markdown input artifact can be converted to DOCX, PDF, HTML, normalized Markdown, or plain text through this single conversion contract.",
-      "If the source currently exists only as model-generated Markdown text, first create a .md artifact with computer_write_file, then pass that artifact through inputPath.",
-      "PPTX sources currently support PDF output through the portable python-pptx/reportlab renderer; LibreOffice is not required.",
-      "PDF output uses a portable baseline typography profile with an embedded tool-owned CJK font and deterministic page/table CSS; it does not depend on Host font discovery.",
-      "PDF output is rendered through an HTML pipeline when possible, avoiding direct LaTeX-dependent Markdown-to-PDF conversion.",
-      "The result includes schema agentloop.artifactConversion/v1 and an embedded artifactReceipt for the converted output. Run verify_artifact_acceptance for generic file checks; required Skill content/render checks remain independent of registration. To deliver the converted file, call register_artifacts.",
-      "When this conversion is the final instance of one Runtime-admitted delivery target, pass its deliveryTargetId. Omit it for intermediate conversions.",
-    ].join(" "),
+    description: "Convert an existing artifact between declared document formats; requires dangerous-tool consent. PPTX sources currently support PDF output only. Materialize generated Markdown as a .md file first. Returns artifactReceipt; delivery requires verify_artifact_acceptance and register_artifacts, with required Skill checks remaining independent.",
     inputSchema: objectSchema(["inputPath", "outputPath", "targetFormat"], {
-      inputPath: { type: "string", maxLength: 4_000 },
-      outputPath: { type: "string", maxLength: 4_000 },
-      sourceFormat: { type: "string", enum: SOURCE_FORMATS },
+      inputPath: { type: "string", maxLength: 4_000, description: "Existing workspace-relative file; absolute, @skills and @visible paths are rejected." },
+      outputPath: { type: "string", maxLength: 4_000, description: "Workspace-relative destination; absolute, @skills and @visible paths are rejected." },
+      sourceFormat: { type: "string", enum: SOURCE_FORMATS, description: "Defaults to auto." },
       targetFormat: { type: "string", enum: TARGET_FORMATS },
-      overwrite: { type: "boolean" },
-      timeoutMs: { type: "integer", minimum: MIN_CONVERSION_TIMEOUT_MS, maximum: MAX_CONVERSION_TIMEOUT_MS },
-      deliveryTargetId: { type: "string", minLength: 1, maxLength: 128 },
+      overwrite: { type: "boolean", description: "Defaults to false." },
+      timeoutMs: { type: "integer", minimum: MIN_CONVERSION_TIMEOUT_MS, maximum: MAX_CONVERSION_TIMEOUT_MS, description: `Milliseconds; defaults to ${DEFAULT_CONVERSION_TIMEOUT_MS}.` },
+      deliveryTargetId: { type: "string", minLength: 1, maxLength: 128, description: "Current admitted delivery target for a final artifact; omit for intermediate conversions." },
     }),
     executionMode: "exclusive",
     replaySafe: false,
@@ -662,8 +655,4 @@ function conversionId(inputPath: string, outputPath: string): string {
 
 function normalizeWorkspacePath(path: string): string {
   return path.replace(/\\/g, "/").replace(/^\.\//u, "").replace(/\/+/gu, "/");
-}
-
-function objectSchema(required: readonly string[], properties: Record<string, unknown>): Record<string, unknown> {
-  return { type: "object", additionalProperties: false, required, properties };
 }

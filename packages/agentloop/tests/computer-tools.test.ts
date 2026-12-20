@@ -34,15 +34,15 @@ test("file read shares its exact JSON query schema locally and write budget desc
 
   const write = tools.find(tool => tool.name === "computer_write_file")!;
   assert.ok(write.description.length < 1_600, `write description is ${write.description.length} chars`);
-  assert.match(write.description, /dangerous-tool consent/);
-  assert.match(write.description, /no separator or newline/);
-  assert.match(write.description, /current output budget is in Runtime context/);
-  assert.match(write.description, /current revisionId/);
-  assert.match(write.description, /not semantic completion/);
+  assert.equal(write.effect, "write");
+  assert.equal((write.inputSchema as any).properties.content.maxLength, 48_000);
+  assert.match((write.inputSchema as any).properties.content.description, /current output budget/);
+  assert.match((write.inputSchema as any).properties.mode.description, /no separator or newline/);
   const search = tools.find(tool => tool.name === "computer_search_text")!;
   assert.ok(search.description.length < 500, `search description is ${search.description.length} chars`);
-  assert.match(search.description, /contextBefore\/contextAfter are line counts/);
-  assert.match(search.description, /committed evidence use read_result/);
+  assert.match((search.inputSchema as any).properties.contextBefore.description, /lines/);
+  assert.match((search.inputSchema as any).properties.contextAfter.description, /lines/);
+  assert.match(search.description, /committed Runtime evidence.*read_result/);
 });
 
 test("file read local schema references survive both provider SDK request encoders", async t => {
@@ -447,11 +447,11 @@ test("dangerous computer tools remain unavailable until the Run grant explicitly
         name: "computer_patch_file",
         arguments: { path: "x", hunks: [{ startLine: 1, expectedLines: ["x"], replacementLines: ["y"] }] },
       }),
-      (error: unknown) => hasCode(error, "FORBIDDEN"),
+      (error: unknown) => hasCode(error, "TOOL_POLICY_DENIED") && (error as any).details?.policyCode === "tool_not_authorized",
     );
     assert.throws(
       () => denied.prepare({ id: "write-1", name: "computer_write_file", arguments: { path: "x", content: "x" } }),
-      (error: unknown) => hasCode(error, "FORBIDDEN"),
+      (error: unknown) => hasCode(error, "TOOL_POLICY_DENIED") && (error as any).details?.policyCode === "tool_not_authorized",
     );
     const allowed = registry.materialize(grant(["computer_write_file"]));
     const prepared = allowed.prepare({
@@ -609,7 +609,8 @@ test("convert_artifact converts a Markdown artifact to every supported non-PDF t
     }));
     const allowed = registry.materialize(grant(["convert_artifact", "verify_artifact_acceptance"]));
     const definition = allowed.definitions.find((tool) => tool.name === "convert_artifact");
-    assert.match(definition?.description ?? "", /Markdown input artifact can be converted to DOCX, PDF, HTML, normalized Markdown, or plain text/);
+    assert.ok((definition!.inputSchema as any).properties.sourceFormat.enum.includes("markdown"));
+    assert.deepEqual((definition!.inputSchema as any).properties.targetFormat.enum, ["docx", "pdf", "html", "markdown", "txt"]);
 
     const targets = [
       { format: "docx", path: "deliverables/report.docx", pandocTarget: "docx", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" },
@@ -956,10 +957,8 @@ test("computer_write_file appends chunks and receipts the final file state", asy
     const registry = new ToolRegistry(createComputerTools(new ComputerExecutor(root)));
     const allowed = registry.materialize(grant(["computer_write_file"]));
     const definition = allowed.definitions.find((tool) => tool.name === "computer_write_file");
-    assert.match(definition?.description ?? "", /Use only mode for write behavior/);
-    assert.match(definition?.description ?? "", /append requires an existing file/);
-    assert.match(definition?.description ?? "", /schema character bound/);
-    assert.match(definition?.description ?? "", /sha256/);
+    assert.match((definition?.inputSchema as any).properties.mode.description, /create requires a new path/);
+    assert.match((definition?.inputSchema as any).properties.mode.description, /append requires an existing file/);
     const writeSchemaProperties = definition?.inputSchema.properties as Record<string, unknown> | undefined;
     assert.equal(writeSchemaProperties?.overwrite, undefined);
     assert.equal((writeSchemaProperties?.content as { maxLength?: number })?.maxLength, 48_000);
@@ -1036,10 +1035,7 @@ test("computer_patch_file transactionally applies exact revision-bound hunks and
     const registry = new ToolRegistry(createComputerTools(new ComputerExecutor(root)));
     const allowed = registry.materialize(grant(["computer_read_file", "computer_patch_file", "verify_artifact_acceptance"]));
     const definition = allowed.definitions.find((tool) => tool.name === "computer_patch_file");
-    assert.match(definition?.description ?? "", /exact expectedLines/);
-    assert.match(definition?.description ?? "", /preserved byte-for-byte/);
-    assert.match(definition?.description ?? "", /baseRevisionId/);
-    assert.match(definition?.description ?? "", /verify_artifact_acceptance/);
+    assert.ok((definition?.inputSchema as any).required.includes("baseRevisionId"));
     const read = allowed.prepare({
       id: "read-report-before-patch",
       name: "computer_read_file",
@@ -1415,7 +1411,7 @@ test("computer_write_file append fails closed when the target is missing", async
       () => prepared.tool.execute(grantContext(["computer_write_file"]), prepared.input),
       (error: unknown) => hasCode(error, "NOT_FOUND")
         && error instanceof Error
-        && /mode="create"/.test(error.message),
+        && /Path not found/.test(error.message),
     );
   } finally {
     await fs.rm(root, { recursive: true, force: true });
@@ -1792,7 +1788,6 @@ test("computer_write_file returns bounded write-after-inspection evidence", asyn
     const registry = new ToolRegistry(createComputerTools(new ComputerExecutor(root)));
     const allowed = registry.materialize(grant(["computer_write_file"]));
     const definition = allowed.definitions.find((tool) => tool.name === "computer_write_file");
-    assert.match(definition?.description ?? "", /write-after-inspection evidence/);
     const prepared = allowed.prepare({
       id: "write-report",
       name: "computer_write_file",
@@ -1885,7 +1880,7 @@ test("computer_run_command stores large stdout as reusable content-addressed evi
     })));
     const allowed = registry.materialize(grant(["computer_run_command"]));
     const definition = allowed.definitions.find((tool) => tool.name === "computer_run_command");
-    assert.match(definition?.description ?? "", /same resultRef with read_result/);
+    assert.match(definition?.description ?? "", /recover omitted stdout\/stderr from its committed Result instead of replaying/);
     const prepared = allowed.prepare({
       id: "large-output",
       name: "computer_run_command",
@@ -1960,7 +1955,7 @@ test("computer_run_command binds a zero-input external-source Skill action witho
     })));
     const allowed = registry.materialize(grant);
     const definition = allowed.definitions.find((tool) => tool.name === "computer_run_command");
-    assert.match(definition?.description ?? "", /never include the interpreter entrypoint, executable source file, or package-owned Skill script/);
+    assert.match((definition?.inputSchema as any).properties.computationInputs.description, /exclude executable source, interpreter entrypoint and package scripts/);
     const prepared = allowed.prepare({
       id: "external-source-query",
       name: "computer_run_command",
@@ -2309,7 +2304,7 @@ test("computer_run_command accepts the provider-sized timeout and exposes its bo
     const allowed = registry.materialize(grant(["computer_run_command"]));
     const definition = allowed.definitions.find((tool) => tool.name === "computer_run_command");
     assert.deepEqual((definition?.inputSchema as { properties: { timeoutMs: unknown } }).properties.timeoutMs, {
-      type: "integer", minimum: 100, maximum: 300_000,
+      type: "integer", minimum: 100, maximum: 300_000, description: "Milliseconds; defaults to 30000.",
     });
     const prepared = allowed.prepare({
       id: "long-timeout",
@@ -2341,6 +2336,26 @@ test("computer command names remain bare executable names", async () => {
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }
+});
+
+test("072b0c2c: absent workspace script is rejected before launch and can be prepared and run", async t => {
+  const root = await fs.mkdtemp(join(tmpdir(), "agentloop-script-preflight-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const executor = new ComputerExecutor(root, { executableAliases: { node: process.execPath } });
+  const name = "computer_run_command";
+  const allowed = new ToolRegistry(createComputerTools(executor)).materialize(grant([name]));
+  const invoke = async (id: string) => {
+    const prepared = allowed.prepare({ id, name, arguments: {
+      command: "node", args: ["@workspace/prepare.js", "@workspace/new-output.txt"],
+    } });
+    return prepared.tool.execute(grantContext([name]), prepared.input);
+  };
+  await assert.rejects(invoke("absent"), (error: any) => /workspace script/.test(error.message)
+    && error.details?.executionReceipt?.startState === "not_started");
+  await fs.writeFile(join(root, "prepare.js"), "process.stdout.write('ready')");
+  const result = await invoke("prepared") as { stdout: string; exitCode: number };
+  assert.equal(result.exitCode, 0);
+  assert.equal(result.stdout, "ready");
 });
 
 test("computer_run_command rejects structured data files as interpreter entry points", async () => {
@@ -2763,7 +2778,8 @@ test("read_file schemas reject mixed single-window and range-window arguments", 
     const computerRegistry = new ToolRegistry(createComputerTools(new ComputerExecutor(root)));
     const computerAllowed = computerRegistry.materialize(grant(["computer_read_file"]));
     const computerDefinition = computerAllowed.definitions.find((tool) => tool.name === "computer_read_file");
-    assert.equal((computerDefinition?.inputSchema as any).properties.select.oneOf.length, 4);
+    assert.deepEqual((computerDefinition?.inputSchema as any).properties.select.oneOf.map((s: any) => s.properties.kind.const),
+      ["lines", "characters", "json", "metadata", "tables"]);
     assert.equal((computerDefinition?.inputSchema as any).properties.offset, undefined);
     assert.throws(
       () => computerAllowed.prepare({
@@ -3005,20 +3021,12 @@ test("visible directory tools read only from explicitly granted local directorie
     assert.equal(contentByRef.path, "materials/brief.md");
     assert.match(contentByRef.content, /local evidence/);
 
-    await assert.rejects(
-      () => read.tool.execute(
-        { grant: visibleGrant(["visible_list_directory", "visible_find_files", "visible_read_file"], root) },
-        { rootId: "missing", path: "materials/brief.md" },
-      ),
-      (error: unknown) => hasCode(error, "FORBIDDEN"),
-    );
-    await assert.rejects(
-      () => read.tool.execute(
-        { grant: visibleGrant(["visible_list_directory", "visible_find_files", "visible_read_file"], root) },
-        { rootId: "visible_dir_1", path: "../" + join(outside, "secret.md") },
-      ),
-      (error: unknown) => hasCode(error, "FORBIDDEN"),
-    );
+    for (const arguments_ of [{ rootId: "missing", path: "materials/brief.md" },
+      { rootId: "visible_dir_1", path: "../" + join(outside, "secret.md") }]) {
+      const blocked = allowed.prepare({ id: "blocked-visible", name: "visible_read_file", arguments: arguments_ });
+      await assert.rejects(() => blocked.execute({ grant: visibleGrant(["visible_read_file"], root) }),
+        (error: unknown) => hasCode(error, "FORBIDDEN"));
+    }
   } finally {
     await fs.rm(root, { recursive: true, force: true });
     await fs.rm(outside, { recursive: true, force: true });
@@ -3328,7 +3336,7 @@ test("visible_extract_tables writes durable generic spreadsheet extraction evide
   }
 });
 
-test("computer_inspect_table inspects extracted table structure and bounded samples without statistics", async () => {
+test("computer_read_file inspects extracted table structure and bounded samples without statistics", async () => {
   const root = await fs.mkdtemp(join(tmpdir(), "agentloop-table-artifact-summary-"));
   try {
     const artifactPath = join(root, ".agentloop", "table-extractions", "aa");
@@ -3386,17 +3394,16 @@ test("computer_inspect_table inspects extracted table structure and bounded samp
       ],
     }));
     const registry = new ToolRegistry(createComputerTools(new ComputerExecutor(root)));
-    const allowed = registry.materialize(grant(["computer_inspect_table"]));
+    const allowed = registry.materialize(grant(["computer_read_file"]));
     const prepared = allowed.prepare({
       id: "summarize-table-artifact",
-      name: "computer_inspect_table",
+      name: "computer_read_file",
       arguments: {
-        source: { path: ".agentloop/table-extractions/aa/artifact.json" },
-        sampleRecords: 1,
+        path: ".agentloop/table-extractions/aa/artifact.json", select: { kind: "tables", sampleRecords: 1 },
       },
     });
     const result = await prepared.tool.execute(
-      grantContext(["computer_inspect_table"]),
+      grantContext(["computer_read_file"]),
       prepared.input,
     ) as any;
     assert.equal(result.schema, "agentloop.tableInspection/v1");
@@ -3461,17 +3468,20 @@ test("computer_compute_table derives complete group counts from structured recor
       sha256: createHash("sha256").update(await fs.readFile(join(directory, "artifact.json"))).digest("hex") };
     const tables = [{ pointer: "/files/0/sheets/0/records", valuePointer: "/values" }];
     const registry = new ToolRegistry(createComputerTools(new ComputerExecutor(root)));
-    const allowed = registry.materialize(grant(["computer_compute_table"]));
+    const authorized = ["computer_compute_table", "computer_read_file"];
+    const allowed = registry.materialize(grant(authorized), { workspaceInputs: [{
+      producer: "computer_read_file", origin: "table_inspection", source, catalogComplete: true,
+      tables: [{ id: "0", name: "Tasks", selection: tables[0] }],
+    }] });
     const prepared = allowed.prepare({
       id: "aggregate-table-artifact",
       name: "computer_compute_table",
       arguments: {
-        source, tables,
-        queries: [{ operation: "count", groupBy: "Owner" }, { operation: "count", where: [{ field: "State", equals: "failed" }] }],
+        queries: [{ operation: "count_rows", groupBy: "Owner" }, { operation: "count_rows", where: [{ field: "State", equals: "failed" }] }],
       },
     });
     const result = await prepared.tool.execute(
-      grantContext(["computer_compute_table"]),
+      grantContext(authorized),
       prepared.input,
     ) as any;
 
@@ -3513,12 +3523,11 @@ test("computer_compute_table derives complete group counts from structured recor
       id: "aggregate-table-artifact-window",
       name: "computer_compute_table",
       arguments: {
-        source, tables,
-        queries: [{ operation: "count", groupBy: "Owner", maxGroups: 2 }],
+        queries: [{ operation: "count_rows", groupBy: "Owner", maxGroups: 2 }],
       },
     });
     const limitedResult = await limited.tool.execute(
-      grantContext(["computer_compute_table"]),
+      grantContext(authorized),
       limited.input,
     ) as any;
     assert.equal(limitedResult.results[0]?.groups?.length, 2);
@@ -3840,16 +3849,21 @@ test("computer_search_text rejects invalid line and match bounds with structured
   }
 });
 
-test("computer_search_text description routes structured results and distinguishes line windows from character windows", () => {
-  const root = process.cwd();
-  const registry = new ToolRegistry(createComputerTools(new ComputerExecutor(root)));
+test("computer_search_text contract routes structured results and declares line windows in schema", () => {
+  const registry = new ToolRegistry(createComputerTools(new ComputerExecutor(process.cwd())));
   const definition = registry.materialize(grant(["computer_search_text"])).definitions[0]!;
+  const properties = (definition.inputSchema as any).properties;
   assert.match(definition.description, /pure-text search/i);
-  assert.match(definition.description, /JSON.*computer_read_file/i);
-  assert.match(definition.description, /contextBefore.*contextAfter.*line counts from 0 through 20/i);
-  assert.match(definition.description, /maxMatches.*1 through 200/i);
-  assert.match(definition.description, /computer_read_file.*committed evidence.*read_result/i);
-  assert.match(definition.description, /character counts, offsets, or tokens/i);
+  assert.match(definition.description, /JSON.*computer_read_file.*committed Runtime evidence.*read_result/i);
+  for (const name of ["contextBefore", "contextAfter"]) {
+    assert.match(properties[name].description, /lines/);
+    assert.equal(properties[name].type, "integer");
+    assert.equal(properties[name].minimum, 0);
+    assert.equal(properties[name].maximum, 20);
+  }
+  assert.equal(properties.maxMatches.minimum, 1);
+  assert.equal(properties.maxMatches.maximum, 200);
+  assert.match(properties.query.description, /not a regular expression/i);
 });
 
 test("computer search executor rejects out-of-range windows instead of truncating them", async () => {
@@ -4160,3 +4174,38 @@ function hasCode(error: unknown, code: string): boolean {
   return error !== null && typeof error === "object" && "code" in error
     && (error as { code: unknown }).code === code;
 }
+
+
+test("patch model schema and Runtime agree on exactly one locator through both SDK encoders", async t => {
+  const { fromJSONSchema } = await import("zod");
+  const tool = createComputerTools(new ComputerExecutor(tmpdir())).find(item => item.name === "computer_patch_file")!;
+  const revision = "rev_" + "a".repeat(32);
+  const cases = [
+    { hunk: { startLine: 1, expectedLines: [], replacementLines: ["new"] }, valid: true },
+    { hunk: { match: "unique", expectedLines: ["old"], replacementLines: ["new"] }, valid: true },
+    { hunk: { startLine: 1, match: "unique", expectedLines: ["old"], replacementLines: ["new"] }, valid: false },
+    { hunk: { expectedLines: ["old"], replacementLines: [] }, valid: false },
+  ];
+  const check = (schema: any) => {
+    const parsed = fromJSONSchema(schema);
+    for (const { hunk, valid } of cases) {
+      const args = { path: "fixture.txt", baseRevisionId: revision, hunks: [hunk] };
+      assert.equal(parsed.safeParse(args).success, valid);
+      if (valid) assert.doesNotThrow(() => tool.parse(args)); else assert.throws(() => tool.parse(args));
+    }
+  };
+  check(tool.inputSchema);
+  const previous = globalThis.fetch; t.after(() => { globalThis.fetch = previous; });
+  globalThis.fetch = async (url, init) => {
+    const body = JSON.parse(String(init?.body));
+    const definition = body.tools[0]; check(definition.parameters ?? definition.function.parameters);
+    const response = String(url).includes("/responses")
+      ? { id: "resp_patch", status: "completed", output: [] }
+      : { choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: "ok" } }] };
+    return new Response(JSON.stringify(response), { headers: { "content-type": "application/json" } });
+  };
+  for (const Model of [OpenAICompatibleModel, ResponsesModel]) {
+    const model = new Model({ baseUrl: "https://patch-schema.example.test/v1", apiKey: "synthetic", model: "schema-probe", contextWindowTokens: 32000, maxOutputTokens: 1024, maxAttempts: 1 });
+    await model.complete({ runId: "patch-wire-contract", phase: "execution", systemPrompt: "Use the exact patch contract.", messages: [{ role: "user", content: "Patch the selected line." }], tools: [{ name: tool.name, description: tool.description, inputSchema: tool.inputSchema }] });
+  }
+});

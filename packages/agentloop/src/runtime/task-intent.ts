@@ -1,6 +1,7 @@
 import type { ArtifactAction, ArtifactKind, ResearchPolicy, SourceNeed } from "./dynamic-prompt.ts";
 import type { PracticeProfileSelection } from "./practice-profiles.ts";
 import type { UploadedSourceSummary } from "./contracts.ts";
+import { artifactInstanceId, validTargetId, validOutputCount, CONVERSATION_TASK_INTENT_SCHEMA } from "./conversation-task-intent.ts";
 import { canonicalArtifactFormatFamily } from "../shared/artifact-format.ts";
 import type { SourceKind } from "../planning/contracts.ts";
 
@@ -16,7 +17,7 @@ export interface ConversationTaskIntent {
   readonly operation: StructuredTaskOperation;
   readonly requiresExecution: boolean;
   readonly deliverables: readonly {
-    /** Stable user-deliverable identity. Required from the resolver for new turns. */
+    /** Stable family identity assigned before admission, including for an implicit inline answer. */
     readonly targetId: string;
     /** User-visible use/acceptance intent; never infer this later from a filename. */
     readonly purpose: string;
@@ -25,6 +26,8 @@ export interface ConversationTaskIntent {
     readonly action: ArtifactAction;
     readonly kind: ArtifactKind;
     readonly format?: string;
+    /** An unrequested encoding is a suggestion, never an acceptance constraint. */
+    readonly recommendedFormat?: string;
     readonly surface: DeliverySurface;
   }[];
 }
@@ -389,9 +392,8 @@ export function understandTask(input: TaskIntentInput & {
   const resolvedOutputFormat = input.resolvedTaskIntent === undefined
     ? undefined
     : [...input.resolvedTaskIntent.deliverables].reverse().find((item) => item.kind !== "none")?.format;
-  const outputFormat = resolvedOutputFormat
-    ?? structuredOutputFormat(displayObjective, intent, input.userConstraints)
-    ?? implicitNativeFormat;
+  const outputFormat = input.resolvedTaskIntent ? resolvedOutputFormat
+    : structuredOutputFormat(displayObjective, intent, input.userConstraints) ?? implicitNativeFormat;
   const task = structuredTaskText(displayObjective, intent);
   return {
     schema: "agentloop.taskUnderstanding/v1",
@@ -445,7 +447,7 @@ export function requestedArtifactTargets(
   const ids = new Set<string>();
   const targets: RequestedArtifactTarget[] = [];
   for (const deliverable of deliverables) {
-    if (!Number.isInteger(deliverable.expectedArtifactCount) || deliverable.expectedArtifactCount < 1 || deliverable.expectedArtifactCount > 8) {
+    if (!validOutputCount(deliverable.expectedArtifactCount)) {
       throw new TypeError("expectedArtifactCount must be an integer from 1 through 8");
     }
     if (deliverable.targetId.trim() !== deliverable.targetId || deliverable.purpose.trim() !== deliverable.purpose || deliverable.purpose.length === 0) {
@@ -453,10 +455,8 @@ export function requestedArtifactTargets(
     }
     if (deliverable.surface !== "workspace_artifact" || deliverable.kind === "none") continue;
     for (let ordinal = 1; ordinal <= deliverable.expectedArtifactCount; ordinal += 1) {
-      const id = deliverable.expectedArtifactCount === 1
-        ? deliverable.targetId
-        : `${deliverable.targetId}.${ordinal}`;
-      if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(id) || id.length > 128 || ids.has(id)) {
+      const id = artifactInstanceId(deliverable.targetId, deliverable.expectedArtifactCount, ordinal);
+      if (!validTargetId(id) || ids.has(id)) {
         throw new TypeError(`artifact target IDs must be unique stable identifiers of at most 128 characters: ${id}`);
       }
       ids.add(id);
@@ -472,7 +472,7 @@ export function requestedArtifactTargets(
       });
     }
   }
-  if (targets.length > 8) throw new TypeError("task intent may require at most 8 workspace artifacts");
+  if (targets.length > CONVERSATION_TASK_INTENT_SCHEMA.properties.deliverables.maxItems) throw new TypeError("task intent may require at most 8 workspace artifacts");
   return targets;
 }
 
@@ -587,7 +587,7 @@ function structuredOperationProfiles(
   const profiles = new Set<StructuredTaskOperationProfile>();
   if (operation === "analysis" || operation === "composite") profiles.add("data_analysis");
   if (intent.sourceNeed !== "none") profiles.add("source_acquisition");
-  if (explicitlyRequestsWebResearch(objective)) profiles.add("web_research");
+  if (intent.researchPolicy) profiles.add("web_research");
   // API is a common subject identifier in factual lookup requests.  Source
   // grounding owns that work surface; it must not become a code-change task
   // merely because the subject happens to contain the token "API".
@@ -600,10 +600,6 @@ function structuredOperationProfiles(
   }
   if (profiles.size === 0) profiles.add("direct_answer");
   return [...profiles];
-}
-
-function explicitlyRequestsWebResearch(objective: string): boolean {
-  return /(?:\b(?:web\s+search|search\s+(?:the\s+)?web|search\s+online|internet\s+search|web\s+research|web\s+sources?)\b|网页搜索|网络搜索|互联网搜索|网上(?:搜索|查询|查找)|在线搜索|从网上|从互联网|网页来源|网上来源|网络资料)/iu.test(objective);
 }
 
 export function artifactKindForReference(input: {
@@ -704,34 +700,8 @@ export function requestedArtifactKindsFromIntent(input: string): Set<Exclude<Art
   return kind === "none" ? new Set() : new Set([kind]);
 }
 
-/**
- * Artifact families explicitly named by user-authored text. Unlike the
- * primary summary projection above, this preserves every named family so
- * the conversation boundary can reject model-invented secondary deliverables.
- */
-export function explicitArtifactKindsFromIntent(input: string): Set<Exclude<ArtifactKind, "none">> {
-  const text = normalize(input);
-  const kinds = new Set<Exclude<ArtifactKind, "none">>();
-  if (/(?:\b(?:html|web\s?page|webpage|landing\s?page|site|website|frontend|ui)\b|网页|页面|首页|登录页|落地页|站点|网站|前端|界面)/iu.test(text)) kinds.add("html");
-  if (/(?:\bpptx?\b|\bslides?\b|\bdeck\b|\bpresentation\b|演示文稿|幻灯片|课件)/iu.test(text)) kinds.add("presentation");
-  if (/(?:\bpdf\b|\bdocx?\b|\bword\b|\bmarkdown\b|\bmd\b|\btxt\b|\bdocument\b|文档|报告书|材料文件)/iu.test(text)) kinds.add("document");
-  if (/(?:\bxlsx?\b|\bexcel\b|\bspreadsheet\b|\bsheet\b|\bcsv\b|表格|工作簿)/iu.test(text)) kinds.add("spreadsheet");
-  if (/(?:\bpng\b|\bjpe?g\b|\bwebp\b|\bgif\b|\bsvg\b|\bimage\b|\bposter\b|海报|图片|图像)/iu.test(text)) kinds.add("image");
-  if (/(?:\b(?:aac|flac|m4a|mp3|oga|ogg|opus|wav|weba)\b|audio|音频)/iu.test(text)) kinds.add("audio");
-  if (/(?:\b(?:bash|cjs|code|javascript|js|json|mjs|python|py|script|typescript|ts)\b|代码|脚本|程序)/iu.test(text)) kinds.add("code");
-  return kinds;
-}
-
 export function requestsArtifactBuildFromIntent(input: string): boolean {
   return classifyTaskIntent({ objective: input }).wantsArtifact;
-}
-
-export function requestsPriorArtifactChange(input: string): boolean {
-  const text = normalize(input);
-  return matchedArtifactActions(text).length > 0
-    || matchSignals(text, [
-      ["qualitative_revision", /\b(?:redo|regenerate|rebuild|revise|improve|enhance|polish|upgrade|iterate|adjust|change|better|more|less|not enough)\b|重新|重做|再来|再生成|重新生成|改|修改|调整|优化|增强|提升|升级|迭代|不够|不太够|不满意|不像|不对|要有|要更|更好|高级|高端|高大上|专业|清晰|美观|丰富|精简|科技感/iu],
-    ]).length > 0;
 }
 
 function inferArtifactAction(text: string, actionSignals: readonly string[]): ArtifactAction {
@@ -890,13 +860,8 @@ function researchPolicyForIntentText(
   selectedSourceKinds: readonly SourceKind[] | undefined,
 ): ResearchPolicy | undefined {
   if (sourceNeed === "none") return undefined;
-  // Evidence strength cannot select a channel. Before admission only an
-  // explicit web request enables web policy; execution uses the exact source
-  // kinds already authorized by the leaf binding, including mixed sources.
-  const webSelected = selectedSourceKinds === undefined
-    ? explicitlyRequestsWebResearch(text)
-    : selectedSourceKinds.includes("web");
-  if (!webSelected) return undefined;
+  // Only the admitted source can establish the research channel.
+  if (!selectedSourceKinds?.includes("web")) return undefined;
   const freshnessNeed = hasFreshExternalLookupNeed(text)
     ? "current"
     : "none";

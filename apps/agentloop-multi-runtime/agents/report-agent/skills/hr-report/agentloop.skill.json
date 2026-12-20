@@ -15,7 +15,9 @@
       "将已经整理好的员工分析 Markdown 渲染成 HTML 报告"
     ]
   },
-  "workflow": {"roles": ["primary_builder"], "artifactKinds": ["html", "none"], "sourceKinds": ["database", "document"], "qaKinds": ["content"], "requiredSkills": []},
+  "workflow": {"roles": ["primary_builder"], "artifactKinds": ["html", "none"], "sourceKinds": ["database", "document"], "qaKinds": ["content"], "requiredSkills": [],
+    "requiredToolCapabilities": [],
+    "optionalToolCapabilities": ["report_data.read", "report_data.call", "runtime_result_json_materialization"]},
   "execution": {"manifest": "agentloop.executors.json"},
-  "compatibility": {"executionProfiles": ["local_script"], "producesEvidenceKinds": ["source_summary", "schema_summary", "record_counts", "structured_extraction_artifact", "explicit_caveats"]}
+  "compatibility": {"executionProfiles": ["local_script", "runtime_tool_use"], "producesEvidenceKinds": ["source_summary", "schema_summary", "record_counts", "structured_extraction_artifact", "explicit_caveats"]}
 }

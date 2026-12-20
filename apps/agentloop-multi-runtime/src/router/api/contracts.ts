@@ -1,3 +1,4 @@
+import type { RuntimeHumanLoopSubmission } from "../../shared/contracts.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { RuntimeRunInputMessage, RuntimeArtifact, RuntimeArtifactPreview, RuntimeCommandOutput, RuntimeDispatchEnvelope, RuntimeHumanLoopRequest, RuntimeHumanLoopResponse, RuntimeModelSummary, RuntimeRecoveryDetail, RuntimeRoundHistoryEntry, RuntimeRunEvent, RuntimeRunStatus, RuntimeToolArguments, SubmitConversationTask } from "../../shared/contracts.ts";
 import type { IdentityService, Principal } from "../identity/service.ts";
@@ -46,7 +47,7 @@ export interface RouterTaskApi {
     }[];
   } | undefined>;
   deleteConversation?(tenantId: string, ownerUserId: string, conversationId: string): Promise<void>;
-  assignment(id: string): Promise<{ readonly assignment: { readonly tenantId: string; readonly ownerUserId: string }; readonly run?: RuntimeRunStatus } | undefined>;
+  assignment(id: string): Promise<{ readonly assignment: { readonly tenantId: string; readonly ownerUserId: string; readonly conversationId?: string }; readonly run?: RuntimeRunStatus } | undefined>;
   artifacts?(id: string): Promise<{ readonly assignment: { readonly tenantId: string; readonly ownerUserId: string }; readonly artifacts: readonly RuntimeArtifact[] } | undefined>;
   rounds?(id: string): Promise<{ readonly assignment: { readonly tenantId: string; readonly ownerUserId: string }; readonly rounds: readonly RuntimeRoundHistoryEntry[] } | undefined>;
   readArtifact?(id: string, artifactId: string): Promise<{ readonly assignment: { readonly tenantId: string; readonly ownerUserId: string }; readonly artifact: RuntimeArtifact; readonly content: Uint8Array } | undefined>;
@@ -61,7 +62,7 @@ export interface RouterTaskApi {
   resumeRecovery?(id: string): Promise<{ readonly assignment: { readonly tenantId: string; readonly ownerUserId: string }; readonly run: RuntimeRunStatus } | undefined>;
   startFromCheckpoint?(id: string): Promise<{ readonly assignment: { readonly id: string; readonly tenantId: string; readonly ownerUserId: string }; readonly run: RuntimeRunStatus } | undefined>;
   currentHumanLoop?(id: string): Promise<{ readonly assignment: { readonly tenantId: string; readonly ownerUserId: string }; readonly request: RuntimeHumanLoopRequest | undefined } | undefined>;
-  respondHumanLoop?(id: string, requestId: string, input: { readonly value: unknown; readonly expectedRevision: number }): Promise<{ readonly assignment: { readonly tenantId: string; readonly ownerUserId: string }; readonly response: RuntimeHumanLoopResponse } | undefined>;
+  respondHumanLoop?(id: string, requestId: string, input: RuntimeHumanLoopSubmission): Promise<{ readonly assignment: { readonly tenantId: string; readonly ownerUserId: string }; readonly response: RuntimeHumanLoopResponse } | undefined>;
 }
 
 export type RouterHttpOptions = {

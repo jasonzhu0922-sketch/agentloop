@@ -115,20 +115,9 @@ runtime:
 tools:
   - skill.execute
 
-connectors:
-  - connector_id: report-eplat-connector
-    ctools:
-      - JR_RPT01
-      - JR_RPT02
-      - JR_RPT03
-  - connector_id: znsd-connector
-    ctools:
-      - S_BZ_OC_995
-      - S_BZ_OC_996
-
 scripts:
   - scripts/main.py
-  - scripts/fetch_connector_inputs.py
+  - scripts/fetch_mcp_inputs.py
 
 artifacts:
   produces: ["*.docx", "*.zip", "summary.csv", "status.jsonl", "aggregated.json"]
@@ -143,7 +132,7 @@ sandbox_contract:
     - _meta
 
 security:
-  credential_policy: connector-runtime
+  credential_policy: platform-managed-mcp
   pii: false
   audit_required: true
   approval_required: false
@@ -151,7 +140,7 @@ security:
 tests:
   unit:
     - PYTHONPATH=skills/banned-supplier-report python -m unittest skills.tests.test_banned_supplier_abbr
-    - PYTHONPATH=skills/banned-supplier-report python -m unittest skills.tests.test_banned_supplier_connector_fetch
+    - PYTHONPATH=skills/banned-supplier-report python -m unittest skills.tests.test_banned_supplier_mcp_client_fetch
     - PYTHONPATH=skills/banned-supplier-report python -m unittest skills.tests.test_banned_supplier_rules
     - PYTHONPATH=skills/banned-supplier-report python -m unittest skills.tests.test_banned_supplier_batch
   smoke:

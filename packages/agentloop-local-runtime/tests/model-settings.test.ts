@@ -216,7 +216,7 @@ test('a platform preset cannot claim a different SDK driver', async t => {
   assert.deepEqual(await manager.modelConfiguration(), initial);
 });
 
-for (const layout of ["stable-prefix-v1", "history-prefix-v1"] as const) test(`${layout} survives configuration persistence, executes both protocols and reopens without changing old defaults`, async t => {
+for (const layout of ["stable-prefix-v1", "history-prefix-v1", "history-prefix-v2"] as const) test(`${layout} survives configuration persistence, executes both protocols and reopens without changing old defaults`, async t => {
   const fixture = await fixtureProvider(); t.after(() => fixture.close());
   const { manager, reopen } = await setup(t);
   const initial = await manager.modelConfiguration();

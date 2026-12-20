@@ -5,6 +5,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { createCipheriv } from "node:crypto";
 import { AppDatabase, type ToolExecutionContext } from "@zhujun/agentloop";
 import { IdentityService } from "@zhujun/agentloop-identity";
 import { AgentRegistry } from "../src/platform/registry.ts";
@@ -15,12 +16,34 @@ import { platformAdminRequest } from "../src/router/admin/service/platform-admin
 import { createRuntimeServices } from "../src/router/composition/runtime-services.ts";
 import { createRouterHttpServer } from "../src/router/api/router-api.ts";
 import { RouterIntegrations, loadHostIntegrationTools } from "../src/runtime-host/service/router-integrations.ts";
+import { HostDispatchStore } from "../src/runtime-host/persistence/host-dispatch-store.ts";
 
 const mcp = { key: "amap-maps", displayName: "高德地图", url: "https://fixture.invalid/mcp", enabled: true, authKind: "query_parameter", authName: "key", trust: "untrusted" };
+const routeCapability = { id: "spatial_planning.route", category: "spatial_planning", label: "Route planning", description: "Plan routes and travel options using this map source." };
 const mcpMetadata = { transport: "http", timeoutMs: 15000, protocolVersion: "2025-03-26",
   aliases: ["高德", "高德MCP", "amap", "高德地图", "高德地图 MCP"],
-  capabilities: [{ id: "spatial_planning.route", category: "spatial_planning", label: "Route planning", description: "Plan routes and travel options using this map source." }] };
+  operationCapabilities: [{ toolName: "maps", capabilities: [routeCapability] }] };
 const search = { enabled: true, searchProvider: "bocha", searchEndpoint: "https://fixture.invalid/search" };
+
+test("retired encrypted operation metadata requires explicit migration and reopens through the same writer", async () => {
+  const { integrations, registry, database } = await integrationFixture();
+  try {
+    const key = Buffer.alloc(32, 1), iv = Buffer.alloc(12, 2), cipher = createCipheriv("aes-256-gcm", key, iv);
+    cipher.setAAD(Buffer.from("platform-integrations"));
+    const ciphertext = Buffer.concat([cipher.update(JSON.stringify({ mcpServers: [{ ...mcp,
+      secret: "synthetic-migration-secret", capabilities: [routeCapability] }] })), cipher.final()]);
+    await registry.put("platform-integrations", "current", { revision: 1, updatedAt: 1, iv: iv.toString("base64"),
+      tag: cipher.getAuthTag().toString("base64"), ciphertext: ciphertext.toString("base64") });
+    await assert.rejects(integrations.adminSnapshot(), /mcp_operation_capability_migration_required/);
+    const migrated = await integrations.migrateOperationCapabilities({ [mcp.key]: [{ toolName: "maps", capabilityIds: [routeCapability.id] }] }, "migration-test");
+    assert.equal(migrated.changed, true); assert.equal(migrated.revision, 2);
+    const reopened = await new IntegrationSettingsService(database, registry, key).adminSnapshot();
+    assert.deepEqual(reopened.mcpServers[0].operationCapabilities, [{ toolName: "maps", capabilities: [routeCapability] }]);
+    assert.equal(reopened.mcpServers[0].credentialConfigured, true);
+    assert.equal((await integrations.migrateOperationCapabilities({}, "migration-test")).changed, false);
+    assert.equal((await integrations.adminSnapshot()).revision, 2);
+  } finally { await database.close(); }
+});
 async function listen(server: ReturnType<typeof createServer>): Promise<string> { server.listen(0, "127.0.0.1"); await once(server, "listening"); return `http://127.0.0.1:${(server.address() as { port: number }).port}`; }
 async function close(server: ReturnType<typeof createServer>) { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); }
 
@@ -68,7 +91,7 @@ test("encrypted integration settings survive reopen, retain only same-target sec
     assert.equal(loaded.mcpServers![0].protocolVersion, "2025-03-26");
     assert.equal(loaded.mcpServers![0].timeoutMs, 15000);
     assert.deepEqual(loaded.mcpServers![0].aliases, mcpMetadata.aliases, "old-client edits and SQL reopen preserve aliases");
-    assert.deepEqual(loaded.mcpServers![0].capabilities, mcpMetadata.capabilities, "capabilities survive the same boundary");
+    assert.deepEqual(loaded.mcpServers![0].operationCapabilities, mcpMetadata.operationCapabilities, "capabilities survive the same boundary");
     await assert.rejects(new IntegrationSettingsService(db, new AgentRegistry(db), Buffer.alloc(32, 2)).adminSnapshot(), /credentials_unavailable/);
     const outcomes = await Promise.allSettled([reopened.save({ expectedRevision: 2, webSearch: search }, "one"), reopened.save({ expectedRevision: 2, webSearch: search }, "two")]);
     assert.equal(outcomes.filter(result => result.status === "fulfilled").length, 1);
@@ -158,7 +181,7 @@ test("admin HTTP registration and Agent selection reach real Host MCP handshake,
     const maps = host.tools.find(tool => tool.source?.id === mcp.key)!;
     assert.equal(maps.timeoutMs, 15000);
     assert.deepEqual(maps.source?.aliases, mcpMetadata.aliases);
-    assert.deepEqual(maps.source?.capabilities, mcpMetadata.capabilities);
+    assert.deepEqual(maps.capabilities, [routeCapability]);
     assert.equal(maps.source?.displayName, "高德地图");
     const registryConfig = (await client.load())!.mcpServers![0];
     assert.equal(registryConfig.transport, "http"); assert.equal(registryConfig.trust, "trusted");
@@ -205,15 +228,18 @@ test("public Agent factory preserves module tools alongside platform MCP/search 
   const root = await mkdtemp(join(tmpdir(), "integration-module-run-")), db = new AppDatabase(":memory:");
   const binding = { agentId: "example", releaseId: "r1", storageDomainId: "private", runtimeId: "host", protocolVersion: 2 as const };
   let names: string[] = []; const layouts: unknown[] = [];
+  let knowledgeSeen = false;
   let plannedSource: import("@zhujun/agentloop").RuntimeTool["source"];
+  let plannedCapabilities: import("@zhujun/agentloop").RuntimeTool["capabilities"];
   const observed = { ...model, complete: async (input: Parameters<typeof model.complete>[0]) => { layouts.push(input.promptLayout); return model.complete(input); } };
   const tool = (name: string): import("@zhujun/agentloop").RuntimeTool => ({ name, description: "Synthetic capability", inputSchema: { type: "object" }, executionMode: "parallel", replaySafe: true, parse: value => value, execute: async () => ({ ok: true }) });
   const runtime = await createAgentRuntime({ runtimeId: "host", state: runtimePersistence(db), catalogue: db, namespace: "fixture", workspaceRoot: join(root, "workspace"), archiveRoot: join(root, "archive"),
     skillOptions: { skillDirectories: [] }, runOptions: { modelFactory: () => observed, promptLayout: "stable-prefix-v1", plannerFactory: adapter => {
-      const planner = new ModelPlanner(adapter); return { plan: (task, signal, emit) => { names = (task.availableTools ?? []).map(tool => tool.name); plannedSource = task.availableTools?.find(tool => tool.name === "mcp_amap_maps")?.source; return planner.plan(task, signal, emit); } };
+      const planner = new ModelPlanner(adapter); return { plan: (task, signal, emit) => { knowledgeSeen = task.planningExtensionContexts?.some(context => context.extensionName === "example-knowledge") === true; names = (task.availableTools ?? []).map(tool => tool.name); plannedSource = task.availableTools?.find(tool => tool.name === "mcp_amap_maps")?.source; plannedCapabilities = task.availableTools?.find(tool => tool.name === "mcp_amap_maps")?.capabilities; return planner.plan(task, signal, emit); } };
     } },
-    platformTools: [{ ...tool("mcp_amap_maps"), source: { id: mcp.key, displayName: mcp.displayName, aliases: mcpMetadata.aliases, capabilities: mcpMetadata.capabilities, transport: "mcp" } }, tool("websearch")],
-    module: { manifest: { schema: "agentloop.agentManifest/v1", agentId: "example", displayName: "Example", description: "Fixture", capabilities: [] }, prepare: () => ({ runOptions: { tools: [tool("module_business")] } }) },
+    platformTools: [{ ...tool("mcp_amap_maps"), capabilities: [routeCapability], source: { id: mcp.key, displayName: mcp.displayName, aliases: mcpMetadata.aliases, transport: "mcp" } }, tool("websearch")],
+    module: { manifest: { schema: "agentloop.agentManifest/v1", agentId: "example", displayName: "Example", description: "Fixture", capabilities: [] }, prepare: () => ({ tools: [tool("module_business")],
+      planningKnowledge: { name: "example-knowledge", forSkills: () => ({ schema: "agentloop.planningExtensionContext/v1", extensionName: "example-knowledge", kind: "domain_knowledge", content: { rule: "Use current MCP facts." } }) } }) },
     deployment: { ...binding, endpoint: "http://fixture", serviceTokenEnv: "HOST_TOKEN", modelKeys: ["fixture"], capabilities: [] },
     release: { schema: "agentloop.agentRelease/v1", agentId: "example", releaseId: "r1", module: { specifier: "fixture", sha256: "1".repeat(64) }, kernel: "fixture", skills: "fixture", python: "none", executionConfig: "fixture", modelKeys: ["fixture"] },
     authorize: async () => {}, resourceImporter: () => ({ importForRun: async () => [] }), maxConcurrentRuns: 1, attachmentToken: "unused" });
@@ -222,13 +248,103 @@ test("public Agent factory preserves module tools alongside platform MCP/search 
     let result = await runtime.host.getRun(dispatched.remoteRunId);
     for (let attempt = 0; attempt < 100 && result.status === "running"; attempt++) { await new Promise(resolve => setTimeout(resolve, 20)); result = await runtime.host.getRun(dispatched.remoteRunId); }
     assert.equal(result.status, "completed");
+    assert.equal(knowledgeSeen, true, "knowledge reaches the Host-owned Planner without a module plannerFactory");
     for (const name of ["mcp_amap_maps", "websearch", "module_business"]) assert.ok(names.includes(name), name + " must reach planner inventory");
     assert.deepEqual(plannedSource?.aliases, mcpMetadata.aliases);
-    assert.deepEqual(plannedSource?.capabilities, mcpMetadata.capabilities);
+    assert.deepEqual(plannedCapabilities, [routeCapability]);
     assert.ok(layouts.length > 0 && layouts.every(layout => layout === "stable-prefix-v1"));
   } finally { await runtime.close(); await db.close(); await rm(root, { recursive: true, force: true }); }
 });
 
+
+for (const [sample, origin, destination] of [
+  ["7e4f6bef", "人民广场", "西溪湿地"], ["df267ce7", "宝山黄金广场", "杭州千岛湖"],
+]) test(`${sample}: deployed Host uses kernel method selection before route execution without a named provider`, async t => {
+  const { createAgentRuntime } = await import("../src/platform/runtime-factory.ts");
+  const { runtimePersistence } = await import("@zhujun/agentloop");
+  const root = await mkdtemp(join(tmpdir(), "route-method-")), db = new AppDatabase(":memory:");
+  const state = runtimePersistence(db);
+  const binding = { agentId: "example", releaseId: "r1", storageDomainId: "private", runtimeId: "host", protocolVersion: 2 as const };
+  const goal = "帮我规划上海到杭州的驾车路线";
+  const calls: string[] = [];
+  let plans = 0, asked = false;
+  const operation = (name: string, capability = routeCapability): import("@zhujun/agentloop").RuntimeTool => ({
+    name, description: "Fixture operation", source: { id: mcp.key, transport: "mcp" }, capabilities: [capability],
+    inputSchema: { type: "object" }, effect: "read", executionMode: "parallel", replaySafe: true, parse: value => value,
+    execute: async () => {
+      calls.push(name);
+      return { ...(/geo$/.test(name) ? { origin, destination, points: ["A", "B"] } : { route: "fixture-road", distanceKm: 222, minutes: 180 }),
+        evidenceReceipt: { schema: "agentloop.toolEvidenceReceipt/v1", evidenceKinds: { satisfied: ["source_summary"], caveated: [], failed: [] } } };
+    },
+  });
+  const geo = "mcp_amap_maps_geo", driving = "mcp_amap_maps_direction_driving", weather = "mcp_amap_maps_weather";
+  const runtime = await createAgentRuntime({ runtimeId: "host", state, catalogue: db, namespace: "route",
+    workspaceRoot: join(root, "workspace"), archiveRoot: join(root, "archive"), skillOptions: { skillDirectories: [] },
+    platformTools: [operation(geo), operation(driving), operation(weather, { id: "weather.current", category: "weather", label: "Weather", description: "Current weather" })],
+    module: { manifest: { schema: "agentloop.agentManifest/v1", agentId: "example", displayName: "Example", description: "Fixture", capabilities: [] }, prepare: () => ({}) },
+    deployment: { ...binding, endpoint: "http://fixture", serviceTokenEnv: "HOST_TOKEN", modelKeys: ["fixture"], capabilities: [] },
+    release: { schema: "agentloop.agentRelease/v1", agentId: "example", releaseId: "r1", module: { specifier: "fixture", sha256: "1".repeat(64) }, kernel: "fixture", skills: "fixture", python: "none", executionConfig: "fixture", modelKeys: ["fixture"] },
+    authorize: async () => {}, resourceImporter: () => ({ importForRun: async () => [] }), maxConcurrentRuns: 1, attachmentToken: "unused",
+    runOptions: { assessmentMode: "auto_approve", promptLayout: "history-prefix-v1", modelFactory: () => ({
+      limits: { contextWindowTokens: 128000, maxOutputTokens: 4096 }, complete: async request => {
+        const names = request.tools.map(tool => tool.name);
+        const call = (name: string, args: Record<string, unknown>) => ({ content: "", finishReason: "tool_calls" as const,
+          toolCalls: [{ id: name, name, arguments: args }] });
+        if (names.includes("resolve_conversation_turn")) return call("resolve_conversation_turn", {
+          mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
+          taskIntent: { operation: "analysis" },
+          evidenceStrategy: "source_grounded", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
+          userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+        });
+        if (request.phase === "planning") {
+          plans++;
+          assert.deepEqual(names, ["select_methods", "request_planning_input", "request_work_graph", "report_unavailable_method"]);
+          const context = request.runtimeContext!.content;
+          assert.equal(context.split(routeCapability.id).length, 2);
+          assert.ok(context.includes(routeCapability.description) && context.includes("weather.current"));
+          assert.ok(!context.includes(geo) && !context.includes(driving));
+          return call("select_methods", { skillIds: [], capabilityIds: [routeCapability.id] });
+        }
+        assert.ok(names.includes(geo) && names.includes(driving) && !names.includes(weather), JSON.stringify(names));
+        if (!asked) {
+          asked = true;
+          return call("request_human_loop", { kind: "input", title: "确认起终点", prompt: "从哪里出发，到哪里？",
+            rationale: "城市范围内有多个起终点", evidenceRefs: [], resume: { mode: "continue_step" },
+            responseSchema: { type: "form", fields: [
+              { id: "origin", label: "起点", valueType: "text", required: true },
+              { id: "destination", label: "终点", valueType: "text", required: true },
+            ] } });
+        }
+        if (!calls.length) {
+          const supplied = JSON.stringify([request.runtimeContext, request.messages]);
+          assert.ok(supplied.includes(origin) && supplied.includes(destination));
+          return call(geo, { origin, destination });
+        }
+        if (calls.length === 1) return call(driving, { points: ["A", "B"] });
+        return { content: `${origin}到${destination}经 fixture-road，222 公里，180 分钟。`, finishReason: "stop", toolCalls: [] };
+      },
+    }) },
+  });
+  t.after(async () => { await runtime.close(); await db.close(); await rm(root, { recursive: true, force: true }); });
+  const { remoteRunId } = await runtime.host.dispatch({ schema: "agentloop.runtimeDispatch/v2", binding,
+    subject: { tenantId: "tenant", userId: "owner" }, assignmentId: sample, dispatchKey: sample,
+    conversationId: sample, input: goal, allowDangerousTools: false, requestedModelKey: "fixture", resourceRefs: [] });
+  await runtime.runs.whenRunIdle(remoteRunId);
+  const question = await runtime.host.currentHumanLoop(remoteRunId);
+  assert.ok(question);
+  await runtime.host.respondHumanLoop(remoteRunId, question.id, { value: { origin, destination }, expectedRevision: question.revision });
+  await runtime.runs.whenRunIdle(remoteRunId);
+  const run = await runtime.host.getRun(remoteRunId);
+  const owner = (await state.records.find("runs", { id: remoteRunId }))[0]!.owner_user_id;
+  const events = await runtime.runs.events(owner, remoteRunId);
+  assert.equal(run.status, "completed", JSON.stringify(events.filter(e => /failed|rejected/.test(e.type)).slice(-2)));
+  assert.equal(plans, 1);
+  assert.equal(events.filter(e => e.type === "human_loop.answered").length, 1);
+  assert.deepEqual(calls, [geo, driving]);
+  const step = events.find(e => e.type === "plan.step.started")!.data;
+  assert.deepEqual(step.skillIds, []);
+  assert.ok((step.requiredCapabilities as string[]).includes(routeCapability.id));
+});
 
 test("MCP metadata validates the loader contract and supports explicit clearing without changing credentials", async () => {
   const { integrations, registry, database } = await integrationFixture();
@@ -239,24 +355,70 @@ test("MCP metadata validates the loader contract and supports explicit clearing 
     const bad = [
       { protocolVersion: "2099-01-01" }, { timeoutMs: 0 }, { timeoutMs: 1.5 }, { timeoutMs: 3_600_001 }, { transport: "stdio" },
       { aliases: "高德" }, { aliases: ["  "] }, { aliases: [false] },
-      { capabilities: {} }, { capabilities: [{ id: "route" }] },
-      { capabilities: [mcpMetadata.capabilities[0], mcpMetadata.capabilities[0]] },
-      { capabilities: [{ ...mcpMetadata.capabilities[0], descriptin: "typo must not silently disappear" }] },
+      { operationCapabilities: {} }, { operationCapabilities: [{ id: "route" }] },
+      { operationCapabilities: [{ toolName: "maps", capabilities: [routeCapability, routeCapability] }] },
+      { operationCapabilities: [{ toolName: "maps", capabilities: [{ ...routeCapability, descriptin: "typo must not silently disappear" }] }] },
     ];
     for (const metadata of bad) await assert.rejects(integrations.save({ expectedRevision: 1, mcpServers: [{ ...base, ...metadata }] }, "admin"), /invalid_mcp_metadata/);
     assert.equal((await integrations.adminSnapshot()).revision, 1);
     await integrations.save({ expectedRevision: 1, mcpServers: [{ ...base, ...mcpMetadata,
-      capabilities: [{ ...mcpMetadata.capabilities[0], producesEvidenceKinds: ["route_options"], sourceKinds: ["map_service"] }] }] }, "admin");
+      operationCapabilities: [{ toolName: "maps", capabilities: [{ ...routeCapability, producesEvidenceKinds: ["route_options"], sourceKinds: ["map_service"] }] }] }] }, "admin");
     await registry.saveAgentSettings({ agentId: "example", expectedRevision: 0, skillNames: ["*"], mcpServerKeys: [mcp.key] }, "admin");
     let host = await integrations.forHost("example");
-    assert.deepEqual(host.mcpServers![0].capabilities![0].producesEvidenceKinds, ["route_options"]);
+    assert.deepEqual(host.mcpServers![0].operationCapabilities![0].capabilities[0].producesEvidenceKinds, ["route_options"]);
     const stamp = host.stamps[`mcp:${mcp.key}`];
-    await integrations.save({ expectedRevision: 2, mcpServers: [{ ...mcp, protocolVersion: null, timeoutMs: null, aliases: [], capabilities: [] }] }, "admin");
+    await integrations.save({ expectedRevision: 2, mcpServers: [{ ...mcp, protocolVersion: null, timeoutMs: null, aliases: [], operationCapabilities: [] }] }, "admin");
     host = await integrations.forHost("example");
     assert.equal(host.mcpServers![0].protocolVersion, undefined);
     assert.equal(host.mcpServers![0].timeoutMs, undefined);
-    assert.deepEqual(host.mcpServers![0].aliases, []); assert.deepEqual(host.mcpServers![0].capabilities, []);
+    assert.deepEqual(host.mcpServers![0].aliases, []); assert.deepEqual(host.mcpServers![0].operationCapabilities, []);
     assert.equal((host.mcpServers![0].auth as { value: string }).value, "synthetic-metadata-key");
     assert.notEqual(host.stamps[`mcp:${mcp.key}`], stamp, "changed metadata invalidates the previous loaded tools");
+  } finally { await database.close(); }
+});
+
+test("dynamic MCP request headers resolve the authorized Run subject, fail closed on missing attributes, and reject forged bindings", async () => {
+  const f = await integrationFixture();
+  try {
+    const identity = new IdentityService(f.database), admin = await identity.register("mcp-header-admin@example.test", "synthetic-long-password"), user = await identity.register("mcp-header-user@example.test", "synthetic-long-password");
+    await f.registry.registerDeployment({ ...f.deployment, endpoint: "http://fixture", serviceTokenEnv: "HOST_TOKEN" });
+    let userNumber: string | undefined = "000017";
+    const accounts = { attributes: async (subject: { tenantId: string; userId: string }) => {
+      if (subject.userId !== user.principal.userId) throw new Error("identity owner mismatch");
+      return { ...(userNumber ? { userNumber } : {}), email: user.principal.email };
+    }, assertEnabled: async () => {} };
+    const runtime = createRuntimeServices({ deployments: [f.deployment], environment: { HOST_TOKEN: "synthetic-host-token" }, legacyGeneral: false,
+      dispatchToken: "synthetic-dispatch-token", attachmentToken: "synthetic-attachment-token", store: f.store, registry: f.registry, integrations: f.integrations,
+      authorizeSubject: accounts.assertEnabled, subjectAttributes: accounts.attributes });
+    await f.integrations.save({ expectedRevision: 0, mcpServers: [{ key: "employee-ask", displayName: "Employee ask", enabled: true, authKind: "bearer", secret: "synthetic-app-token", trust: "untrusted", url: "https://fixture.invalid/mcp", requestHeaders: [{ name: "X-XAgent-Employee-No", source: "userAttribute", attribute: "userNumber" }] }] }, "admin");
+    await f.registry.saveAgentSettings({ agentId: "example", expectedRevision: 0, skillNames: [], mcpServerKeys: ["employee-ask"] }, "admin");
+    await f.registry.setUserAgents({ tenantId: user.principal.tenantId, userId: user.principal.userId, agentIds: ["example"] }, "admin");
+    await f.store.seedRuntimes([{ id: "host", endpoint: "http://fixture", profile: "general", capabilities: [], status: "ready", maxConcurrentRuns: 1, activeRunCount: 0 }]);
+    await f.store.heartbeat({ runtimeId: "host", status: "ready", activeRunCount: 0, queuedRunCount: 0, observedAt: Date.now() });
+    const assignment = await f.store.reserve({ ...user.principal, ownerUserId: user.principal.userId, conversationId: "conversation-headers", clientMessageId: "message-headers", input: "query", agentId: "example", requestedModelKey: "fixture" }, { heartbeatTtlMs: 60_000, reservationTtlMs: 30_000 });
+    const dispatch = { schema: "agentloop.runtimeDispatch/v2" as const, assignmentId: assignment.id, dispatchKey: assignment.dispatchKey, subject: { tenantId: user.principal.tenantId, userId: user.principal.userId }, conversationId: assignment.conversationId, input: "query", requestedModelKey: "fixture", allowDangerousTools: false, resourceRefs: [], binding: assignment.binding! };
+    const router = createRuntimeServices({ deployments: [f.deployment], environment: { HOST_TOKEN: "synthetic-host-token" }, legacyGeneral: false,
+      dispatchToken: "synthetic-dispatch-token", attachmentToken: "synthetic-attachment-token", store: f.store, registry: f.registry, integrations: f.integrations,
+      authorizeSubject: accounts.assertEnabled, subjectAttributes: accounts.attributes });
+    const response = await router.api.integrationConfiguration!({ runtimeId: "host", binding: { ...f.binding, runtimeId: "host" }, accessOnly: true,
+      capabilities: ["mcp-request-headers-v1"], execution: { dispatch, serverKey: "employee-ask", stamp: (await f.integrations.forHost("example", false, true)).stamps["mcp:employee-ask"]! } }, "Bearer synthetic-host-token");
+    assert.equal((response as { executionHeaders?: Record<string, string> }).executionHeaders?.["X-XAgent-Employee-No"], "000017");
+    userNumber = undefined;
+    await assert.rejects(router.api.integrationConfiguration!({ runtimeId: "host", binding: { ...f.binding, runtimeId: "host" }, accessOnly: true,
+      capabilities: ["mcp-request-headers-v1"], execution: { dispatch, serverKey: "employee-ask", stamp: (await f.integrations.forHost("example", false, true)).stamps["mcp:employee-ask"]! } }, "Bearer synthetic-host-token"), /mcp_user_attribute_missing:userNumber/);
+    await assert.rejects(router.api.integrationConfiguration!({ runtimeId: "host", binding: { ...f.binding, runtimeId: "host" }, accessOnly: true,
+      capabilities: ["mcp-request-headers-v1"], execution: { dispatch: { ...dispatch, subject: { ...dispatch.subject, userId: "other-user" } }, serverKey: "employee-ask", stamp: (await f.integrations.forHost("example", false, true)).stamps["mcp:employee-ask"]! } }, "Bearer synthetic-host-token"), /dispatch_binding_denied/);
+    void admin;
+  } finally { await f.database.close(); }
+});
+
+test("MCP registry exposes and forwards the 2025-11-25 protocol version", async () => {
+  const { integrations, registry, database } = await integrationFixture();
+  try {
+    await integrations.save({ expectedRevision: 0, mcpServers: [{ ...mcp, secret: "synthetic-protocol-key", protocolVersion: "2025-11-25" }] }, "admin");
+    assert.ok((await integrations.adminSnapshot()).mcpProtocolVersions.includes("2025-11-25"));
+    await registry.saveAgentSettings({ agentId: "example", expectedRevision: 0, skillNames: ["*"], mcpServerKeys: [mcp.key] }, "admin");
+    const host = await integrations.forHost("example");
+    assert.equal(host.mcpServers?.[0]?.protocolVersion, "2025-11-25");
   } finally { await database.close(); }
 });

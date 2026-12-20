@@ -1,3 +1,4 @@
+import { registeredTestTools } from "./registered-runtime-tools.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { promises as fs } from "node:fs";
@@ -7,13 +8,13 @@ import { spawn } from "node:child_process";
 import { AppDatabase } from "../src/storage/database.ts";
 import { RunService } from "../src/runtime/run-service.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
-import { compilePlanDraft } from "../src/planning/planner.ts";
+import { compilePlanDraft, ModelPlanner } from "../src/planning/planner.ts";
 import { OpenAICompatibleModel, ResponsesModel } from "../src/runtime/models.ts";
 import { InitialPlanning } from "../src/planning/initial-planning.ts";
-import { ModelRecoveryPlanner, parseRecoveryDecision } from "../src/runtime/recovery-planning.ts";
+import { ModelRecoveryPlanner } from "../src/runtime/recovery-planning.ts";
 import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
 import { understandTask } from "../src/runtime/task-intent.ts";
-import { TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
+import { approvingTestAssessor, TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
 
 const worker = new URL('./fixtures/initial-planning-worker.mjs', import.meta.url);
 const runWorker = (root: string, phase: string, extra: Record<string, string> = {}) => {
@@ -30,7 +31,7 @@ test('fixed compilation failure without a corrector stops once with technical ca
   try {
     const runs = new RunService({ database: db, workspaceRoot: root, skills: new SkillService(db),
       plannerFactory: () => ({ identity: { id: 'fixed', version: '1', kind: 'deterministic' }, plan: async task => {
-        planned++; return compilePlanDraft({ schema: 'agentloop.planDraft/v1', leaves: [{ key: 'answer', objective: 'Answer', targetIds: [], dependsOn: ['missing'] }] }, task);
+        planned++; return compilePlanDraft({ schema: 'agentloop.planDraft/v2', leaves: [{ key: 'answer', objective: 'Answer', targetIds: [], dependsOn: ['missing'] }] }, task);
       } }), modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => { models++; throw new Error('unexpected model'); } }) });
     let failure: any;
     try { await runs.execute('owner', 'Explain the supplied value.'); } catch (error) { failure = error; }
@@ -69,8 +70,8 @@ for (const reopen of [false, true]) test(`initial compiler correction reaches on
 test('unchanged corrective draft stops without repeatedly calling the fixed generator', async () => {
   const db = new AppDatabase(':memory:'); let generated = 0, corrected = 0;
   try {
-    const runs = new RunService({ database: db, skills: new SkillService(db), plannerFactory: () => ({
-      identity: { id: 'fixed', version: '1', kind: 'deterministic' }, plan: async task => { generated++; return compilePlanDraft({ schema: 'agentloop.planDraft/v1', leaves: [{ key: 'answer', objective: 'Answer', targetIds: [], dependsOn: ['missing'] }] }, task); },
+    const runs = new RunService({ database: db, skills: new SkillService(db), assessorFactory: approvingTestAssessor, plannerFactory: () => ({
+      identity: { id: 'fixed', version: '1', kind: 'deterministic' }, plan: async task => { generated++; return compilePlanDraft({ schema: 'agentloop.planDraft/v2', leaves: [{ key: 'answer', objective: 'Answer', targetIds: [], dependsOn: ['missing'] }] }, task); },
       repair: async (task, failure) => { corrected++; return compilePlanDraft(failure.draft as any, task); },
     }), modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => { throw new Error('unexpected model'); } }) });
     await assert.rejects(runs.execute('owner', 'Answer the supplied question.'), (error: any) => error.details.initialPlanningReason === 'no_progress');
@@ -81,13 +82,13 @@ test('unchanged corrective draft stops without repeatedly calling the fixed gene
 test('a returned unadmitted proposal is corrected through initial admission, without a versioned revision', async () => {
   const db = new AppDatabase(':memory:'); let planned = 0, corrected = 0, executed = 0;
   try {
-    const runs = new RunService({ database: db, skills: new SkillService(db), plannerFactory: () => ({
+    const runs = new RunService({ database: db, skills: new SkillService(db), assessorFactory: approvingTestAssessor, plannerFactory: () => ({
       identity: { id: 'fixed.proposal', version: '1', kind: 'deterministic' },
       plan: async task => { planned++; return { goal: task.canonicalState.intent.userInput, selectedSkillIds: [], steps: [] }; },
       repair: async (task, failure) => {
         corrected++; assert.deepEqual(failure.proposal!.steps, []); assert.equal(failure.code, 'PLAN_NOT_ADMITTED');
         assert.equal((await db.prepare('SELECT id FROM plans').all()).length, 0);
-        return compilePlanDraft({ schema: 'agentloop.planDraft/v1', leaves: [{ key: 'answer', objective: task.canonicalState.intent.userInput,
+        return compilePlanDraft({ schema: 'agentloop.planDraft/v2', leaves: [{ key: 'answer', objective: task.canonicalState.intent.userInput, execution: { kind: 'conversation' },
           targetIds: Object.keys(task.canonicalState.targets) }] }, task);
       },
     }), modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => { executed++;
@@ -100,19 +101,18 @@ test('a returned unadmitted proposal is corrected through initial admission, wit
   } finally { await db.close(); }
 });
 
-test('a repeated unchanged model plan fails without asking the user to retry', async () => {
+test('an explicit application ModelPlanner stops an unchanged rejected draft without asking the user to retry', async () => {
   const db = new AppDatabase(':memory:');
   let resolverCalls = 0, planningCalls = 0;
   try {
     const goal = 'Explain the supplied value 42.';
-    const runs = new RunService({ database: db, skills: new SkillService(db), planningDraftProtocol: 'v2', maxPlanningTurns: 3,
+    const runs = new RunService({ database: db, skills: new SkillService(db), maxPlanningTurns: 3, plannerFactory: model => new ModelPlanner(model),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (!request.plannerRequest && request.runId.startsWith('conversation-turn:')) {
           resolverCalls++;
           return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'intent', name: 'resolve_conversation_turn', arguments: {
             mode: 'execute', relation: 'new_goal', inputMode: 'none', effectiveGoal: goal,
-            taskIntent: { schema: 'agentloop.conversationTaskIntent/v1', operation: 'analysis', requiresExecution: true,
-              deliverables: [{ targetId: 'answer', purpose: goal, expectedArtifactCount: 1, action: 'none', kind: 'none', surface: 'conversation' }] },
+            taskIntent: { operation: 'analysis' },
             evidenceStrategy: 'none', sourceBinding: { mode: 'none', visibleDirectoryIds: [] }, userConstraints: [],
             memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
           } }] };
@@ -143,40 +143,47 @@ test('a repeated unchanged model plan fails without asking the user to retry', a
   } finally { await db.close(); }
 });
 
-test('an explicit planner retry reuses the persisted turn resolution and authority', async () => {
-  const db = new AppDatabase(':memory:');
+test('an application v2 Planner retry after host reopen preserves protocol and user authority', async () => {
+  const root = await fs.mkdtemp(join(tmpdir(), 'draft-protocol-upgrade-'));
+  const dbPath = join(root, 'runtime.db');
+  let db = new AppDatabase(dbPath);
   let resolverCalls = 0, planningCalls = 0;
   try {
     const goal = 'Explain the supplied value 42.';
-    const runs = new RunService({ database: db, skills: new SkillService(db), planningDraftProtocol: 'v2', maxPlanningTurns: 2,
+    const openRunService = () => new RunService({
+      database: db, skills: new SkillService(db), workspaceRoot: root, assessorFactory: approvingTestAssessor, maxPlanningTurns: 2, plannerFactory: model => new ModelPlanner(model),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (!request.plannerRequest && request.runId.startsWith('conversation-turn:')) {
           resolverCalls++;
           return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'intent', name: 'resolve_conversation_turn', arguments: {
             mode: 'execute', relation: 'new_goal', inputMode: 'none', effectiveGoal: goal,
-            taskIntent: { schema: 'agentloop.conversationTaskIntent/v1', operation: 'analysis', requiresExecution: true,
-              deliverables: [{ targetId: 'answer', purpose: goal, expectedArtifactCount: 1, action: 'none', kind: 'none', surface: 'conversation' }] },
+            taskIntent: { operation: 'analysis' },
             evidenceStrategy: 'none', sourceBinding: { mode: 'none', visibleDirectoryIds: [] }, userConstraints: [],
             memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
           } }] };
         }
         if (request.plannerRequest) {
           planningCalls++;
+          assert.match(request.systemPrompt, /agentloop\.planDraft\/v2/u);
           assert.ok(request.runtimeContext?.content.includes('Explain the supplied value 42.'));
           if (planningCalls === 1) throw new (await import('../src/shared/errors.ts')).AppError('PLANNING_ERROR', 'Temporary planning service failure', 422);
           assert.match(request.runtimeContext?.content ?? '', /humanLoopAnswers|Use one more attempt|再.*尝试/u,
             'the authorized retry receives the scoped permission in current user authority');
           return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'plan', name: 'submit_outcome_plan', arguments: {
             schema: 'agentloop.planDraft/v2', shape: 'single_leaf',
-            leaves: [{ key: 'answer', objective: 'Explain the supplied value 42.', role: 'deliver', targetIds: ['answer'],
-              execution: { kind: 'conversation' } }],
+            leaves: [{ key: 'answer', objective: 'Explain the supplied value 42.', role: 'deliver', targetIds: ['answer'], execution: { kind: 'conversation' } }],
           } }] };
         }
         return { content: 'The supplied value is 42.', finishReason: 'stop', toolCalls: [] };
       } }) });
-    const run = await runs.executeConversation('owner', goal);
-    const request = await runs.currentHumanLoop('owner', run.id);
+    const before = openRunService();
+    const run = await before.executeConversation('owner', goal);
+    await before.whenRunIdle(run.id);
+    const request = await before.currentHumanLoop('owner', run.id);
     assert.ok(request);
+    await db.close();
+    db = new AppDatabase(dbPath);
+    const runs = openRunService();
     const answer = await runs.respondHumanLoop('owner', run.id, request.id, true, request.revision);
     assert.equal(answer.value, true);
     await runs.whenRunIdle(run.id);
@@ -187,52 +194,56 @@ test('an explicit planner retry reuses the persisted turn resolution and authori
     assert.equal(events.filter(event => event.type === 'conversation.turn.resolved').length, 1);
     assert.equal(events.filter(event => event.type === 'conversation.turn.resolution.reused').length, 0,
       'the canonical state already owns the original resolved intent after the first planning attempt');
-  } finally { await db.close(); }
+  } finally { await db.close(); await fs.rm(root, { recursive: true, force: true }); }
 });
 
 test('no-Plan recovery schema offers no Plan revision or Step resume', async () => {
   const input = 'Explain the supplied value'; const state = createCanonicalRunState({ runId: 'schema-run', userInput: input, understanding: understandTask({ objective: input }) });
-  const action: any = { id: 'recovery', revision: 1, kind: 'recovery_review', replayPolicy: 'safe', state: 'recovery_required', metadata: {} };
+  const action: any = { id: 'recovery', revision: 1, kind: 'recovery_review',  state: 'recovery_required', metadata: {} };
   const result = await new ModelRecoveryPlanner({ limits: TEST_MODEL_LIMITS, complete: async request => {
     const tool = request.tools[0]; const serialized = JSON.stringify(tool.inputSchema);
     assert.doesNotMatch(serialized, /revise_plan|resume_step|basePlanVersion|planRevision/);
     return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'fail', name: 'submit_recovery_decision', arguments: {
-      actionId: action.id, expectedActionRevision: 1, decision: 'fail', rationale: 'Use the initial compiler path.', evidenceRefs: [],
+      decision: 'fail', rationale: 'Use the initial compiler path.', evidenceRefs: [],
     } }] };
   } }).decide({ runId: state.runId, userInput: input, action, canonicalState: state, events: [], userResponses: [] });
   assert.equal(result.decision, 'fail');
-  assert.throws(() => parseRecoveryDecision({ id: 'invalid', name: 'submit_recovery_decision', arguments: { decision: 'revise_plan', expectedActionRevision: 1, planRevision: {} } }, state), /initial planning compiler/);
+  await assert.rejects(new ModelRecoveryPlanner({ limits: TEST_MODEL_LIMITS, complete: async () => ({
+    content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'invalid', name: 'submit_recovery_replan', arguments: {
+      rationale: 'No admitted Plan', evidenceRefs: [],
+      plan: { schema: 'agentloop.planDraft/v2', leaves: [] },
+    } }],
+  }) }).decide({ runId: state.runId, userInput: input, action, canonicalState: state, events: [], userResponses: [] }),
+    (error: any) => error.code === 'PLANNING_ERROR' && /admitted Plan/.test(error.message));
 });
 
-test('initial topology diagnostics reach the original corrector and preserve the requested target', async () => {
+test('application compiler diagnostics preserve the v2 target and regenerate only after a Host version change', async () => {
   const goal = 'Explain the supplied observations.';
-  const understanding = { ...understandTask({ objective: goal, resolvedTaskIntent: { schema: 'agentloop.conversationTaskIntent/v1',
-    operation: 'analysis', requiresExecution: true, deliverables: [{ targetId: 'answer', purpose: goal, expectedArtifactCount: 1, action: 'none', kind: 'none', surface: 'conversation' }] } }),
-    operationProfiles: ['data_analysis', 'source_acquisition'] as const };
-  const state = createCanonicalRunState({ runId: 'topology-run', userInput: goal, understanding });
-  const task: any = { runId: state.runId, canonicalState: state, availableSkills: [], availableToolNames: [], availableCapabilities: [{
-    id: 'fixture.observe', category: 'source_acquisition', produces: ['source_summary'], sourceKinds: ['dataset'], sideEffect: 'external_read', risk: 'low', constraints: [],
-  }] };
+  const state = createCanonicalRunState({ runId: 'compiler-run', userInput: goal, understanding: understandTask({ objective: goal,
+    resolvedTaskIntent: { schema: 'agentloop.conversationTaskIntent/v1', operation: 'analysis', requiresExecution: true,
+      deliverables: [{ targetId: 'answer', purpose: goal, expectedArtifactCount: 1, action: 'none', kind: 'none', surface: 'conversation' }] } }) });
+  const task: any = { runId: state.runId, canonicalState: state, availableSkills: [], availableToolNames: [], availableTools: registeredTestTools([]) };
   let repairs = 0;
   const events: any[] = [];
-  const coordinator = new InitialPlanning({ identity: { id: 'fixed.topology', version: '1', kind: 'deterministic' },
-    plan: async input => compilePlanDraft({ schema: 'agentloop.planDraft/v1', leaves: [{ key: 'answer', objective: goal, targetIds: ['answer'] }] }, input),
+  const coordinator = new InitialPlanning({ identity: { id: 'application.compiler', version: '1', kind: 'deterministic' },
+    plan: async input => compilePlanDraft({ schema: 'agentloop.planDraft/v2', leaves: [{ key: 'answer', objective: goal,
+      targetIds: ['answer'], dependsOn: ['missing'], execution: { kind: 'conversation' } }] }, input),
     repair: async (input, failure) => {
-      repairs++; assert.equal(input.canonicalState, state); assert.deepEqual(failure.diagnostics.map(d => d.path), ['leaves']);
-      assert.match(failure.diagnostics[0].expected, /fact_acquisition.*deliver/);
-      return compilePlanDraft({ schema: 'agentloop.planDraft/v1', leaves: [
-        { key: 'facts', objective: 'Observe the supplied facts.', role: 'fact_acquisition', targetIds: [] },
-        { key: 'answer', objective: goal, role: 'deliver', targetIds: ['answer'], dependsOn: ['facts'] },
-      ] }, input);
+      repairs++; assert.equal(input.canonicalState, state);
+      assert.match(failure.feedback, /unknown dependency/);
+      assert.deepEqual((failure.draft as any).leaves[0].dependsOn, ['missing']);
+      const draft: any = structuredClone(failure.draft);
+      delete draft.leaves[0].dependsOn;
+      return compilePlanDraft(draft, input);
     },
   }, []);
   const proposal = await coordinator.propose(task, undefined, async event => { events.push(event); });
-  assert.equal(repairs, 1); assert.equal(proposal.shape, 'fact_then_produce');
-  assert.deepEqual(proposal.steps[1].dependencies, ['outcome.1']); assert.deepEqual(proposal.steps[1].targetIds, ['answer']);
+  assert.equal(repairs, 1); assert.deepEqual(proposal.steps[0].targetIds, ['answer']);
+  assert.deepEqual(proposal.steps[0].dependencies, []);
   assert.equal(events.filter(e => e.type === 'planning.initial.rejected').length, 1);
-  // An explicit new Host version must recompute its own proposal after reopen.
   let generated = 0;
-  const newer = new InitialPlanning({ identity: { id: 'fixed.topology', version: '2', kind: 'deterministic' }, plan: async () => { generated++; return proposal; } }, events);
+  const newer = new InitialPlanning({ identity: { id: 'application.compiler', version: '2', kind: 'deterministic' },
+    plan: async () => { generated++; return proposal; } }, events);
   await newer.propose(task); assert.equal(generated, 1);
 });
 
@@ -242,7 +253,7 @@ for (const Model of [OpenAICompatibleModel, ResponsesModel]) test(`${Model.name}
   t.mock.method(globalThis, 'fetch', async (_url: unknown, init: RequestInit) => {
     const body = JSON.parse(String(init.body)); sent.push(body);
     assert.doesNotMatch(JSON.stringify(body.tools), /revise_plan|resume_step|planRevision|basePlanVersion/);
-    const args = JSON.stringify({ actionId, expectedActionRevision: 1, decision: 'fail', rationale: 'Initial planning belongs to its original compiler.', evidenceRefs: [] });
+    const args = JSON.stringify({ decision: 'fail', rationale: 'Initial planning belongs to its original compiler.', evidenceRefs: [] });
     return Response.json(Model === ResponsesModel ? { status: 'completed', output: [{ type: 'function_call', id: 'tool', call_id: 'tool', name: 'submit_recovery_decision', arguments: args }] }
       : { choices: [{ finish_reason: 'tool_calls', message: { role: 'assistant', content: '', tool_calls: [{ id: 'tool', type: 'function', function: { name: 'submit_recovery_decision', arguments: args } }] } }] });
   });
@@ -250,7 +261,7 @@ for (const Model of [OpenAICompatibleModel, ResponsesModel]) test(`${Model.name}
     maxOutputTokens: 4096, maxAttempts: 1, promptLayout: 'history-prefix-v1' });
   const state = createCanonicalRunState({ runId: 'no-plan-wire', userInput: 'Explain the value', understanding: understandTask({ objective: 'Explain the value' }) });
   for (actionId of ['action-one', 'action-two']) await new ModelRecoveryPlanner(model).decide({ runId: state.runId, userInput: state.intent.userInput,
-    canonicalState: state, events: [], userResponses: [], action: { id: actionId, revision: 1, state: 'recovery_required', kind: 'recovery_review', replayPolicy: 'safe', metadata: {} } as any });
+    canonicalState: state, events: [], userResponses: [], action: { id: actionId, revision: 1, state: 'recovery_required', kind: 'recovery_review',  metadata: {} } as any });
   const head = (body: any) => Model === ResponsesModel ? body.instructions : body.messages[0].content;
   assert.equal(head(sent[0]), head(sent[1])); assert.doesNotMatch(head(sent[0]), /action-one|action-two/);
   const items = sent[1].input ?? sent[1].messages;

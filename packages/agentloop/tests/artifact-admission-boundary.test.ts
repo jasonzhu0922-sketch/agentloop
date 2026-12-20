@@ -69,10 +69,9 @@ test("ModelPlanner guidance, normalization and Admission use the same physical d
       assert.doesNotMatch(request.runtimeContext?.content ?? "", /requiredWhenAvailable/);
       assert.match(request.systemPrompt, /do not invent independent audits, certificates or verification obligations from tool availability/);
       return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "plan", name: "submit_outcome_plan", arguments: {
-        schema: "agentloop.outcomePlan/v2", goal, shape: "single_leaf", selectedSkillRoles: [], roundScope: null,
-        leaves: [{ id: "produce", objective: goal, dependsOn: [], role: "produce", skillIds: [], requiredFacts: [],
-          targetIds: ["report"], requiredCapabilities: ["workspace_artifact_write"], sourceConstraint: null,
-          evidenceContract: null, resultRequirements: [] }],
+        schema: "agentloop.planDraft/v2",
+        leaves: [{ key: "produce", objective: goal, role: "produce", targetIds: ["report"],
+          execution: { kind: "capabilities", capabilityIds: ["workspace_artifact_write"] } }],
       } }] };
     } }).plan({ runId: state.runId, canonicalState: state, availableSkills: [], availableTools: tools,
       availableToolNames: tools.map(tool => tool.name) });
@@ -130,7 +129,7 @@ for (const evaluationContract of [false, true]) test(`ordinary delivery records 
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
           mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal, evidenceStrategy: "none",
-          sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [], taskIntent: intent,
+          sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [], taskIntent: { deliverables: [{ targetId: "report", purpose: goal, kind: "html", format: "html" }] },
         } }] };
         if (!wrote) { wrote = true; return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "write", name: "computer_write_file", arguments: {
           path: "report.html", deliveryTargetId: "report", content: '<!doctype html><html><head><title>收入报告</title></head><body>收入 800</body></html>',

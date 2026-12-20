@@ -50,6 +50,12 @@ export class PlanningRecoveryRepository {
       { context_json: JSON.stringify(context) }, "Planning recovery context is no longer mutable");
   }
 
+  /** Pin accepted Step/Recovery uploads without reopening planning or changing its lease. */
+  async recordInputVersions(runId: string, revision: number, context: unknown, now: number): Promise<void> {
+    await this.change(runId, now, row => row.state === "completed" && row.revision === revision,
+      { context_json: JSON.stringify(context) }, "Run input context changed");
+  }
+
   async prepareNextRound(runId: string, context: unknown, now: number): Promise<void> {
     await this.change(runId, now, row => row.state === "completed", { state: "resuming", context_json: JSON.stringify(context),
       failure_phase: null, error_code: null, request_id: null, lease_token: null, lease_until: null, resume_attempts: 0 }, "Run cannot start another planning Round");
@@ -59,6 +65,11 @@ export class PlanningRecoveryRepository {
     await this.change(runId, now, row => row.state === "prepared" || row.state === "resuming",
       { state: "waiting", failure_phase: phase, error_code: code, request_id: requestId, lease_token: null, lease_until: null },
       "Planning recovery cannot enter waiting state", true);
+  }
+
+  async supplyInput(runId: string, requestId: string, context: unknown, now: number): Promise<void> {
+    await this.change(runId, now, row => row.state === "waiting" && row.request_id === requestId && row.error_code === "PLANNING_INPUT_REQUIRED",
+      { state: "resuming", context_json: JSON.stringify(context) }, "Planning input is no longer actionable", true);
   }
 
   async claim(runId: string, requestId: string, now: number): Promise<void> {

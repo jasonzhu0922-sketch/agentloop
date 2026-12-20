@@ -46,8 +46,7 @@ export interface ToolReceipt {
     readonly actionId: string;
     readonly attempt: number;
     readonly fence: number;
-    readonly effectState: 'not_started' | 'unknown' | 'applied';
-    readonly replayPolicy: 'safe' | 'idempotent' | 'unsafe';
+
   };
   readonly result?: { readonly ref: RuntimeResultRef; readonly sha256: string; readonly characters: number };
   readonly output?: ToolOutput;
@@ -134,7 +133,7 @@ export function createToolReceipt(input: {
     invocation: { toolCallId: input.toolCallId, toolName: input.toolName, status: input.invocationStatus },
     operation: input.operation,
     protocolStatus: inspected.kind,
-    ...(input.execution ? { execution: input.execution } : {}),
+    ...(input.execution ? { execution: { actionId: input.execution.actionId, attempt: input.execution.attempt, fence: input.execution.fence } } : {}),
     ...(conflicts.length ? { statusConflicts: [...new Set(conflicts)] } : {}),
     ...(input.result ? { result: input.result } : {}),
     ...(diagnostic ? { resultReadDiagnostic: diagnostic } : {}),
@@ -176,8 +175,23 @@ export function projectToolReceipt(content: string, receipt: ToolReceipt | undef
     try {
       const value = JSON.parse(split < 0 ? content : content.slice(0, split));
       if (!explicit && (!object(value) || !Object.hasOwn(value, "toolReceipt"))) return content;
-      if (object(value)) return JSON.stringify({ ...value, toolReceipt: receipt }) + (split < 0 ? "" : content.slice(split));
+      if (object(value)) {
+        // Only a named action with byte-identical producer output can share
+        // this encoding. Preserve the original Result and all stdout bytes.
+        if (object(value.skillAction) && value.skillAction.schema === "agentloop.skillActionInvocation/v1"
+          && value.skillAction.tool === receipt.invocation.toolName && receipt.output
+          && JSON.stringify(value.toolOutput) === JSON.stringify(receipt.output)) delete value.toolOutput;
+        return JSON.stringify({ ...value, toolReceipt: receipt }) + (split < 0 ? "" : content.slice(split));
+      }
     } catch { /* A pruned marker can follow the structured projection. */ }
   }
   return explicit ? `${content}\n\n${JSON.stringify({ toolReceipt: receipt })}` : content;
+}
+
+// Both Runtime preparation paths consume a successful, committed Action/Result pair.
+export function successfulToolCommit(receipt: ToolReceipt | undefined, id: string, name: string, resultId: string): boolean {
+  return !!receipt && receipt.invocation.toolCallId === id && receipt.invocation.toolName === name
+    && receipt.invocation.status === "completed" && receipt.operation.status === "succeeded"
+    && receipt.result?.ref.resultId === resultId
+    && !receipt.protocolError && !receipt.statusConflicts?.length;
 }

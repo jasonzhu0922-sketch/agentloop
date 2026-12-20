@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { createCanonicalRunState, understandTask, inspectSkillPackage, assertModelPromptSections } from '@zhujun/agentloop';
+import { createCanonicalRunState, understandTask, inspectSkillPackage, assertModelPromptSections, ModelPlanner } from '@zhujun/agentloop';
 import { planningCapabilitiesFromTools, planningCapabilitiesFromSkills } from '../../../packages/agentloop/dist/planning/step-execution-binding.js';
 import { compilePlanDraft } from '../../../packages/agentloop/dist/planning/planner.js';
-import reportModule, { wrapReportModel } from '../agents/report-agent/module.mjs';
+import reportModule from '../agents/report-agent/module.mjs';
+import { withAgentPlanningKnowledge } from '../src/platform/module-contributions.ts';
 
 test.skip('df70bc47: archived draft uses the retired ledger-directory Skill and must be replaced by an MCP-backed replay', async t => {
   const fixture = JSON.parse(await readFile(new URL('./fixtures/planning/df70bc47-drafts.json', import.meta.url), 'utf8'));
@@ -32,13 +33,12 @@ test.skip('df70bc47: archived draft uses the retired ledger-directory Skill and 
   const python = process.env.REPORT_MODULE_PYTHON ?? resolve(root, '../../data/report-runtime-python/bin/python');
   const domain = await reportModule.prepare({
     state: { records: { find: async (table: string) => table === 'runs' ? [{ owner_user_id: 'replay-owner' }] : [] } },
-    moduleConfig: { python, connectorConfig: resolve(root, 'unused-replay-connector.json') },
+    moduleConfig: { python },
     accessForActor: async () => ({ skillNames: ['*'] }),
   } as any);
-  await domain.startup!({ skills: { discovered: () => catalog, resolveForConversation: async () => catalog } } as any);
   const requests: any[] = [], events: any[] = [];
   const original = fixture.draftsByEventSeq['44'];
-  const proposal = await domain.runOptions!.plannerFactory!(wrapReportModel({
+  const proposal = await new ModelPlanner(withAgentPlanningKnowledge({
     limits: { contextWindowTokens: 128_000, maxOutputTokens: 8192 },
     complete: async (invocation: any) => {
       requests.push(invocation);
@@ -61,7 +61,7 @@ test.skip('df70bc47: archived draft uses the retired ledger-directory Skill and 
           { pointer: '/leaves/0/resultRequirements', value: [] }, { pointer: '/leaves/1/receipts/3', remove: true }],
       } }] };
     },
-  } as any)).plan(task, undefined, async (event: any) => { events.push(event); });
+  } as any, domain.planningKnowledge), { }).plan({ ...task, planningExtensionContexts: [domain.planningKnowledge!.forSkills(selected as any)] }, undefined, async (event: any) => { events.push(event); });
   assert.equal(requests.length, 2);
   assert.equal(events.find(row => row.type === 'planning.started').data.availableSkillCount, 3);
   assert.equal(events.filter(row => row.type === 'planning.outcome_plan.admitted').length, 1);

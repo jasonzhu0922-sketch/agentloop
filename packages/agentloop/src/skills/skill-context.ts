@@ -28,9 +28,9 @@ export function formatAvailableSkills(
     "Skills provide specialized instructions and workflows for matching tasks.",
     ...(options.phase === "planning"
       ? ["Use this catalog to compose leaf responsibilities and Skill bindings. Planning cannot call load_skill; the bound execution leaf loads the exact body before applying the Skill."]
-      : ["Use load_skill to load the exact body of a Skill before applying that Skill; do not load unrelated catalog entries."]),
+      : ["Use the active Skill instructions directly. Call load_skill only when a needed Skill is not active."]),
     "The content returned by load_skill is authoritative; do not reconstruct or expand it from the catalog.",
-    "Skill roles, source kinds, and artifact kinds describe separate responsibilities. artifact_kinds=none means the Skill does not own file production; it can still own analysis or source work used by a report in any format. Compose that work with a format producer instead of replacing it because a file was requested.",
+    "Skill roles, source kinds, and artifact kinds describe separate responsibilities. Artifact kinds are alternative supported outputs: none permits work without a file; it does not cancel document or other listed formats. A Skill listing only none needs a separate format producer for file delivery. A mixed workflow can acquire its source and produce its declared artifact in the same leaf.",
     "AgentLoop executionProfiles describe internal Runtime capabilities. local_script uses the command transport internally; load_skill identifies the current callable interface. Use named tools for declared actions; direct scripts require an explicitly admitted script root.",
     "<available_skills>",
     ...skills.flatMap((skill) => [

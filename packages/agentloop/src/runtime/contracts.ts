@@ -15,10 +15,12 @@ export interface RuntimePromptSections {
     readonly key: string;
     readonly stability: "stable" | "dynamic";
     readonly content: string;
+    /** Alternate rendering of the same typed execution view, used only by history-prefix-v2. */
+    readonly historyPrefixV2?: { readonly stableContent: string; readonly dynamicContent: string };
   }[];
 }
 
-export type PromptLayout = "legacy" | "stable-prefix-v1" | "history-prefix-v1";
+export type PromptLayout = "legacy" | "stable-prefix-v1" | "history-prefix-v1" | "history-prefix-v2";
 
 export interface RuntimeContextSnapshot {
   readonly id: string;
@@ -139,6 +141,9 @@ export interface ModelToolDefinition {
   readonly inputSchema: JsonSchema;
   /** Ask Providers with Structured Outputs support to enforce inputSchema while generating arguments. */
   readonly strict?: boolean;
+  /** Trusted kernel routing for decision context. MCP tools use Runtime context
+   * and must keep their remote business schema byte-for-byte intact. */
+  readonly decisionContextTransport?: "argument" | "runtime";
 }
 
 /**
@@ -156,7 +161,7 @@ export interface ModelInvocation {
   readonly systemPromptSections?: RuntimePromptSections;
   readonly phase: RuntimeContextSnapshot["phase"];
   /**
-   * True only for ModelPlanner's formal OutcomePlan request. This is separate
+   * True for a Planner decision about initial methods or a work graph. This is separate
    * from `phase`: several non-Planner calls also occur during planning.
    */
   readonly plannerRequest?: boolean;
@@ -448,6 +453,8 @@ export interface RuntimeEvent {
 export type RuntimeEventSink = (event: RuntimeEvent) => Promise<void> | void;
 
 export interface AgentLoopResult {
+  /** Host-committed scope transfer, never a completed result. */
+  readonly workTransitionApplied?: true;
   readonly output: string;
   readonly deliveryCandidate?: RuntimeDeliveryCandidate;
   readonly messages: readonly ModelMessage[];

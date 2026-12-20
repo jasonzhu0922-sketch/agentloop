@@ -10,6 +10,7 @@ import {
 } from "./models.ts";
 import { MODEL_SDK_RESERVED_OPTION_KEYS, modelProviderDefinition, validateModelEditorFields, type ModelProviderKind, type ModelReasoning } from "./model-configuration-schema.ts";
 import type { RuntimeContextPlacement } from "./prompt-protocol.ts";
+import { PromptCacheDiagnostics } from "./prompt-cache-diagnostics.ts";
 
 const PROVIDER_KEY_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MODEL_KEY_PATTERN = /^[a-z0-9]+(?:[.-][a-z0-9]+)*$/;
@@ -135,6 +136,7 @@ export class LlmProviderRegistry {
   private readonly models: ReadonlyMap<string, OpenAICompatibleModelConfig>;
   private readonly environment: Readonly<Record<string, string | undefined>>;
   private readonly reasoningContinuationStore: ResponsesReasoningContinuationStore;
+  private readonly prefixDiagnostics = new PromptCacheDiagnostics();
   private readonly streamRawCaptureWriter?: ModelStreamRawCaptureWriter;
 
   private constructor(
@@ -239,6 +241,8 @@ export class LlmProviderRegistry {
       throw new AppError("MODEL_ERROR", `LLM model "${model.key}" is not configured`, 503);
     }
     const modelOptions = {
+      prefixDiagnostics: this.prefixDiagnostics,
+      prefixDiagnosticsScope: model.key,
       providerKind: model.kind,
       reasoning: model.reasoning,
       providerOptions: model.providerOptions,
@@ -867,8 +871,8 @@ function validateSdkConfiguration(config: Record<string, unknown>, kind: ModelPr
 
 function optionalPromptLayout(value: unknown, label: string, fallback: import("./contracts.ts").PromptLayout = "legacy"): import("./contracts.ts").PromptLayout {
   if (value === undefined) return fallback;
-  if (value === "legacy" || value === "stable-prefix-v1" || value === "history-prefix-v1") return value;
-  throw new TypeError(`${label} must be legacy, stable-prefix-v1, or history-prefix-v1`);
+  if (value === "legacy" || value === "stable-prefix-v1" || value === "history-prefix-v1" || value === "history-prefix-v2") return value;
+  throw new TypeError(`${label} must be legacy, stable-prefix-v1, history-prefix-v1, or history-prefix-v2`);
 }
 
 function optionalReasoningHistoryPolicy(value: unknown, label: string, fallback?: "retain" | "releasable"): "retain" | "releasable" | undefined {

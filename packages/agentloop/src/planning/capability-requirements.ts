@@ -3,7 +3,6 @@ import { buildSkillReferenceMap, type SkillIdentity } from "../skills/skill-iden
 
 /** Supply userInput for model responses; persisted requirements have already passed that grounding check. */
 export function parseRequiredCapabilityReferences(value: unknown, userInput?: string): RequiredCapabilityReference[] | undefined {
-  if (value === undefined) return [];
   if (!Array.isArray(value) || value.length > 32) return undefined;
   const references = new Map<string, RequiredCapabilityReference>();
   for (const item of value) {
@@ -25,11 +24,12 @@ export function resolveCapabilityRequirements(
   requirements: readonly RequiredCapabilityReference[],
   skills: readonly SkillIdentity[],
   tools: readonly PlanningToolSummary[],
-): { missing: RequiredCapabilityReference[]; skillIds: string[]; toolSourceIds: string[] } {
+): { missing: RequiredCapabilityReference[]; skillIds: string[]; toolSourceIds: string[]; toolNames: string[] } {
   const skillsByReference = buildSkillReferenceMap(skills);
   const missing: RequiredCapabilityReference[] = [];
   const skillIds = new Set<string>();
   const toolSourceIds = new Set<string>();
+  const toolNames = new Set<string>();
   const requestedSourceIds = new Set(requirements.flatMap((requirement) => requirement.kind === "tool_source"
     ? tools.flatMap((tool) => tool.source !== undefined
       && sourceIdentityValues(tool).includes(requirement.reference)
@@ -55,10 +55,13 @@ export function resolveCapabilityRequirements(
         && (requestedSourceIds.size === 0 || requestedSourceIds.has(tool.source.id))) : [exact];
       const tool = candidates.length === 1 ? candidates[0] : undefined;
       if (tool === undefined) missing.push(requirement);
-      else if (tool.source !== undefined) toolSourceIds.add(tool.source.id);
+      else {
+        toolNames.add(tool.name);
+        if (tool.source !== undefined) toolSourceIds.add(tool.source.id);
+      }
     }
   }
-  return { missing, skillIds: [...skillIds], toolSourceIds: [...toolSourceIds] };
+  return { missing, skillIds: [...skillIds], toolSourceIds: [...toolSourceIds], toolNames: [...toolNames] };
 }
 
 /** Display names are host-approved source identities; ambiguous names still fail closed. */

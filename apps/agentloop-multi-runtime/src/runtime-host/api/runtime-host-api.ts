@@ -4,8 +4,8 @@ import { probeHostIntegration } from "../service/integration-probe.ts";
 import { readBoundedJson } from "../../shared/http-json.ts";
 import { createServer, type Server } from "node:http";
 import { assertRuntimeDispatchEnvelope, type RuntimeHostService } from "../service/runtime-host-service.ts";
-import type { ModelAdapter, ModelRetryReporter } from "@zhujun/agentloop";
-import type { RuntimeModelSummary } from "../../shared/contracts.ts";
+import type { ModelAdapter, ModelRetryReporter, RuntimeExecutorVerification } from "@zhujun/agentloop";
+import type { RuntimeHumanLoopSubmission, RuntimeModelSummary } from "../../shared/contracts.ts";
 import { readModelRequest, responseAbortSignal, writeModelRecord } from "../../shared/model-proxy.ts";
 
 type ModelCatalogSource = readonly RuntimeModelSummary[] | (() => readonly RuntimeModelSummary[] | Promise<readonly RuntimeModelSummary[]>);
@@ -13,10 +13,13 @@ interface ModelProviderPort { create(modelKey: string, onRetry?: ModelRetryRepor
 type ProviderSource = ModelProviderPort | (() => ModelProviderPort | Promise<ModelProviderPort>);
 
 /** Private Router-to-Host transport. It is not exposed as a browser API. */
-export function createRuntimeHostHttpServer(host: RuntimeHostService, options: { readonly dispatchToken?: string; readonly models?: ModelCatalogSource; readonly providers?: ProviderSource; readonly refresh?: () => void | Promise<void>; readonly capabilityCatalog?: () => AgentCapabilityCatalog | Promise<AgentCapabilityCatalog>; readonly integrationProbe?: { runtimeId: string; binding?: unknown } } = {}): Server {
+export function createRuntimeHostHttpServer(host: RuntimeHostService, options: { readonly executorVerification?: RuntimeExecutorVerification; readonly dispatchToken?: string; readonly models?: ModelCatalogSource; readonly providers?: ProviderSource; readonly refresh?: () => void | Promise<void>; readonly capabilityCatalog?: () => AgentCapabilityCatalog | Promise<AgentCapabilityCatalog>; readonly integrationProbe?: { runtimeId: string; binding?: unknown } } = {}): Server {
   return createServer(async (request, response) => {
     try {
-      if (request.method === "GET" && request.url === "/healthz") return json(response, 200, { status: "ok" });
+      if (request.method === "GET" && request.url === "/healthz") return json(response, 200, { status: "ok",
+        ...(options.executorVerification ? { executor: { executorId: options.executorVerification.executorId,
+          backend: options.executorVerification.backend, checkedAt: options.executorVerification.checkedAt,
+          checkedCommands: options.executorVerification.checkedCommands } } : {}) });
       if (options.dispatchToken !== undefined && request.headers.authorization !== `Bearer ${options.dispatchToken}`) return json(response, 401, { error: "runtime_dispatch_unauthorized" });
       if (request.method === "POST" && request.url === "/v1/agent-capabilities") {
         if (!options.capabilityCatalog || !options.dispatchToken || !options.integrationProbe) return json(response, 404, { error: "agent_capabilities_not_supported" });
@@ -101,7 +104,7 @@ export function createRuntimeHostHttpServer(host: RuntimeHostService, options: {
         if (options.dispatchToken !== undefined && request.headers.authorization !== `Bearer ${options.dispatchToken}`) return json(response, 401, { error: "runtime_dispatch_unauthorized" });
         const body = readRecord(await readJson(request));
         if (typeof body.expectedRevision !== "number") throw new TypeError("expectedRevision must be a number");
-        return json(response, 200, { response: await host.respondHumanLoop(decodeURIComponent(humanLoopRespondMatch[1]), decodeURIComponent(humanLoopRespondMatch[2]), { value: body.value, expectedRevision: body.expectedRevision }) });
+        return json(response, 200, { response: await host.respondHumanLoop(decodeURIComponent(humanLoopRespondMatch[1]), decodeURIComponent(humanLoopRespondMatch[2]), { value: body.value, expectedRevision: body.expectedRevision, supplementalResources: body.supplementalResources as RuntimeHumanLoopSubmission["supplementalResources"] }) });
       }
       const artifactPreviewMatch = request.url?.match(/^\/v1\/runtime-runs\/([^/]+)\/artifacts\/([^/]+)\/preview$/);
       if (request.method === "GET" && artifactPreviewMatch !== undefined && artifactPreviewMatch !== null) {

@@ -18,9 +18,10 @@ export interface IntegrationProbeResult {
 export function probeSecrets(payload: IntegrationProbePayload): string[] {
   if (payload.kind === "search") return payload.search.searchApiKey ? [payload.search.searchApiKey] : [];
   const auth = payload.server.auth;
-  if (auth?.kind === "query_parameter" || auth?.kind === "api_key_header") return [auth.value];
-  if (auth?.kind === "custom_headers" || auth?.kind === "headers") return Object.values(auth.headers).flatMap(value => [value, value.replace(/^Bearer\s+/i, "")]);
-  return [];
+  const headers = Object.values(payload.server.headers ?? {});
+  if (auth?.kind === "query_parameter" || auth?.kind === "api_key_header") return [...headers, auth.value];
+  if (auth?.kind === "custom_headers" || auth?.kind === "headers") return [...headers, ...Object.values(auth.headers).flatMap(value => [value, value.replace(/^Bearer\s+/i, "")])];
+  return headers;
 }
 export function safeProbeText(value: string, secrets: readonly string[], max = 500): string {
   let text = value;

@@ -14,7 +14,7 @@ test("PDF Skill ships and requires its embedded CJK font instead of host discove
   assert.ok(inspection.files.includes("assets/fonts/OFL.txt"));
   assert.match(inspection.instructions, /AGENTLOOP_SKILL_ROOT_PDF/);
   assert.match(inspection.instructions, /TTFont/);
-  assert.match(inspection.instructions, /never `fc-list`, `fc-match`, a system-font/);
+  assert.match(inspection.instructions, /never `fc-list`,\s+`fc-match`, a system-font/);
   assert.doesNotMatch(inspection.instructions, /Use a known CJK-capable font\s+from `fc-list` or a system font path/);
   assert.ok((await stat(font)).size > 16 * 1024 * 1024);
 });

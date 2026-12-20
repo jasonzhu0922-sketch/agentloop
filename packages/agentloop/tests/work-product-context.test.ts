@@ -1,3 +1,4 @@
+import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
 import { readLoopStepFrame } from "./fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -53,7 +54,7 @@ test("prepared product provenance is invisible until commit acknowledgement", ()
 test("a failed durable result sink cannot promote an uncommitted file version into the next decision", async () => {
   let calls = 0, failed = false;
   const events: RuntimeEvent[] = [];
-  await runAgentLoop({ runId: "failed-product-commit", input: "Create a draft", systemPrompt: "Preserve unknown effects", maxSteps: 2,
+  await assert.rejects(runAgentLoop({ runId: "failed-product-commit", input: "Create a draft", systemPrompt: "Preserve unknown effects", maxSteps: 2,
     grant: createCapabilityGrant({ runId: "failed-product-commit", depth: 0, allowedToolNames: ["write"], allowedSkillIds: [] }),
     workProductContext: { workspaceId: "w", goalId: "g", goal: "Create draft", ...memoryStore() },
     tools: new ToolRegistry([{ name: "write", description: "Write draft", effect: "write", inputSchema: { type: "object" }, parse: value => value,
@@ -70,9 +71,9 @@ test("a failed durable result sink cannot promote an uncommitted file version in
       assert.ok(request.messages.some(message => message.role === "tool" && message.isError));
       return { content: "The effect must be reconciled before claiming a current version.", toolCalls: [], finishReason: "stop" };
     } },
-  });
-  assert.equal(calls, 2);
-  assert.ok(events.some(event => event.type === "tool.failed"));
+  }), (error: any) => error.code === "TOOL_EXECUTION_ERROR" && error.details?.reason === "tool_result_handoff_failed" && error.details?.executionReturned === true);
+  assert.equal(calls, 1, "a returned effect with failed handoff must stop before another model turn");
+  assert.equal(events.some(event => event.type === "tool.failed"), false, "failed handoff does not reclassify a returned effect as a retryable operation");
   assert.equal(events.some(event => event.type === "tool.completed"), false);
 });
 
@@ -201,7 +202,7 @@ for (const legacyStrategy of [false, true]) test(`optional malformed declaration
     } } } : {}),
     workProductContext: { goalId: "goal", goal: "task", workspaceId: "w", storeSnapshot: storage.storeSnapshot },
     grant: createCapabilityGrant({ actorUserId: "u", runId: "run", depth: 0, allowedToolNames: ["computer_write_file"], allowedSkillIds: [] }),
-    tools: new ToolRegistry([{ name: "computer_write_file", description: "fixture", inputSchema: { type: "object" }, executionMode: "exclusive", replaySafe: true,
+    tools: new ToolRegistry([{ capabilities: builtinToolCapabilities("workspace_artifact_write"),  name: "computer_write_file", description: "fixture", inputSchema: { type: "object" }, executionMode: "exclusive", replaySafe: true,
       parse: (input) => input, execute: async () => ({ path: "file.txt", mode: "create", bytes: 12 }) }]),
     model: { limits: TEST_MODEL_LIMITS, complete: async (request) => {
       if (round++ === 0) return { content: "<work_product_progress>{bad}</work_product_progress>", finishReason: "tool_calls",
@@ -223,7 +224,7 @@ test("shared context changes neither authorized/preferred tools nor policy gates
   const strategy = new DefaultStepExecutionStrategy();
   const policy = artifactProgressPolicyForTest(["artifact_acceptance"], [{ id: "artifact", kind: "presentation", terminalRequired: true }]);
   const input = { modelStep: 10, maxSteps: 20, hardLimit: 20, convergenceOnly: false, priorToolEvidence: data.events.map((event: any) => event.evidence),
-    availableTools: [{ name: "computer_run_command", description: "command", inputSchema: { type: "object" as const } }],
+    availableTools: [{ capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"),  name: "computer_run_command", description: "command", inputSchema: { type: "object" as const } }],
     stepEvidenceState: deriveRuntimeStepEvidenceState({ policy, evidence: data.events.map((event: any) => event.evidence) }) };
   const before = strategy.prepareModelStep(input); const after = strategy.prepareModelStep({ ...input, workProductContext: state });
   assert.deepEqual(before.toolCatalog, after.toolCatalog);

@@ -1,3 +1,5 @@
+import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
+import { registeredTestTools } from "./registered-runtime-tools.ts";
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -10,44 +12,47 @@ import { ModelStepAssessor } from '../src/planning/assessor.ts';
 import { AssessmentCheckpoints } from '../src/runtime/assessment-checkpoint.ts';
 import { runtimePersistence } from '../src/storage/runtime-records.ts';
 import { PlanRepository } from '../src/planning/plan-repository.ts';
-import { createCanonicalRunState } from '../src/runtime/canonical-run-state.ts';
+import { bindCanonicalPlan, createCanonicalRunState, startCanonicalStep } from '../src/runtime/canonical-run-state.ts';
+import { admitPlan } from '../src/planning/admission.ts';
 import { understandTask } from '../src/runtime/task-intent.ts';
 import type { ModelInvocation, ModelResponse } from '../src/runtime/contracts.ts';
 import type { StepAssessmentInput } from '../src/planning/contracts.ts';
 import { TEST_MODEL_LIMITS } from './runtime-test-helpers.ts';
 
 const output = 'The observed value is 42.';
-const context = (request: ModelInvocation) => JSON.parse(request.runtimeContext!.content.match(/<assessment_context source="server">\n([^\n]+)\n/)![1]!);
-function submission(step: any, valid = true): any {
-  return { criteria: step.successCriteria.map((c: any) => ({ criterionId: c.id, satisfied: true,
-    rationale: 'The candidate states the observed value.', evidenceRefs: ['candidateOutput'],
-    contractCheck: { status: 'valid', rationale: 'Matches the user request.' } })), skills: [],
-    claimDependencies: [{ claimId: 'value', claim: output, material: true, status: 'supported',
-      evidenceRefs: ['candidateOutput'], scope: { description: 'Current observation', evidenceRefs: ['canonicalIntent'] }, versions: valid ? [] : null }],
-    feedback: '', failedBoundary: null, concernResolutions: [] };
+function submission(count = 1, valid = true): any {
+  return { criteria: Array.from({ length: count }, () => ({ satisfied: true,
+    rationale: 'The candidate states the observed value.',
+    contractCheck: { status: 'valid', rationale: valid ? 'Matches the user request.' : null } })),
+    feedback: '', repairPrerequisite: 'existing_evidence' };
 }
 const call = (name: string, args: unknown): ModelResponse => ({ content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'call', name, arguments: args }] });
 
-test('local field repair preserves the original judgments and rejects an invalid patch without dropping dependencies', async () => {
+test('local field repair rejects an unrelated edit and preserves the original result judgments', async () => {
   const state = createCanonicalRunState({ runId: 'repair', userInput: output, understanding: understandTask({ objective: output }), now: 1 });
-  const step = { id: 'answer', successCriteria: [{ id: 'answer', description: output, source: 'task' }], skillIds: [], requiredCapabilities: [], dependencies: [], executionBinding: { targetIds: [] } };
-  const input = { runId: 'repair', planId: 'plan', step, canonicalState: state, skills: [], attempt: 1,
-    evidence: { candidateOutput: output, toolCalls: [], modelSteps: 1 } } as unknown as StepAssessmentInput;
-  const draft = submission(step, false); let turns = 0;
+  const plan = admitPlan({ runId: state.runId, canonicalState: state, availableSkills: [], availableToolNames: new Set(), availableTools: registeredTestTools(new Set()),
+    proposal: { goal: output, selectedSkillIds: [], steps: [{ id: 'answer', objective: output,
+      targetIds: [], dependencies: [], skillIds: [], requiredCapabilities: [],
+      successCriteria: [{ id: 'answer', description: output, source: 'task', verification: 'model_judged' }] }] } });
+  const step = plan.steps[0]!;
+  const input = { runId: state.runId, planId: plan.id, step,
+    canonicalState: startCanonicalStep(bindCanonicalPlan(state, plan, 2), step.id, 3), skills: [], attempt: 1,
+    evidence: { candidateOutput: output, toolCalls: [], modelSteps: 1 } } as StepAssessmentInput;
+  const draft = submission(1, false); let turns = 0;
   const result = await new ModelStepAssessor({ limits: TEST_MODEL_LIMITS, async complete(request) {
     turns++;
     if (turns === 1) return call('submit_assessment', draft);
     const repair = JSON.parse(request.runtimeContext!.content.match(/<runtime_directive>\n([^\n]+)\n/)![1]!).assessmentRepair;
     assert.deepEqual(repair.draft, draft);
     assert.deepEqual(request.toolChoice, { name: 'repair_assessment' });
-    assert.deepEqual(request.tools.find(t => t.name === 'repair_assessment')!.inputSchema.properties.path.enum, ['/claimDependencies/0/versions']);
-    assert.match(request.tools.find(t => t.name === 'repair_assessment')!.description, /maxItems/);
-    return call('repair_assessment', { path: turns === 2 ? '/criteria/0/satisfied' : '/claimDependencies/0/versions', replacementJson: '[]' });
+    assert.deepEqual(request.tools.find(t => t.name === 'repair_assessment')!.inputSchema.properties.path.enum, ['/criteria/0/contractCheck/rationale']);
+    assert.match(request.tools.find(t => t.name === 'repair_assessment')!.description, /minLength/);
+    return call('repair_assessment', { path: turns === 2 ? '/criteria/0/satisfied' : '/criteria/0/contractCheck/rationale', replacementJson: JSON.stringify('Matches the user request.') });
   } }).assess(input);
   assert.equal(turns, 3); assert.equal(result.approved, true);
   assert.equal(result.criteria[0]!.rationale, draft.criteria[0].rationale);
-  assert.equal(result.claimDependencies?.length, 1); assert.deepEqual(result.claimDependencies![0]!.versions, []);
-  assert.equal(draft.claimDependencies[0].versions, null);
+  assert.equal(result.criteria[0]!.satisfied, true);
+  assert.equal(draft.criteria[0].contractCheck.rationale, null);
 });
 
 for (const outcome of ['approved', 'malformed', 'rejected', 'cancelled', 'stale_scope', 'transport_error'] as const) test(`durable assessment-only retry: ${outcome}`, async () => {
@@ -58,10 +63,10 @@ for (const outcome of ['approved', 'malformed', 'rejected', 'cancelled', 'stale_
   const retryEntered = new Promise<void>(resolve => { entered = resolve; });
   const retryUnblocked = new Promise<void>(resolve => { unblock = resolve; });
   const options = () => ({ database: db, workspaceRoot: root, skills: new SkillService(db), assessmentMode: 'model' as const,
-    tools: [{ name: 'fixture_query', description: 'Read the observed value', inputSchema: { type: 'object' }, executionMode: 'parallel' as const,
+    tools: [{ name: 'fixture_query', capabilities: builtinToolCapabilities("external_api_call"), effect: 'read' as const, description: 'Read the observed value', inputSchema: { type: 'object' }, executionMode: 'parallel' as const,
       replaySafe: true, parse: (v: unknown) => v, execute: async () => { queries++; return { observedValue: 42 }; } }],
     plannerFactory: () => ({ plan: async () => ({ goal: 'Read and state the observed value', selectedSkillIds: [], steps: [{
-      id: 'answer', objective: 'Read and state the observed value', dependencies: [], skillIds: [], requiredCapabilities: [],
+      id: 'answer', objective: 'Read and state the observed value', dependencies: [], skillIds: [], requiredCapabilities: ['external_api_call'],
       successCriteria: [{ id: 'answer', description: 'State the observed value', source: 'task' as const, verification: 'model_judged' as const }],
     }] }) }),
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, async complete(request: ModelInvocation): Promise<ModelResponse> {
@@ -75,10 +80,11 @@ for (const outcome of ['approved', 'malformed', 'rejected', 'cancelled', 'stale_
       if (retry && outcome === 'approved') { entered(); await retryUnblocked; }
       if (retry && outcome !== 'malformed') {
         assert.deepEqual(request.toolChoice, { name: 'repair_assessment' });
-        return call('repair_assessment', { path: '/claimDependencies/0/versions', replacementJson: '[]' });
+        return call('repair_assessment', { path: '/criteria/0/contractCheck/rationale', replacementJson: JSON.stringify('Matches the user request.') });
       }
-      if (request.tools.some(t => t.name === 'repair_assessment')) return call('repair_assessment', { path: '/claimDependencies/0/versions', replacementJson: 'null' });
-      const args = submission(context(request).step, false);
+      if (request.tools.some(t => t.name === 'repair_assessment')) return call('repair_assessment', { path: '/criteria/0/contractCheck/rationale', replacementJson: 'null' });
+      const count = (request.tools.find(t => t.name === 'submit_assessment')!.inputSchema as any).properties.criteria.minItems;
+      const args = submission(count, false);
       if (outcome === 'rejected') { args.criteria[0].satisfied = false; args.feedback = 'The requested value is not established.'; }
       return call('submit_assessment', args);
     } }),
@@ -88,11 +94,11 @@ for (const outcome of ['approved', 'malformed', 'rejected', 'cancelled', 'stale_
     const run = await runs.execute('owner', 'Read and state the observed value');
     assert.equal(run.status, 'running'); assert.equal(run.assessment?.label, '评估未完成');
     assert.equal(run.assessment?.candidateOutput, output); assert.equal(run.output, undefined);
-    assert.equal(queries, 1); assert.equal(executionTurns, 2); assert.equal(assessmentTurns, 2);
+    assert.equal(queries, 1, JSON.stringify((await runs.events('owner', run.id)).filter(e => /tool\.(rejected|failed)|capability_grant/.test(e.type)))); assert.equal(executionTurns, 2); assert.equal(assessmentTurns, 2);
     const saved = await new AssessmentCheckpoints(db).pending(run.id);
     assert.equal(saved!.checkpoint.candidate.toolEvidence[0]!.toolName, 'fixture_query');
     assert.match(saved!.checkpoint.candidate.toolEvidence[0]!.result, /42/);
-    assert.equal(saved!.checkpoint.repair!.draft.claimDependencies[0].versions, null);
+    assert.equal(saved!.checkpoint.repair!.draft.criteria[0].contractCheck.rationale, null);
     assert.equal((await new PlanRepository(db).assessments(saved!.checkpoint.planId)).length, 0);
     assert.equal((await runtimePersistence(db).records.find('run_outcomes', { run_id: run.id })).length, 0);
     await runs.flushRunEvents(run.id); await runs.closeRunEvents(); await db.close();
@@ -101,9 +107,9 @@ for (const outcome of ['approved', 'malformed', 'rejected', 'cancelled', 'stale_
     if (outcome === 'transport_error') {
       await runtimePersistence(db).records.insert('runtime_actions', {
         id: 'interrupted-assessment', run_id: run.id, plan_id: saved!.checkpoint.planId, step_id: saved!.checkpoint.stepId,
-        kind: 'assessment', state: 'dispatched', attempt: 1, max_attempts: 1, replay_policy: 'safe',
+        kind: 'assessment', state: 'dispatched', attempt: 1, max_attempts: 1, 
         deadline_at: Date.now() - 1, lease_until: Date.now() - 1, fence: 1, revision: 1,
-        metadata_json: JSON.stringify({ phase: 'assessment' }), effect_state: 'unknown', created_at: Date.now() - 1000, updated_at: Date.now() - 1000,
+        metadata_json: JSON.stringify({ phase: 'assessment' }),  created_at: Date.now() - 1000, updated_at: Date.now() - 1000,
       });
     }
     await runs.reconcileInterruptedRuns([run.id]);

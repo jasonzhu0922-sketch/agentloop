@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { SKILL_AGENT_LOOP_ARTIFACT_KIND_VALUES } from "../skills/agentloop-metadata.ts";
 import type { ArtifactKind, DeliverySurface, SourceNeed } from "./dynamic-prompt.ts";
 import { sourceInputFamiliesForKinds, type SourceInputFamily } from "./source-family-observation.ts";
 import type { StructuredTaskOperationProfile, StructuredTaskUnderstanding } from "./task-intent.ts";
@@ -80,7 +81,7 @@ export interface PracticeProfileResolution {
   readonly guidanceInjected: boolean;
 }
 
-const ARTIFACT_KINDS = new Set<ArtifactKind>(["html", "document", "presentation", "spreadsheet", "image", "audio", "code", "none"]);
+const ARTIFACT_KINDS = new Set<ArtifactKind>(SKILL_AGENT_LOOP_ARTIFACT_KIND_VALUES);
 const SOURCE_NEEDS = new Set<SourceNeed>(["none", "lookup_lite", "source_grounded", "strict_user_source"]);
 const DELIVERY_SURFACES = new Set<DeliverySurface>(["conversation", "workspace_artifact"]);
 const OPERATION_PROFILES = new Set<StructuredTaskOperationProfile>([

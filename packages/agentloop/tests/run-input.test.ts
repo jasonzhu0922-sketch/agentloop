@@ -7,7 +7,6 @@ import { RunService } from "../src/runtime/run-service.ts";
 import { ModelPlanner } from "../src/planning/planner.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
 import { TerminalCommitter } from "../src/runtime/terminal-committer.ts";
-import { AppError } from "../src/shared/errors.ts";
 import { approvingTestAssessor, singleStepTestPlanner, TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
 
 async function seed(db: AppDatabase) {
@@ -23,7 +22,7 @@ test("Run input is ordered, owner scoped, idempotent across terminal retries and
     const [first, retry] = await Promise.all([queue.accept("owner", "r", { requestId: "one", text: "hello" }), queue.accept("owner", "r", { requestId: "one", text: "hello" })]);
     assert.equal(first.id, retry.id); assert.equal(first.seq, 1);
     await assert.rejects(queue.accept("owner", "r", { requestId: "one", text: "different" }), { code: "CONFLICT" });
-    await assert.rejects(new RuntimeActionRepository(db).execute({ runId: "r", kind: "tool_call", replayPolicy: "unsafe", deadlineMs: 1000 }, async () => assert.fail("pending input must fence Tool effects")), { code: "STEER_PENDING" });
+    await assert.rejects(new RuntimeActionRepository(db).execute({ runId: "r", kind: "tool_call",  deadlineMs: 1000 }, async () => assert.fail("pending input must fence Tool effects")), { code: "STEER_PENDING" });
     const message = await queue.claim("r", "worker-one");
     await assert.rejects(queue.claim("r", "worker-two"), { code: "CONFLICT" });
     await assert.rejects(queue.finish(message!, "worker-two", "answered", {}), { code: "CONFLICT" });
@@ -59,7 +58,7 @@ for (const boundary of ["before_dispatch", "tool_completed", "terminal_commit"] 
           const properties = request.tools.find(tool => tool.name === "submit_run_input_decision")!.inputSchema.properties as any;
           assert.deepEqual(properties.userConstraints.anyOf, [{ type: "array", items: { type: "string" } }, { type: "null" }]);
           assert.deepEqual(properties.effectiveGoal.type, ["string", "null"]);
-          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "decision", name: "submit_run_input_decision", arguments: { kind: "answer", explanation: "The recorded task is in progress." } }] };
+          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "decision", name: "submit_run_input_decision", arguments: { kind: "progress_question", explanation: "The recorded task is in progress." } }] };
         }
         modelCalls++;
         if (modelCalls === 1) {
@@ -92,7 +91,7 @@ test("input during initial planning pauses before admission and resumes the same
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async input => {
         if (input.tools.some(tool => tool.name === "submit_run_input_decision")) return {
           content: "", finishReason: "tool_calls", toolCalls: [{ id: "decision", name: "submit_run_input_decision", arguments: {
-            kind: ++decisions === 1 ? "clarify" : "answer", explanation: "Which scope should be used?",
+            kind: ++decisions === 1 ? "clarify" : "progress_question", explanation: "Which scope should be used?",
           } }],
         };
         executions++; return { content: "Completed in the confirmed scope.", finishReason: "stop", toolCalls: [] };
@@ -134,23 +133,24 @@ for (const kind of ["answer", "amend", "clarify"] as const) test(`active Run con
   try {
     runs = new RunService({ database: db, skills: new SkillService(db), assessorFactory: () => approvingTestAssessor(),
       plannerFactory: () => ({ plan: async task => { plans++; return await base.plan(task); } }),
-      planRevisionAssessorFactory: () => ({ assess: async () => ({ approved: true, feedback: "Aligned with user steer", evidenceRefs: [] }) }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
           mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: "Answer the requested question.",
-          taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "answer", requiresExecution: true,
-            deliverables: [{ targetId: "answer", purpose: "Answer the requested question", expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] },
+          taskIntent: { operation: "answer" },
           evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         } }] };
         if (request.tools.some(tool => tool.name === "submit_run_input_decision")) {
           decisions++;
+          if (kind === "answer" || request.messages.at(-1)?.content === "progress while paused") {
+            return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "progress", name: "submit_run_input_decision",
+              arguments: { kind: "progress_question", explanation: "The task is in progress.", effectiveGoal: null, userConstraints: null, taskIntent: null } }] };
+          }
           const state = (await runs.plan("owner", request.runId)).plan;
           const target = state.steps[0]!.executionBinding.targetIds[0]!;
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "decision", name: "submit_run_input_decision", arguments: {
-            kind: request.messages.at(-1)?.content === "progress while paused" ? "answer" : kind === "clarify" && decisions > 1 ? "amend" : kind, explanation: kind === "answer" ? "The task is in progress." : "Focus the answer on East China.",
+            kind: kind === "clarify" && decisions > 1 ? "amend" : kind, explanation: "Focus the answer on East China.",
             effectiveGoal: "Answer the requested question, focused on East China.", userConstraints: ["Focus on East China"],
-            taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "answer", requiresExecution: false,
-              deliverables: [{ targetId: target, purpose: "Answer focused on East China", expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation", format: null }] },
+            taskIntent: { operation: "answer" },
           } }] };
         }
         calls++;
@@ -193,7 +193,7 @@ for (const kind of ["answer", "amend", "clarify"] as const) test(`active Run con
 
 test("Steer replans a follow-up with its existing prior Result exactly once", async () => {
   const db = new AppDatabase(":memory:");
-  let runs: RunService, followup = false, injected = false, steerPlans = 0;
+  let runs: RunService, followup = false, injected = false, steerPlans = 0, selectedResultId: string | undefined;
   const base = singleStepTestPlanner();
   const intent = { schema: "agentloop.conversationTaskIntent/v1", operation: "answer", requiresExecution: true,
     deliverables: [{ targetId: "answer", purpose: "Answer the question", expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] };
@@ -202,22 +202,23 @@ test("Steer replans a follow-up with its existing prior Result exactly once", as
       plannerFactory: model => ({ plan: async task => {
         if (task.roundResultBindings === undefined) return base.plan(task);
         steerPlans++;
+        selectedResultId = task.roundResultBindings[0]?.result.resultId;
         return new ModelPlanner(model).plan(task);
       } }),
-      planRevisionAssessorFactory: () => ({ assess: async () => ({ approved: true, feedback: "Aligned", evidenceRefs: [] }) }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
           mode: "execute", relation: "refine_prior", inputMode: "prior_result", targetGoalCandidateId: "goal_candidate_1", resultCandidateId: "result_candidate_1",
-          effectiveGoal: "Explain the prior result.", taskIntent: intent, evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
+          effectiveGoal: "Explain the prior result.", taskIntent: { operation: "answer" }, evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
           userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         } }] };
         if (request.tools.some(tool => tool.name === "submit_run_input_decision")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "decision", name: "submit_run_input_decision", arguments: {
-          kind: "amend", explanation: "Broaden the answer.", effectiveGoal: "Explain all of the prior result.", userConstraints: ["Include all records"], taskIntent: intent,
+          kind: "amend", explanation: "Broaden the answer.", effectiveGoal: "Explain all of the prior result.", userConstraints: ["Include all records"], taskIntent: { operation: "answer" },
         } }] };
         if (request.tools.some(tool => tool.name === "submit_outcome_plan")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "plan", name: "submit_outcome_plan", arguments: {
-          schema: "agentloop.outcomePlan/v2", goal: "Explain all of the prior result.", shape: "single_leaf", selectedSkillRoles: [],
-          leaves: [{ id: "answer", objective: "Explain all of the prior result.", requiredFacts: [], dependsOn: [], role: "deliver", skillIds: [],
-            requiredCapabilities: ["conversation_delivery"], sourceConstraint: null, targetIds: ["answer"], evidenceContract: null }],
+          schema: "agentloop.planDraft/v2",
+          leaves: [{ key: "answer", objective: "Explain all of the prior result.", targetIds: ["answer"],
+            inputs: [{ kind: "result", id: selectedResultId }],
+            execution: { kind: "capabilities", capabilityIds: ["conversation_delivery"] } }],
         } }] };
         if (followup && !injected) {
           injected = true;
@@ -246,9 +247,9 @@ test("Steer replans a follow-up with its existing prior Result exactly once", as
   } finally { await db.close(); }
 });
 
-for (const scenario of ["rejected", "exhausted", "invalid_plan"] as const) test(`Steer revision ${scenario}`, async () => {
+for (const scenario of ["corrected", "exhausted"] as const) test(`Steer Admission ${scenario} preserves the last committed graph`, async () => {
   const db = new AppDatabase(":memory:");
-  let runs: RunService, injected = false, assessments = 0, plans = 0, allowResume = false;
+  let runs: RunService, injected = false, plans = 0, allowResume = false;
   const base = singleStepTestPlanner();
   const intent = { schema: "agentloop.conversationTaskIntent/v1", operation: "answer", requiresExecution: true,
     deliverables: [{ targetId: "answer", purpose: "Answer the question", expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] };
@@ -258,20 +259,21 @@ for (const scenario of ["rejected", "exhausted", "invalid_plan"] as const) test(
         if (task.planningExtensionContexts?.some(context => context.kind === "steer")) {
           plans++;
           const content = task.planningExtensionContexts[0]!.content as { revisionFeedback: { feedback: string }[] };
-          if (content.revisionFeedback.length) assert.equal(content.revisionFeedback.at(-1)?.feedback, scenario === "invalid_plan" ? "Missing required source" : "Preserve the requested scope");
-          if (scenario === "invalid_plan" && plans === 1) throw new AppError("PLAN_NOT_ADMITTED", "Missing required source", 422);
+          if (content.revisionFeedback.length) assert.match(content.revisionFeedback.at(-1)!.feedback, /canonical target|target.*unknown|unknown.*target/i);
+          if (!allowResume && (scenario === "exhausted" || plans === 1)) {
+            const invalid = await base.plan(task);
+            return { ...invalid, steps: invalid.steps.map(step => ({ ...step, targetIds: ["unissued-target"] })) };
+          }
         }
         return base.plan(task);
       } }),
-      planRevisionAssessorFactory: () => ({ assess: async () => ({ approved: allowResume || scenario === "invalid_plan" || (scenario !== "exhausted" && ++assessments > 1),
-        feedback: "Preserve the requested scope", evidenceRefs: ["evidence-1"] }) }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
-          mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: "Answer the question.", taskIntent: intent,
+          mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: "Answer the question.", taskIntent: { operation: "answer" },
           evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         } }] };
         if (request.tools.some(tool => tool.name === "submit_run_input_decision")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "decision", name: "submit_run_input_decision", arguments: {
-          kind: "amend", explanation: "Use the shorter answer.", effectiveGoal: "Answer briefly.", userConstraints: ["Be brief"], taskIntent: intent,
+          kind: "amend", explanation: "Use the shorter answer.", effectiveGoal: "Answer briefly.", userConstraints: ["Be brief"], taskIntent: { operation: "answer" },
         } }] };
         if (!injected) { injected = true; await runs.submitInput("owner", request.runId, { requestId: "steer", text: "Be brief" }); }
         return { content: "A brief answer.", finishReason: "stop", toolCalls: [] };
@@ -280,7 +282,9 @@ for (const scenario of ["rejected", "exhausted", "invalid_plan"] as const) test(
     const run = await runs.executeConversation("owner", "Answer the question.");
     const events = await runs.events("owner", run.id);
     assert.equal(plans, scenario === "exhausted" ? 3 : 2);
-    assert.equal(events.filter(event => event.type === "plan.steer_revision_assessed" || event.type === "plan.steer_revision_attempt_failed").length, plans);
+    assert.equal(events.filter(event => event.type === "plan.steer_revision_attempt_failed").length, scenario === "exhausted" ? 3 : 1);
+    assert.equal(events.some(event => event.type === "plan.steer_revision_assessed"), false, "Admission does not invoke model Plan QA");
+    assert.equal(events.filter(event => event.type === "plan.steer_revision_admitted").length, scenario === "exhausted" ? 0 : 1);
     assert.equal((await runs.inputMessages("owner", run.id))[0]?.status, scenario === "exhausted" ? "needs_clarification" : "applied");
     assert.equal(run.status, scenario === "exhausted" ? "running" : "completed");
     if (scenario === "exhausted") {

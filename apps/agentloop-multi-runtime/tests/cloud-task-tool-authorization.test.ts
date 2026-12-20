@@ -9,35 +9,45 @@ import { taskFromRequest } from "../src/router/api/task-submission.ts";
 import { ControlPlaneStore } from "../src/router/persistence/control-plane-store.ts";
 import { RouterService } from "../src/router/service/router-service.ts";
 
-for (const unsupportedReceipt of [false, true]) test(`default cloud tools reach artifact delivery after planning (unsupported receipt=${unsupportedReceipt})`, async () => {
+for (const scenario of ["ordinary", "on-demand planning", "on-demand receipt repair"] as const) test(`default cloud tools reach artifact delivery (${scenario})`, async () => {
+  const onDemandPlanning = scenario !== "ordinary";
+  const unsupportedReceipt = scenario === "on-demand receipt repair";
   const root = await mkdtemp(join(tmpdir(), "cloud-task-tools-"));
   const database = new AppDatabase(":memory:");
   const routerDatabase = new AppDatabase(":memory:");
   const goal = "帮我写一份清晰的项目周报";
   const content = "# 项目周报\n\n## 本周进展\n- [填写实际进展]\n\n## 问题与风险\n- [填写风险]\n\n## 下周计划\n- [填写计划]\n";
   const call = (id: string, name: string, args: unknown): ModelResponse => ({ content: "", finishReason: "tool_calls", toolCalls: [{ id, name, arguments: args }] });
-  let planningCalls = 0, executionCalls = 0;
+  let planningCalls = 0, executionCalls = 0, transitionRequested = false;
   const model: ModelAdapter = {
     limits: { contextWindowTokens: 128000, maxOutputTokens: 8192 },
     async complete(request) {
       if (request.tools.some(tool => tool.name === "resolve_conversation_turn")) return call("intent", "resolve_conversation_turn", {
         mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
-        taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "create_artifact", requiresExecution: true,
-          deliverables: [{ targetId: "weekly-report", purpose: goal, expectedArtifactCount: 1, action: "create", kind: "document", format: "md", surface: "workspace_artifact" }] },
+        taskIntent: { operation: "create_artifact", deliverables: [{ targetId: "weekly-report", purpose: goal, kind: "document", format: "md" }] },
         evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
         userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
       });
-      if (request.tools.some(tool => tool.name === "submit_outcome_plan")) {
+      if (request.tools.some(tool => tool.name === "submit_outcome_plan" || tool.name === "submit_plan_field_correction")) {
+        assert.equal(onDemandPlanning, true, "ordinary work must not force a Planner request");
         planningCalls++;
-        if (unsupportedReceipt && planningCalls === 2) {
-          assert.match(request.runtimeContext?.content ?? "", /cannot produce: format_matches_request/);
+        if (request.tools.some(tool => tool.name === "submit_plan_field_correction")) {
+          assert.equal(unsupportedReceipt, true);
+          assert.match(request.runtimeContext?.content ?? "", /format_matches_request/);
+          return call("repair", "submit_plan_field_correction", { expectedRevision: 1, edits: [{ pointer: "/leaves/0/receipts/2", remove: true }] });
         }
         return call("plan", "submit_outcome_plan", {
-          schema: "agentloop.outcomePlan/v2", goal, shape: "single_leaf", roundScope: null, selectedSkillRoles: [],
-          leaves: [{ id: "write-report", objective: goal, dependsOn: [], role: "produce", skillIds: [],
-            targetIds: ["weekly-report"], requiredFacts: [], sourceConstraint: null,
-            requiredCapabilities: ["workspace_artifact_write", "workspace_command_computation"],
-            evidenceContract: { requiredKinds: ["artifact_path", "artifact_non_empty", ...(unsupportedReceipt && planningCalls === 1 ? ["format_matches_request"] : [])], caveatPolicy: "none" } }],
+          schema: "agentloop.planDraft/v2",
+          leaves: [{ key: "write-report", objective: goal, targetIds: ["weekly-report"],
+            execution: { kind: "capabilities", capabilityIds: ["workspace_artifact_write", "workspace_command_computation"] },
+            receipts: ["artifact_path", "artifact_non_empty", ...(unsupportedReceipt && planningCalls === 1 ? ["format_matches_request"] : [])] }],
+        });
+      }
+      if (onDemandPlanning && !transitionRequested) {
+        assert.ok(request.tools.some(tool => tool.name === "request_work_transition"));
+        transitionRequested = true;
+        return call("organize-report-work", "request_work_transition", {
+          kind: "replan", reason: "Organize report construction and its output checks before continuing production.",
         });
       }
       for (const name of ["computer_write_file", "computer_run_command"]) {
@@ -71,7 +81,8 @@ for (const unsupportedReceipt of [false, true]) test(`default cloud tools reach 
     }
     const events = await runtime.runs.events("owner", assignment.remoteRunId);
     assert.equal(run.status, "completed", JSON.stringify(events.filter(event => /failed|error/.test(event.type))));
-    assert.equal(planningCalls, unsupportedReceipt ? 2 : 1, "unsupported receipts must be repaired before executing the producer");
+    assert.equal(planningCalls, onDemandPlanning ? unsupportedReceipt ? 2 : 1 : 0,
+      "only an explicit work transition plans; unsupported receipts must be repaired before executing the producer");
     assert.equal(events.some(event => event.type === "run.repairing"), false, "an unavailable optional verifier must not trap execution in recovery");
     const row = (await runtimePersistence(database).records.find("runs", { id: assignment.remoteRunId }))[0]!;
     assert.equal(row.allow_dangerous_tools, 1);
@@ -101,13 +112,13 @@ test("Host follow-up transforms a prior file into three targets in one leaf and 
         mode: "execute", relation: splitting ? "refine_prior" : "new_goal", inputMode: splitting ? "prior_artifact" : "none",
         ...(splitting ? { targetGoalCandidateId: "goal_candidate_1", targetArtifact: { path: "merged.txt" } } : {}),
         effectiveGoal: splitting ? "Split the prior merged.txt into three balanced contiguous text files, preserving all lines and their order." : "Create merged.txt with four lines.",
-        taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: splitting ? "transform_artifact" : "create_artifact", requiresExecution: true, deliverables: targets() },
+        taskIntent: { deliverables: targets().map(({ surface: _surface, ...file }) => file) },
         evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
       });
       if (request.tools.some(tool => tool.name === "submit_outcome_plan")) {
-        if (splitting) assert.equal((request.tools[0].inputSchema as any).properties.leaves.maxItems, 1);
-        return call("plan", "submit_outcome_plan", { schema: "agentloop.outcomePlan/v2", shape: splitting ? "multi_deliverable" : "single_leaf", goal: "Produce the requested file set.", roundScope: null, selectedSkillRoles: [],
-          leaves: [{ id: "produce", objective: splitting ? "Read merged.txt, split all lines into three contiguous nonempty files as 2/1/1 lines, check and deliver all paths." : "Create merged.txt.", dependsOn: [], role: "produce", skillIds: [], targetIds: splitting ? parts : ["source"], requiredFacts: [], resultRequirements: [], sourceConstraint: null, requiredCapabilities: ["workspace_artifact_write", "workspace_command_computation", "workspace_file_read"], evidenceContract: { requiredKinds: ["artifact_path", "artifact_non_empty"], caveatPolicy: "none" } }] });
+        return call("plan", "submit_outcome_plan", { schema: "agentloop.planDraft/v2", shape: splitting ? "multi_deliverable" : "single_leaf",
+          leaves: [{ key: "produce", objective: splitting ? "Read merged.txt, split all lines into three contiguous nonempty files as 2/1/1 lines, check and deliver all paths." : "Create merged.txt.", targetIds: splitting ? parts : ["source"],
+            execution: { kind: "capabilities", capabilityIds: ["workspace_artifact_write", "workspace_command_computation", "workspace_file_read"] }, receipts: ["artifact_path", "artifact_non_empty"] }] });
       }
       if (!splitting) return ++turn === 1 ? call("source-write", "computer_write_file", { path: "merged.txt", content, deliveryTargetId: "source" }) : { content: "merged.txt 已生成。", finishReason: "stop", toolCalls: [] };
       if (++turn === 1) return call("split-script", "computer_write_file", { path: "split.mjs", content: "import{readFileSync,writeFileSync}from'node:fs';const lines=readFileSync('merged.txt','utf8').trimEnd().split('\\n');for(const[i,rows]of[lines.slice(0,2),lines.slice(2,3),lines.slice(3,4)].entries())writeFileSync('part-'+(i+1)+'.txt',rows.join('\\n')+'\\n');" });

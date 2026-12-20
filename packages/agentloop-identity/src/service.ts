@@ -47,6 +47,8 @@ export interface Principal {
   readonly tenantId: string;
   readonly email: string;
   readonly displayName?: string;
+  /** Administrator-maintained account number; self-service profiles cannot write it. */
+  readonly userNumber?: string;
 }
 
 export interface IdentitySession {

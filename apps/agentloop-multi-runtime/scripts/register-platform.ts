@@ -18,8 +18,8 @@ try {
   await registerPlatformConfig(registry, config);
   await registry.audit("trusted-deployment-cli", "platform.register", "platform", {
     agents: config.agents.map(agent => agent.agentId), releases: config.releases.map(release => [release.agentId, release.releaseId]),
-    runtimeIds: config.deployments.map(deployment => deployment.runtimeId), grants: config.grants.length,
+    runtimeIds: config.deployments.map(deployment => deployment.runtimeId),
   });
   process.stdout.write(JSON.stringify({ registeredAgents: config.agents.map(agent => agent.agentId), releases: config.releases.length,
-    deployments: config.deployments.length, initialActivations: config.initialActive.length, grants: config.grants.length }) + "\n");
+    deployments: config.deployments.length, initialActivations: config.initialActive.length }) + "\n");
 } finally { await database.close(); }

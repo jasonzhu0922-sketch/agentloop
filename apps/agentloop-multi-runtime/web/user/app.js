@@ -1,4 +1,5 @@
-import { renderProcess } from "../../../../packages/agentloop-conversation-ui/process.js";
+import { renderProcess, revealPlan } from "../../../../packages/agentloop-conversation-ui/process.js";
+import { installUserMessageFolding } from "../../../../packages/agentloop-conversation-ui/user-message.js";
 import { renderHumanLoop as renderInlineHumanLoop, bindHumanLoop } from "../../../../packages/agentloop-conversation-ui/human-loop.js";
 import { createAgentPicker } from "./ui/agent-picker.js";
 import { createUserSettings } from "./ui/user-settings.js";
@@ -8,9 +9,11 @@ import { hasIncompleteCompletedPlan, liveProgressForEvent, mergeRuntimeEvents, p
 import { conversationMessagesFromTurns } from "./projections/conversation-history.js";
 import { commandToolCallIds, executionActivities } from "./projections/execution-detail-projection.js";
 import { executionProvenanceParts } from "./projections/execution-provenance.js";
-import { artifactPreviewMode, openArtifactPreview, renderBlobPreview, renderMarkdown, renderStructuredPreview, updateArtifactPreviewMarkup } from "/artifact-preview.js";
+import { artifactPreviewMode, openArtifactPreview, renderBlobPreview, renderMarkdown, renderStructuredPreview, updateArtifactPreviewMarkup } from "@zhujun/agentloop-artifact-preview/browser";
 import { isExecutionLogArtifact, isFinalDeliveryArtifact, artifactVerificationLabel } from "./presentation/artifact-display.js";
+import { prepareReplyArtifacts } from "./presentation/reply-artifacts.js";
 import { assistantMessagePresentation, completedArtifactSummary, terminalAwarePlanStepStatus } from "./presentation/assistant-message-presentation.js";
+import { runCacheUsageLabel } from "./presentation/run-cache-usage.js";
 import { humanLoopResponseText } from "./presentation/human-loop-response.js";
 import { submissionFailureMessage } from "./presentation/submission-failure-message.js";
 import { cancellationTarget } from "./state/cancellation-target.js";
@@ -34,6 +37,7 @@ import { startClientPresence } from "../shared/api/client-presence.js";
 const api = String(globalThis.AGENTLOOP_ROUTER_URL || "http://127.0.0.1:8788").replace(/\/+$/, "");
 const publicRouterUrl = String(globalThis.AGENTLOOP_ROUTER_PUBLIC_URL || (api.startsWith("http") ? api : location.origin)).replace(/\/+$/, "");
 const $ = (id) => document.getElementById(id);
+installUserMessageFolding($("messages"));
 const STORAGE_KEY = "agentloop.multi-runtime.sessions.v1";
 const AUTH_TOKEN_KEY = "agentloop.multi-runtime.auth-token.v1";
 const ACTIVE_USER_KEY = "agentloop.multi-runtime.active-user.v1";
@@ -70,7 +74,7 @@ const nativeFetch = window.fetch.bind(window);
 const routerClient = createRouterClient({ baseUrl: api, fetchImpl: nativeFetch, tokenProvider: () => sessionStorage.getItem(AUTH_TOKEN_KEY) || undefined });
 const modelCatalog = createModelCatalog({
   async fetchModels(context) {
-    const response = await routerClient.request(`/v1/models?agentId=${encodeURIComponent(selectedAgentId)}${activeConversation()?.historySource === "router" ? `&conversationId=${encodeURIComponent(activeConversation().id)}` : ""}`);
+    const response = await routerClient.request(`/v1/models?agentId=${encodeURIComponent(context.agentId)}${context.conversationId ? `&conversationId=${encodeURIComponent(context.conversationId)}` : ""}`);
     if (!response.ok) throw new Error(`model_catalog_unavailable:${response.status}`);
     const body = await response.json();
     return Array.isArray(body.models) ? body.models : [];
@@ -122,7 +126,7 @@ themeButton.addEventListener('click', () => {
   applyTheme();
 });
 function persistJsonTheme(value) { try { localStorage.setItem(themeKey, value); return true; } catch { return false; } }
-createUserSettings({
+const userSettings = createUserSettings({
   trigger: $("user-settings-trigger"), mobileTrigger: $("user-settings-mobile-trigger"), getUser: () => sessionState.user, client: routerClient,
   onUserChange: user => { sessionState.setUser(user); renderIdentity(user); },
   theme: { current: () => themes[themeIndex].id, choose: id => {
@@ -151,6 +155,11 @@ $("workspace-resizer").addEventListener("pointerdown", beginWorkspaceResize);
 $("workspace-resizer").addEventListener("keydown", handleWorkspaceResizeKeydown);
 $("workspace-resizer").addEventListener("dblclick", resetArtifactPanelWidth);
 $("artifact-panel-close").addEventListener("click", () => { resetArtifactWorkspace(); render(); });
+$("artifact-download").addEventListener("click", () => {
+  const conversation = activeConversation();
+  const assistant = (conversation?.messages || []).find((message) => message.role === "assistant" && message.id === inlineArtifactPreview?.assistantId);
+  if (assistant && inlineArtifactPreview?.artifactId) void downloadArtifact(inlineArtifactPreview.artifactId, assistant.id);
+});
 $("artifact-fullscreen").addEventListener("click", () => void openSelectedArtifactFullscreen());
 $("input").addEventListener("keydown", (event) => {
   if (shouldSubmitComposerOnKeydown(event)) { event.preventDefault(); void runComposerAction(); }
@@ -228,6 +237,7 @@ async function loadAgents() {
 }
 async function bootstrapAuthenticatedApp() {
   if (!(await restoreIdentitySession())) return;
+  userSettings.identityReady();
   startClientPresence(value => routerClient.postJson("/v1/auth/presence", value, { signal: AbortSignal.timeout(10_000) }));
   render();
   await loadAgents();
@@ -676,19 +686,22 @@ async function reconcilePersistedRunsNow() {
 }
 
 function applyRecoveredRunState(assistant, run) {
+  const usageChanged = run?.usage && typeof run.usage === "object" && !Array.isArray(run.usage)
+    && JSON.stringify(assistant.usage) !== JSON.stringify(run.usage);
+  if (usageChanged) assistant.usage = run.usage;
   if (typeof run?.remoteRunId === "string") assistant.remoteRunId = run.remoteRunId;
   const modelChanged = typeof run?.modelKey === "string" && run.modelKey.trim().length > 0 && assistant.modelKey !== run.modelKey;
   if (modelChanged) assistant.modelKey = run.modelKey;
   const modelDisplayNameChanged = typeof run?.modelDisplayName === "string" && run.modelDisplayName.trim().length > 0 && assistant.modelDisplayName !== run.modelDisplayName;
   if (modelDisplayNameChanged) assistant.modelDisplayName = run.modelDisplayName;
   if (run?.status === "running") {
-    if ((assistant.events || []).some((event) => ["run.completed", "run.failed", "run.cancelled"].includes(event.type))) return modelChanged || modelDisplayNameChanged;
+    if ((assistant.events || []).some((event) => ["run.completed", "run.failed", "run.cancelled"].includes(event.type))) return Boolean(modelChanged || modelDisplayNameChanged || usageChanged);
     if (assistant.status === "failed") {
       // Repair old browser caches that recorded a transport error as a Run failure.
       assistant.status = "running"; assistant.error = undefined; assistant.text = ""; assistant.completedAt = undefined;
       return true;
     }
-    return modelChanged || modelDisplayNameChanged;
+    return Boolean(modelChanged || modelDisplayNameChanged || usageChanged);
   }
   if (!run || !["completed", "failed", "cancelled"].includes(run.status)) return false;
   if (assistant.status === "running") assistant.processOpen = false;
@@ -790,7 +803,10 @@ function mergeDetailEvents(currentEvents, incomingEvents) {
 }
 
 function modelCatalogContext() {
-  return { local: false, userId: sessionState.user?.id, key: JSON.stringify([sessionState.user?.id, "cloud", selectedAgentId, Boolean(sessionState.authToken)]) };
+  const conversation = activeConversation();
+  const conversationId = conversation?.historySource === "router" ? conversation.id : undefined;
+  return { local: false, userId: sessionState.user?.id, agentId: selectedAgentId, conversationId,
+    key: JSON.stringify([sessionState.user?.id, "cloud", selectedAgentId, Boolean(sessionState.authToken), conversationId]) };
 }
 
 function syncModelSelection() {
@@ -1091,8 +1107,20 @@ async function streamAssignment(assignmentId, conversation, assistant, tenantId,
     },
   });
   if (["completed", "failed", "cancelled"].includes(assistant.status)) {
-    await Promise.all([refreshArtifacts(assignmentId, assistant, tenantId, userId), hydrateCommandEvidence(assistant, tenantId, userId)]);
+    await Promise.all([refreshArtifacts(assignmentId, assistant, tenantId, userId), hydrateCommandEvidence(assistant, tenantId, userId),
+      refreshRunUsage(assignmentId, assistant, tenantId, userId)]);
   }
+}
+
+async function refreshRunUsage(assignmentId, assistant, tenantId, userId) {
+  try {
+    const response = await fetch(`${api}/v1/assignments/${encodeURIComponent(assignmentId)}`, { headers: { "x-tenant-id": tenantId, "x-user-id": userId } });
+    if (!response.ok) return;
+    const body = await response.json();
+    if (body?.run?.status !== assistant.status || !body.run.usage || typeof body.run.usage !== "object") return;
+    assistant.usage = body.run.usage;
+    saveSessions(); render();
+  } catch { /* Usage is optional; preserve the confirmed Run result. */ }
 }
 
 function resumeAssignmentObservation(conversation, assistant, tenantId, userId) {
@@ -1375,34 +1403,49 @@ function captureAssistantUi(card, message) {
       message[key] ||= {}; message[key][details.getAttribute(attribute)] = details.open;
     }
   }
-  const reasoning = card.querySelector(".live-reasoning"), rounds = card.querySelector(".round-history");
+  const reasoning = card.querySelector(".live-reasoning");
   if (reasoning) message.reasoningOpen = reasoning.open;
-  if (rounds) message.roundHistoryOpen = rounds.open;
 }
 
 function updateMessageNode(message, previous) {
   if (previous && hasSelectedTextWithin(window.getSelection(), previous)) return previous;
   if (previous && message.role === "assistant") captureAssistantUi(previous, message);
   const markup = renderMessage(message);
-  if (previous?.messageMarkup === markup) return previous;
+  if (previous?.messageMarkup === markup && previous.messageArtifacts === message.artifacts) return previous;
   const template = document.createElement("template"); template.innerHTML = markup;
   const next = template.content.firstElementChild;
   next.dataset.messageId = message.id; next.messageMarkup = markup;
+  next.messageArtifacts = message.artifacts;
+  const output = next.querySelector(".live-output-text");
+  if (output && message.assignmentId) {
+    next.releaseReplyImages = prepareReplyArtifacts(output, message, async (artifact, signal) => {
+      const { endpoint, headers } = artifactTransport(message, artifact);
+      return (await fetchBytes(endpoint, headers, signal)).blob();
+    });
+  }
   const oldForm = previous?.querySelector("form[data-human-loop]"), nextForm = next.querySelector("form[data-human-loop]");
   const sameRequest = oldForm && nextForm && oldForm.dataset.humanLoop === nextForm.dataset.humanLoop && oldForm.dataset.requestRevision === nextForm.dataset.requestRevision;
   const focused = previous?.contains(document.activeElement) ? document.activeElement : undefined;
   if (sameRequest) nextForm.replaceWith(oldForm);
+  previous?.releaseReplyImages?.();
   if (previous) previous.replaceWith(next);
+  revealPlan(next, previous, message.status === "running", $("conversation-scroll"));
   if (sameRequest && oldForm.contains(focused)) focused.focus({ preventScroll: true });
   return next;
 }
 
 function syncConversationMessages(conversation, messages) {
   const container = $("messages");
-  if (renderedConversationId !== conversation.id) container.replaceChildren();
+  if (renderedConversationId !== conversation.id) {
+    for (const node of container.children) node.releaseReplyImages?.();
+    container.replaceChildren();
+  }
   const previous = new Map([...container.children].map(node => [node.dataset.messageId, node]));
   const ids = new Set(messages.map(message => message.id));
-  for (const [id, node] of previous) if (!ids.has(id)) node.remove();
+  for (const [id, node] of previous) if (!ids.has(id)) {
+    node.releaseReplyImages?.();
+    node.remove();
+  }
   let cursor = container.firstElementChild;
   for (const message of messages) {
     const old = previous.get(message.id);
@@ -1419,17 +1462,28 @@ function bindAssistantCard(card, conversation, messages) {
   const message = messages.find(message => message.id === card.dataset.assistantMessage);
   if (!message || card.controlsBound) return;
   card.controlsBound = true;
-  for (const [selector, key] of [["data-process-toggle", "processOpen"], ["data-plan-toggle", "planOpen"], ["data-artifacts-toggle", "artifactsExpanded"]]) {
+  for (const [selector, key] of [["data-process-toggle", "processOpen"], ["data-artifacts-toggle", "artifactsExpanded"]]) {
     card.querySelectorAll(`[${selector}]`).forEach(button => { button.onclick = () => {
       message[key] = button.getAttribute("aria-expanded") !== "true";
-      if (key === "planOpen" && message.planOpen) message.processOpen = true;
       render();
     }; });
   }
   const form = card.querySelector("form[data-human-loop]");
   if (form && !form.responseBound) {
     form.responseBound = true;
-    bindHumanLoop(form, message.humanLoop, (request, value) => submitHumanLoop(message.id, request, value));
+    bindHumanLoop(form, message.humanLoop, (request, value) => submitHumanLoop(message.id, request, value), {
+      uploadFiles: async files => {
+        const refs = [];
+        for (const file of files) {
+          if (!file.size || file.size > MAX_ATTACHMENT_BYTES) throw new Error('附件为空或超过大小限制。');
+          const { attachment } = await call('/v1/attachments', { conversationId: conversation.id,
+            agentId: conversation.agentId || 'general-agent', originalName: file.name,
+            mediaType: file.type || 'application/octet-stream', contentBase64: await toBase64(file) });
+          refs.push(attachment.id);
+        }
+        return refs;
+      },
+    });
   }
   card.querySelectorAll('[data-tool-call]').forEach(details => { details.ontoggle = () => {
     if (!details.open || !message.assignmentId || message.commandEvidence?.[details.dataset.toolCall]) return;
@@ -1505,17 +1559,19 @@ function renderMessage(message) {
   const presentation = assistantMessagePresentation(message.status);
   const isSelected = selectedAssistantMessage(activeConversation())?.id === message.id;
   const isLive = presentation.isLive;
-  const plan = projectPlanStatuses(message.plan || [], message.events || [], message.status);
+  const plan = message.plan || [];
   const provenance = renderExecutionProvenance(message);
   const reasoning = isLive && message.reasoning ? `<details class="live-reasoning"${message.reasoningOpen !== false ? " open" : ""}><summary>模型思考</summary><div class="reasoning-body">${formatText(message.reasoning)}</div></details>` : "";
   const humanLoop = renderHumanLoop(message);
   const recovery = renderRecovery(message);
-  const interimOutput = message.text ? (message.status === "completed" ? renderMarkdown(message.text) : formatText(message.text)) : "";
+  const interimOutput = !isLive && message.text && message.status !== "failed" ? renderMarkdown(message.text) : "";
   // A pending Human-in-the-Loop request is the current actionable state. Keep
   // any useful interim model text, but never let it displace the response
   // controls the user needs in order to continue the Run.
   const projectedOutput = `${interimOutput}${recovery}`;
-  const artifactSummary = message.status === "completed" ? completedArtifactSummary(message.artifacts) : "";
+  const artifacts = (message.artifacts || []).filter(artifact =>
+    artifact && typeof artifact.id === "string" && !isExecutionLogArtifact(artifact) && isFinalDeliveryArtifact(artifact));
+  const artifactSummary = message.status === "completed" ? completedArtifactSummary(artifacts) : "";
   const emptyOutput = isLive
     ? (typeof message.progress === "string" && message.progress.trim()
       ? `<div class="live-progress" role="status">${escapeHtml(message.progress)}</div>`
@@ -1529,46 +1585,28 @@ function renderMessage(message) {
   const completedAt = formatMessageTime(message.completedAt);
   const duration = formatConversationDuration(message.createdAt, message.completedAt);
   const liveEventIndicator = renderLiveEventIndicator(message);
-  const responseTiming = renderMessageFooter(message, completedAt ? `回答结束于 ${completedAt}${duration ? ` · 耗时 ${duration}` : ""}` : "", "回答", liveEventIndicator);
-  const hasPlan = plan.length;
-  const planPanelId = `plan-${message.id}`;
-  const stepToggle = hasPlan ? `<button type="button" class="live-step-toggle" data-plan-toggle="${message.id}" aria-expanded="${message.planOpen === true}" aria-controls="${planPanelId}">步骤 ${plan.filter((step) => step.status === "completed").length}/${plan.length}<span class="live-step-caret" aria-hidden="true">⌄</span></button>` : "";
-  const planPanel = hasPlan && message.planOpen === true ? `<ol class="inline-plan-steps" id="${planPanelId}">${plan.map((step, index) => `<li><span class="step-dot ${step.status === "completed" ? "done" : step.status === "running" ? "running" : step.status === "failed" ? "error" : "pending"}"></span><span><b>${String(index + 1).padStart(2, "0")} ${escapeHtml(step.objective || step.id || "未命名步骤")}</b><small>${planStepLabel(step.status)}</small></span></li>`).join("")}</ol>` : "";
-  const roundHistory = renderRoundHistory(message.rounds, message.roundHistoryOpen);
+  const timingParts = [completedAt ? `回答结束于 ${completedAt}${duration ? ` · 耗时 ${duration}` : ""}` : "",
+    !isLive && message.usage ? runCacheUsageLabel(message.usage) : ""].filter(Boolean);
+  const responseTiming = renderMessageFooter(message, escapeHtml(timingParts.join(" · ")), "回答", liveEventIndicator);
   const processOpen = message.processOpen === undefined ? isLive : message.processOpen === true;
-  const process = renderProcess({ ...message, events: message.detailEvents || message.events || [], toolEvidence: message.commandEvidence }, message.processTools, message.processProtocol, processOpen, message.processToolDetails, liveProgressForEvent);
-  const planning = roundHistory || stepToggle ? `<div class="planning-overview"><div class="planning-overview-head">${roundHistory}${stepToggle}</div>${planPanel}</div>` : "";
+  const planContent = plan.map(step => `<p>${formatText(step.objective || step.id || "未命名步骤")}</p>`).join("");
+  const process = renderProcess({ ...message, events: message.detailEvents || message.events || [], toolEvidence: message.commandEvidence }, message.processTools, message.processProtocol, processOpen, message.processToolDetails, liveProgressForEvent, { renderMarkdown, cacheOwner: message, planContent });
   const processHeading = `${stateLabel}${!isLive && duration ? ` · 耗时 ${duration}` : ""}`;
-  const inlineArtifacts = renderInlineArtifacts(message);
-  return `<article class="msg assistant ${isLive ? "live" : "final"} ${isSelected ? "selected" : ""}" data-assistant-message="${escapeHtml(message.id)}"><img class="msg-avatar logo-image" src="/shared/assets/xuanwu-mascot-icon.png" alt="Runtime" /><div class="msg-body"><div class="live-card ${presentation.cardClass}"><div class="live-head"><span class="assistant-state ${message.status}">${stateIcon || (isLive ? `<span class="thinking"><i></i><i></i><i></i></span>` : "")}</span><button type="button" class="process-toggle" data-process-toggle="${escapeHtml(message.id)}" aria-expanded="${processOpen}" aria-controls="process-${escapeHtml(message.id)}">${escapeHtml(processHeading)}<span aria-hidden="true">${processOpen ? "⌄" : "›"}</span></button>${provenance}</div><div class="execution-process" id="process-${escapeHtml(message.id)}"${!processOpen && !(message.inputMessages || []).length ? " hidden" : ""}>${reasoning ? `<div${processOpen ? "" : " hidden"}>${reasoning}</div>` : ""}${process || (isLive ? emptyOutput : "")}${planning ? `<div${processOpen ? "" : " hidden"}>${planning}</div>` : ""}</div>${isLive ? "" : `<div class="live-output-text md">${output}</div>`}${isLive ? humanLoop + recovery : ""}${inlineArtifacts}${responseTiming}</div></div></article>`;
-}
-
-function renderRoundHistory(rounds, open = false) {
-  if (!Array.isArray(rounds) || rounds.length === 0) return "";
-  const items = rounds.map((round) => {
-    const result = round?.result;
-    const decision = result?.decision?.kind === "complete_goal" ? "本轮完成目标" : result?.decision?.kind === "next_round" ? "本轮完成，继续下一轮" : "处理中";
-    const output = typeof result?.output === "string" && result.output.trim() ? `<div class="round-history-output">${escapeHtml(result.output.slice(0, 240))}</div>` : "";
-    const scope = round.roundScope || result?.roundScope;
-    const scopeText = scope ? `<div class="round-history-output">${escapeHtml(scope.kind === 'prerequisite' ? '前置研究' : '交付推进')}：${escapeHtml(scope.purpose)}<br>本轮完成条件：${escapeHtml(scope.completionBoundary)}<br>后续方向：${escapeHtml(scope.continuation)}</div>` : '';
-    return `<li><span>第 ${Number(round.roundNumber) || "?"} 轮</span><b>${escapeHtml(decision)}</b>${scopeText}${output}</li>`;
-  }).join("");
-  return `<details class="round-history"${open ? " open" : ""}><summary>目标循环 · ${rounds.length} 轮</summary><ol>${items}</ol></details>`;
+  const inlineArtifacts = renderInlineArtifacts(message, artifacts);
+  return `<article class="msg assistant ${isLive ? "live" : "final"} ${isSelected ? "selected" : ""}" data-assistant-message="${escapeHtml(message.id)}"><img class="msg-avatar logo-image" src="/shared/assets/xuanwu-mascot-icon.png" alt="Runtime" /><div class="msg-body"><div class="live-card ${presentation.cardClass}"><div class="live-head"><span class="assistant-state ${message.status}">${stateIcon || (isLive ? `<span class="thinking"><i></i><i></i><i></i></span>` : "")}</span><button type="button" class="process-toggle" data-process-toggle="${escapeHtml(message.id)}" aria-expanded="${processOpen}" aria-controls="process-${escapeHtml(message.id)}">${escapeHtml(processHeading)}<span aria-hidden="true">${processOpen ? "⌄" : "›"}</span></button>${provenance}</div><div class="execution-process" id="process-${escapeHtml(message.id)}"${!processOpen && !(message.inputMessages || []).length ? " hidden" : ""}>${reasoning ? `<div${processOpen ? "" : " hidden"}>${reasoning}</div>` : ""}${process || (isLive ? emptyOutput : "")}</div>${isLive ? "" : `<div class="live-output-text md">${output}</div>`}${isLive ? humanLoop + recovery : ""}${inlineArtifacts}${responseTiming}</div></div></article>`;
 }
 
 function renderExecutionProvenance(message) {
   return `<span class="execution-provenance" aria-label="本轮执行来源">${executionProvenanceParts(message, availableModels).map((part) => `<span class="execution-provenance-chip ${escapeHtml(part.kind)}">${escapeHtml(part.label)}</span>`).join("")}</span>`;
 }
 
-function renderInlineArtifacts(assistant) {
+function renderInlineArtifacts(assistant, artifacts) {
   if (!assistant || !["completed", "failed", "cancelled"].includes(assistant.status)) return "";
-  const artifacts = (assistant.artifacts || []).filter(artifact => artifact && typeof artifact.id === "string" && !isExecutionLogArtifact(artifact));
-  const final = artifacts.filter(isFinalDeliveryArtifact), other = artifacts.filter(artifact => !isFinalDeliveryArtifact(artifact));
-  const expanded = assistant.artifactsExpanded === true;
-  const visible = expanded ? [...final, ...other] : [...final, ...other].slice(0, 3);
-  const group = (items, label) => items.some(item => visible.includes(item)) ? `<div class="inline-artifacts-head"><span>${label}</span><small>${items.length} 个文件</small></div><div class="desktop-artifact-list">${items.filter(item => visible.includes(item)).map(item => renderArtifactCard(item, assistant.id, assistant.status)).join("")}</div>` : "";
   if (!artifacts.length) return assistant.artifactState === "unavailable" ? `<section class="inline-artifacts"><div class="artifact-inline-error">产物暂不可用：${escapeHtml(assistant.artifactError || "Runtime 当前不可用")}</div></section>` : "";
-  return `<section class="inline-artifacts" aria-label="本轮产物"><div class="artifact-summary"><span class="artifact-summary-icon" aria-hidden="true">▤</span><span><strong>本轮产物</strong><small>${artifacts.length} 个文件</small></span></div>${group(final, final.some(item => item.registration?.status === "registered") ? "已登记文件" : assistant.status === "completed" ? "最终产物" : "已生成文件 · 尚非成功交付")}${group(other, "阶段产物 · 尚非成功交付")}${artifacts.length > 3 ? `<button type="button" class="artifact-list-toggle" data-artifacts-toggle="${escapeHtml(assistant.id)}" aria-expanded="${expanded}">${expanded ? "收起" : `展开其余 ${artifacts.length - 3} 个文件`}</button>` : ""}</section>`;
+  const expanded = assistant.artifactsExpanded === true;
+  const visible = expanded ? artifacts : artifacts.slice(0, 3);
+  const cards = `<div class="desktop-artifact-list">${visible.map(item => renderArtifactCard(item, assistant.id, assistant.status)).join("")}</div>`;
+  return `<section class="inline-artifacts" aria-label="本轮产物"><div class="artifact-summary"><span class="artifact-summary-icon" aria-hidden="true">▤</span><span><strong>本轮产物</strong><small>${artifacts.length} 个文件</small></span></div>${cards}${artifacts.length > 3 ? `<button type="button" class="artifact-list-toggle" data-artifacts-toggle="${escapeHtml(assistant.id)}" aria-expanded="${expanded}">${expanded ? "收起" : `展开其余 ${artifacts.length - 3} 个文件`}</button>` : ""}</section>`;
 }
 
 function renderArtifactCard(artifact, assistantId, assistantStatus = "completed") {
@@ -1807,6 +1845,7 @@ function renderArtifacts() {
     : undefined;
   $("artifact-title").textContent = selected ? selected.name || selected.path || "产物预览" : "产物预览";
   $("artifact-subtitle").textContent = selected ? `${selected.mimeType || "文件"} · ${formatBytes(selected.bytes)}` : artifacts.length ? `本轮有 ${artifacts.length} 个产物` : "选择回复中的产物进行预览";
+  $("artifact-download").hidden = !selected;
   $("artifact-fullscreen").hidden = !selected;
   const previewHost = $("artifact-inline-preview");
   const emptyHost = $("artifact-empty");
@@ -1832,11 +1871,16 @@ async function openSelectedArtifactFullscreen() {
   const artifactId = inlineArtifactPreview?.artifactId;
   const artifact = (assistant?.artifacts || []).find((item) => item.id === artifactId);
   if ((!assistant?.assignmentId && !assistant?.localRunId) || !artifact) return;
+  showArtifactDialog(assistant, artifact);
+}
+
+function showArtifactDialog(assistant, artifact) {
   const { endpoint, headers } = artifactTransport(assistant, artifact);
   openArtifactPreview({
     artifact,
     fetchBytes: () => fetchBytes(endpoint, headers).then((response) => response.blob()),
     fetchStructuredPreview: () => fetchStructuredPreview(endpoint, headers),
+    maximized: true,
   });
 }
 
@@ -1856,6 +1900,7 @@ async function previewArtifact(artifactId, assistantId) {
   if (!assistant?.assignmentId && !assistant?.localRunId) return;
   const artifact = (assistant.artifacts || []).find((item) => item.id === artifactId);
   if (!artifact || artifact.previewable === false) return;
+  if (window.matchMedia("(max-width: 1360px)").matches) return showArtifactDialog(assistant, artifact);
   const { endpoint, headers } = artifactTransport(assistant, artifact);
   artifactPanelOpen = true;
   inlineArtifactPreview = { assistantId: assistant.id, artifactId, loading: true };
@@ -1888,8 +1933,8 @@ function artifactTransport(assistant, artifact) {
   throw new Error("产物没有可访问的数据面");
 }
 
-async function fetchBytes(endpoint, headers) {
-  const response = await fetch(endpoint(), { headers: headers() });
+async function fetchBytes(endpoint, headers, signal) {
+  const response = await fetch(endpoint(), { headers: headers(), signal });
   if (!response.ok) throw new Error(`无法读取产物（HTTP ${response.status}）`);
   return response;
 }

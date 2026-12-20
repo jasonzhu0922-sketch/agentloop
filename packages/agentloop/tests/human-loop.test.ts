@@ -1,3 +1,5 @@
+import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
+import { registeredTestTools } from "./registered-runtime-tools.ts";
 import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
@@ -5,7 +7,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { AppDatabase } from "../src/storage/database.ts";
 import { HumanLoopRepository } from "../src/runtime/human-loop.ts";
-import { recoveryProposalSuccessCriteria, repairLeafForFailedBoundary, RunService } from "../src/runtime/run-service.ts";
+import { RunService } from "../src/runtime/run-service.ts";
 import { admitPlan } from "../src/planning/admission.ts";
 import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
 import { understandTask } from "../src/runtime/task-intent.ts";
@@ -97,21 +99,13 @@ test("recovery proposals let Admission derive delivery-target criteria exactly o
         skillIds: [],
         requiredCapabilities: [],
         targetIds: [targetId],
-        successCriteria: recoveryProposalSuccessCriteria([
+        successCriteria: [
           { id: "analysis_complete", description: "The analysis is complete.", source: "planner" },
-          {
-            id: `delivery_target:${targetId}`,
-            targetId,
-            description: "Admission-derived target criterion from the prior Plan.",
-            source: "task",
-            verification: "model_judged",
-            blocking: true,
-          },
-        ]),
+        ],
       }],
     },
     availableSkills: [],
-    availableToolNames: new Set(),
+    availableToolNames: new Set(), availableTools: registeredTestTools(new Set()),
   });
 
   assert.equal(admitted.steps[0]?.successCriteria.filter((criterion) =>
@@ -129,6 +123,11 @@ test("an assessment gap cannot become a Recovery approval even when it carries e
     const runs = new RunService({
       database, skills: new SkillService(database), tools: [{ name: "observe_fixture", description: "Read a neutral fixture",
         inputSchema: { type: "object" }, executionMode: "parallel", replaySafe: true, parse: value => value, execute: async () => ({ observed: true }) }],
+      recoveryPlannerFactory: () => ({ decide: async ({ action, failedBoundary }) => ({
+        actionId: action.id, expectedActionRevision: action.revision, decision: "ask_user",
+        question: "Accept this unverified result?", rationale: "Request acceptance",
+        evidenceRefs: failedBoundary!.reusableEvidenceRefs,
+      }) }),
       plannerFactory: singleStepTestPlanner,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS,
         complete: async () => {
@@ -158,7 +157,56 @@ test("an assessment gap cannot become a Recovery approval even when it carries e
   } finally { database.close(); }
 });
 
-test("an unknown unsafe Action does not create a Recovery approval", async () => {
+test("a failed operation stays available to execution and business Recovery", async t => {
+  const database = new AppDatabase(":memory:");
+  t.after(() => database.close());
+  const offered: string[][] = [];
+  let attempts = 0;
+  const recovery: string[][] = [];
+  const unsafe: RuntimeTool = {
+    name: "external_job", description: "Submit a job", inputSchema: { type: "object" },
+    executionMode: "exclusive", replaySafe: false, parse: () => ({}),
+    execute: async () => {
+      attempts++;
+      throw new AppError("TOOL_EXECUTION_ERROR", "Lost job response", 500);
+    },
+  };
+  const reader: RuntimeTool = { ...unsafe, name: "read_status", replaySafe: true, execute: async () => ({}) };
+  const runs = new RunService({
+    database, skills: new SkillService(database), tools: [unsafe, reader], plannerFactory: singleStepTestPlanner,
+    modelFactory: () => ({ limits: TEST_MODEL_LIMITS, async complete(request) {
+      if (request.runtimeContext?.content.includes("<runtime_failure_report>") || offered.length >= 2)
+        return { content: "Effect unknown", finishReason: "stop", toolCalls: [] };
+      offered.push(request.tools.map(tool => tool.name));
+      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "try-" + offered.length, name: unsafe.name, arguments: {} }] };
+    } }),
+    assessorFactory: () => ({ assess: async input => {
+      const assessment = await approvingTestAssessor().assess(input);
+      return { ...assessment, approved: false, feedback: "No verified job status.",
+        criteria: assessment.criteria.map(criterion => ({ ...criterion, satisfied: false })),
+        failedBoundary: { stepId: input.step.id, missingEvidenceKinds: [], violatedSkillRequirements: [], reusableEvidenceRefs: [], suggestedRepairShape: "revise_plan" as const } };
+    } }),
+    recoveryPlannerFactory: () => ({ async decide(input) {
+      recovery.push((input.availableTools ?? []).map(tool => tool.name));
+      assert.ok(input.actions?.some(action => action.metadata.toolName === unsafe.name && action.state === "failed"));
+      return { actionId: input.action.id, expectedActionRevision: input.action.revision,
+        decision: "fail", rationale: "No verified job status.", evidenceRefs: [] };
+    } }),
+  });
+  const run = await runs.execute("job-owner", "Submit the external job and verify status");
+  const stopped = await waitForRunCompletion(runs, "job-owner", run.id);
+  const events = await runs.events("job-owner", run.id);
+  assert.equal(stopped.status, "failed");
+  assert.equal(attempts, 2);
+  assert.deepEqual(offered.map(names => names.includes(unsafe.name)), [true, true]);
+  assert.ok(offered[1].includes(reader.name));
+  const rejection = events.find(event => event.type === "tool.rejected");
+  assert.equal(rejection?.data.policyCode, undefined);
+  assert.equal(recovery.length, 1);
+  assert.ok(recovery[0].includes(reader.name) && recovery[0].includes(unsafe.name));
+});
+
+test("a failed operation reaches business Recovery without creating user approval", async () => {
   const database = new AppDatabase(":memory:");
   try {
     const owner = { user: { id: "user-recovery-unknown-effect" } };
@@ -172,12 +220,10 @@ test("an unknown unsafe Action does not create a Recovery approval", async () =>
       database, skills: new SkillService(database), tools: [unsafeProbe], plannerFactory: singleStepTestPlanner,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
         if (request.phase === "planning") {
-          assert.match(request.runtimeContext?.content ?? "", /unresolvedActionEffects/);
+          assert.equal(JSON.parse(request.runtimeContext!.content).unresolvedActionEffects, undefined);
           return { content: "", finishReason: "tool_calls" as const, toolCalls: [{
           id: "stop-recovery", name: "submit_recovery_decision", arguments: {
-            actionId: JSON.parse(request.runtimeContext!.content).recoveryAction.id,
-            expectedActionRevision: JSON.parse(request.runtimeContext!.content).recoveryAction.revision,
-            decision: "fail", rationale: "No continuation can safely resolve the recorded unknown effect.", evidenceRefs: [],
+            decision: "fail", rationale: "No useful continuation can satisfy the requested result.", evidenceRefs: [],
           },
         }] };
         }
@@ -275,7 +321,7 @@ test("an empty optional selection does not create an exact decision", async () =
   } finally { database.close(); }
 });
 
-test("accepted selection, form and confirmation survive resume, independent assessment and replacement repair steps", async () => {
+test("accepted HIL answers survive v2 recovery replan and result-set assessment", async () => {
   const database = new AppDatabase(":memory:");
   const userId = "user-authority-test";
   const originalInput = "为我选定的分公司写一段欢迎词";
@@ -292,68 +338,44 @@ test("accepted selection, form and confirmation survive resume, independent asse
       responseSchema: { type: "confirm", acceptLabel: "继续", rejectLabel: "取消" }, resume: { mode: "continue_step" } },
   ];
   const answers = [["branch"], { scope: "只写选定分公司，不添加未提供的事实" }, true];
-  let executionCalls = 0;
-  let assessments = 0;
-  let recoveryPlanned = false;
-  let revisionAssessed = false;
-  let lastAuthority: unknown;
+  let executionCalls = 0, assessments = 0, replans = 0;
   try {
     const runs = new RunService({ database, skills: new SkillService(database), plannerFactory: singleStepTestPlanner,
-      assessorFactory: model => new ModelStepAssessor(model),
+      assessorFactory: () => new ModelStepAssessor({ limits: TEST_MODEL_LIMITS, complete: async invocation => {
+        const count = (invocation.tools[0]!.inputSchema as any).properties.criteria.minItems;
+        const satisfied = ++assessments > 1;
+        return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `assess-${assessments}`, name: "submit_assessment", arguments: {
+          criteria: Array.from({ length: count }, () => ({ satisfied,
+            rationale: satisfied ? "The result matches the confirmed subject and scope." : "The requested greeting is not yet delivered.",
+            contractCheck: { status: "valid", rationale: "The accepted user answers define the scope." } })),
+          feedback: satisfied ? "" : "Write the greeting for the selected branch.",
+          repairPrerequisite: satisfied ? "existing_evidence" : "new_observation",
+        } }] };
+      } }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, async complete(invocation) {
-        if (invocation.tools[0]?.name === "submit_recovery_decision") {
+        if (invocation.tools.some(tool => tool.name === "submit_recovery_replan")) {
           const context = JSON.parse(invocation.runtimeContext!.content);
-          assert.deepEqual(context.userAuthority, lastAuthority);
-          const repair = repairLeafForFailedBoundary(context.currentPlan.steps.find((step: any) => step.id === context.failedBoundary.stepId),
-            context.failedBoundary, context.currentPlan.version);
-          recoveryPlanned = true;
-          return { content: "", finishReason: "tool_calls" as const, toolCalls: [{ id: "recovery", name: "submit_recovery_decision", arguments: {
-            actionId: context.recoveryAction.id, expectedActionRevision: context.recoveryAction.revision, decision: "revise_plan",
-            rationale: "Write the greeting for the same user-selected branch.", evidenceRefs: [],
-            planRevision: { retainedStepIds: [], schema: "agentloop.outcomePlan/v2", shape: "recovery_patch", goal: context.currentPlan.goal,
-              selectedSkillIds: [], steps: [{ ...repair, targetIds: repair.targetIds ?? [],
-                successCriteria: repair.successCriteria.map(({ basis, ...criterion }) => ({ ...criterion,
-                  ...(basis === undefined ? {} : { basis: { kind: basis.kind, targetIds: basis.targetIds, rationale: basis.rationale } }),
-                })),
-              }] },
+          const answersInContext = context.currentGoal.humanLoopAnswers.map((item: any) => item.value);
+          assert.deepEqual(answersInContext, answers);
+          const targetIds = context.deliveryScope.outstandingTargets.map((target: any) => target.targetId);
+          replans++;
+          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "replan", name: "submit_recovery_replan", arguments: {
+            rationale: "Complete the requested greeting using the user's accepted subject and scope.", evidenceRefs: [],
+            plan: { schema: "agentloop.planDraft/v2", shape: "single_leaf", leaves: [{ key: "answer",
+              objective: "Write the requested greeting for the confirmed southwest branch.", targetIds,
+              execution: { kind: "conversation" } }] },
           } }] };
         }
-        if (invocation.tools[0]?.name === "submit_plan_revision_assessment") {
-          const context = JSON.parse(invocation.runtimeContext!.content);
-          assert.deepEqual(context.userAuthority, lastAuthority);
-          assert.notEqual(context.proposedPlan.steps[0].id, "test-step");
-          revisionAssessed = true;
-          return { content: "", finishReason: "tool_calls" as const, toolCalls: [{ id: "revision", name: "submit_plan_revision_assessment",
-            arguments: { approved: true, feedback: "The repair preserves the accepted HIL scope.", evidenceRefs: [] } }] };
+        if (invocation.phase === "execution") {
+          const serialized = JSON.stringify(invocation.runtimeContext);
+          if (executionCalls === 0) assert.ok(serialized.includes("originalUserInput"));
+          executionCalls++;
+          const requirement = requests[executionCalls - 1];
+          if (requirement !== undefined) return { content: "", finishReason: "tool_calls",
+            toolCalls: [{ id: `ask-${executionCalls}`, name: HUMAN_LOOP_TOOL_NAME, arguments: requirement }] };
+          return { content: executionCalls <= 4 ? "西南分公司欢迎词提纲" : "欢迎西南分公司的各位同事！", finishReason: "stop", toolCalls: [] };
         }
-        if (invocation.phase === "assessment") {
-          const context = JSON.parse(invocation.runtimeContext!.content.match(/<assessment_context source="server">\n([^\n]+)\n/)![1]!);
-          assert.deepEqual(context.userAuthority, lastAuthority);
-          assert.equal(context.userAuthority.originalUserInput, originalInput);
-          assert.deepEqual(context.userAuthority.humanLoopAnswers.map((item: any) => item.value), answers);
-          assert.deepEqual(context.userAuthority.decisionLedger[0].selectedOptions.map((item: any) => item.id), ["branch"]);
-          assert.equal(JSON.stringify(context.userAuthority).includes("parent-code"), false);
-          assessments++;
-          const satisfied = assessments > 1;
-          const schema = invocation.tools[0]!.inputSchema as any;
-          return { content: "", finishReason: "tool_calls" as const, toolCalls: [{ id: "assess", name: "submit_assessment", arguments: {
-            criteria: schema.properties.criteria.items.properties.criterionId.enum.map((criterionId: string) => ({ criterionId, satisfied,
-              rationale: satisfied ? "The greeting addresses the confirmed subject." : "Deliver the greeting rather than its outline.", evidenceRefs: ["candidateOutput"],
-              contractCheck: { status: "valid", rationale: "The original source constraint and accepted HIL answers define the scope." } })),
-            skills: [], feedback: satisfied ? "Selected subject delivered" : "Write the greeting for the selected branch.",
-            failedBoundary: satisfied ? null : { stepId: context.step.id, missingEvidenceKinds: [], violatedSkillRequirements: [],
-              reusableEvidenceRefs: [], suggestedRepairShape: "revise_plan" }, concernResolutions: [],
-          } }] };
-        }
-        const context = JSON.parse(invocation.runtimeContext!.content.match(/<execution_context source="server">\n([^\n]+)\n/)![1]!);
-        assert.equal(context.userAuthority.originalUserInput, originalInput);
-        assert.equal(context.userAuthority.humanLoopAnswers.length, Math.min(executionCalls, answers.length));
-        assert.deepEqual(context.userAuthority.humanLoopAnswers.map((item: any) => item.value), answers.slice(0, executionCalls));
-        lastAuthority = context.userAuthority;
-        const requirement = requests[executionCalls++];
-        if (requirement !== undefined) return { content: "", finishReason: "tool_calls" as const,
-          toolCalls: [{ id: `ask-${executionCalls}`, name: HUMAN_LOOP_TOOL_NAME, arguments: requirement }] };
-        return { content: assessments === 0 ? "西南分公司欢迎词提纲" : "欢迎西南分公司的各位同事！", finishReason: "stop" as const, toolCalls: [] };
+        throw new Error(`Unexpected ${invocation.phase} model call`);
       } }), maxSteps: 8,
     });
     const run = await runs.execute(userId, originalInput);
@@ -365,13 +387,14 @@ test("accepted selection, form and confirmation survive resume, independent asse
     const completed = await waitForRunCompletion(runs, userId, run.id);
     assert.equal(completed.status, "completed", JSON.stringify({ code: completed.errorCode,
       tail: (await runs.events(userId, run.id)).filter(event => /failed|rejected/.test(event.type)).slice(-4) }));
-    assert.equal(assessments, 2);
-    assert.equal(recoveryPlanned, true);
-    assert.equal(revisionAssessed, true);
-    assert.equal(executionCalls, 5);
+    const events = await runs.events(userId, run.id);
+    assert.equal(assessments, 2); assert.equal(replans, 1, JSON.stringify(events.filter(event => /recovery|plan\.revision|assessed/.test(event.type))));
+    assert.equal(executionCalls, 6);
     const persisted = await new HumanLoopRepository(database).answers(run.id);
     assert.deepEqual(persisted.map(answer => answer.question.responseType), ["select", "form", "confirm"]);
     assert.ok(persisted.every((answer, index) => index === 0 || answer.eventSeq > persisted[index - 1]!.eventSeq));
+    assert.equal((await runs.plan(userId, run.id)).plan.version, 2);
+    assert.equal(events.some(event => event.type === "plan.steer_revision_assessed"), false);
     assert.equal((await new HumanLoopRepository(database).answers("other-run")).length, 0);
   } finally { database.close(); }
 });
@@ -395,7 +418,7 @@ test("request_human_loop exposes its typed response and resume contracts to the 
   const definition = createHumanLoopTool();
   const schema = definition.inputSchema as {
     readonly properties?: {
-      readonly responseSchema?: { readonly oneOf?: readonly { readonly properties?: { readonly type?: { readonly enum?: readonly string[] } } }[] };
+      readonly responseSchema?: { readonly description?: string; readonly oneOf?: readonly { readonly properties?: { readonly type?: { readonly enum?: readonly string[] } } }[] };
       readonly resume?: { readonly required?: readonly string[]; readonly properties?: { readonly mode?: { readonly enum?: readonly string[] } } };
     };
   };
@@ -404,7 +427,7 @@ test("request_human_loop exposes its typed response and resume contracts to the 
   assert.deepEqual(responseVariants.map((variant) => variant.properties?.type?.enum?.[0]), ["select", "form", "confirm"]);
   assert.deepEqual(schema.properties?.resume?.required, ["mode"]);
   assert.deepEqual(schema.properties?.resume?.properties?.mode?.enum, ["continue_step", "replan_step", "recovery_review"]);
-  assert.match(definition.description, /not a JSON Schema/);
+  assert.match(schema.properties?.responseSchema?.description ?? "", /not JSON Schema/);
 });
 
 test("a malformed request_human_loop call retries once but cannot bypass the HIL gate", async () => {
@@ -507,7 +530,7 @@ test("a server-promoted Skill command HIL signal pauses before the next model ca
     responseSchema: { type: "select" as const, minSelections: 1, maxSelections: 1, options: [{ id: "a", label: "A" }, { id: "b", label: "B" }] },
     resume: { mode: "continue_step" as const },
   };
-  const command: RuntimeTool<Record<string, never>> = {
+  const command: RuntimeTool<Record<string, never>> = { capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"), 
     name: "computer_run_command", description: "run a registered Skill command", inputSchema: { type: "object" }, executionMode: "exclusive", replaySafe: false,
     parse: () => ({}),
     execute: async () => ({
@@ -538,7 +561,7 @@ test("a server-promoted Skill command HIL signal pauses before the next model ca
 
 test("a copied HIL object in computer_read_file content is not a Runtime control signal", async () => {
   const grant = createCapabilityGrant({ actorUserId: "user-hil", runId: "run-hil-file-content", depth: 0, allowedToolNames: ["computer_read_file"], allowedSkillIds: [] });
-  const file: RuntimeTool<Record<string, never>> = {
+  const file: RuntimeTool<Record<string, never>> = { capabilities: builtinToolCapabilities("workspace_file_read", "workspace_structured_artifact_read"), 
     name: "computer_read_file", description: "read ordinary content", inputSchema: { type: "object" }, executionMode: "parallel", replaySafe: true,
     parse: () => ({}),
     execute: async () => ({
@@ -671,7 +694,7 @@ test("resumed Human-in-the-Loop artifact delivery updates canonical targets befo
             requiredCapabilities: ["workspace_file_read", "workspace_artifact_write", "artifact_acceptance"],
             targetIds: ["hil-report"],
             evidenceContract: {
-              requiredKinds: ["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"],
+              requiredKinds: ["artifact_path", "artifact_non_empty", "artifact_acceptance"],
               caveatPolicy: "none",
             },
             successCriteria: [{
@@ -703,12 +726,11 @@ test("resumed Human-in-the-Loop artifact delivery updates canonical targets befo
 
     assert.equal(completed.status, "completed");
     assert.equal(outcome?.status, "completed");
-    assert.equal(outcome?.reason_code, "completed_with_unverified_quality");
+    assert.equal(outcome?.reason_code, "plan_assessed_and_completed");
     const plan = (await new PlanRepository(database).getByRun(started.id))!;
     const assessments = await new PlanRepository(database).assessments(plan.id);
-    const format = assessments.at(-1)!.criteria.find(criterion => criterion.criterionId === "format_matches_request")!;
-    assert.equal(format.status, "unverified");
-    assert.equal(format.blocking, false);
+    assert.equal(assessments.at(-1)!.approved, true);
+    assert.ok(assessments.at(-1)!.criteria.every(criterion => !criterion.blocking || criterion.status === "satisfied"));
     assert.equal(state.targets?.["hil-report"]?.status, "accepted");
     assert.equal(state.gaps?.some((gap) => gap.targetId === "hil-report" && gap.status === "open"), false);
     assert.equal(events.some((event) => event.type === "human_loop.resume_failed"), false);
@@ -737,23 +759,10 @@ class HilArtifactDeliveryModel {
             relation: "new_goal",
             inputMode: "none",
             effectiveGoal: "Produce the HIL approved report artifact.",
-            taskIntent: {
-              schema: "agentloop.conversationTaskIntent/v1",
-              operation: "create_artifact",
-              requiresExecution: true,
-              deliverables: [{
-                targetId: "hil-report",
-                purpose: "Deliver the HIL approved Markdown report.",
-                expectedArtifactCount: 1,
-                action: "create",
-                kind: "document",
-                format: "md",
-                surface: "workspace_artifact",
-              }],
-            },
+            taskIntent: { operation: "create_artifact", deliverables: [{ targetId: "hil-report", purpose: "Deliver the HIL approved Markdown report.", kind: "document", format: "md" }] },
             evidenceStrategy: "none",
             sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-            userConstraints: [], memoryAction: "none", memoryIntents: [],
+            userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
           },
         }],
       };
@@ -813,7 +822,10 @@ async function waitForHumanLoop(runs: RunService, userId: string, runId: string,
     if (request?.stepId === stepId) return request;
     await new Promise<void>((resolve) => setTimeout(resolve, 1));
   }
-  throw new Error(`Timed out waiting for Human-in-the-Loop request for ${stepId}`);
+  const run = await runs.get(userId, runId);
+  const events = (await runs.events(userId, runId)).slice(-8);
+  const failures = events.filter(event => /planning\.|run\.failed|assessment\.validation/.test(event.type));
+  throw new Error(`Timed out waiting for Human-in-the-Loop request for ${stepId}: ${run.status}/${run.errorCode}; ${JSON.stringify(failures)}`);
 }
 
 async function waitForRunCompletion(runs: RunService, userId: string, runId: string) {

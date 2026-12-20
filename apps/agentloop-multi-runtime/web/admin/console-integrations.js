@@ -1,5 +1,6 @@
 import { escape as e, badge, dateTime } from './console-ui.js';
 import { card, table } from './console-views.js';
+import { requestHeadersFields, bindRequestHeaders, readRequestHeaders } from './mcp-request-headers.js';
 export function mcpPickerMarkup(snapshot, keys = []) {
   const catalog = snapshot.integrations?.mcpServers ?? [], selected = new Set(keys);
   const rows = [...catalog, ...keys.filter(key => !catalog.some(server => server.key === key)).map(key => ({ key, displayName: key, enabled: false }))];
@@ -46,18 +47,18 @@ export function createIntegrationsController({ api, perform, notify, openForm, c
   }
   function readSearch() { return { enabled: $('search-enabled').checked, searchProvider: $('search-provider').value, searchEndpoint: $('search-endpoint').value.trim(), searchApiKey: $('search-key').value }; }
   function readMcp() {
-    let capabilities;
-    try { capabilities = JSON.parse($('mcp-capabilities').value || '[]'); }
+    let operationCapabilities;
+    try { operationCapabilities = JSON.parse($('mcp-operationCapabilities').value || '[]'); }
     catch { throw new Error('能力声明必须是有效的 JSON 数组。'); }
-    if (!Array.isArray(capabilities)) throw new Error('能力声明必须是 JSON 数组。');
+    if (!Array.isArray(operationCapabilities)) throw new Error('能力声明必须是 JSON 数组。');
     return { transport: 'http', protocolVersion: $('mcp-protocol-version').value || null, timeoutMs: $('mcp-timeout').value === '' ? null : Number($('mcp-timeout').value),
-      aliases: $('mcp-aliases').value.split(/\r?\n/).map(value => value.trim()).filter(Boolean), capabilities, key: $('mcp-key').value,
-      displayName: $('mcp-name').value.trim(), url: $('mcp-url').value.trim(), enabled: $('mcp-enabled').checked, authKind: $('mcp-auth').value, trust: $('mcp-trust').value,
+      aliases: $('mcp-aliases').value.split(/\r?\n/).map(value => value.trim()).filter(Boolean), operationCapabilities, key: $('mcp-key').value,
+      displayName: $('mcp-name').value.trim(), url: $('mcp-url').value.trim(), enabled: $('mcp-enabled').checked, authKind: $('mcp-auth').value, trust: $('mcp-trust').value, requestHeaders: readRequestHeaders($('action-form')),
       ...(['api_key_header', 'query_parameter'].includes($('mcp-auth').value) ? { authName: $('mcp-auth-name').value.trim() } : {}), secret: $('mcp-secret').value };
   }
   function draw() {
     if (pageKey === 'mcp') {
-      $('integrations-content').innerHTML = card('MCP 服务目录', `统一登记服务，再到 Agent 详情勾选需要的 MCP · 配置 v${config.revision}`, `${note}<div class="integration-probe-section" id="mcp-probe-controls">${runtimePicker("integration-probe-runtime")}<div id="integration-probe-result" class="integration-probe-result" role="status" aria-live="polite"></div></div>${!config.mcpConfigured ? '<p class="note">尚未启用统一 MCP 目录，实例沿用部署文件。首次保存后，实例只加载目录中为该 Agent 勾选的 MCP。</p>' : ''}${table(['服务名称', '端点', '认证', '状态', '操作'], config.mcpServers.length ? config.mcpServers.map(server => `<tr><td><strong>${e(server.displayName)}</strong><small>${e(server.key)}</small>${server.aliases?.length ? `<small>别名：${e(server.aliases.join("、"))}</small>` : ""}${server.capabilities?.length ? `<small>${server.capabilities.length} 项能力声明</small>` : ""}</td><td><span class="resource-id">${e(server.url)}</span></td><td>${e(authLabels[server.authKind])}<small>${server.credentialConfigured ? 'Key 已配置' : '无需 Key'}</small></td><td>${badge(server.enabled ? '启用' : '停用', server.enabled ? 'green' : 'neutral')}</td><td class="actions"><button class="link-button" data-test-mcp="${e(server.key)}" ${probeDisabled()}>测试连接</button><button class="link-button" data-edit-mcp="${e(server.key)}">编辑</button><button class="link-button text-danger" data-remove-mcp="${e(server.key)}">删除</button></td></tr>`).join('') : '<tr><td colspan="5">尚未登记 MCP 服务</td></tr>')}`, '<button class="primary" id="add-mcp">登记 MCP</button>');
+      $('integrations-content').innerHTML = card('MCP 服务目录', `统一登记服务，再到 Agent 详情勾选需要的 MCP · 配置 v${config.revision}`, `${note}<div class="integration-probe-section" id="mcp-probe-controls">${runtimePicker("integration-probe-runtime")}<div id="integration-probe-result" class="integration-probe-result" role="status" aria-live="polite"></div></div>${!config.mcpConfigured ? '<p class="note">尚未启用统一 MCP 目录，实例沿用部署文件。首次保存后，实例只加载目录中为该 Agent 勾选的 MCP。</p>' : ''}${table(['服务名称', '端点', '认证', '状态', '操作'], config.mcpServers.length ? config.mcpServers.map(server => `<tr><td><strong>${e(server.displayName)}</strong><small>${e(server.key)}</small>${server.aliases?.length ? `<small>别名：${e(server.aliases.join("、"))}</small>` : ""}${server.operationCapabilities?.length ? `<small>${server.operationCapabilities.length} 项操作声明</small>` : ""}</td><td><span class="resource-id">${e(server.url)}</span></td><td>${e(authLabels[server.authKind])}<small>${server.credentialConfigured ? 'Key 已配置' : '无需 Key'}</small></td><td>${badge(server.enabled ? '启用' : '停用', server.enabled ? 'green' : 'neutral')}</td><td class="actions"><button class="link-button" data-test-mcp="${e(server.key)}" ${probeDisabled()}>测试连接</button><button class="link-button" data-edit-mcp="${e(server.key)}">编辑</button><button class="link-button text-danger" data-remove-mcp="${e(server.key)}">删除</button></td></tr>`).join('') : '<tr><td colspan="5">尚未登记 MCP 服务</td></tr>')}`, '<button class="primary" id="add-mcp">登记 MCP</button>');
       bindProbeScope($('mcp-probe-controls'), 'integration-probe-result');
       $('integrations-content').querySelectorAll('[data-test-mcp]').forEach(button => button.onclick = () => void testProbe(() => ({ kind: 'mcp', runtimeId: $('integration-probe-runtime').value, serverKey: button.dataset.testMcp }), button, 'integration-probe-result', false));
       $('add-mcp').onclick = () => edit();
@@ -84,11 +85,11 @@ export function createIntegrationsController({ api, perform, notify, openForm, c
     openForm({ title: server ? '编辑 MCP' : '登记 MCP', description: '登记 HTTP MCP 服务。高德 MCP 可使用查询参数认证，将参数名设为 key，并填写高德 Key。端点不要包含 Key。', fields: `<label>服务标识<input id="mcp-key" required maxlength="80" pattern="[a-zA-Z0-9][a-zA-Z0-9._-]*" value="${e(current.key)}" ${server ? 'readonly' : ''} placeholder="amap-maps"></label>
       <label>服务名称<input id="mcp-name" required maxlength="160" value="${e(current.displayName)}" placeholder="高德地图"></label>
       <label>MCP 端点<input id="mcp-url" type="url" required maxlength="4096" value="${e(current.url)}" placeholder="https://…/mcp"></label>
-      <label>协议版本<select id="mcp-protocol-version"><option value="">自动协商（默认请求 2025-06-18）</option>${(config.mcpProtocolVersions ?? ['2025-06-18', '2025-03-26']).map(version => `<option value="${e(version)}" ${current.protocolVersion === version ? 'selected' : ''}>优先请求 ${e(version)}</option>`).join('')}</select><small>按服务端返回的受支持版本建立会话；不支持的版本会明确报错。</small></label>
+      <label>协议版本<select id="mcp-protocol-version"><option value="">自动协商（默认请求 2025-06-18）</option>${(config.mcpProtocolVersions ?? ['2025-11-25', '2025-06-18', '2025-03-26']).map(version => `<option value="${e(version)}" ${current.protocolVersion === version ? 'selected' : ''}>优先请求 ${e(version)}</option>`).join('')}</select><small>按服务端返回的受支持版本建立会话；不支持的版本会明确报错。</small></label>
       <label>请求超时（毫秒）<input id="mcp-timeout" type="number" min="1" max="3600000" step="1" value="${e(current.timeoutMs ?? '')}" placeholder="默认 30000"><small>覆盖握手、工具发现和调用；留空使用默认值。</small></label>
       <label>别名<textarea id="mcp-aliases" rows="4" maxlength="22000" placeholder="每行一个别名">${e((current.aliases ?? []).join('\n'))}</textarea><small>每行一个，供 Agent 匹配用户提到的 MCP 名称。</small></label>
-      <label>能力声明（JSON 数组）<textarea id="mcp-capabilities" rows="9" maxlength="200000" spellcheck="false">${e(JSON.stringify(current.capabilities ?? [], null, 2))}</textarea><small>每项需包含 id 和 category；可填写 label、description、producesEvidenceKinds、sourceKinds。填写 [] 清空声明。</small></label>
-      <label>认证方式<select id="mcp-auth">${Object.entries(authLabels).map(([value, label]) => `<option value="${value}" ${current.authKind === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
+      <label>操作能力声明（JSON 数组）<textarea id="mcp-operationCapabilities" rows="9" maxlength="200000" spellcheck="false">${e(JSON.stringify(current.operationCapabilities ?? [], null, 2))}</textarea><small>每项填写工具发现返回的 toolName 和 capabilities 数组；能力项包含 id、category，可填写 label、description、producesEvidenceKinds、sourceKinds。填写 [] 清空声明。</small></label>
+      ${requestHeadersFields}<label>认证方式<select id="mcp-auth">${Object.entries(authLabels).map(([value, label]) => `<option value="${value}" ${current.authKind === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
       <label id="mcp-auth-name-row">请求头 / 参数名<input id="mcp-auth-name" maxlength="100" value="${e(current.authName ?? '')}" placeholder="key 或 X-API-Key"></label>
       <label id="mcp-secret-row">Key / Token<input id="mcp-secret" type="password" autocomplete="new-password" maxlength="4096" placeholder="${current.credentialConfigured ? '已配置，留空保留' : '填写凭据'}"><small>更改端点或认证方式后须重新填写。</small></label>
       <label>工具信任<select id="mcp-trust"><option value="untrusted" ${current.trust === 'untrusted' ? 'selected' : ''}>未信任</option><option value="trusted" ${current.trust === 'trusted' ? 'selected' : ''}>信任服务声明的只读工具</option></select></label>
@@ -97,6 +98,7 @@ export function createIntegrationsController({ api, perform, notify, openForm, c
         const next = readMcp();
         return save({ mcpServers: server ? config.mcpServers.map(value => value.key === server.key ? next : writableServer(value)) : [...config.mcpServers.map(writableServer), next] });
       } });
+    bindRequestHeaders($('action-form'), current.requestHeaders);
     const sync = () => { $('mcp-auth-name-row').hidden = !['api_key_header', 'query_parameter'].includes($('mcp-auth').value); $('mcp-secret-row').hidden = $('mcp-auth').value === 'none'; };
     $('mcp-auth').onchange = sync; sync();
     bindProbeScope($('action-form'), 'mcp-probe-result');

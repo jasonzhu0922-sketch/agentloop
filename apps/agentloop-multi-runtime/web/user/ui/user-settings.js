@@ -84,7 +84,9 @@ export function createUserSettings({ trigger, mobileTrigger, getUser, client, on
     const name = field('用户名', { value: profileDraft ?? user.displayName ?? '', minLength: 2, maxLength: 40, autocomplete: 'nickname', help: '用于界面显示；登录邮箱保持不变。' });
     name.input.placeholder = '你希望如何被称呼'; name.input.addEventListener('input', () => { profileDraft = name.input.value; });
     const email = field('登录邮箱', { value: user.email, type: 'email', readOnly: true });
-    form.append(name.row, email.row); const button = saveButton(form);
+    const number = field('用户编号', { value: user.userNumber || '', readOnly: true, help: '由管理员维护。如需修改，请联系管理员。' });
+    number.input.placeholder = '未设置';
+    form.append(name.row, email.row, number.row); const button = saveButton(form);
     form.addEventListener('submit', event => { event.preventDefault(); void save(button, async () => {
       const body = await responseBody(await client.postJson('/v1/auth/profile', { displayName: name.input.value.trim() }));
       if (typeof body.user?.displayName !== 'string') throw new Error('资料响应不完整，请刷新重试。');
@@ -165,5 +167,12 @@ export function createUserSettings({ trigger, mobileTrigger, getUser, client, on
     const target = returnFocus.getClientRects().length ? returnFocus : triggers.find(button => button.getClientRects().length);
     target?.focus({ preventScroll: true });
   });
-  return { open, get selected() { return selected; } };
+  function identityReady() {
+    const loading = document.getElementById('user-settings-loading');
+    const requested = Boolean(loading?.hidePopover && loading.matches(':popover-open'));
+    if (requested) loading.hidePopover();
+    for (const target of triggers) target.removeAttribute('popovertarget');
+    if (requested) open();
+  }
+  return { open, identityReady, get selected() { return selected; } };
 }

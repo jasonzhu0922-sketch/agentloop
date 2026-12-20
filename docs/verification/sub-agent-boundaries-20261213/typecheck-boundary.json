@@ -1,0 +1,162 @@
+{
+  "consumerScope": "Multi Runtime src/tests excluding two concurrently added source-kernel tests",
+  "consumerStatus": "passed",
+  "wholeWorkspaceStatus": "failed",
+  "wholeWorkspaceDiagnostics": [
+    {
+      "file": "../../packages/agentloop/src/planning/progressive-plan.ts",
+      "line": 59,
+      "code": "TS7006"
+    },
+    {
+      "file": "../../packages/agentloop/src/planning/progressive-plan.ts",
+      "line": 61,
+      "code": "TS7006"
+    },
+    {
+      "file": "../../packages/agentloop/src/runtime/assessment-checkpoint.ts",
+      "line": 111,
+      "code": "TS2322"
+    },
+    {
+      "file": "../../packages/agentloop/src/runtime/candidate-deliveries.ts",
+      "line": 43,
+      "code": "TS7006"
+    },
+    {
+      "file": "../../packages/agentloop/src/runtime/candidate-deliveries.ts",
+      "line": 44,
+      "code": "TS7006"
+    },
+    {
+      "file": "../../packages/agentloop/src/runtime/candidate-deliveries.ts",
+      "line": 51,
+      "code": "TS7006"
+    },
+    {
+      "file": "../../packages/agentloop/src/runtime/evidence-context-projection.ts",
+      "line": 75,
+      "code": "TS7053"
+    },
+    {
+      "file": "../../packages/agentloop/src/runtime/human-loop.ts",
+      "line": 209,
+      "code": "TS7006"
+    },
+    {
+      "file": "../../packages/agentloop/src/runtime/json-read-state.ts",
+      "line": 53,
+      "code": "TS7022"
+    },
+    {
+      "file": "../../packages/agentloop/src/runtime/models.ts",
+      "line": 434,
+      "code": "TS18046"
+    },
+    {
+      "file": "../../packages/agentloop/src/runtime/run-service.ts",
+      "line": 4817,
+      "code": "TS7006"
+    },
+    {
+      "file": "../../packages/agentloop/src/runtime/run-service.ts",
+      "line": 4817,
+      "code": "TS7006"
+    },
+    {
+      "file": "../../packages/agentloop/src/storage/runtime-record-maintenance.ts",
+      "line": 51,
+      "code": "TS7053"
+    },
+    {
+      "file": "../../packages/agentloop/src/storage/runtime-record-maintenance.ts",
+      "line": 51,
+      "code": "TS7006"
+    },
+    {
+      "file": "../../packages/agentloop/src/storage/runtime-record-maintenance.ts",
+      "line": 58,
+      "code": "TS7053"
+    },
+    {
+      "file": "../../packages/agentloop/src/storage/runtime-record-maintenance.ts",
+      "line": 58,
+      "code": "TS7053"
+    },
+    {
+      "file": "../../packages/agentloop/src/storage/runtime-record-maintenance.ts",
+      "line": 81,
+      "code": "TS7053"
+    },
+    {
+      "file": "../../packages/agentloop/src/storage/runtime-record-maintenance.ts",
+      "line": 82,
+      "code": "TS7053"
+    },
+    {
+      "file": "../../packages/agentloop/src/storage/runtime-record-maintenance.ts",
+      "line": 82,
+      "code": "TS7053"
+    },
+    {
+      "file": "../../packages/agentloop/src/storage/runtime-record-transfer.ts",
+      "line": 14,
+      "code": "TS7053"
+    },
+    {
+      "file": "../../packages/agentloop/src/storage/runtime-record-transfer.ts",
+      "line": 40,
+      "code": "TS7053"
+    },
+    {
+      "file": "../../packages/agentloop/src/storage/runtime-records.ts",
+      "line": 85,
+      "code": "TS7053"
+    },
+    {
+      "file": "../../packages/agentloop/src/storage/runtime-records.ts",
+      "line": 109,
+      "code": "TS7053"
+    },
+    {
+      "file": "../../packages/agentloop/src/tools/compose.ts",
+      "line": 35,
+      "code": "TS2322"
+    },
+    {
+      "file": "../../packages/agentloop/src/tools/compose.ts",
+      "line": 36,
+      "code": "TS2322"
+    },
+    {
+      "file": "../../packages/agentloop/src/tools/compose.ts",
+      "line": 37,
+      "code": "TS2322"
+    },
+    {
+      "file": "../../packages/agentloop/src/tools/compose.ts",
+      "line": 39,
+      "code": "TS2322"
+    },
+    {
+      "file": "../../packages/agentloop/src/tools/compose.ts",
+      "line": 40,
+      "code": "TS2322"
+    },
+    {
+      "file": "../../packages/agentloop/src/tools/table-tools.ts",
+      "line": 292,
+      "code": "TS18048"
+    },
+    {
+      "file": "../../packages/agentloop/src/tools/web-tools.ts",
+      "line": 125,
+      "code": "TS2322"
+    },
+    {
+      "file": "../../packages/agentloop/src/tools/web-tools.ts",
+      "line": 125,
+      "code": "TS2322"
+    }
+  ]
+}

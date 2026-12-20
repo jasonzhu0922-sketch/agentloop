@@ -62,3 +62,31 @@ for (const mode of ["repeated", "different", "repaired"] as const) {
       mode === "repaired" ? 4 : expectedExecutions);
   });
 }
+
+test("an executor error returns to the model and a corrected command can complete", async t => {
+  const root = await mkdtemp(join(tmpdir(), "executor-command-correction-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const events: RuntimeEvent[] = []; let requests = 0, attempts = 0;
+  const grant = createCapabilityGrant({ runId: "executor-correction", actorUserId: "owner", depth: 0,
+    workspaceRoot: root, allowedToolNames: ["computer_run_command"], allowedSkillIds: [] });
+  const result = await runAgentLoop({ runId: grant.runId, grant, systemPrompt: "Compute the result.", input: "Compute the result.", maxSteps: 8,
+    tools: new ToolRegistry(createComputerTools(new ComputerExecutor(root, { executableAliases: { node: process.execPath } }))),
+    actionTracker: { async executeToolCall(_input, operation) {
+      attempts++;
+      if (attempts === 1) throw new AppError("TOOL_EXECUTION_ERROR", "Executor rejected invalid launch parameters", 422, {
+        executionReceipt: { schema: "agentloop.toolExecutionReceipt/v1", startState: "not_started", completionState: "not_started", effectScope: "none" },
+      });
+      return { value: await operation() };
+    } },
+    model: { limits: TEST_MODEL_LIMITS, async complete(request) {
+      requests++;
+      if (requests === 3) return { content: "The result is 42.", finishReason: "stop", toolCalls: [] };
+      if (requests === 2) assert.match(JSON.stringify(request.messages), /Executor rejected invalid launch parameters/);
+      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `command-${requests}`, name: "computer_run_command",
+        arguments: { command: "node", args: ["-e", "process.stdout.write('42')"] } }] };
+    } }, emit: event => { events.push(event); } });
+  assert.equal(result.output, "The result is 42.");
+  assert.equal(attempts, 2); assert.equal(requests, 3);
+  assert.equal(events.filter(event => event.type === "tool.failed").length, 1);
+  assert.equal(events.filter(event => event.type === "tool.completed").length, 1);
+});

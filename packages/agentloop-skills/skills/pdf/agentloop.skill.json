@@ -2,7 +2,7 @@
   "schema": "agentloop.skillDeclaration/v1",
   "identity": {
     "name": "pdf",
-    "description": "Use this skill whenever the user wants to do anything with PDF files. This includes reading or extracting text/tables from PDFs, combining or merging multiple PDFs into one, splitting PDFs apart, rotating pages, adding watermarks, creating new PDFs, filling PDF forms, encrypting/decrypting PDFs, extracting images, and OCR on scanned PDFs to make them searchable. If the user mentions a .pdf file or asks to produce one, use this skill."
+    "description": "Create and transform PDFs, extract PDF tables and images, or use OCR for scanned pages. Plain extracted text can be read directly without this workflow."
   },
   "activation": {
     "semanticTags": [],
@@ -10,12 +10,13 @@
   },
   "workflow": {
     "roles": [
-      "primary_builder"
+      "primary_builder",
+      "source_provider"
     ],
     "artifactKinds": [
       "document"
     ],
-    "sourceKinds": [],
+    "sourceKinds": ["document"],
     "qaKinds": [],
     "requiredSkills": []
   }

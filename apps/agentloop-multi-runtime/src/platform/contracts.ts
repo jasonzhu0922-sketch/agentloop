@@ -11,6 +11,8 @@ export interface AgentRelease {
   readonly agentId: string;
   readonly releaseId: string;
   readonly module: { readonly specifier: string; readonly sha256: string };
+  /** Build timestamp in Unix milliseconds, supplied by the package producer. */
+  readonly packagedAt?: number;
   readonly kernel: string;
   readonly skills: string;
   readonly python: string;
@@ -72,15 +74,6 @@ export interface AgentDeployment extends AgentExecutionBinding {
   readonly serviceTokenEnv: string;
   readonly modelKeys: readonly string[];
   readonly capabilities: readonly string[];
-}
-/** Legacy fixed-domain / granular grant, retained for existing integrations and persisted history. */
-export interface AgentGrant {
-  readonly tenantId: string;
-  readonly userId: string;
-  readonly agentId: string;
-  readonly storageDomainId: string;
-  readonly enabled: boolean;
-  readonly skillNames?: readonly string[];
 }
 export interface AgentSummary extends AgentManifest {
   readonly activeReleaseId: string;
