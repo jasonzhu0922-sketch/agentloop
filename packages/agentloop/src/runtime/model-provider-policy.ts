@@ -25,6 +25,7 @@ export interface StreamFailureDiagnostics {
   responseHeadersReceivedMono?: number;
   firstRawChunkReceivedAt?: number;
   firstRawChunkReceivedMono?: number;
+  firstReasoningDeltaReceivedMono?: number;
   streamEndedAt?: number;
   streamEndedMono?: number;
   sinkCallbackCount?: number;
@@ -265,10 +266,6 @@ export function describeToolChoice(value: unknown): string {
     }
   }
   return "unknown";
-}
-
-export function requestRequiresToolCall(toolChoice: string): boolean {
-  return toolChoice === "required" || toolChoice.startsWith("function:");
 }
 
 export function createModelResponseBudget(
@@ -519,7 +516,9 @@ export function streamAnomalyReasons(
   if (response.finishReason === "stop" && response.content.trim().length === 0 && response.toolCalls.length === 0) {
     reasons.push("empty_stop_completion");
   }
-  if (!diagnostics.hadSinkEmission) reasons.push("no_stream_delta");
+  // Receiving a provider delta and publishing it to a caller are distinct.
+  // Semantic complete buffers the same SSE without an external sink.
+  if (diagnostics.observedDeltaFields.size === 0) reasons.push("no_stream_delta");
   if (!diagnostics.finishReasonObserved) reasons.push("missing_finish_reason");
   if (diagnostics.nonJsonEventCount > 0) reasons.push("non_json_sse_data");
   if (diagnostics.unrecognizedJsonEventCount > 0) reasons.push("unrecognized_json_event");

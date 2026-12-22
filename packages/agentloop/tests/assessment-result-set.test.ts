@@ -3,19 +3,21 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRuntimeResult, parseRuntimeResult } from '../src/runtime/runtime-result.ts';
 import { prepareAssessmentResultSet, captureResultAssessment, assessmentResultSources } from '../src/runtime/result-assessment.ts';
-import { assessmentResultContext, resultContextAssessmentTool, bindResultContextAssessment } from '../src/planning/result-context-assessment.ts';
-import { ModelStepAssessor } from '../src/planning/assessor.ts';
+import { assessmentResultContext } from '../src/planning/result-context-assessment.ts';
+import { ModelResultReviewer } from '../src/planning/assessor.ts';
 import { OpenAICompatibleModel, ResponsesModel } from '../src/runtime/models.ts';
 import { createCanonicalRunState } from '../src/runtime/canonical-run-state.ts';
 import { understandTask } from '../src/runtime/task-intent.ts';
 import type { StepAssessmentInput } from '../src/planning/contracts.ts';
 import { tableExtractionAssessment } from '../src/tools/visible-directory-tools.ts';
 
+const reviewRequest = { goal: "fixture", candidate: "answer", basis: "observation", attempt: 1 };
+
 const scope = { runId: 'run', planId: 'plan', stepId: 'step', actorUserId: 'owner' };
 const result = (value: unknown, assessment?: any) => createRuntimeResult({ kind: 'tool', producer: { runId: 'run', planId: 'plan', stepId: 'step', actionId: 'action', toolCallId: 'call', toolName: 'query' }, value, assessment, publication: { status: 'committed' } });
 function fixture(): StepAssessmentInput {
  const canonicalState = createCanonicalRunState({ runId: 'run', userInput: 'Return the observed amount and period.',
-   executionProtocol: { planningDraft: 'v2', stepCandidateControl: false, assessment: 'result-context-v1' },
+   executionProtocol: { planningDraft: 'v2', stepCandidateControl: false, assessment: 'execution-led-v1' },
    understanding: understandTask({ objective: 'Return the observed amount and period.' }) });
  return { runId: 'run', planId: 'plan', attempt: 1, skills: [], canonicalState: { ...canonicalState, plan: { id: 'plan', version: 1 },
    steps: { step: { stepId: 'step', status: 'running', targetIds: [], evidenceRefs: [], updatedAt: 1 } } },
@@ -104,26 +106,7 @@ test('result assessment sees deliverables but no process/QA obligations, even if
  const context = assessmentResultContext(input);
  assert.equal(context.semanticRequirements.length, 1); assert.equal(Object.hasOwn(context.observations, "toolResults"), false);
  assert.ok(!JSON.stringify(context).includes('HUGE_PROCESS_HISTORY')); assert.ok(!JSON.stringify(context).includes('EXECUTION_TIMELINE'));
- const tool: any = resultContextAssessmentTool(input); assert.equal(tool.inputSchema.properties.criteria.maxItems, 1);
- const bound = bindResultContextAssessment(input, { criteria: [{ satisfied: true, rationale: 'Result addresses requested amount.', contractCheck: { status: 'valid', rationale: 'Explicit request.' } }], feedback: '', repairPrerequisite: 'existing_evidence' });
- assert.equal(bound.criteria.length, 2); assert.equal(bound.criteria[1]!.satisfied, true);
- assert.deepEqual(bound.claimDependencies, []);
-});
-
-
-test("a material contradiction remains a repair boundary when the rest of the result is satisfactory", () => {
- const input = fixture();
- const criterion = { id: "analysis_consistency", description: "The headline agrees with the detailed result.", verification: "model_judged", source: "planner", blocking: true } as const;
- const candidate = { ...input, step: { ...input.step, successCriteria: [...input.step.successCriteria, criterion] } };
- const contractCheck = { status: "valid", rationale: "Required for factual delivery." };
- const assessment = bindResultContextAssessment(candidate, { criteria: [
-   { contractCheck, satisfied: true, rationale: "The requested comparison and values are present." },
-   { contractCheck, satisfied: false, rationale: "The headline reverses the ordering established by the values." },
- ], feedback: "Correct the headline using the existing values.", repairPrerequisite: "existing_evidence" });
- assert.deepEqual(assessment.criteria.map(c => [c.criterionId, c.satisfied]), [
-   ["answer", true], ["method", true], ["analysis_consistency", false],
- ]);
- assert.equal(assessment.failedBoundary?.repairPrerequisite, "existing_evidence");
+ assert.equal(context.result.output, input.evidence.candidateOutput);
 });
 
 for (const Model of [OpenAICompatibleModel, ResponsesModel]) for (const layout of ['stable-prefix-v1','history-prefix-v1'] as const)
@@ -131,9 +114,9 @@ test(`${Model.name} ${layout}: actual assessment HTTP body contains result value
  const bodies: any[]=[];
  t.mock.method(globalThis,'fetch',async(_url,init)=>{
   bodies.push(JSON.parse(String(init.body)));
-  const args=JSON.stringify({criteria:[{satisfied:true,rationale:'The supplied result matches the requested amount and period.',contractCheck:{status:'valid',rationale:'Explicit requirement.'}}],feedback:'',repairPrerequisite:'existing_evidence'});
-  return Response.json(Model===ResponsesModel ? {status:'completed',output:[{type:'function_call',id:'fc1',call_id:'call1',name:'submit_assessment',arguments:args}]}
-   :{choices:[{finish_reason:'tool_calls',message:{role:'assistant',content:null,tool_calls:[{id:'call1',type:'function',function:{name:'submit_assessment',arguments:args}}]}}]});
+  const args=JSON.stringify({findings:[]});
+  return Response.json(Model===ResponsesModel ? {status:'completed',output:[{type:'function_call',id:'fc1',call_id:'call1',name:'submit_review',arguments:args}]}
+   :{choices:[{finish_reason:'tool_calls',message:{role:'assistant',content:null,tool_calls:[{id:'call1',type:'function',function:{name:'submit_review',arguments:args}}]}}]});
  });
  const input=fixture();
  input.evidence={...input.evidence,toolCalls:[{toolCallId:'process',toolName:'discover_schema',result:'FORBIDDEN_DISCOVERY_HISTORY'.repeat(5000),isError:false}]};
@@ -143,11 +126,11 @@ test(`${Model.name} ${layout}: actual assessment HTTP body contains result value
   values:[{role:'value',selection:{role:'value',pointer:'/rows'},content:'[0,false,null]',contentFormat:'json',characters:14,offset:0,end:14,complete:true}],
  }]};
  const model=new Model({baseUrl:'https://result-assessment.example.test/v1',apiKey:'fixture',model:'fixture',contextWindowTokens:128000,maxOutputTokens:4096,maxAttempts:1,promptLayout:layout});
- for(const output of ['Amount is 0 for 2025.','Observed amount is 0 for 2025.'])await new ModelStepAssessor(model).assess({...input,evidence:{...input.evidence,candidateOutput:output}});
+ for(const output of ['Amount is 0 for 2025.','Observed amount is 0 for 2025.'])await new ModelResultReviewer(model).review({...input,evidence:{...input.evidence,candidateOutput:output}}, reviewRequest);
  assert.equal(bodies.length,2);
  for(const body of bodies){const text=JSON.stringify(body);assert.ok(text.includes('[0,false,null]'));assert.ok(text.includes('assessmentResultSet/v1'));
   assert.ok(!text.includes('FORBIDDEN_DISCOVERY_HISTORY'));assert.ok(!text.includes('FORBIDDEN_EXECUTION_TIMELINE'));
-  assert.equal(body.tools.length,1);assert.equal(body.tools[0].function?.name??body.tools[0].name,'submit_assessment');
+  assert.equal(body.tools.length,1);assert.equal(body.tools[0].function?.name??body.tools[0].name,'submit_review');
   assert.ok(!JSON.stringify(body.tools).includes('"skills"'));assert.equal(body.resultSet,undefined);assert.equal(body.promptLayout,undefined);
  }
  if(Model===ResponsesModel)assert.equal(bodies[0].instructions.split("<runtime_context")[0],bodies[1].instructions.split("<runtime_context")[0]);

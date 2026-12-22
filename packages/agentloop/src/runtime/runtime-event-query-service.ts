@@ -57,7 +57,7 @@ export class RuntimeEventQueryService {
 
 export function publicRunEvent(event: StoredRunEvent): StoredRunEvent {
   const { privateReasoningContent: _privateReasoningContent, privatePlanDraft: _privatePlanDraft,
-    privateResolverDraft: _privateResolverDraft, privateInitialPlanningFailure: _privateInitialPlanningFailure, ...publicData } = event.data;
+    privateDecisionScope: _scope, failureKey: _failureKey, stalledKey: _stalledKey, privateResolverDraft: _privateResolverDraft, privateInitialPlanningFailure: _privateInitialPlanningFailure, ...publicData } = event.data;
   const data: Record<string, unknown> = publicData;
   for (const key of ["output", "partialOutput", "candidateOutput"] as const) {
     if (typeof data[key] === "string") data[key] = publicDeliveryText(data[key]);

@@ -1,3 +1,6 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -59,10 +62,10 @@ test("6ccb7915 repairs independent fields together and delivers the exact six re
   const duplicated = (await duplicate.generateAsync({ type: "nodebuffer" })).toString("latin1").replaceAll("b.txt","a.txt");
   assert.throws(() => verifyZipDelivery(Buffer.from(duplicated,"latin1")), /duplicate/);
   let attempts = 0, verified = 0, executed = false;
-  const runs = new RunService({ database, workspaceRoot, artifactArchiveStore, skills: new SkillService(database),
-    stepCandidateControl: true, assessmentMode: "model",
-    plannerFactory: () => ({ plan: async task => {
-      assert.equal(task.canonicalState.intent.turnResolution?.targetArtifact?.directoryVersion, group.reference.directoryVersion);
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, workspaceRoot, artifactArchiveStore, skills: new SkillService(database),
+    stepCandidateControl: true, assessmentMode: "advisory",
+    compiledPlan: () => ({ plan: async task => {
+      assert.equal(task.canonicalState.intent.turnResolution?.inputs.filter(i => i.kind === "prior_artifact" || i.kind === "workspace_file")?.[0]?.directoryVersion, group.reference.directoryVersion);
       assert.equal(task.canonicalState.intent.turnResolution?.targetRunId, prior.id);
       assert.equal(task.canonicalState.intent.turnResolution?.relation, "refine_prior");
       return { goal, selectedSkillIds: [], steps: [{ id: "pack", objective: goal, dependencies: [], skillIds: [], targetIds: ["output-1"],
@@ -75,14 +78,14 @@ test("6ccb7915 repairs independent fields together and delivers the exact six re
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       const call = (name: string, args: object) => ({ content: "", finishReason: "tool_calls" as const, toolCalls: [{ id: name, name, arguments: args }] });
       if (request.runId.startsWith("conversation-turn:")) {
-        if (++attempts === 1) return call("resolve_conversation_turn", { relation: "continue_prior", mode: "execute",
+        if (++attempts === 1) return call("resolve_conversation_turn", { relation: "refine_prior", mode: "execute",
           effectiveGoal: "将已有自驾规划 Skill 目录打包为 zip 供下载", evidenceStrategy: "none", requiredCapabilityReferences: [],
-          taskIntent: { operation: "create_artifact" }, scopeChanges: [{ dimension: "definition", sourceQuote: goal }] });
+          taskIntent: {}, scopeChanges: [{ dimension: "definition", sourceQuote: goal }] });
         const schema = JSON.stringify(request.tools.find(tool => tool.name === "submit_conversation_turn_correction")?.inputSchema);
-        for (const path of ["/taskIntent/deliverables", "/targetGoalCandidateId", "/inputMode", "自驾规划/"]) assert.ok(schema.includes(path), path);
+        for (const path of ["/taskIntent/deliverables", "/targetGoalCandidateId", "/inputs", "directory_candidate_1"]) assert.ok(schema.includes(path), path);
         return call("submit_conversation_turn_correction", { edits: [
           { pointer: "/taskIntent/deliverables", value: [{ format: "zip", purpose: goal }] },
-          { pointer: "/inputMode", value: { path: "自驾规划/" } },
+          { pointer: "/inputs", value: [{ id: "directory_candidate_1" }] },
         ] });
       }
       if (!executed) {

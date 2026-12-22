@@ -1,3 +1,6 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -41,15 +44,15 @@ for (const invalidFirst of [false, true]) test(`resolver reaches one admitted pl
   const database = new AppDatabase(':memory:');
   let resolverCalls = 0, plannerCalls = 0;
   try {
-    const service = new RunService({ deferLocalDecisions: true, database, workspaceRoot: directory, skills: new SkillService(database),
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, deferLocalDecisions: true, database, workspaceRoot: directory, skills: new SkillService(database),
       timeZone: 'Asia/Shanghai', clock: () => now, promptLayout: 'history-prefix-v1',
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (!request.runId.startsWith('conversation-turn:')) return { content: 'Observations summarized.', finishReason: 'stop', toolCalls: [] };
         resolverCalls++;
         if (resolverCalls === 1) return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'intent', name: 'resolve_conversation_turn', arguments: {
-          mode: 'execute', relation: 'new_goal', inputMode: 'none', effectiveGoal: goal,
+          mode: 'execute', relation: 'new_goal', inputs: [], effectiveGoal: goal,
           taskIntent: { deliverables: [], operation: 'lookup' },
-          evidenceStrategy: 'none', sourceBinding: { mode: 'none', visibleDirectoryIds: [] }, userConstraints: [],
+          evidenceStrategy: 'none', userConstraints: [],
           memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
           timeRequirements: [{ kind: invalidFirst ? 'invalid' : 'interval', expression: scope.expression, window: { kind: 'rolling', unit: 'year', count: 1, end: 'instant' } }],
         } }] };
@@ -59,7 +62,7 @@ for (const invalidFirst of [false, true]) test(`resolver reaches one admitted pl
         return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'correction', name: 'submit_conversation_turn_correction', arguments: {
           edits: [{ pointer: '/timeRequirements/0', value: { kind: 'interval', expression: scope.expression, window: { kind: 'rolling', unit: 'year', count: 1, end: 'instant' } } }],
         } }] };
-      } }), plannerFactory: () => ({ plan: async task => {
+      } }), compiledPlan: () => ({ plan: async task => {
         plannerCalls++;
         assert.equal(task.canonicalState.intent.turnResolution!.temporalScope?.startInclusive, '2025-12-13T14:43:20.723Z');
         assert.equal(task.canonicalState.intent.turnResolution!.temporalScope?.endExclusive, clock.anchorDateTimeIso);

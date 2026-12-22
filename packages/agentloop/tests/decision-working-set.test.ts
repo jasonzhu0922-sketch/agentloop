@@ -1,3 +1,6 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import { readDecisionWorkingSet } from "./fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -318,11 +321,11 @@ test("RunService preserves provider release capability through action and interr
   const database = new AppDatabase(":memory:");
   let turns = 0;
   try {
-    const runs = new RunService({ database, skills: new SkillService(database),
-      assessmentMode: "model",
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database),
+      assessmentMode: "advisory",
       tools: [{ name: "inspect", effect: "read", description: "Observe a synthetic source", inputSchema: { type: "object" },
         parse: value => value, execute: async () => ({ value: 42 }) }],
-      plannerFactory: singleStepTestPlanner, assessorFactory: () => ({ assess: async (input,signal,emit) => {
+      compiledPlan: singleStepTestPlanner, assessorFactory: () => ({ assess: async (input,signal,emit) => {
         const selectedValues = input.resultSet?.entries.flatMap(entry => entry.values.map(value => value.content)) ?? [];
         assert.ok(selectedValues.some(content => content.includes("42")), "Assessment receives the selected Result value directly");
         return approvingTestAssessor().assess(input,signal,emit);
@@ -362,10 +365,10 @@ test("RunService pins the presented native item revision and reconstructs a same
   const database = new AppDatabase(":memory:");
   let turns = 0, presentedRevision: string | undefined;
   try {
-    const runs = new RunService({ database, skills: new SkillService(database),
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database),
       tools: [{ name: "inspect", effect: "read", description: "Observe a synthetic source", inputSchema: { type: "object" },
         parse: value => { assert.equal((value as any)._agentloopContext, undefined); return value; }, execute: async () => ({ value: 42 }) }],
-      plannerFactory: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
+      compiledPlan: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
       modelFactory: () => ({ ...model, complete: async request => {
         turns++;
         if (turns === 4) {

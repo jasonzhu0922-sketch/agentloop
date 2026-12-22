@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { collectProcessArtifacts, previewProcessArtifact, readProcessArtifact } from "../src/runtime/process-artifacts.ts";
+import { selectedTextWindow, collectProcessArtifacts, previewProcessArtifact, readProcessArtifact } from "../src/runtime/process-artifacts.ts";
 import { createCanonicalRunState, type CanonicalRunState } from "../src/runtime/canonical-run-state.ts";
 import { understandTask } from "../src/runtime/task-intent.ts";
 import type { StoredRunEvent } from "../src/runtime/run-service.ts";
@@ -483,4 +483,22 @@ test("file checks, semantic acceptance and TerminalCommitter delivery project se
     assert.equal(changed.verification?.result, "unverified");
     assert.equal(changed.verification?.delivery, "uncommitted");
   } finally { await fs.rm(root, { recursive: true, force: true }); }
+});
+
+test("original text windows preserve identity and order independently of the file name", () => {
+  const content = Buffer.from("αβ🌙γδ");
+  for (const name of ["notes", "a.txt", "b.custom"]) {
+    const file = { path: name, name, mimeType: "text/plain" };
+    const start = selectedTextWindow(file, content, 0, 3);
+    assert.equal(start.content, "αβ");
+    const offset = start.nextRead!.arguments.originalTextOffset;
+    assert.equal(offset, 2);
+    const rest = selectedTextWindow(file, content, offset, 128);
+    assert.equal(start.content + rest.content, content.toString());
+    assert.equal(rest.nextRead, null);
+    assert.throws(() => selectedTextWindow(file, content, 3, 128), /splits a character/);
+    const invalid = selectedTextWindow(file, Buffer.from([0xff]), 0, 128);
+    assert.equal(invalid.truncated, true);
+    assert.equal(invalid.nextRead, null);
+  }
 });

@@ -8,7 +8,7 @@ import { planningCapabilitiesFromTools, planningCapabilitiesFromSkills } from '.
 import type { TaskSpec, ConversationTurnResolution } from '@zhujun/agentloop';
 import type { PrivateSkill } from '../../../../packages/agentloop/dist/skills/skill-service.js';
 import { discoverReportSkillNames } from '../../agents/report-agent/src/skill-catalog.ts';
-import { buildReportPlanSeed, reportPlanningExtensionContext } from '../../agents/report-agent/src/report-planning-context.ts';
+import { reportPlanningExtensionContext } from '../../agents/report-agent/src/report-planning-context.ts';
 
 /** Same business request and resolver source=none boundary as 9ca156be/66613736. */
 export async function reportPlanningTask(runId = 'report-method-replay', evidenceDemand: 'none' | 'source_grounded' = 'none'): Promise<TaskSpec> {
@@ -24,9 +24,9 @@ export async function reportPlanningTask(runId = 'report-method-replay', evidenc
   const taskIntent = { schema: 'agentloop.conversationTaskIntent/v1', operation: 'create_artifact', requiresExecution: true,
     deliverables: [{ targetId: 'banned-supplier-report-5651-202610', purpose: '账套 5651 在 2026 年 10 月的禁入供应商结算管理提示报告',
       expectedArtifactCount: 1, action: 'create', kind: 'document', format: 'docx', surface: 'workspace_artifact' }] } as const;
-  const resolution: ConversationTurnResolution = { schema: 'agentloop.conversationTurnResolution/v1', mode: 'execute',
-    relation: 'new_goal', inputMode: 'none', effectiveGoal: goal, taskIntent, evidenceStrategy: evidenceDemand, evidenceDemand,
-    sourceBinding: { mode: 'none', visibleDirectoryIds: [] }, userConstraints: ['账套代码为 5651', '业务期间为 2026 年 10 月', '交付格式为 DOCX'],
+  const resolution: ConversationTurnResolution = { schema: 'agentloop.conversationTurnResolution/v3', mode: 'execute',
+    relation: 'new_goal',  effectiveGoal: goal, taskIntent, evidenceStrategy: evidenceDemand, evidenceDemand,
+    inputs: [], userConstraints: ['账套代码为 5651', '业务期间为 2026 年 10 月', '交付格式为 DOCX'],
     memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [], source: 'model' };
   const understanding = understandTask({ objective: goal, resolvedTaskIntent: taskIntent,
     userConstraints: resolution.userConstraints, evidenceDemand });
@@ -36,5 +36,5 @@ export async function reportPlanningTask(runId = 'report-method-replay', evidenc
   const task: TaskSpec = { runId, canonicalState, availableSkills, availableTools,
     availableToolNames: availableTools.map(tool => tool.name), selectedSkillRoles: selectPlanningSkillRoles(skills, understanding, []).map(item => item.selection),
     availableCapabilities: [...planningCapabilitiesFromTools(availableTools), ...planningCapabilitiesFromSkills(availableSkills)] };
-  return { ...task, planningExtensionContexts: [reportPlanningExtensionContext(availableSkills, buildReportPlanSeed(task))] };
+  return { ...task, planningExtensionContexts: [reportPlanningExtensionContext(availableSkills)] };
 }

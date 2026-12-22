@@ -1,3 +1,7 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { conversationDecisionToolName } from "./runtime-test-helpers.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ModelAdapter } from "../src/runtime/contracts.ts";
@@ -65,7 +69,7 @@ test("Run resolves a structured preference before committing Local Memory", asyn
   };
   const input = "你以后回复我都称呼我为俊爷";
   try {
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills,
       memory,
@@ -75,10 +79,10 @@ test("Run resolves a structured preference before committing Local Memory", asyn
         return {
           content: "",
           finishReason: "tool_calls",
-          toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
-            mode: "reply", relation: "new_goal", inputMode: "none", effectiveGoal: input,
+          toolCalls: [{ id: "intent", name: conversationDecisionToolName(request), arguments: {
+            mode: "reply", relation: "new_goal", inputs: [], effectiveGoal: input,
             taskIntent: { deliverables: [], operation: "answer" },
-            evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
+            evidenceStrategy: "none", userConstraints: [],
             memoryAction: "commit",
             memoryIntents: [{ schema: "agentloop.memoryIntentCandidate/v1", kind: "preference", subtype: "interaction.address", canonicalKey: "interaction.address",
               value: { preferredAddress: "俊爷" }, sourceQuote: input, persistenceIntent: "explicit", sensitivity: "normal", applicationTargets: ["response", "human_loop"], confidence: 0.99 }],
@@ -86,7 +90,7 @@ test("Run resolves a structured preference before committing Local Memory", asyn
           } }],
         };
       } }),
-      plannerFactory: () => ({ plan: async (task) => {
+      compiledPlan: () => ({ plan: async (task) => {
         responseProjectionApplied = task.memoryProjection?.target === "response"
           && task.memoryProjection.promptMarkdown.includes("俊爷");
         throw new Error("planner-boundary-observed");
@@ -112,12 +116,12 @@ test("a response cannot pass assessment with a false Memory receipt when the com
     enqueueSettlement: async () => ({ kind: "enqueued", settlementJobId: "settlement", enqueuedAt: 1 }),
   };
   try {
-    const runs = new RunService({
-      assessmentMode: "model", // This fixture asserts independent rejection, not automatic approval.
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+      assessmentMode: "advisory", // This fixture asserts independent rejection, not automatic approval.
       database,
       skills: new SkillService(database),
       memory,
-      plannerFactory: singleStepTestPlanner,
+      compiledPlan: singleStepTestPlanner,
       assessorFactory: () => ({ assess: async (assessmentInput) => {
         assert.equal(assessmentInput.currentTurnMemoryCommit?.status, "not_saved");
         assessedNotSaved = true;
@@ -143,10 +147,10 @@ test("a response cannot pass assessment with a false Memory receipt when the com
       } }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
         if (request.runId.startsWith("conversation-turn:")) {
-          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
-            mode: "reply", relation: "new_goal", inputMode: "none", effectiveGoal: input,
+          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: conversationDecisionToolName(request), arguments: {
+            mode: "reply", relation: "new_goal", inputs: [], effectiveGoal: input,
             taskIntent: { deliverables: [], operation: "answer" },
-            evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
+            evidenceStrategy: "none", userConstraints: [],
             memoryAction: "commit", memoryIntents: [{
               schema: "agentloop.memoryIntentCandidate/v1", kind: "preference", subtype: "interaction.assistant_name", canonicalKey: "interaction.assistant_name",
               value: { subject: "assistant", name: "玄武" }, sourceQuote: input, persistenceIntent: "future_oriented",
@@ -205,8 +209,8 @@ test("response assessment receives confirmed local Memory facts used by the repl
     enqueueSettlement: async () => ({ kind: "enqueued", settlementJobId: "settlement-test", enqueuedAt: 1 }),
   };
   try {
-    const runs = new RunService({
-      assessmentMode: "model",
+    const runs = new RunService({ decisions: testDecisions,
+      assessmentMode: "advisory",
       database,
       skills: new SkillService(database),
       memory,
@@ -219,11 +223,11 @@ test("response assessment receives confirmed local Memory facts used by the repl
               finishReason: "tool_calls",
               toolCalls: [{
                 id: "intent",
-                name: "resolve_conversation_turn",
+                name: conversationDecisionToolName(request),
                 arguments: {
-                  mode: "reply", relation: "new_goal", inputMode: "none", effectiveGoal: input,
+                  mode: "reply", relation: "new_goal", inputs: [], effectiveGoal: input,
                   taskIntent: { deliverables: [], operation: "answer" },
-                  evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
+                  evidenceStrategy: "none", userConstraints: [],
                   memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
                 },
               }],
@@ -238,14 +242,9 @@ test("response assessment receives confirmed local Memory facts used by the repl
               finishReason: "tool_calls",
               toolCalls: [{
                 id: "assessment",
-                name: "submit_assessment",
+                name: "submit_review",
                 arguments: {
-                  // Default result-context uses ordered judgments; Runtime binds criterion identities.
-                  criteria: Array.from({ length: ((request.tools.find(tool => tool.name === "submit_assessment")!.inputSchema as any).properties.criteria.minItems) }, () => ({
-                    satisfied: true, rationale: "The reply matches the supplied confirmed contact.email fact.",
-                    contractCheck: { status: "valid", rationale: "This is the user's requested email." },
-                  })),
-                  feedback: "", repairPrerequisite: "existing_evidence",
+                  findings: [],
                 },
               }],
             };
@@ -421,11 +420,11 @@ test("RunService makes Simplified Chinese the default user-facing execution lang
         return { content: "已完成。", finishReason: "stop", toolCalls: [] };
       },
     };
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills: new SkillService(database),
       modelFactory: () => model,
-      plannerFactory: () => singleStepTestPlanner(),
+      compiledPlan: () => singleStepTestPlanner(),
       assessorFactory: () => approvingTestAssessor(),
     });
 
@@ -467,11 +466,11 @@ test("RunService enforces the configured model-turn budget for each Plan step", 
         return { content: "", finishReason: "length", toolCalls: [] };
       },
     };
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills: new SkillService(database),
       modelFactory: () => model,
-      plannerFactory: () => ({
+      compiledPlan: () => ({
         plan: async (task) => ({
           goal: task.canonicalState.intent.userInput,
           schema: "agentloop.outcomePlan/v2" as const,
@@ -520,8 +519,8 @@ test("RunService rejects unsafe configured per-Step turn budgets", () => {
         complete: async () => ({ content: "", finishReason: "stop" as const, toolCalls: [] }),
       }),
     };
-    assert.throws(() => new RunService({ ...options, maxSteps: 0 }), /maxSteps must be a positive safe integer/);
-    assert.throws(() => new RunService({ ...options, maxSteps: MAX_SUPPORTED_STEP_TURNS + 1 }), /maxSteps must be a positive safe integer/);
+    assert.throws(() => new RunService({ decisions: testDecisions, ...options, maxSteps: 0 }), /maxSteps must be a positive safe integer/);
+    assert.throws(() => new RunService({ decisions: testDecisions, ...options, maxSteps: MAX_SUPPORTED_STEP_TURNS + 1 }), /maxSteps must be a positive safe integer/);
     assert.equal(DEFAULT_MAX_STEPS, 32);
   } finally {
     database.close();
@@ -541,11 +540,11 @@ test("hidden reasoning is absent from public Run events but retained for recover
         reasoningContent: "opaque-provider-continuation-state",
       }),
     };
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills: new SkillService(database),
       modelFactory: () => model,
-      plannerFactory: () => singleStepTestPlanner(),
+      compiledPlan: () => singleStepTestPlanner(),
       assessorFactory: () => approvingTestAssessor(),
     });
 

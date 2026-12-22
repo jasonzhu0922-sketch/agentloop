@@ -22,11 +22,11 @@ for (const scenario of ["ordinary", "on-demand planning", "on-demand receipt rep
   const model: ModelAdapter = {
     limits: { contextWindowTokens: 128000, maxOutputTokens: 8192 },
     async complete(request) {
-      if (request.tools.some(tool => tool.name === "resolve_conversation_turn")) return call("intent", "resolve_conversation_turn", {
-        mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
-        taskIntent: { operation: "create_artifact", deliverables: [{ targetId: "weekly-report", purpose: goal, kind: "document", format: "md" }] },
-        evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-        userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+      const control = request.tools.find(tool => tool.name === "submit_first_decision" || tool.name === "resolve_conversation_turn");
+      if (control) return call("intent", control.name, {
+        mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
+        taskIntent: { deliverables: [{ targetId: "weekly-report", purpose: goal, kind: "document", format: "md" }] },
+        evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
       });
       if (request.tools.some(tool => tool.name === "submit_outcome_plan" || tool.name === "submit_plan_field_correction")) {
         assert.equal(onDemandPlanning, true, "ordinary work must not force a Planner request");
@@ -108,12 +108,12 @@ test("Host follow-up transforms a prior file into three targets in one leaf and 
   const runtime = await createAgentRuntime({ runtimeId: "host", state: runtimePersistence(db), catalogue: db, namespace: "multi-output",
     workspaceRoot: join(root, "workspace"), archiveRoot: join(root, "archive"), skillOptions: { skillDirectories: [] },
     runOptions: { assessmentMode: "auto_approve", maxSteps: 12, modelFactory: () => ({ limits: { contextWindowTokens: 128000, maxOutputTokens: 4096 }, complete: async request => {
-      if (request.tools.some(tool => tool.name === "resolve_conversation_turn")) return call("resolve", "resolve_conversation_turn", {
-        mode: "execute", relation: splitting ? "refine_prior" : "new_goal", inputMode: splitting ? { path: "merged.txt" } : "none",
-        ...(splitting ? { targetGoalCandidateId: "goal_candidate_1" } : {}),
+      const control = request.tools.find(tool => tool.name === "submit_first_decision" || tool.name === "resolve_conversation_turn");
+      if (control) return call("resolve", control.name, {
+        mode: "execute", relation: splitting ? "refine_prior" : "new_goal", inputMode: splitting ? { fileCandidateId: "artifact_candidate_1" } : "none",
         effectiveGoal: splitting ? "Split the prior merged.txt into three balanced contiguous text files, preserving all lines and their order." : "Create merged.txt with four lines.",
         taskIntent: { deliverables: targets().map(({ surface: _surface, ...file }) => file) },
-        evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+        evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
       });
       if (request.tools.some(tool => tool.name === "submit_outcome_plan")) {
         return call("plan", "submit_outcome_plan", { schema: "agentloop.planDraft/v2", shape: splitting ? "multi_deliverable" : "single_leaf",

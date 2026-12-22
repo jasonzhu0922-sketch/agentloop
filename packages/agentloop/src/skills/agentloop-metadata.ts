@@ -5,17 +5,8 @@ export const SKILL_AGENT_LOOP_ROLE_VALUES = [
   "qa",
 ] as const;
 
-export const SKILL_AGENT_LOOP_ARTIFACT_KIND_VALUES = [
-  "html",
-  "document",
-  "presentation",
-  "spreadsheet",
-  "image",
-  "audio",
-  "code",
-  "generic_file",
-  "none",
-] as const;
+import { SKILL_AGENT_LOOP_ARTIFACT_KIND_VALUES } from "../shared/artifact-kinds.ts";
+export { SKILL_AGENT_LOOP_ARTIFACT_KIND_VALUES } from "../shared/artifact-kinds.ts";
 
 export const SKILL_AGENT_LOOP_SOURCE_KIND_VALUES = [
   "api",

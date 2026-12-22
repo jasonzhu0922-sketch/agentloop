@@ -26,7 +26,7 @@ test('a rephrased fixed month reaches exact Runtime boundaries without a resolve
 
 test('unresolved meaning is preserved for the existing adoption workflow instead of rejected as a quote mismatch', () => {
   const expression = 'the company reporting month of October 2026';
-  const parsed = parseResolverTimeRequirements([{ kind: 'pending', expression }], clock);
+  const parsed = parseResolverTimeRequirements([{ kind: 'business_calendar', expression }], clock, undefined, true);
   assert.deepEqual(parsed.diagnostics, []);
   const prepared = prepareResolverTimeRequirements(parsed.requirements);
   assert.equal(prepared.temporalScope, undefined);

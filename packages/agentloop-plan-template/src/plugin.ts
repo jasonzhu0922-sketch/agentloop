@@ -120,14 +120,9 @@ export function createPlanTemplatePlugin(
       }
       if (decision.kind === "direct_use") {
         return {
-          kind: "plan_proposal",
-          proposal: decision.proposal,
-          source: {
-            kind: "planning_extension",
-            extensionName: extension.name,
-            templateId: decision.template.id,
-            score: decision.score,
-          },
+          kind: "planner_context",
+          context: { schema: "agentloop.planningExtensionContext/v1", extensionName: extension.name,
+            kind: "template_draft", content: { templateId: decision.template.id, score: decision.score, draft: decision.draft } },
         };
       }
       return { kind: "none" };

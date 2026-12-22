@@ -1,10 +1,13 @@
+import { createDefaultPlanner } from "@zhujun/agentloop-planner-default";
+import { createDefaultResolver } from "@zhujun/agentloop-resolver-default";
+import { HOST_WORK_POLICY } from "@zhujun/agentloop";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { AppDatabase, RunService, SkillService } from "@zhujun/agentloop";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { approvingTestAssessor, singleStepTestPlanner, TEST_MODEL_LIMITS } from "../../agentloop/tests/runtime-test-helpers.ts";
+import { approvingTestAssessor, TEST_MODEL_LIMITS } from "../../agentloop/tests/runtime-test-helpers.ts";
 import { createMemoryPlugin, InMemoryMemoryStore, SqliteMemoryStore, settleV2Batch, SETTLEMENT_V2, REUSABLE_LEARNING_CONTRACT, reconcileMemoryFeedback } from "../src/index.ts";
 import type { MemorySettlementEvidence, MemorySettlementModel, MemoryStore } from "../src/types.ts";
 import { accumulateKnowledge } from "../src/knowledge.ts";
@@ -243,9 +246,14 @@ test("RunService admits on-demand recall and delivers the independently scoped c
   t.after(async () => { await db.close(); await rm(workspaceRoot, { recursive: true, force: true }); });
   const memory = recall(store);
   let calls = 0;
-  const runs = new RunService({ database: db, workspaceRoot, skills: new SkillService(db), memory,
-    plannerFactory: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
+  const runs = new RunService({ decisions: { resolver: createDefaultResolver(), planner: createDefaultPlanner(), workPolicy: HOST_WORK_POLICY }, database: db, workspaceRoot, skills: new SkillService(db), memory,
+     assessorFactory: approvingTestAssessor,
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+      if (request.tools[0]?.name === "resolve_conversation_turn") return {
+        content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "resolve_conversation_turn",
+          arguments: { mode: "execute", effectiveGoal: request.messages.at(-1)!.content,
+            taskIntent: { operation: "analysis", deliverables: [] }, evidenceStrategy: "none", requiredCapabilityReferences: [] } }],
+      };
       calls++;
       if (calls === 1) {
         assert.ok(request.tools.some(tool => tool.name === "recall_task_knowledge"));
@@ -258,7 +266,7 @@ test("RunService admits on-demand recall and delivers the independently scoped c
       return { content: "Resource metadata provides a verification entry; current applicability still needs checking.", finishReason: "stop", toolCalls: [] };
     } }),
   });
-  const run = await runs.execute("alice", "Inspect the resource verification knowledge and explain its scope");
+  const run = await runs.executeConversation("alice", "Inspect the resource verification knowledge and explain its scope");
   assert.equal(run.status, "completed", run.error ?? run.output);
   assert.equal(calls, 2);
   const events = await runs.events("alice", run.id);

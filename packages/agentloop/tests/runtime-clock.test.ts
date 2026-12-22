@@ -1,3 +1,6 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import { applyPlanFieldEdits } from "../src/planning/plan-diagnostics.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -96,7 +99,7 @@ for (const fixture of [
     let reachedPlanner = false;
     let priorRunId: string | undefined;
     try {
-      const service = new RunService({ database, skills: new SkillService(database), workspaceRoot: root,
+      const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: root,
         timeZone: "Asia/Shanghai", clock: () => Date.parse("2026-11-04T10:46:08Z"),
         modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
           if (!request.runId.startsWith("conversation-turn:")) return { content: "已有邮件内容。", finishReason: "stop", toolCalls: [] };
@@ -107,29 +110,23 @@ for (const fixture of [
           if (attempts > 1) {
             const draftSection = request.runtimeContext?.promptSections?.sections.find(section => section.key === "resolver.correction");
             const draft = JSON.parse(draftSection!.content);
-            if (attempts === 2) {
-              assert.equal(draft.candidate.inputMode, "refresh_sources");
-              assert.equal(draft.candidate.relation, relation);
-              assert.deepEqual(draft.diagnostics.map((d: any) => d.pointer), ["/targetGoalCandidateId"]);
-              assert.doesNotMatch(request.systemPrompt, /Rejected expression/);
-              return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "repair-goal", name: "submit_conversation_turn_correction",
-                arguments: { edits: [{ pointer: "/targetGoalCandidateId", value: candidate.candidateId }] } }] };
-            }
-            assert.ok(invalidQuote);
-            assert.equal(draft.candidate.targetGoalCandidateId, candidate.candidateId);
-            assert.equal(draft.diagnostics[0].pointer, "/timeRequirements/0");
-            return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "repair-time", name: "submit_conversation_turn_correction",
-              arguments: { edits: [{ pointer: "/timeRequirements/0", value: { kind: "interval", expression: "昨天", window: { kind: "calendar", unit: "day", count: 1, offset: -1, end: "period_end" } } }] } }] };
+            assert.deepEqual(draft.candidate.inputs, []);
+            assert.equal(draft.candidate.relation, relation);
+            assert.deepEqual(draft.diagnostics.map((d: any) => d.pointer).sort(),
+              ["/targetGoalCandidateId", ...(invalidQuote ? ["/timeRequirements/0"] : [])]);
+            return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "repair-goal", name: "submit_conversation_turn_correction",
+              arguments: { edits: [{ pointer: "/targetGoalCandidateId", value: candidate.candidateId },
+                ...(invalidQuote ? [{ pointer: "/timeRequirements/0", value: { kind: "interval", expression: "昨天", window: { kind: "calendar", unit: "day", count: 1, offset: -1, end: "period_end" } } }] : [])] } }] };
           }
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `intent-${attempts}`, name: "resolve_conversation_turn", arguments: {
-            mode: "execute", relation, inputMode: "refresh_sources", effectiveGoal: followup,
-            taskIntent: { operation: "create_artifact", deliverables: [{ targetId: "mail-summary", purpose: followup, kind: "html", format: "html" }] },
-            evidenceStrategy: "source_grounded", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
+            mode: "execute", relation, inputs: [], effectiveGoal: followup,
+            taskIntent: { deliverables: [{ targetId: "mail-summary", purpose: followup, kind: "html", format: "html" }] },
+            evidenceStrategy: "source_grounded", userConstraints: [],
             memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
             timeRequirements: [{ kind: 'interval', expression: "昨天", window: { kind: "calendar", unit: "day", count: invalidQuote ? 0 : 1, offset: -1, end: "period_end" } }],
           } }] };
         } }),
-        plannerFactory: () => ({ plan: async (task) => {
+        compiledPlan: () => ({ plan: async (task) => {
           if (task.canonicalState.intent.userInput !== followup) return singleStepTestPlanner().plan(task);
           const resolution = task.canonicalState.intent.turnResolution!;
           assert.equal(resolution.targetRunId, priorRunId);
@@ -162,7 +159,7 @@ for (const fixture of [
         assert.match(error.message, /verified follow-up reached Planner/);
         return true;
       });
-      assert.equal(attempts, invalidQuote ? 3 : 2);
+      assert.equal(attempts, 2);
       assert.equal(reachedPlanner, true);
     } finally { database.close(); await rm(root, { recursive: true, force: true }); }
   });
@@ -285,8 +282,8 @@ test("all model phases use one persisted clock across midnight; derived bounds r
   const calls: ModelInvocation[] = [];
   const goal = "解释昨天这个时间范围";
   try {
-    const service = new RunService({ database, skills: new SkillService(database), workspaceRoot: root,
-      clock: () => now, timeZone: "Asia/Shanghai", assessmentMode: "model",
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: root,
+      clock: () => now, timeZone: "Asia/Shanghai", assessmentMode: "advisory",
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
         calls.push(request);
         if (request.runId.startsWith("conversation-turn:")) {
@@ -294,24 +291,20 @@ test("all model phases use one persisted clock across midnight; derived bounds r
           assert.equal(context.runtimeClock.localDate, "2026-10-31");
           now = anchor + 120_000; // cross midnight before planning/execution
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
-            mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
+            mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
             taskIntent: { deliverables: [], operation: "answer" },
-            evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: ["昨天"],
+            evidenceStrategy: "none", userConstraints: ["昨天"],
             memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
             timeRequirements: [{ kind: 'interval', expression: "昨天", window: { kind: "calendar", unit: "day", count: 1, offset: -1, end: "period_end" } }],
           } }] };
         }
         return { content: "按本轮开始时的日期解释，范围包含今天这个尚未结束的自然日。", finishReason: "stop", toolCalls: [] };
       } }),
-      plannerFactory: (model) => ({ plan: async (task) => {
+      compiledPlan: (model) => ({ plan: async (task) => {
         assert.deepEqual(task.canonicalState.intent.turnResolution?.userConstraints, ["昨天"]);
         assert.equal(task.canonicalState.intent.turnResolution?.temporalScope?.startInclusive, "2026-10-29T16:00:00.000Z");
         await model.complete({ runId: "clock-planner-probe", phase: "planning", systemPrompt: "planner", messages: [], tools: [] });
         return singleStepTestPlanner().plan(task);
-      } }),
-      assessorFactory: (model) => ({ assess: async (input) => {
-        await model.complete({ runId: "clock-assessor-probe", phase: "assessment", systemPrompt: "assessor", messages: [], tools: [] });
-        return approvingTestAssessor().assess(input);
       } }),
     });
     const run = await service.executeConversation("owner", goal, { allowDangerousTools: false });
@@ -350,7 +343,7 @@ for (const withDateRange of [false, true]) test(`recurring condition survives re
   let attempts = 0;
   const calls: ModelInvocation[] = [];
   try {
-    const service = new RunService({ database, skills: new SkillService(database), workspaceRoot: root,
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: root,
       clock: () => Date.parse("2026-11-01T04:00:00Z"), timeZone: "Asia/Shanghai",
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
         calls.push(request);
@@ -363,15 +356,15 @@ for (const withDateRange of [false, true]) test(`recurring condition survives re
             arguments: { edits: [{ pointer: "/timeRequirements/0", value: { kind: "recurring", expression: "半夜" } }] } }] };
         }
         return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `intent-${attempts}`, name: "resolve_conversation_turn", arguments: {
-          mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
+          mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
           taskIntent: { deliverables: [], operation: "lookup" },
-          evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
+          evidenceStrategy: "none", userConstraints: [],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
           timeRequirements: [{ kind: "none", expression: "半夜" },
             ...(withDateRange ? [{ kind: "interval", expression: "2026年10月", period: "2026-10" }] : [])],
         } }] };
       } }),
-      plannerFactory: (model) => ({ plan: async (task) => {
+      compiledPlan: (model) => ({ plan: async (task) => {
         assert.deepEqual(task.canonicalState.intent.turnResolution?.recurringTime, { kind: "recurring", expression: "半夜" });
         assert.equal(task.canonicalState.intent.turnResolution?.temporalScope !== undefined, withDateRange);
         await model.complete({ runId: "recurring-planner-probe", phase: "planning", systemPrompt: "planner", messages: [], tools: [] });
@@ -386,7 +379,7 @@ for (const withDateRange of [false, true]) test(`recurring condition survives re
     assert.deepEqual(rejection.data.timeRequirementKinds, withDateRange ? ["invalid", "interval"] : ["invalid"]);
     assert.equal(rejection.data.capabilityReferenceShape, "array");
     assert.equal(rejection.data.capabilityReferenceCount, 0);
-    
+
     const state = await database.prepare("SELECT state_json FROM canonical_run_states WHERE run_id=?").get(run.id) as { state_json: string };
     assert.deepEqual(JSON.parse(state.state_json).intent.turnResolution.recurringTime, { kind: "recurring", expression: "半夜" });
     const projected = calls.filter((request) => !request.runId.startsWith("conversation-turn:"));
@@ -401,15 +394,14 @@ for (const simultaneous of [false, true]) test(`bounded resolver repair preserve
   let attempts = 0;
   const goal = "解释昨天这个时间范围";
   const value = (validCapabilities: boolean, validTime: boolean, validConstraints = true) => ({
-    mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
+    mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
     taskIntent: { deliverables: [], operation: "answer" },
-    evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-    userConstraints: [validConstraints ? "昨天" : "昨天是2026-11-09"], memoryAction: "none", memoryIntents: [],
+    evidenceStrategy: "none", userConstraints: [validConstraints ? "昨天" : "昨天是2026-11-09"], memoryAction: "none", memoryIntents: [],
     requiredCapabilityReferences: validCapabilities ? [] : [{ kind: "tool", reference: "invented-tool" }],
     timeRequirements: [{ kind: validTime ? "interval" : "invalid", expression: "昨天", window: { kind: "calendar", unit: "day", count: 1, offset: -1, end: "period_end" } }],
   });
   try {
-    const service = new RunService({ database, skills: new SkillService(database), workspaceRoot: root,
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: root,
       timeZone: "Asia/Shanghai", clock: () => Date.parse("2026-11-01T04:00:00Z"),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (!request.runId.startsWith("conversation-turn:")) return { content: "已解释昨天的自然日范围。", finishReason: "stop", toolCalls: [] };
@@ -432,7 +424,7 @@ for (const simultaneous of [false, true]) test(`bounded resolver repair preserve
         assert.equal(JSON.parse(rejections[0].content).operationExecuted, false);
         assert.equal(request.messages.filter(message => message.role === "assistant" && message.toolCalls?.length).length, 0);
         return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "second", name: request.tools[0].name, arguments: value(true, false) }] };
-      } }), plannerFactory: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
+      } }), compiledPlan: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
     });
     const run = await service.executeConversation("owner", goal);
     assert.equal(run.status, "completed");

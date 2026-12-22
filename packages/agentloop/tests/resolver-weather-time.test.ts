@@ -1,3 +1,6 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -20,7 +23,7 @@ test("recorded Urumqi request uses one Resolver turn and applies the persisted r
   const root = await mkdtemp(join(tmpdir(), "resolver-weather-time-"));
   t.after(async () => { await database.close(); await rm(root, { recursive: true, force: true }); });
   let resolverCalls = 0, toolCalls = 0, deliveries = 0;
-  const service = new RunService({
+  const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
     database, workspaceRoot: root, skills: new SkillService(database),
     clock: () => Date.parse("2026-12-19T13:22:36.775Z"), timeZone: "Asia/Shanghai", promptLayout: "history-prefix-v1",
     tools: [{
@@ -42,7 +45,7 @@ test("recorded Urumqi request uses one Resolver turn and applies the persisted r
         return { status: "succeeded", rows, temporalCoverage: { ...interval, timeZone: adopted.timeZone, complete: true } };
       },
     }],
-    plannerFactory: singleStepTestPlanner, assessmentMode: "model",
+    compiledPlan: singleStepTestPlanner, assessmentMode: "advisory",
     assessorFactory: () => ({ assess: async evidence => {
       deliveries++;
       assert.match(evidence.evidence.candidateOutput, /20日晴、21日多云、22日小雪/);
@@ -55,7 +58,7 @@ test("recorded Urumqi request uses one Resolver turn and applies the persisted r
         assert.equal(request.tools[0]?.name, "resolve_conversation_turn");
         return { content: "", finishReason: "tool_calls", toolCalls: [{
           id: "interpret-weather", name: "resolve_conversation_turn", arguments: {
-            mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: query,
+            mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: query,
             taskIntent: { deliverables: [], operation: "lookup" }, evidenceStrategy: "source_grounded",
             requiredCapabilityReferences: [], userConstraints: [], memoryAction: "none", memoryIntents: [],
             timeRequirements: [{ kind: "interval", expression: "从明天起连续三个本地自然日",

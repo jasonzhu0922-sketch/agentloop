@@ -1,9 +1,19 @@
+import { affectedInputConsumers, inputUseKeys, selectedFiles } from "../src/planning/selected-inputs.ts";
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testPlanner } from "./fixtures/in-memory-decisions.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { conversationDecisionToolName } from "./runtime-test-helpers.ts";
 import { createWebTools } from "../src/tools/web-tools.ts";
 import { registeredTestTools } from "./registered-runtime-tools.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { GoalExecutionPlanner, executionPlanningOptions, missingGoalExecutionSources } from "../src/planning/goal-execution.ts";
+import { PlanningRuntime, executionPlanningOptions, missingGoalExecutionSources } from "../src/planning/goal-execution.ts";
+import { compilePlanDraft } from "../src/planning/planner.ts";
 import { admitPlan } from "../src/planning/admission.ts";
+import { InitialPlanning } from "../src/planning/initial-planning.ts";
+import { publicRunEvent } from "../src/runtime/runtime-event-query-service.ts";
+import { planningCheckpointFromEvents } from "../src/planning/planning-checkpoint.ts";
 import { createCanonicalRunState, bindCanonicalPlan } from "../src/runtime/canonical-run-state.ts";
 import { createRunPlanningState } from "../src/planning/progressive-plan.ts";
 import { understandTask } from "../src/runtime/task-intent.ts";
@@ -33,8 +43,69 @@ function task(): TaskSpec {
   return { runId: canonicalState.runId, canonicalState, availableSkills: [], availableTools: tools,
     availableToolNames: tools.map(tool => tool.name), availableCapabilities: planningCapabilitiesFromTools(tools) };
 }
+test("current work, graph, recovery and admission inherit the resolved goal without rewriting local work", async () => {
+  const userInput = "Use the corrected figure instead.";
+  const effectiveGoal = "Report the corrected closing balance for the original period.";
+  const taskIntent = { schema: "agentloop.conversationTaskIntent/v1", operation: "answer", requiresExecution: true,
+    deliverables: [{ targetId: "answer", purpose: effectiveGoal, expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }],
+  } as const;
+  const canonicalState = createCanonicalRunState({ runId: "inherited-goal", userInput,
+    executionProtocol: { orchestration: "goal-execution-v1", planningDraft: "v2", stepCandidateControl: false },
+    turnResolution: { schema: "agentloop.conversationTurnResolution/v3", mode: "execute", relation: "refine_prior", effectiveGoal,
+      userConstraints: ["original period"], taskIntent,  evidenceStrategy: "none",
+      evidenceDemand: "none", inputs: [], memoryAction: "none",
+      memoryIntents: [], requiredCapabilityReferences: [], source: "model" },
+    understanding: understandTask({ objective: effectiveGoal, evidenceDemand: "none", resolvedTaskIntent: taskIntent }) });
+  const input: TaskSpec = { runId: canonicalState.runId, canonicalState, availableSkills: [], availableTools: [], availableToolNames: [] };
+  const ordinary = await new PlanningRuntime({ ...testPlanner, descriptor: { ...testPlanner.descriptor, kind: "deterministic" }, prepare: () => ({ kind: "proposal", proposal: { skillIds: [], capabilityIds: [] } }) }, {} as any).plan(input);
+  assert.equal(ordinary.goal, effectiveGoal);
+  assert.equal(ordinary.steps[0]!.objective, effectiveGoal);
+  const objective = "Summarize the available balance.";
+  for (const scope of [input, { ...input, planningPurpose: "replan" as const }]) {
+    const proposal = compilePlanDraft({ schema: "agentloop.planDraft/v2", leaves: [
+      { key: "local", objective, targetIds: ["answer"], execution: { kind: "conversation" } },
+    ] }, scope);
+    assert.equal(proposal.goal, effectiveGoal);
+    assert.equal(proposal.steps[0]!.objective, objective);
+    const criterion = proposal.steps[0]!.successCriteria.find(c => c.id === "requested_goal")!;
+    assert.ok(criterion.description.includes(effectiveGoal));
+    assert.equal(criterion.basis?.requirement, userInput);
+  }
+  const admitted = admitPlan({ runId: input.runId, canonicalState, availableSkills: [], availableToolNames: new Set(),
+    proposal: { ...ordinary, goal: "A different goal proposed by the host" }, localMethodSelection: "at_dispatch" });
+  assert.equal(admitted.goal, effectiveGoal);
+  assert.deepEqual(admitted.steps[0]!.executionBinding.targetIds, ["answer"]);
+});
+
+test("only admitted consumers receive a bound original, independent of delivery ownership", () => {
+  const userInput = "Analyze the selected notes and present the conclusion.";
+  const intent = { schema: "agentloop.conversationTaskIntent/v1", operation: "analysis", requiresExecution: true,
+    deliverables: [{ targetId: "answer", purpose: userInput, expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }],
+  } as const;
+  const canonicalState = createCanonicalRunState({ runId: "selected-input", userInput,
+    executionProtocol: { orchestration: "goal-execution-v1", planningDraft: "v2", stepCandidateControl: false },
+    turnResolution: { schema: "agentloop.conversationTurnResolution/v3", mode: "execute", relation: "new_goal",
+      effectiveGoal: userInput, userConstraints: [], taskIntent: intent, inputs: [{ kind: "workspace_file", path: "notes.txt", bytes: 5, sha256: "a".repeat(64) }],
+      evidenceStrategy: "none", evidenceDemand: "none",
+      memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [], source: "model" },
+    understanding: understandTask({ objective: userInput, evidenceDemand: "none", resolvedTaskIntent: intent }) });
+  const input = { runId: canonicalState.runId, canonicalState, availableSkills: [], availableTools: [], availableToolNames: [] };
+  const execution = { kind: "conversation" as const };
+  const proposal = compilePlanDraft({ schema: "agentloop.planDraft/v2", leaves: [
+    { key: "analyze", objective: "Interpret notes", targetIds: [], inputs: [{ kind: "selected_file", id: selectedFiles(canonicalState.intent.turnResolution)[0]!.id }], execution },
+    { key: "present", objective: "Explain conclusions", targetIds: ["answer"], dependsOn: ["analyze"], execution },
+  ] }, input);
+  const scope = { ...input, availableToolNames: new Set<string>(), proposal };
+  const admitted = admitPlan(scope);
+  assert.deepEqual(admitted.steps.map(step => step.executionBinding.fileInputIds), [[selectedFiles(canonicalState.intent.turnResolution)[0]!.id], undefined]);
+  assert.throws(() => admitPlan({ ...scope, proposal: { ...proposal,
+    steps: proposal.steps.map(({ fileInputIds, ...step }) => step) } }), /consume the selected original/);
+  assert.throws(() => admitPlan({ ...scope, canonicalState: { ...canonicalState,
+    intent: { ...canonicalState.intent, turnResolution: undefined } } }), /Only leaves with a selected original/);
+});
+
 async function currentPlan(input = task()) {
-  return admitPlan({ runId: input.runId, canonicalState: input.canonicalState, proposal: await new GoalExecutionPlanner().plan(input),
+  return admitPlan({ runId: input.runId, canonicalState: input.canonicalState, proposal: await new PlanningRuntime({ ...testPlanner, descriptor: { ...testPlanner.descriptor, kind: "deterministic" }, prepare: () => ({ kind: "proposal", proposal: { skillIds: [], capabilityIds: [] } }) }, {} as any).plan(input),
     localMethodSelection: "at_dispatch", admissionPolicy: "progressive-v1", availableSkills: [],
     availableTools: input.availableTools, availableToolNames: new Set(input.availableToolNames), availableCapabilities: input.availableCapabilities });
 }
@@ -58,7 +129,7 @@ test("dispatch-time methods do not bypass missing required sources or legacy Run
   const input = task();
   await assert.rejects(currentPlan({ ...input, availableToolNames: [], availableTools: [], availableCapabilities: [] }), /unavailable|produce|ToolSource/);
   const legacy = { ...input.canonicalState, executionProtocol: { planningDraft: "v2" as const, stepCandidateControl: false } };
-  const proposal = await new GoalExecutionPlanner().plan(input);
+  const proposal = await new PlanningRuntime({ ...testPlanner, descriptor: { ...testPlanner.descriptor, kind: "deterministic" }, prepare: () => ({ kind: "proposal", proposal: { skillIds: [], capabilityIds: [] } }) }, {} as any).plan(input);
   assert.throws(() => admitPlan({ runId: input.runId, canonicalState: legacy, proposal,
     localMethodSelection: "at_dispatch", availableSkills: [], availableToolNames: new Set(input.availableToolNames), availableTools: input.availableTools }), /goal-execution-v1/);
 });
@@ -86,14 +157,14 @@ test("versioned bindings and Run authority round-trip; unsupported hosts refuse 
     await new CanonicalRunStateRepository(db).create(bindCanonicalPlan(input.canonicalState, plan));
     await new PlanRepository(db).create(plan);
     assert.deepEqual((await new PlanRepository(db).get(plan.id)).steps[0]!.executionBinding, plan.steps[0]!.executionBinding);
-    const host = new RunService({ database: db, skills: new SkillService(db), modelFactory: () => ({ limits: TEST_MODEL_LIMITS,
+    const host = new RunService({ decisions: testDecisions, database: db, skills: new SkillService(db), modelFactory: () => ({ limits: TEST_MODEL_LIMITS,
       complete: async () => { throw new Error("Must reject before model dispatch"); } }) });
     await assert.rejects(host.cancel("owner", input.runId), /goal-execution-v1|capable|host/);
   } finally { await db.close(); }
 });
 
 function queryTool(read: () => void): RuntimeTool<unknown> {
-  return { ...tools[0]!, inputSchema: { type: "object", additionalProperties: false }, effect: "read", replaySafe: true,
+  return { ...tools[0]!, inputSchema: { type: "object", additionalProperties: false }, effect: "read", executionMode: "parallel", replaySafe: true,
     parse: input => input, execute: async () => { read(); return { amount: 42,
       evidenceReceipt: { schema: "agentloop.toolEvidenceReceipt/v1", evidenceKinds: { satisfied: ["source_summary"], caveated: [], failed: [] } } }; } };
 }
@@ -102,14 +173,14 @@ test("RunService goes from resolver directly to MCP, persists the selected actio
   const db = new AppDatabase(":memory:");
   let reads = 0, executionTurns = 0, modelPlanning = 0;
   try {
-    const runs = new RunService({ database: db, executionLimits: options, assessmentMode: "model", skills: new SkillService(db),
+    const runs = new RunService({ decisions: testDecisions, database: db, executionLimits: options, assessmentMode: "advisory", skills: new SkillService(db),
       assessorFactory: () => approvingTestAssessor(), tools: [queryTool(() => reads++)],
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.tools.some(tool => tool.name === "submit_outcome_plan")) { modelPlanning++; throw new Error("No model Plan expected"); }
-        if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
-          mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
+        if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: conversationDecisionToolName(request), arguments: {
+          mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
           taskIntent: { deliverables: [], operation: "analysis" },
-          evidenceStrategy: "source_grounded", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
+          evidenceStrategy: "source_grounded", userConstraints: [],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [{ kind: "tool_source", reference: "finance" }],
         } }] };
         executionTurns++;
@@ -140,14 +211,14 @@ for (const grounded of [false, true]) test(`an assessed local Round hands its ex
   let planning = 0, trialExecutions = 0, sourceReads = 0, finalSawExactTrial = false;
   const objective = `${grounded ? "Use finance. " : ""}Compare two candidate schedules, then select one using the observed comparison.`;
   try {
-    const runs = new RunService({ database: db, executionLimits: options, assessmentMode: "model", skills: new SkillService(db),
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database: db, executionLimits: options, assessmentMode: "advisory", skills: new SkillService(db),
       assessorFactory: () => approvingTestAssessor(), tools: grounded ? [queryTool(() => sourceReads++)] : [],
-      plannerFactory: () => ({ plan: async task => {
+      compiledPlan: () => ({ plan: async task => {
         planning++;
         if (planning > 1) {
           assert.equal(task.canonicalState.targets.answer!.status, "open");
           assert.ok(task.roundResultBindings?.length);
-          return new GoalExecutionPlanner().plan(task);
+          return new PlanningRuntime({ ...testPlanner, descriptor: { ...testPlanner.descriptor, kind: "deterministic" }, prepare: () => ({ kind: "proposal", proposal: { skillIds: [], capabilityIds: [] } }) }, {} as any).plan(task);
         }
         return { goal: objective, selectedSkillIds: [], roundScope: { schema: "agentloop.roundScope/v2", kind: "exploration",
           supportsTargetIds: ["answer"], purpose: "Compare actual schedules", completionBoundary: "Publish two candidates and their violation counts",
@@ -159,10 +230,10 @@ for (const grounded of [false, true]) test(`an assessed local Round hands its ex
             successCriteria: [{ id: "comparison", description: "Publish both candidates and their violations", source: "planner" }] }] };
       } }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
-        if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
-          mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: objective,
+        if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: conversationDecisionToolName(request), arguments: {
+          mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: objective,
           taskIntent: { deliverables: [], operation: "analysis" },
-          evidenceStrategy: grounded ? "source_grounded" : "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
+          evidenceStrategy: grounded ? "source_grounded" : "none", userConstraints: [],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: grounded ? [{ kind: "tool_source", reference: "finance" }] : [],
         } }] };
         assert.ok(!request.tools.some(tool => tool.name === "submit_outcome_plan"));
@@ -195,9 +266,9 @@ test("one execution protocol keeps limits separate from result assessment policy
   const base = { database: db, skills: new SkillService(db), modelFactory: () => ({ limits: TEST_MODEL_LIMITS,
     complete: async () => ({ content: "", finishReason: "stop" as const, toolCalls: [] }) }) };
   try {
-    for (const assessmentMode of ["auto_approve", "model"] as const)
-      assert.doesNotThrow(() => new RunService({ ...base, executionLimits: options, assessmentMode }));
-    assert.throws(() => new RunService({ ...base, planningDraftProtocol: "v1" } as any), /Removed execution option/);
+    for (const assessmentMode of ["auto_approve", "advisory"] as const)
+      assert.doesNotThrow(() => new RunService({ decisions: testDecisions, ...base, executionLimits: options, assessmentMode }));
+    assert.throws(() => new RunService({ decisions: testDecisions, ...base, planningDraftProtocol: "v1" } as any), /Removed execution option/);
     assert.throws(() => executionPlanningOptions({ ...options, maxRounds: 0 }), /bounded/);
     assert.throws(() => executionPlanningOptions({ ...options, executionIsolation: "shared" } as any), /Execution limits accept only/);
   } finally { void db.close(); }
@@ -214,10 +285,11 @@ function methodTask(...ids: string[]): TaskSpec {
 test("initial methods are a Plan choice, never implied by a sole candidate or promoted to user requirements", async () => {
   const input = methodTask("suggested");
   let calls = 0, ids: string[] = [];
-  const planner = new GoalExecutionPlanner({ limits: TEST_MODEL_LIMITS, complete: async request => {
+  const planner = new PlanningRuntime(testPlanner, { limits: TEST_MODEL_LIMITS, complete: async request => {
     calls++;
     assert.equal(request.phase, "planning");
-    assert.deepEqual(request.tools.map(t => t.name), ["select_methods", "request_planning_input", "request_work_graph", "report_unavailable_method"]);
+    assert.deepEqual(request.tools.map(t => t.name), request.tools.length === 1 ? ["select_methods"]
+      : ["select_methods", "request_planning_input", "request_work_graph", "report_unavailable_method"]);
     assert.doesNotMatch(JSON.stringify(request), /PRIVATE-BODY|load_skill|submit_outcome_plan|finance_query/);
     return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "method", name: "select_methods", arguments: { skillIds: ids, capabilityIds: [] } }] };
   } });
@@ -249,14 +321,346 @@ test("initial methods are a Plan choice, never implied by a sole candidate or pr
   await assert.rejects(planner.plan(input), /skillIds/);
 });
 
+test("92b4f475: fixed workflows stay outside the choice, exact repetitions need no repair", async () => {
+  const base = methodTask("discovered:docx");
+  const tool = { name: "drive", description: "route", capabilities: [{ id: "route.drive", category: "transport" }] };
+  const input = { ...base, canonicalState: { ...base.canonicalState, intent: { ...base.canonicalState.intent, requiredToolSourceIds: [] } },
+    availableToolNames: [tool.name], availableTools: [tool], explicitlyRequiredSkillIds: ["discovered:docx"] };
+  let calls = 0;
+  const planner = new PlanningRuntime(testPlanner, { limits: TEST_MODEL_LIMITS, complete: async request => {
+    calls++;
+    const schema = request.tools[0].inputSchema as any;
+    assert.deepEqual(schema.required, ["capabilityIds"]);
+    assert.equal(schema.properties.skillIds, undefined);
+    return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "m", name: "select_methods",
+      arguments: { skillIds: ["discovered:docx"], capabilityIds: [] } }] };
+  } });
+  assert.deepEqual((await planner.plan(input)).selectedSkillIds, ["discovered:docx"]);
+  assert.deepEqual((await planner.plan({ ...input, proposedMethods: { skillIds: [], capabilityIds: ["route.drive"] } }))
+    .steps[0].requiredCapabilities, ["route.drive"]);
+  assert.equal(calls, 1);
+});
+
+test("a malformed category preserves the other decision, and a corrected array replaces its draft", async () => {
+  const base = methodTask("keep");
+  const tool = { name: "query", description: "lookup", capabilities: [{ id: "records.find", category: "lookup" }] };
+  const input = { ...base, canonicalState: { ...base.canonicalState, intent: { ...base.canonicalState.intent, requiredToolSourceIds: [] } },
+    availableTools: [tool], availableToolNames: [tool.name] };
+  for (const invalid of [42, ["records.find", "not-an-id"], undefined]) {
+    let calls = 0;
+    const planner = new PlanningRuntime(testPlanner, { limits: TEST_MODEL_LIMITS, complete: async request => {
+      if (++calls === 2) {
+        assert.deepEqual(request.tools.map(t => t.name), ["select_methods"]);
+        assert.deepEqual(Object.keys((request.tools[0].inputSchema as any).properties), ["capabilityIds"]);
+        assert.deepEqual(JSON.parse(request.runtimeContext!.content).correction.candidate.skillIds, ["keep"]);
+      }
+      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "m", name: "select_methods",
+        arguments: calls === 1 ? { skillIds: ["keep"], ...(invalid === undefined ? {} : { capabilityIds: invalid }) } : { capabilityIds: [] } }] };
+    } });
+    const plan = await planner.plan(input);
+    assert.equal(calls, 2);
+    assert.deepEqual(plan.selectedSkillIds, ["keep"]);
+    assert.deepEqual(plan.steps[0].requiredCapabilities, []);
+  }
+});
+
+test("renaming a rejected ID stops locally with bounded diagnostics, without planner confirmation", async () => {
+  let calls = 0;
+  const events: any[] = [];
+  const planner = new PlanningRuntime(testPlanner, { limits: TEST_MODEL_LIMITS, complete: async () => ({
+    content: "", finishReason: "tool_calls", toolCalls: [{ id: "m", name: "select_methods",
+      arguments: { skillIds: ["PRIVATE-UNKNOWN-" + ++calls] } }],
+  }) }, 8);
+  await assert.rejects(planner.plan(methodTask("offered"), undefined, async e => { events.push(e); }),
+    (error: any) => error.details.initialPlanningTechnicalFailure === true && error.details.initialPlanningReason === "no_progress");
+  assert.equal(calls, 2);
+  const rejected = events.filter(e => e.type === "planning.draft.rejected");
+  assert.equal(rejected.length, 2);
+  assert.equal(rejected[1].data.diagnostics[0].pointer, "/skillIds/0");
+  assert.equal(rejected[1].data.reason, "no_progress");
+  assert.doesNotMatch(JSON.stringify(events), /PRIVATE-UNKNOWN/);
+});
+
+test("diagnostic sample size does not change the progress test for long invalid selections", async () => {
+  let calls = 0;
+  const planner = new PlanningRuntime(testPlanner, { limits: TEST_MODEL_LIMITS, complete: async () => {
+    const count = [10, 9, 0][calls++]!;
+    const skillIds = Array.from({ length: count }, (_, i) => "unknown-" + i);
+    return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "m", name: "select_methods", arguments: { skillIds } }] };
+  } }, 3);
+  const events: any[] = [];
+  assert.deepEqual((await planner.plan(methodTask("allowed"), undefined, e => { events.push(e); })).selectedSkillIds, []);
+  assert.deepEqual(events.filter(e => e.type === "planning.draft.rejected").map(e => e.data.remainingConflicts), [10, 9]);
+  assert.equal(calls, 3);
+});
+
+test("cancellation at request start and after provider return prevents method submission", async () => {
+  for (const when of ["before", "started", "received"]) {
+    const controller = new AbortController();
+    const events: string[] = [];
+    let dispatched = 0;
+    const planner = new PlanningRuntime(testPlanner, { limits: TEST_MODEL_LIMITS, complete: async () => {
+      dispatched++;
+      controller.abort();
+      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "s", name: "select_methods", arguments: { skillIds: [] } }] };
+    } });
+    if (when === "before") controller.abort();
+    await assert.rejects(planner.plan(methodTask("allowed"), controller.signal, event => {
+      events.push(event.type);
+      if (when === "started" && event.type === "planning.turn.started") controller.abort();
+    }), { code: "CANCELLED" });
+    assert.equal(events.includes("planning.turn.started"), when !== "before");
+    assert.equal(dispatched, when === "received" ? 1 : 0);
+    assert.ok(!events.includes("planning.draft.received"));
+  }
+});
+
+test("unadmitted methods resume only with their producing strategy and contract", async () => {
+  const input = methodTask("offered");
+  const events: any[] = [];
+  let calls = 0;
+  const delegate = new PlanningRuntime(testPlanner, { limits: TEST_MODEL_LIMITS, complete: async () => {
+    calls++;
+    return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "m", name: "select_methods",
+      arguments: { skillIds: calls === 1 ? ["offered"] : [] } }] };
+  } });
+  const identity = { kind: "model" as const, id: "test.planner", version: "1" };
+  const planner = { identity, plan: delegate.plan.bind(delegate) };
+  await assert.rejects(new InitialPlanning(planner, []).propose(input, undefined, event => {
+    events.push(event);
+    if (event.type === "planning.draft.received") throw Error("paused before admission");
+  }), /paused before admission/);
+  const last = events.at(-1);
+  assert.equal(last.data.privateDecisionScope.version, identity.version);
+  const visible = publicRunEvent({ ...last, seq: 1, createdAt: 0 });
+  assert.ok(!("privateDecisionScope" in visible.data || "privatePlanDraft" in visible.data));
+  const same = await new InitialPlanning(planner, events).propose(input);
+  assert.deepEqual(same.selectedSkillIds, ["offered"]);
+  assert.equal(calls, 1);
+  for (const changed of [{ ...identity, version: "2" }, { ...identity, id: "other" }, undefined]) {
+    const result = await new InitialPlanning({ ...planner, identity: changed }, events).propose(input);
+    assert.deepEqual(result.selectedSkillIds, []);
+  }
+  const other = { ...last, data: { ...last.data, privateDecisionScope: { ...last.data.privateDecisionScope, contract: "different" } } };
+  const replacement = await new InitialPlanning(planner, [...events, other]).propose(input);
+  assert.deepEqual(replacement.selectedSkillIds, []);
+  assert.equal(calls, 5);
+});
+
+test("host strategy cancellation fences invocation and return", async () => {
+  const input = methodTask("offered");
+  const controller = new AbortController();
+  let calls = 0;
+  const initial = new InitialPlanning({ plan: async task => {
+    calls++;
+    controller.abort();
+    return new PlanningRuntime({ ...testPlanner, descriptor: { ...testPlanner.descriptor, kind: "deterministic" }, prepare: () => ({ kind: "proposal", proposal: { skillIds: [], capabilityIds: [] } }) }, {} as any).plan(task);
+  } }, []);
+  await assert.rejects(initial.propose(input, controller.signal), { code: "CANCELLED" });
+  await assert.rejects(initial.propose(input, controller.signal), { code: "CANCELLED" });
+  assert.equal(calls, 1);
+});
+
+test("method requests survive interruption before any draft and during a local correction", async () => {
+  for (const rejected of [false, true]) {
+    const events: any[] = [];
+    const input = methodTask("allowed");
+    const limit = rejected ? 3 : 2;
+    let calls = 0;
+    const planner = new PlanningRuntime(testPlanner, { limits: TEST_MODEL_LIMITS, complete: async request => {
+      ++calls;
+      if (calls === limit - 1) throw Error("interrupted before response");
+      if (calls === limit) {
+        assert.ok(!request.tools.some(tool => tool.name === "request_work_graph"));
+        assert.equal(request.tools.length, rejected ? 1 : 3);
+      }
+      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "m", name: "select_methods",
+        arguments: { skillIds: [calls === limit ? "allowed" : "invalid"] } }] };
+    } }, limit);
+    const save = (event: any) => { events.push(event); };
+    await assert.rejects(planner.plan(input, undefined, save), /interrupted before response/);
+    const checkpoint = planningCheckpointFromEvents(events);
+    assert.equal(checkpoint?.dispatchedTurn, limit - 1);
+    assert.equal(checkpoint?.revision, rejected ? 1 : 0);
+    const resume = { ...input, planningCheckpoint: checkpoint };
+    assert.deepEqual((await planner.plan(resume, undefined, save)).selectedSkillIds, ["allowed"]);
+    assert.deepEqual(events.filter(e => e.type === "planning.turn.started").map(e => e.data.turn),
+      rejected ? [1, 2, 3] : [1, 2]);
+    const last = events.findLastIndex(e => e.type === "planning.turn.started");
+    const interrupted = planningCheckpointFromEvents(events.slice(0, last + 1));
+    await assert.rejects(planner.plan({ ...input, planningCheckpoint: interrupted }),
+      (error: any) => error.details.initialPlanningReason === "correction_budget");
+    assert.equal(calls, limit);
+    assert.equal(planningCheckpointFromEvents([...events, { type: "plan.admitted", data: {} }]), undefined);
+  }
+});
+
+test("a graph request outside the offered controls cannot switch the decision", async () => {
+  const events: any[] = [];
+  const planner = new PlanningRuntime(testPlanner, { limits: TEST_MODEL_LIMITS, complete: async request => {
+    assert.ok(!request.tools.some(tool => tool.name === "request_work_graph"));
+    return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "g", name: "request_work_graph", arguments: {} }] };
+  } }, 1);
+  await assert.rejects(planner.plan(methodTask("offered"), undefined, e => { events.push(e); }),
+    (error: any) => error.details.initialPlanningReason === "correction_budget");
+  assert.ok(!events.some(e => e.type === "planning.graph.requested"));
+});
+
+test("graph request resumes directly on the same basis and shares method budget", async () => {
+  const input = methodTask("offered");
+  const events: any[] = [];
+  const controls: string[] = [];
+  const model = { limits: TEST_MODEL_LIMITS, complete: async (request: any) => {
+    const name = request.tools[0].name;
+    controls.push(name);
+    if (name === "submit_outcome_plan") {
+      assert.doesNotMatch(request.runtimeContext.content, /planDraftCorrection/);
+      throw Error("graph entered");
+    }
+    return { content: "", finishReason: "tool_calls" as const, toolCalls: [{ id: "graph", name: "request_work_graph", arguments: {} }] };
+  } };
+  const planner = new PlanningRuntime(testPlanner, model, 2);
+  await assert.rejects(planner.plan(input, undefined, event => {
+    events.push(event);
+    if (event.type === "planning.graph.requested") throw Error("interrupted");
+  }), /interrupted/);
+  const resumed = { ...input, planningCheckpoint: planningCheckpointFromEvents(events) };
+  await assert.rejects(new PlanningRuntime(testPlanner, model, 1).plan(resumed), /budget exhausted/);
+  assert.deepEqual(controls, ["select_methods"]);
+  await assert.rejects(planner.plan(resumed, undefined, event => { events.push(event); }), /graph entered/);
+  assert.deepEqual(controls, ["select_methods", "submit_outcome_plan"]);
+  const interrupted = planningCheckpointFromEvents(events);
+  assert.equal(interrupted?.dispatchedTurn, 2);
+  await assert.rejects(planner.plan({ ...input, planningCheckpoint: interrupted }), /budget exhausted/);
+  assert.equal(controls.length, 2);
+  assert.deepEqual(events.filter(e => e.type === "planning.turn.started").map(e => e.data.turn), [1, 2]);
+  await assert.rejects(planner.plan({ ...methodTask("changed"), planningCheckpoint: resumed.planningCheckpoint }), /graph entered/);
+  assert.deepEqual(controls.slice(2), ["select_methods", "submit_outcome_plan"]);
+});
+
+test("method corrections resume only on the same basis and cannot restart after no progress", async () => {
+  const events: any[] = [];
+  const input = methodTask("allowed");
+  let calls = 0;
+  const planner = new PlanningRuntime(testPlanner, { limits: TEST_MODEL_LIMITS, complete: async request => {
+    calls++;
+    if (calls === 2) assert.equal(request.tools.length, 1);
+    return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "m", name: "select_methods",
+      arguments: { skillIds: ["invalid-" + calls] } }] };
+  } });
+  await assert.rejects(planner.plan(input, undefined, event => {
+    events.push(event);
+    if (event.type === "planning.draft.rejected") throw Error("interrupted");
+  }), /interrupted/);
+  const resume = () => planner.plan({ ...input, planningCheckpoint: planningCheckpointFromEvents(events) },
+    undefined, event => { events.push(event); });
+  await assert.rejects(resume(), /outside/);
+  await assert.rejects(resume(), /outside/);
+  assert.equal(calls, 2);
+  const changed = new PlanningRuntime(testPlanner, { limits: TEST_MODEL_LIMITS, complete: async request => {
+    assert.equal(request.tools.length, 4);
+    assert.doesNotMatch(JSON.stringify(request), /allowed|invalid-/);
+    return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "m", name: "select_methods", arguments: { skillIds: ["new"] } }] };
+  } });
+  assert.deepEqual((await changed.plan({ ...methodTask("new"), planningCheckpoint: planningCheckpointFromEvents(events) })).selectedSkillIds, ["new"]);
+});
+
+for (const grounded of [false, true]) test("stopped method selection preserves only an independent, validated operation, grounded=" + grounded, async t => {
+  const database = new AppDatabase(":memory:");
+  const skills = new SkillService(database);
+  const skill = await skills.create("owner", { name: "suggestion", description: "Analyse", instructions: "PRIVATE-UNSELECTED" });
+  const input = "Read the amount.";
+  let selections = 0, reads = 0;
+  const tool: RuntimeTool = {
+    name: "read_amount", description: "Read amount", effect: "read", executionMode: "parallel", replaySafe: true,
+    capabilities: [{ id: "amount.read", category: "business", description: "Read amount" }],
+    inputSchema: { type: "object", properties: {} }, parse: value => value, execute: async () => {
+      reads++;
+      return { amount: 42, evidenceReceipt: { schema: "agentloop.toolEvidenceReceipt/v1",
+        evidenceKinds: { satisfied: ["source_summary"], caveated: [], failed: [] } } };
+    },
+  };
+  const runs = new RunService({ decisions: testDecisions, database, skills, tools: [tool], assessmentMode: "auto_approve",
+    modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+      const name = request.tools[0].name;
+      if (name === "submit_first_decision") {
+        const args = { skillIds: [skill.id, "bad-" + ++selections],
+          ...(selections === 1 ? { evidenceStrategy: "source_grounded", taskIntent: { deliverables: [] },
+            capabilityIds: grounded ? ["amount.read"] : [] } : {}) };
+        return { content: "", finishReason: "tool_calls", toolCalls: [{ name, id: name, arguments: args }] };
+      }
+      assert.equal(grounded, true);
+      assert.ok(request.tools.some(item => item.name === tool.name));
+      assert.doesNotMatch(JSON.stringify(request), /PRIVATE-UNSELECTED/);
+      return reads ? { content: "The amount is 42.", finishReason: "stop", toolCalls: [] }
+        : { content: "", finishReason: "tool_calls", toolCalls: [{ id: "read", name: tool.name, arguments: {} }] };
+    } }) });
+  t.after(async () => { await runs.closeRunEvents(); await database.close(); });
+  const run = await runs.startConversation("owner", input);
+  await runs.whenRunIdle(run.id);
+  const result = await runs.get("owner", run.id);
+  const events = await runs.events("owner", run.id);
+  assert.equal(selections, 2);
+  assert.equal(result.status, grounded ? "completed" : "failed", JSON.stringify(events.filter(e => e.type === "run.failed")));
+  assert.equal(reads, Number(grounded));
+  assert.equal(events.filter(e => e.type === "plan.admitted").length, Number(grounded));
+  assert.ok(!events.some(e => e.type === "run.waiting_user" || e.type === "planning.draft.received"));
+  if (grounded) assert.match(result.output!, /42/);
+  else assert.match(result.output!, /method/i);
+});
+
+test("a malformed correction cannot reopen an exhausted selection or accept an invalid array on resume", async () => {
+  const input = methodTask("optional");
+  const events: any[] = [];
+  let calls = 0;
+  const planner = new PlanningRuntime(testPlanner, { limits: TEST_MODEL_LIMITS, complete: async () => ++calls === 1 ? {
+    content: "", finishReason: "tool_calls", toolCalls: [{ id: "one", name: "select_methods",
+      arguments: { skillIds: ["optional", "invalid"] } }],
+  } : { content: "invalid", finishReason: "stop", toolCalls: [] } });
+  await assert.rejects(planner.plan(input, undefined, event => { events.push(event); }), { code: "PLAN_NOT_ADMITTED" });
+  const planningCheckpoint = planningCheckpointFromEvents(events);
+  assert.equal(planningCheckpoint?.methodSelection?.stop, "no_progress");
+  await assert.rejects(planner.plan({ ...input, planningCheckpoint }), { code: "PLAN_NOT_ADMITTED" });
+  assert.equal(calls, 2);
+});
+
+test("method protocol failures leave no human confirmation or public draft on the Run", async t => {
+  const database = new AppDatabase(":memory:");
+  const skills = new SkillService(database);
+  await skills.create("owner", { name: "docx", description: "制作报告", instructions: "制作文档" });
+  const input = "生成分析报告文件，docx 格式";
+  let selections = 0;
+  const runs = new RunService({ decisions: testDecisions, database, skills, modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+    const name = request.tools[0].name;
+    const args = name === "select_methods" ? { skillIds: ["PRIVATE-UNKNOWN-" + ++selections] } :
+      { mode: "execute", effectiveGoal: input, taskIntent: { deliverables: [{ purpose: "报告", format: "docx" }] },
+        evidenceStrategy: "none", requiredCapabilityReferences: [] };
+    return { content: "", finishReason: "tool_calls", toolCalls: [{ name, id: name, arguments: args }] };
+  } }) });
+  t.after(async () => { await runs.closeRunEvents(); await database.close(); });
+  const run = await runs.startConversation("owner", input);
+  await runs.whenRunIdle(run.id);
+  const events = await runs.events("owner", run.id);
+  assert.equal(selections, 2);
+  assert.equal((await runs.get("owner", run.id)).status, "failed");
+  assert.equal(await runs.currentHumanLoop("owner", run.id), undefined);
+  assert.equal(events.filter(e => e.type === "planning.draft.rejected").length, 2);
+  const output = (await runs.get("owner", run.id)).output!;
+  assert.match(output, /方法/);
+  assert.match(output, /未执行/);
+  assert.doesNotMatch(output, /skillIds|PLAN_|select_methods|重试/);
+  assert.equal(events.find(e => e.type === "run.failed")?.data.output, output);
+  assert.doesNotMatch(JSON.stringify(events), /privatePlanDraft|PRIVATE-UNKNOWN|run.waiting_user/);
+});
+
 test("method selection cannot invent, duplicate, swap or restore revoked capabilities", async () => {
   const base = task();
   const method = { ...tools[0], capabilities: [{ id: "ledger.balance", category: "app.ledger" }] };
   const input = { ...base, canonicalState: { ...base.canonicalState, intent: { ...base.canonicalState.intent,
     requiredToolSourceIds: [] } }, availableTools: [method], availableCapabilities: planningCapabilitiesFromTools([method]) };
-  let args: Record<string, unknown> = {};
+  let args: Record<string, unknown> = { capabilityIds: [] };
   let calls = 0;
-  const planner = new GoalExecutionPlanner({ limits: TEST_MODEL_LIMITS, complete: async request => {
+  const planner = new PlanningRuntime(testPlanner, { limits: TEST_MODEL_LIMITS, complete: async request => {
     calls++;
     assert.match(request.runtimeContext!.content, /ledger\.balance/);
     return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "method", name: "select_methods", arguments: args }] };
@@ -283,7 +687,8 @@ test(`initial Skill choice uses a single control and current metadata on ${Model
     const body = JSON.parse(String(init.body));
     requests.push(body);
     const tool = body.tools[0].function ?? body.tools[0];
-    const args = JSON.stringify({ skillIds: ["permitted"], capabilityIds: ["live.query"] });
+    const args = JSON.stringify(requests.length === 3 ? { skillIds: ["permitted"], capabilityIds: ["unknown"] }
+      : requests.length === 4 ? { capabilityIds: [] } : { skillIds: ["permitted"], capabilityIds: ["live.query"] });
     return Response.json(Model === ResponsesModel
       ? { id: "r", status: "completed", output: [{ type: "function_call", call_id: "s", name: tool.name, arguments: args }] }
       : { choices: [{ finish_reason: "tool_calls", message: { role: "assistant", content: "", tool_calls: [
@@ -291,7 +696,7 @@ test(`initial Skill choice uses a single control and current metadata on ${Model
   });
   const model = new Model({ baseUrl: "https://fixture.invalid/v1", apiKey: "fixture", model: "fixture",
     contextWindowTokens: 128000, maxOutputTokens: 4096, maxAttempts: 1, promptLayout: layout });
-  const planner = new GoalExecutionPlanner(model);
+  const planner = new PlanningRuntime(testPlanner, model);
   for (const task of [methodTask("permitted", "withdrawn"), methodTask("permitted")]) {
     const availableTools = [
       ...["live", ...(requests.length ? [] : ["removed"])].map(id => ({
@@ -325,6 +730,21 @@ test(`initial Skill choice uses a single control and current metadata on ${Model
     assert.doesNotMatch(JSON.stringify(body), /PRIVATE-BODY|load_skill|promptLayout|plannerRequest/);
     if (layout === "history-prefix-v1") assert.ok(["system", "developer"].includes((body.messages ?? body.input).at(-1).role));
   }
+  const tool = { name: "live_operation", description: "Read", capabilities: [{ id: "live.query", category: "lookup" }] };
+  const proposal = await planner.plan({ ...methodTask("permitted"), availableTools: [tool], availableToolNames: [tool.name] });
+  assert.equal(requests.length, 4);
+  assert.equal(prefix(requests[2]), prefix(requests[3]));
+  assert.deepEqual(proposal.selectedSkillIds, ["permitted"]);
+  assert.deepEqual(proposal.steps[0].requiredCapabilities, []);
+  const repair = requests[3].tools;
+  assert.equal(repair.length, 1);
+  const schema = (repair[0].function ?? repair[0]).parameters;
+  assert.deepEqual(schema.required, ["capabilityIds"]);
+  assert.deepEqual(Object.keys(schema.properties), schema.required);
+  assert.equal(schema.properties.capabilityIds.uniqueItems, true);
+  assert.deepEqual(schema.properties.capabilityIds.items.enum, ["live.query"]);
+  assert.equal(schema.properties.capabilityIds.default, undefined);
+  assert.doesNotMatch(JSON.stringify(requests[3]), /withdrawn|removed\.query/);
 });
 
 test("an unambiguous native operation binds only its authorized runtime name, without asking Plan again", async () => {
@@ -335,8 +755,12 @@ test("an unambiguous native operation binds only its authorized runtime name, wi
   const input = { ...base, availableTools, availableToolNames: availableTools.map(tool => tool.name),
     availableCapabilities: planningCapabilitiesFromTools(availableTools),
     canonicalState: { ...base.canonicalState, intent: { ...base.canonicalState.intent,
-      turnResolution: { taskIntent: { deliverables: base.canonicalState.intent.understanding.deliverables }, evidenceDemand: "source_grounded", requiredCapabilityReferences: [{ kind: "tool", reference: "lookup" }], effectiveGoal: goal } } } } as TaskSpec;
-  const proposal = await new GoalExecutionPlanner({ limits: TEST_MODEL_LIMITS, complete: async () => assert.fail("redundant method selection") }).plan(input);
+      turnResolution: { schema: "agentloop.conversationTurnResolution/v3", mode: "execute", relation: "new_goal",
+        taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "analysis", requiresExecution: true,
+          deliverables: base.canonicalState.intent.understanding.deliverables },
+        inputs: [], userConstraints: [], memoryAction: "none", memoryIntents: [], source: "model",
+        evidenceStrategy: "source_grounded", evidenceDemand: "source_grounded", requiredCapabilityReferences: [{ kind: "tool", reference: "lookup" }], effectiveGoal: goal } } } } as TaskSpec;
+  const proposal = await new PlanningRuntime(testPlanner, { limits: TEST_MODEL_LIMITS, complete: async () => assert.fail("redundant method selection") }).plan(input);
   const plan = admitPlan({ ...input, proposal, availableToolNames: new Set(input.availableToolNames), localMethodSelection: "at_dispatch" });
   const binding = plan.steps[0]!.executionBinding;
   assert.deepEqual(binding.resolvedToolNames, ["mcp_lookup"]);
@@ -356,6 +780,34 @@ test("Recovery excludes withdrawn operations and their derived inputs, independe
 const upload = { id: "sample", status: "ready" as const, chunkCount: 2, originalName: "record.pdf", mimeType: "application/pdf",
   byteSize: 400, truncated: false, extension: ".pdf", sha256: "a".repeat(64), summary: "PRIVATE-PREVIEW" };
 
+test("only an assigned readable upload enables independent work after the last correction, including reopen", async () => {
+  const base = methodTask("optional");
+  const turnResolution = { mode: "execute", relation: "new_goal", effectiveGoal: "Read these records",
+    inputs: [{ kind: "upload", id: upload.id }], requiredCapabilityReferences: [] } as const;
+  const input = { ...base, availableTools: registeredTestTools(["read_source"]), availableToolNames: ["read_source"],
+    sources: [upload], canonicalState: { ...base.canonicalState, intent: { ...base.canonicalState.intent,
+      requiredToolSourceIds: [], turnResolution } } } as unknown as TaskSpec;
+  const events: any[] = [];
+  let calls = 0;
+  const planner = new PlanningRuntime(testPlanner, { limits: TEST_MODEL_LIMITS, complete: async () => ({
+    content: "", finishReason: "tool_calls", toolCalls: [{ id: "fail-" + ++calls, name: "select_methods",
+      arguments: { skillIds: ["optional", "invalid"] } }],
+  }) }, 1);
+  const proposal = await planner.plan(input, undefined, event => { events.push(event); });
+  assert.deepEqual(proposal.selectedSkillIds, []);
+  assert.deepEqual(proposal.steps[0].sourceConstraint?.requiredUploadedSourceIds, [upload.id]);
+  assert.ok(events.some(e => e.type === "planning.methods.deferred" && e.data.reason === "correction_budget"
+    && e.data.next === "read_selected_upload"));
+  const planningCheckpoint = planningCheckpointFromEvents(events);
+  const resumed = await planner.plan({ ...input, planningCheckpoint });
+  assert.deepEqual(resumed.selectedSkillIds, []);
+  assert.equal(calls, 1);
+  for (const changed of [{ availableToolNames: [] }, { sources: [{ ...upload, id: "other" }] },
+    { sources: [{ ...upload, chunkCount: 0 }] }, { planningPurpose: "replan" as const }]) {
+    await assert.rejects(planner.plan({ ...input, ...changed, planningCheckpoint }), { code: "PLAN_NOT_ADMITTED" });
+  }
+});
+
 test("reading requires a live registered reader and extracted text", () => {
   const [reader] = registeredTestTools(["read_source"]);
   assert.equal(uploadInputFacts([upload], [reader])[0].extractedText, "readable");
@@ -368,7 +820,7 @@ test("method selection corrects only a contradicted reader claim and accepts no 
   const task = methodTask("optional");
   const reader = registeredTestTools(["read_source"]);
   let count = 0;
-  const planner = new GoalExecutionPlanner({ limits: TEST_MODEL_LIMITS, complete: async request => {
+  const planner = new PlanningRuntime(testPlanner, { limits: TEST_MODEL_LIMITS, complete: async request => {
     const facts = JSON.parse(request.runtimeContext!.content);
     assert.equal(facts.inputs[0].extractedText, "readable");
     assert.equal(facts.inputs[0].chunkCount, 2);
@@ -376,7 +828,7 @@ test("method selection corrects only a contradicted reader claim and accepts no 
     if (++count === 1) return { content: "", finishReason: "tool_calls", toolCalls: [
       { id: "error", name: "report_unavailable_method", arguments: { reason: "arbitrary text", missingTextReaderFor: "sample" } }] };
     assert.match(JSON.stringify(facts.correction), /authorized reader/);
-    return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "ok", name: "select_methods", arguments: {} }] };
+    return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "ok", name: "select_methods", arguments: { skillIds: [] } }] };
   } });
   const proposal = await planner.plan({ ...task, sources: [upload], availableTools: reader, availableToolNames: ["read_source"] });
   assert.equal(count, 2);
@@ -388,7 +840,7 @@ for (const Model of [OpenAICompatibleModel, ResponsesModel]) test("upload access
   const bodies: any[] = [];
   t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
     bodies.push(JSON.parse(String(init.body)));
-    const call = { name: "select_methods", arguments: "{}" };
+    const call = { name: "select_methods", arguments: JSON.stringify({ skillIds: [] }) };
     return Response.json(Model === ResponsesModel
       ? { id: "r", status: "completed", output: [{ type: "function_call", call_id: "s", ...call }] }
       : { choices: [{ finish_reason: "tool_calls", message: { role: "assistant", content: "", tool_calls: [
@@ -396,7 +848,7 @@ for (const Model of [OpenAICompatibleModel, ResponsesModel]) test("upload access
   });
   const model = new Model({ baseUrl: "https://fixture.invalid/v1", apiKey: "fixture", model: "fixture",
     contextWindowTokens: 128000, maxOutputTokens: 4096, maxAttempts: 1, promptLayout: "history-prefix-v1" });
-  const planner = new GoalExecutionPlanner(model);
+  const planner = new PlanningRuntime(testPlanner, model);
   for (const availableToolNames of [["read_source"], []]) {
     await planner.plan({ ...methodTask("optional"), sources: [upload], availableToolNames,
       availableTools: registeredTestTools(["read_source"]) });
@@ -412,7 +864,7 @@ for (const Model of [OpenAICompatibleModel, ResponsesModel]) test("upload access
 
 test("a genuinely unavailable reader cannot trigger a repeated method decision", async () => {
   let attempts = 0;
-  const planner = new GoalExecutionPlanner({ limits: TEST_MODEL_LIMITS, complete: async () => {
+  const planner = new PlanningRuntime(testPlanner, { limits: TEST_MODEL_LIMITS, complete: async () => {
     attempts++;
     return { content: "", finishReason: "tool_calls", toolCalls: [
       { id: "missing", name: "report_unavailable_method", arguments: { reason: "No reader", missingTextReaderFor: "sample" } }] };
@@ -432,7 +884,7 @@ test("web research is selected as a method, with only live operations projected"
       requiredToolSourceIds: [], userInput: "Find a primary announcement for this topic" } },
       availableTools: registered, availableToolNames: registered.map(tool => tool.name),
       availableCapabilities: planningCapabilitiesFromTools(registered) };
-    const planner = new GoalExecutionPlanner({ limits: TEST_MODEL_LIMITS, complete: async request => {
+    const planner = new PlanningRuntime(testPlanner, { limits: TEST_MODEL_LIMITS, complete: async request => {
       const facts = JSON.parse(request.runtimeContext!.content);
       const candidate = facts.capabilities.find((c: any) => c.id === "web_research");
       assert.deepEqual(candidate.operations.map((operation: any) => operation.purpose),
@@ -457,14 +909,14 @@ test("base operations alone need no planning call and are distinct from selectab
     availableTools: registered, availableToolNames: registered.map(tool => tool.name),
     availableCapabilities: planningCapabilitiesFromTools(registered) };
   let calls = 0;
-  const planner = new GoalExecutionPlanner({ limits: TEST_MODEL_LIMITS, complete: async request => {
+  const planner = new PlanningRuntime(testPlanner, { limits: TEST_MODEL_LIMITS, complete: async request => {
     calls++;
     const facts = JSON.parse(request.runtimeContext!.content);
     assert.deepEqual(facts.capabilities.map((item: any) => item.id), ["external.query"]);
     assert.match(JSON.stringify(facts.baseOperations), /Run an executable/);
     assert.doesNotMatch(JSON.stringify(facts.baseOperations), /Fetch a web page|Search the web|inputSchema/);
     assert.equal(JSON.stringify(request.tools).includes("web_research"), false);
-    return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "choose", name: "select_methods", arguments: {} }] };
+    return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "choose", name: "select_methods", arguments: { capabilityIds: [] } }] };
   } });
   const plan = await planner.plan(input);
   assert.deepEqual(plan.steps[0].requiredCapabilities, []);
@@ -480,4 +932,72 @@ test("base operations alone need no planning call and are distinct from selectab
     availableToolNames: [...input.availableToolNames.filter(name => name !== "websearch"), other.name] });
   assert.equal(calls, 1);
   assert.deepEqual(mixed.steps[0].requiredCapabilities, []);
+});
+
+test("closed graph decisions survive reopen while a preview still needs admission", async () => {
+  const task = methodTask("offered");
+  const events: any[] = [];
+  let calls = 0;
+  const planner = new PlanningRuntime(testPlanner, { limits: TEST_MODEL_LIMITS, complete: async () => ({
+    content: "", finishReason: "tool_calls", toolCalls: [{ id: "call", name: ++calls === 1 ? "request_work_graph" : "submit_outcome_plan",
+      arguments: calls === 1 ? {} : { schema: "agentloop.planDraft/v2", leaves: [] } }],
+  }) }, 5);
+  await assert.rejects(planner.plan(task, undefined, event => { events.push(event); }));
+  const planningCheckpoint = planningCheckpointFromEvents(events);
+  assert.ok(planningCheckpoint?.graphStop);
+  const previousCalls = calls;
+  await assert.rejects(planner.plan({ ...task, planningCheckpoint }), (error: any) => error.details.planningCorrectionExhausted);
+  assert.equal(calls, previousCalls);
+  const received = events.find(e => e.type === "planning.draft.received" && e.data.purpose !== "method_selection");
+  const preview = [received, { type: "planning.outcome_plan.admitted", data: {} }];
+  assert.deepEqual(planningCheckpointFromEvents(preview)?.candidate, received.data.privatePlanDraft);
+  assert.equal(planningCheckpointFromEvents([...preview, { type: "plan.admitted", data: {} }]), undefined);
+});
+
+test("ordinary method selection sees canonical requirements and the requested file action", async () => {
+  const input = methodTask("optional");
+  const requirements = [{ id: "scope", kind: "scope", statement: "retain the original coverage", basis: "explicit" }] as const;
+  const taskIntent = { schema: "agentloop.conversationTaskIntent/v1", operation: "transform_artifact",
+    requiresExecution: true, deliverables: [{ targetId: "primary", purpose: goal, expectedArtifactCount: 1,
+      kind: "document", surface: "workspace_artifact", format: "txt", action: "modify" }] } as const;
+  const canonicalState = createCanonicalRunState({ runId: input.runId, userInput: goal,
+    executionProtocol: input.canonicalState.executionProtocol,
+    turnResolution: { schema: "agentloop.conversationTurnResolution/v3", mode: "execute", relation: "refine_prior",
+      effectiveGoal: goal, requirements, userConstraints: [], taskIntent,  evidenceStrategy: "none",
+      evidenceDemand: "none", inputs: [], memoryAction: "none",
+      memoryIntents: [], requiredCapabilityReferences: [], source: "model" },
+    understanding: understandTask({ objective: goal, resolvedTaskIntent: taskIntent }) });
+  let observed = false;
+  const planner = new PlanningRuntime(testPlanner, { limits: TEST_MODEL_LIMITS, complete: async invocation => {
+    const facts = JSON.parse(invocation.runtimeContext!.content);
+    assert.deepEqual(facts.requirements, requirements);
+    assert.deepEqual(facts.targets.map(({targetId, action}: any) => [targetId, action]), [["primary", "modify"]]);
+    assert.doesNotMatch(JSON.stringify(invocation.tools[0]), /targetIds|deliverables/);
+    observed = true;
+    return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "choose", name: "select_methods",
+      arguments: { skillIds: [], capabilityIds: [] } }] };
+  } });
+  await planner.plan({ ...input, canonicalState });
+  assert.ok(observed);
+});
+
+test("file versions stay bound across sibling changes and invalidate only the dependent path", () => {
+  const a = { kind: "prior_artifact", runId: "a", path: "same.txt", sha256: "1".repeat(64) } as const;
+  const b = { ...a, runId: "b" };
+  const before = { inputs: [a, b] };
+  const [first, second] = selectedFiles(before);
+  assert.notEqual(first.id, second.id);
+  const reordered = { inputs: [{ ...b, quote: "another reference" }, a] };
+  assert.deepEqual(inputUseKeys(before.inputs), inputUseKeys(reordered.inputs));
+  assert.equal(selectedFiles(reordered)[1].id, first.id);
+  const steps: any[] = [
+    { id: "a", dependencies: [], executionBinding: { fileInputIds: [first.id] } },
+    { id: "b", dependencies: [], executionBinding: { fileInputIds: [second.id] } },
+    { id: "d", dependencies: ["a"], executionBinding: {} },
+    { id: "final", dependencies: ["b", "d"], executionBinding: {} },
+  ];
+  assert.deepEqual(affectedInputConsumers(steps, before, reordered), new Set());
+  assert.deepEqual(affectedInputConsumers(steps, before, { inputs: [a] }), new Set(["b", "final"]));
+  assert.deepEqual(affectedInputConsumers(steps, before, { inputs: [b, { ...a, sha256: "2".repeat(64) }] }),
+    new Set(["a", "d", "final"]));
 });

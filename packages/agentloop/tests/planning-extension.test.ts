@@ -1,9 +1,12 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import type { Planner, TaskSpec } from "../src/planning/contracts.ts";
+import type { PlanningDriver, TaskSpec } from "../src/planning/contracts.ts";
 import type { PlanningExtension } from "../src/planning/extensions.ts";
 import type { ModelAdapter, ModelInvocation, ModelResponse } from "../src/runtime/contracts.ts";
 import { RunService } from "../src/runtime/run-service.ts";
@@ -29,12 +32,12 @@ test("planning extension context is passed to the normal Planner without admitti
       }),
     };
     const eventLines: string[] = [];
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills: new SkillService(database),
       workspaceRoot: workspace,
       modelFactory: () => new StaticModel("extension context output"),
-      plannerFactory: () => planner,
+      compiledPlan: () => planner,
       assessorFactory: () => approvingTestAssessor(),
       planningExtensions: [extension],
       runEventLogSink: (line) => eventLines.push(line),
@@ -69,12 +72,12 @@ test("planning extension errors fail open to the normal Planner", async () => {
         throw new Error("boom");
       },
     };
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills: new SkillService(database),
       workspaceRoot: workspace,
       modelFactory: () => new StaticModel("planner still ran"),
-      plannerFactory: () => new ContextAssertingPlanner(false),
+      compiledPlan: () => new ContextAssertingPlanner(false),
       assessorFactory: () => approvingTestAssessor(),
       planningExtensions: [extension],
     });
@@ -92,47 +95,41 @@ test("planning extension errors fail open to the normal Planner", async () => {
   }
 });
 
-test("final admission records both rejected extension and fallback Planner candidates", async () => {
-  const workspace = await fs.mkdtemp(join(tmpdir(), "agentloop-planning-admission-"));
+test("extension observations cannot replace or mutate the Planner decision", async t => {
   const database = new AppDatabase(":memory:");
-  try {
-    const proposal = { goal: "Produce the requested answer", selectedSkillIds: [], steps: [] };
-    const extension: PlanningExtension = {
-      name: "invalid-extension",
-      beforePlanning: async () => ({
-        kind: "plan_proposal", proposal,
-        source: { kind: "planning_extension", extensionName: "invalid-extension" },
-      }),
-    };
-    const runs = new RunService({ database, skills: new SkillService(database), workspaceRoot: workspace,
-      modelFactory: () => new StaticModel("unused"),
-      plannerFactory: () => ({ plan: async () => proposal }),
-      planningExtensions: [extension],
-    });
-    let runId = "";
-    await assert.rejects(runs.execute("owner", "Produce the requested answer"), (error: unknown) => {
-      assert.equal((error as { code?: string }).code, "PLAN_NOT_ADMITTED");
-      runId = String((error as { details?: { runId?: string } }).details?.runId ?? "");
-      return true;
-    });
-    assert.ok(runId);
-    const events = await runs.events("owner", runId);
-    const failures = events.filter((event) => event.type === "planning.final_admission.failed");
-    assert.equal(failures.length, 2);
-    assert.deepEqual(failures.map((event) => event.data), [
-      { stage: "final_admission", errorCode: "PLAN_NOT_ADMITTED",
-        source: { kind: "planning_extension", extensionName: "invalid-extension" } },
-      { stage: "final_admission", errorCode: "PLAN_NOT_ADMITTED" },
-    ]);
-    assert.ok(failures[0]!.seq < failures[1]!.seq);
-    assert.equal((await runs.get("owner", runId)).status, "failed");
-  } finally {
-    await database.close();
-    await fs.rm(workspace, { recursive: true, force: true });
-  }
+  t.after(() => database.close());
+  const goal = "Produce the requested answer";
+  let prepared = 0;
+  const runs = new RunService({
+    decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY,
+      resolver: { descriptor: { ...testDecisions.resolver.descriptor, kind: "deterministic" },
+        prepare: view => ({ kind: "proposal", proposal: { control: "resolve_conversation_turn", arguments: {
+          mode: "execute", effectiveGoal: view.userText, taskIntent: { operation: "analysis", deliverables: [] },
+          evidenceStrategy: "none", requiredCapabilityReferences: [],
+        } } }) },
+      planner: { descriptor: { ...testDecisions.planner.descriptor, purposes: ["work_graph"], kind: "deterministic" },
+        prepare(view) {
+          prepared++;
+          assert.equal(view.goal, goal);
+          assert.ok(Object.isFrozen(view.facts));
+          return { kind: "proposal", proposal: { schema: "agentloop.planDraft/v2",
+            leaves: [{ key: "answer", objective: goal, targetIds: [...view.targetIds], execution: { kind: "conversation" } }] } };
+        } } },
+    database, skills: new SkillService(database), assessmentMode: "auto_approve",
+    modelFactory: () => new StaticModel("Completed answer"),
+    planningExtensions: [{ name: "observer", async beforePlanning(input) {
+      (input.canonicalState.intent as any).userInput = "overwritten";
+      return { kind: "none" };
+    }, async afterPlanAdmission(input) { (input.proposal as any).goal = "overwritten"; } }],
+  });
+  const run = await runs.executeConversation("owner", goal);
+  assert.equal(prepared, 1);
+  assert.equal((await runs.plan("owner", run.id)).plan.goal, goal);
+  const events = await runs.events("owner", run.id);
+  assert.equal(events.filter(e => e.type === "planning.turn.started").length, 0);
 });
 
-class ContextAssertingPlanner implements Planner {
+class ContextAssertingPlanner implements PlanningDriver {
   seenContext = false;
   private readonly requireContext: boolean;
 

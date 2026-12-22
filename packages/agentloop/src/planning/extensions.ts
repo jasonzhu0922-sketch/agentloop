@@ -27,23 +27,11 @@ export interface PlanningExtensionInput {
   readonly conversationWorkingSet?: ConversationWorkingSet;
 }
 
-export interface PlanningExtensionProposalSource {
-  readonly kind: "planning_extension";
-  readonly extensionName: string;
-  readonly templateId?: string;
-  readonly score?: number;
-}
-
 export type PlanningExtensionDecision =
   | { readonly kind: "none" }
   | {
       readonly kind: "planner_context";
       readonly context: PlanningExtensionContext;
-    }
-  | {
-      readonly kind: "plan_proposal";
-      readonly proposal: PlanProposal;
-      readonly source: PlanningExtensionProposalSource;
     };
 
 export interface PlanAdmissionObservation {
@@ -51,7 +39,6 @@ export interface PlanAdmissionObservation {
   readonly proposal: PlanProposal;
   readonly admitted: boolean;
   readonly planId?: string;
-  readonly source?: PlanningExtensionProposalSource;
   readonly errorCode?: string;
   readonly errorMessage?: string;
 }
@@ -62,7 +49,6 @@ export interface RuntimeOutcomeObservation {
   readonly planId?: string;
   readonly output?: string;
   readonly reasonCode?: string;
-  readonly source?: PlanningExtensionProposalSource;
 }
 
 export interface PlanningExtension {

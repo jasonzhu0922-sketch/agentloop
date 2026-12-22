@@ -1,0 +1,4 @@
+*
+!.gitignore
+!verify.mjs
+!results.json

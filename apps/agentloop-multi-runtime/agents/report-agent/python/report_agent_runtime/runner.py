@@ -5,7 +5,9 @@ from pathlib import Path
 from .mcp_client import ReportDataClient, EmptyData
 
 def validate_request(r, skill):
- if not isinstance(r,dict) or set(r)-{"companies","periodStart","periodEnd","kind"}: raise ValueError("请求字段无效")
+ allowed={"companies","periodStart","periodEnd","kind"}
+ if skill=="banned-supplier-report": allowed.add("mainOnlyQuote")
+ if not isinstance(r,dict) or set(r)-allowed: raise ValueError("请求字段无效")
  companies=r.get("companies")
  if not isinstance(companies,list) or not 1<=len(companies)<=20 or any(not isinstance(c,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,40}",c) for c in companies) or len(set(companies))!=len(companies): raise ValueError("companies 必须是 1 至 20 个不同的账套代码")
  for key in ("periodStart","periodEnd"):
@@ -13,6 +15,7 @@ def validate_request(r, skill):
  if r["periodStart"]>r["periodEnd"]: raise ValueError("开始期间不能晚于结束期间")
  if skill=="prepay-overdue-report" and r["periodStart"]!=r["periodEnd"]: raise ValueError("预付报告每次只支持单月")
  if r.get("kind","report") not in ("report","insights"): raise ValueError("kind 必须为 report 或 insights")
+ if "mainOnlyQuote" in r and (r.get("kind","report")!="report" or len(companies)!=1 or not isinstance(r["mainOnlyQuote"],str) or not 0<len(r["mainOnlyQuote"].strip())<=256): raise ValueError("主件限定必须引用单份报告的用户要求")
  return r
 
 def stamp_docx(path):
@@ -95,9 +98,12 @@ def execute(skill_root, request, output, client=None):
     result=generate_report(paths["data1"],paths["data2"],request["periodStart"],request["periodEnd"],folder/"generated",skill_root/"assets/templates/banned_supplier_settlement.md",force=True,skip_fetch=True,package_delivery=False,company_code=company,data4_path=paths["data4"],data5_path=paths["data5"],insights_only=request.get("kind")=="insights")
    if result["status"]!="success": raise RuntimeError(result.get("error","报告生成失败"))
    outputs=result["outputs"]
-   keys=("insights",) if request.get("kind")=="insights" and skill!="prepay-overdue-report" else (("json",) if request.get("kind")=="insights" else ("docx","attachment1","attachment2"))
+   if request.get("kind")=="insights":
+    keys=("json",) if skill=="prepay-overdue-report" else ("insights",)
+   else:
+    keys=("docx",) if skill=="prepay-overdue-report" or request.get("mainOnlyQuote") else ("docx","attachment1","attachment2")
    for key in keys:
-    if key not in outputs: continue
+    if key not in outputs: raise RuntimeError("报告缺少必需成员 "+key)
     path=Path(outputs[key])
     if not path.is_file() or not path.resolve().is_relative_to(operation): raise RuntimeError("报告文件未落盘")
     if client.data_mode=="mock" and path.suffix==".docx": stamp_docx(path)

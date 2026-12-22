@@ -69,7 +69,7 @@ const { assessmentMode, promptLayout } = runtimeOptionsFromSettings(platformRunS
   ...(process.env.AGENTLOOP_PROMPT_LAYOUT === undefined ? {} : { promptLayout: process.env.AGENTLOOP_PROMPT_LAYOUT as "legacy" | "stable-prefix-v1" | "history-prefix-v1" | "history-prefix-v2" }),
 });
 const activeRunSettings = { revision: platformRunSettings?.saved ? platformRunSettings.revision : 0,
-  assessmentMode: assessmentMode ?? "model", ...(promptLayout === undefined ? {} : { promptLayout: promptLayout as "legacy" | "stable-prefix-v1" | "history-prefix-v1" | "history-prefix-v2" }) };
+  assessmentMode: assessmentMode ?? "advisory", ...(promptLayout === undefined ? {} : { promptLayout: promptLayout as "legacy" | "stable-prefix-v1" | "history-prefix-v1" | "history-prefix-v2" }) };
 if (promptLayout !== undefined) assertPromptLayout(promptLayout);
 const heartbeatIntervalMs = positiveInteger(process.env.HEARTBEAT_INTERVAL_MS, 5_000);
 const logColorOptions = terminalLogColorOptions();
@@ -185,11 +185,11 @@ const routerSkills = agentHostConfig ? new RouterSkillCatalog({ routerUrl,
   warn: message => process.stderr.write(`${runtimeLogLabel} ${message}\n`),
 }) : undefined;
 async function refreshProviderConfiguration(): Promise<LlmProviderRegistry> {
-  if (centralModels) { providers = await centralModels.refresh(); if (promptLayout) assertRunSettingsPlacement({ assessmentMode: assessmentMode ?? "model", promptLayout }, centralModels.configurationForValidation()); runs.setModelKeys(providers.modelKeys()); return providers; }
+  if (centralModels) { providers = await centralModels.refresh(); if (promptLayout) assertRunSettingsPlacement({ assessmentMode: assessmentMode ?? "advisory", promptLayout }, centralModels.configurationForValidation()); runs.setModelKeys(providers.modelKeys()); return providers; }
   const currentMtimeMs = (await stat(providerConfigPath)).mtimeMs;
   if (currentMtimeMs === providerConfigMtimeMs) return providers;
   if (agentHostConfig && modelPolicyFingerprint(JSON.parse(await readFile(providerConfigPath, "utf8"))) !== policyFingerprint) throw new Error("immutable_release_model_policy_changed");
-  if (promptLayout) assertRunSettingsPlacement({ assessmentMode: assessmentMode ?? "model", promptLayout }, JSON.parse(await readFile(providerConfigPath, "utf8")));
+  if (promptLayout) assertRunSettingsPlacement({ assessmentMode: assessmentMode ?? "advisory", promptLayout }, JSON.parse(await readFile(providerConfigPath, "utf8")));
   const next = await LlmProviderRegistry.fromConfigFile(providerConfigPath);
   providers = next;
   providerConfigMtimeMs = currentMtimeMs;
@@ -260,10 +260,10 @@ function integer(value: string | undefined, fallback: number): number {
   return parsed;
 }
 
-function configuredAssessmentMode(value: string | undefined): "auto_approve" | "model" | undefined {
+function configuredAssessmentMode(value: string | undefined): "auto_approve" | "advisory" | undefined {
   if (value === undefined || value === "") return undefined;
-  if (value === "auto_approve" || value === "model") return value;
-  throw new TypeError("AGENTLOOP_STEP_ASSESSMENT_MODE must be auto_approve or model");
+  if (value === "auto_approve" || value === "advisory") return value;
+  throw new TypeError("AGENTLOOP_STEP_ASSESSMENT_MODE must be auto_approve or advisory");
 }
 
 function requiredEnv(name: string): string {

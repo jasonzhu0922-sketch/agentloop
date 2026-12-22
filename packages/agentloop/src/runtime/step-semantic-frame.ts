@@ -1,4 +1,4 @@
-import type { ConversationWorkingSet, EvidenceKind, ExecutionPlan } from "../planning/contracts.ts";
+import type { EvidenceKind, ExecutionPlan } from "../planning/contracts.ts";
 import { stepHasSourceKind, stepHasTool, stepResolvedToolNames, stepUsesTool } from "../planning/step-execution-binding.ts";
 import type { PrivateSkill } from "../skills/skill-service.ts";
 import type { TaskProfile } from "./dynamic-prompt.ts";
@@ -15,7 +15,6 @@ export type StepPhaseRole =
 export type StepEvidenceMode =
   | "acquire_new_evidence"
   | "reuse_dependency_evidence"
-  | "reuse_conversation_evidence"
   | "verify_existing_artifact"
   | "produce_without_external_evidence";
 
@@ -24,7 +23,6 @@ export type StepEvidenceSourceKind =
   | "uploaded_source"
   | "web"
   | "dependency_step"
-  | "conversation_workset"
   | "workspace_file"
   | "none";
 
@@ -114,7 +112,6 @@ export function deriveStepSemanticFrame(input: {
   readonly taskProfile: TaskProfile;
   readonly operationProfileId?: string;
   readonly requiresFileOutput: boolean;
-  readonly conversationWorkingSet?: ConversationWorkingSet;
 }): StepSemanticFrame {
   const operation = normalizeOperationProfileId(input.operationProfileId, input);
   const completionBoundary = runtimeCoreEvidenceKinds(input.step.evidenceContract?.requiredKinds ?? []);
@@ -268,7 +265,6 @@ function deriveEvidenceSources(
     readonly plan: ExecutionPlan;
     readonly visibleDirectories: readonly VisibleDirectoryGrant[];
     readonly sources: readonly UploadedSourceSummary[];
-    readonly conversationWorkingSet?: ConversationWorkingSet;
   },
   completionBoundary: readonly EvidenceKind[],
 ): StepEvidenceSource[] {
@@ -312,14 +308,6 @@ function deriveEvidenceSources(
       reusePolicy: input.step.dependencies.length === 0 ? "fresh_required" : "may_reuse",
     });
   }
-  if (input.conversationWorkingSet?.evidenceLedger !== undefined || (input.conversationWorkingSet?.reusableArtifacts.length ?? 0) > 0) {
-    result.push({
-      kind: "conversation_workset",
-      required: input.step.dependencies.length === 0 && (needsSource || completionBoundary.length > 0),
-      refs: conversationWorksetRefs(input.conversationWorkingSet),
-      reusePolicy: "must_reuse_first",
-    });
-  }
   if (stepHasSourceKind(input.step, "workspace_file") || stepUsesTool(input.step, (name) => /^computer_(?:read|find|search|run)/u.test(name))) {
     result.push({
       kind: "workspace_file",
@@ -328,15 +316,6 @@ function deriveEvidenceSources(
     });
   }
   return dedupeEvidenceSources(result);
-}
-
-function conversationWorksetRefs(workset: ConversationWorkingSet | undefined): string[] {
-  if (workset === undefined) return [];
-  return [
-    ...(workset.resultCards ?? []).map((result) => `result:${result.result.resultId}`),
-    ...workset.reusableArtifacts.map((artifact) => artifact.path),
-    ...(workset.evidenceLedger?.sourceSummaries.map((summary) => `${summary.runId}:${summary.stepId}`) ?? []),
-  ].slice(0, 20);
 }
 
 function dedupeEvidenceSources(sources: readonly StepEvidenceSource[]): StepEvidenceSource[] {
@@ -376,9 +355,6 @@ function deriveEvidenceMode(
   if (evidenceSources.some((source) => source.kind === "dependency_step" && source.reusePolicy === "must_reuse_first")) {
     return "reuse_dependency_evidence";
   }
-  if (evidenceSources.some((source) => source.kind === "conversation_workset" && source.reusePolicy === "must_reuse_first")) {
-    return "reuse_conversation_evidence";
-  }
   if (!requiresFileOutput && stepHasTool(step, "verify_artifact_acceptance")) return "verify_existing_artifact";
   if (evidenceSources.some((source) => source.kind !== "none" && source.required)) return "acquire_new_evidence";
   return "produce_without_external_evidence";
@@ -394,9 +370,6 @@ function deriveFirstAction(
   if (phaseRole === "repair") return "repair_failed_boundary";
   if (evidenceMode === "reuse_dependency_evidence") {
     return dependencyLikelyHasSourceSummary(step, evidenceSources) ? "reuse_prior_summary" : "reuse_prior_artifact";
-  }
-  if (evidenceMode === "reuse_conversation_evidence") {
-    return conversationLikelyHasSourceSummary(evidenceSources) ? "reuse_prior_summary" : "reuse_prior_artifact";
   }
   if (evidenceMode === "verify_existing_artifact") return "verify_artifact";
   if (evidenceSources.some((source) => source.kind === "web")) return "query_web_sources";
@@ -418,13 +391,6 @@ function dependencyLikelyHasSourceSummary(
   );
 }
 
-function conversationLikelyHasSourceSummary(evidenceSources: readonly StepEvidenceSource[]): boolean {
-  return evidenceSources.some((source) =>
-    source.kind === "conversation_workset"
-    && source.refs?.some((ref) => ref.includes(":")) === true
-  );
-}
-
 function forbiddenMovesForFrame(input: {
   readonly phaseRole: StepPhaseRole;
   readonly evidenceMode: StepEvidenceMode;
@@ -439,7 +405,7 @@ function forbiddenMovesForFrame(input: {
   if (input.phaseRole === "evidence_acquisition") {
     moves.add("do not let a downstream-looking candidate artifact replace the required source-evidence result");
   }
-  if (input.evidenceMode === "reuse_dependency_evidence" || input.evidenceMode === "reuse_conversation_evidence") {
+  if (input.evidenceMode === "reuse_dependency_evidence") {
     moves.add("do not reacquire source data solely to recreate already satisfied prior evidence");
   }
   if (input.evidenceMode === "verify_existing_artifact") {

@@ -1,3 +1,4 @@
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { AppDatabase } from "../src/storage/database.ts";
@@ -19,11 +20,11 @@ for (const scope of ["explicit", "owned", "global"] as const) test(`${scope} sta
   const state = runtimePersistence(database);
   const canonical = new CanonicalRunStateRepository(state);
   let calls = 0;
-  const runs = new RunService({ database, skills: new SkillService(database),
+  const runs = new RunService({ decisions: testDecisions, database, skills: new SkillService(database),
     ...(scope === "global" ? {} : { executionRuntimeId: "host" }),
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => { calls++; throw Error("No replay allowed"); } }) });
   try {
-    for (const id of ["old", "before-intent", "current", "finished"]) {
+    for (const id of ["old", "old-input", "before-intent", "current", "finished"]) {
       await state.records.insert("runs", { id, owner_user_id: "owner", depth: 0, allow_dangerous_tools: 0,
         input: id, output: "preserved history", status: id === "finished" ? "completed" : "running", created_at: 1 });
       await state.records.insert("runtime_executors", { remote_run_id: id, runtime_id: "host", dispatch_key: id, owner_user_id: "owner", accepted_at: 1 });
@@ -31,7 +32,8 @@ for (const scope of ["explicit", "owned", "global"] as const) test(`${scope} sta
         await new PlanningRecoveryRepository(state).create(id, { executionProtocol: { planningDraft: "v1", stepCandidateControl: false } }, 1);
       } else {
         await canonical.create(createCanonicalRunState({ runId: id, userInput: id, understanding: understandTask({ objective: id }),
-          ...(id === "current" ? { planningState: createRunPlanningState(executionPlanningOptions({ maxRounds: 8, maxPlanningCalls: 32, maxStepExecutions: 64 })),
+          ...(id === "old-input" ? { turnResolution: { schema: "agentloop.conversationTurnResolution/v2", taskIntent: {} } as never } : {}),
+          ...(id === "current" || id === "old-input" ? { planningState: createRunPlanningState(executionPlanningOptions({ maxRounds: 8, maxPlanningCalls: 32, maxStepExecutions: 64 })),
             executionProtocol: { planningDraft: "v2", stepCandidateControl: false, orchestration: "goal-execution-v1", workTransitions: "v1", planAdmission: "progressive-v1" } } : {}) }));
       }
     }
@@ -49,15 +51,16 @@ for (const scope of ["explicit", "owned", "global"] as const) test(`${scope} sta
     assert.deepEqual(await readResult(), result);
     const action = await state.records.find("runtime_actions", { run_id: "old" });
     const finished = await canonical.get("finished");
-    const reconcile = () => runs.reconcileInterruptedRuns(scope === "explicit" ? ["old", "before-intent", "current", "finished"] : undefined);
-    assert.equal(await reconcile(), 3);
-    for (const id of ["old", "before-intent"]) {
+    const reconcile = () => runs.reconcileInterruptedRuns(scope === "explicit" ? ["old", "old-input", "before-intent", "current", "finished"] : undefined);
+    assert.equal(await reconcile(), 4);
+    for (const id of ["old", "old-input", "before-intent"]) {
       const record = await runs.get("owner", id);
       assert.equal(record.status, "failed");
       assert.equal(record.output, "preserved history");
       assert.equal((await state.records.find("runs", { id }))[0].error_code, "RETIRED_EXECUTION_PROTOCOL");
       const events = await runs.events("owner", id);
       assert.equal(events.filter(event => event.type === "run.failed" && event.data.reason === "retired_execution_protocol").length, 1);
+      if (id === "old-input") assert.equal(events.find(event => event.type === "run.failed")?.data.requiredProtocol, "agentloop.conversationTurnResolution/v3");
       await assert.rejects(runs.advanceRecovery("owner", id), (error: any) => error.details?.reason === "retired_execution_protocol");
     }
     assert.deepEqual(await state.records.find("runtime_actions", { run_id: "old" }), action);
@@ -74,7 +77,7 @@ for (const scope of ["explicit", "owned", "global"] as const) test(`${scope} sta
 test("startup rejects another Runtime's retired Run before changing it", async () => {
   const database = new AppDatabase(":memory:");
   const state = runtimePersistence(database);
-  const runs = new RunService({ database, executionRuntimeId: "host-b", skills: new SkillService(database),
+  const runs = new RunService({ decisions: testDecisions, database, executionRuntimeId: "host-b", skills: new SkillService(database),
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => { throw Error("unused"); } }) });
   try {
     await state.records.insert("runs", { id: "remote-old", owner_user_id: "owner", depth: 0, allow_dangerous_tools: 0, input: "old", status: "running", created_at: 1 });
@@ -88,7 +91,7 @@ test("startup rejects another Runtime's retired Run before changing it", async (
 test("startup does not swallow a current protocol host configuration conflict", async () => {
   const database = new AppDatabase(":memory:");
   const state = runtimePersistence(database);
-  const runs = new RunService({ database, skills: new SkillService(database),
+  const runs = new RunService({ decisions: testDecisions, database, skills: new SkillService(database),
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => { throw Error("unused"); } }) });
   try {
     await state.records.insert("runs", { id: "current-conflict", owner_user_id: "owner", depth: 0, allow_dangerous_tools: 0, input: "current", status: "running", created_at: 1 });

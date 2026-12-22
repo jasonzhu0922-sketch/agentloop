@@ -1,10 +1,13 @@
+import { createDefaultPlanner } from "@zhujun/agentloop-planner-default";
+import { createDefaultResolver } from "@zhujun/agentloop-resolver-default";
+import { HOST_WORK_POLICY } from "@zhujun/agentloop";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { AppDatabase, RunService, SkillService } from "@zhujun/agentloop";
-import { approvingTestAssessor, singleStepTestPlanner, TEST_MODEL_LIMITS } from "../../agentloop/tests/runtime-test-helpers.ts";
+import { approvingTestAssessor, TEST_MODEL_LIMITS } from "../../agentloop/tests/runtime-test-helpers.ts";
 import { createLocalMemoryPlugin } from "../src/plugin.ts";
 
-test("an omitted Memory decision is repaired before an unseen preference is committed, applied, revised, and recalled", async () => {
+test("an incomplete Memory commit is repaired before an unseen preference is committed, applied, revised, and recalled", async () => {
   const database = new AppDatabase(":memory:");
   const skills = new SkillService(database);
   const observedContexts: string[] = [];
@@ -27,24 +30,22 @@ test("an omitted Memory decision is repaired before an unseen preference is comm
     },
   });
   try {
-    runs = new RunService({
+    runs = new RunService({ decisions: { resolver: createDefaultResolver(), planner: createDefaultPlanner(), workPolicy: HOST_WORK_POLICY },
       database, skills, memory,
-      plannerFactory: singleStepTestPlanner,
+
       assessorFactory: approvingTestAssessor,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
         if (request.runId.startsWith("conversation-turn:")) {
-          const latest = request.messages.findLast((message) => message.role === "user")?.content;
+          const latest = request.messages.find((message) => message.role === "user")?.content;
           const establishing = latest === input;
           const queryingName = latest === nameQuery;
           const renaming = latest === rename;
           if (establishing && ++establishingResolverAttempts === 1) {
             return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve-omitted-memory", name: "resolve_conversation_turn", arguments: {
-              mode: "reply", relation: "new_goal", inputMode: "none",
+              mode: "reply", relation: "new_goal", inputs: [],
               effectiveGoal: "确认用户今后以玄武称呼助手，助手应将其视为自己的名字。",
-              taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "answer", requiresExecution: false,
-                deliverables: [{ targetId: "answer", purpose: input, expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] },
-              evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-              userConstraints: ["助手的名字是玄武"], requiredCapabilityReferences: [],
+              taskIntent: { deliverables: [] }, memoryAction: "commit", memoryIntents: [],
+              evidenceStrategy: "none", userConstraints: ["助手的名字是玄武"], requiredCapabilityReferences: [],
             } }] };
           }
           if (!establishing) {
@@ -54,10 +55,9 @@ test("an omitted Memory decision is repaired before an unseen preference is comm
           }
           const replyOnly = establishing || queryingName || renaming;
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
-            mode: replyOnly ? "reply" : "execute", relation: "new_goal", inputMode: "none", effectiveGoal: latest,
-            taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: replyOnly ? "answer" : "analysis", requiresExecution: !replyOnly,
-              deliverables: [{ targetId: "answer", purpose: latest, expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] },
-            evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], requiredCapabilityReferences: [],
+            mode: replyOnly ? "reply" : "execute", relation: "new_goal", inputs: [], effectiveGoal: latest,
+            taskIntent: { operation: replyOnly ? "answer" : "analysis", deliverables: [] },
+            evidenceStrategy: "none", userConstraints: [], requiredCapabilityReferences: [],
             memoryAction: establishing || renaming ? "commit" : "none",
             memoryIntents: establishing || renaming ? [{
               schema: "agentloop.memoryIntentCandidate/v1", kind: "preference", subtype: "interaction.assistant_name", canonicalKey: "interaction.assistant_name",
@@ -95,7 +95,7 @@ test("an omitted Memory decision is repaired before an unseen preference is comm
     assert.equal(active[0].revision.expiresAt, 4_000_000_000_000);
     const firstEvents = await runs.events(owner, first.id);
     assert.ok(firstEvents.some((event) => event.type === "conversation.turn.resolution_rejected"
-      && event.data.feedback === "memoryAction must be none or commit and is required for every turn."));
+      && event.data.feedback === "memoryAction=commit requires at least one structured memoryIntents candidate."));
     assert.ok(firstEvents.some((event) => event.type === "memory.explicit_commit"));
     assert.ok(firstEvents.some((event) => event.type === "memory.recalled" && Array.isArray(event.data.memoryRevisionIds)));
     assert.equal(establishingResolverAttempts, 2);

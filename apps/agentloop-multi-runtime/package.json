@@ -9,6 +9,8 @@
     "node": ">=26"
   },
   "dependencies": {
+    "@zhujun/agentloop-resolver-default": "0.1.0",
+    "@zhujun/agentloop-planner-default": "0.1.0",
     "@zhujun/agentloop-identity": "*",
     "@zhujun/agentloop": "*",
     "@zhujun/agentloop-artifact-preview": "*",
@@ -41,7 +43,9 @@
     "test:conversation": "node --test --test-isolation=process tests/desktop-conversation-alignment.test.mjs tests/assignment-stream.test.ts tests/partial-result-projection.test.ts",
     "test:web-smoke": "node --test tests/cloud-web-smoke.test.mjs tests/cloud-steer-storage.test.mjs",
     "test:structure": "node --test tests/audience-boundaries.test.ts",
-    "test:report-agent": "node --test tests/report-agent-module.test.ts tests/report-data-mcp-runtime.test.ts tests/report-planning-method.test.ts",
-    "package:report-agent": "node scripts/package-report-agent.ts --local-release"
+    "test:report-agent": "node --test tests/report-agent-module.test.ts tests/report-data-mcp-runtime.test.ts tests/report-planning-method.test.ts tests/report-skill-dependencies.test.ts",
+    "package:report-agent": "node scripts/package-report-agent.ts --local-release",
+    "test:conversation:live": "node scripts/verify-conversation-live.mjs",
+    "test:conversation:replay": "node --test tests/conversation-replay.test.mjs"
   }
 }

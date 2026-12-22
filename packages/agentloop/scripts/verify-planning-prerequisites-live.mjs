@@ -1,3 +1,6 @@
+import { OPEN_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { createDefaultPlanner } from "@zhujun/agentloop-planner-default";
+import { createDefaultResolver } from "@zhujun/agentloop-resolver-default";
 // Real model calls in isolated state; never restarts or submits to the user's running application.
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
@@ -30,9 +33,9 @@ for (const sample of [
   const db = new AppDatabase(join(directory, 'runtime.sqlite'));
   const skills = new SkillService(db, { skillPackageRoots: [resolve('packages/agentloop-skills/skills/build-dashboard')], packageStoreRoot: join(directory, 'skills') });
   await skills.refreshSkillDirectory();
-  const runs = new RunService({ database: db, skills, workspaceRoot: directory,
+  const runs = new RunService({ decisions: { resolver: createDefaultResolver(), planner: createDefaultPlanner(), workPolicy: OPEN_WORK_POLICY }, database: db, skills, workspaceRoot: directory,
     artifactArchiveStore: new FileRuntimeArchiveStore(join(directory, 'archives')),
-    modelFactory: () => registry.create(key), assessmentMode: 'model', planningDraftProtocol: 'v2', stepCandidateControl: true,
+    modelFactory: () => registry.create(key), assessmentMode: 'advisory', stepCandidateControl: true,
     promptLayout: 'history-prefix-v1', maxSteps: 16 });
   const row = { id: sample.id, expected: sample.expected, startedAt: new Date().toISOString() };
   try {

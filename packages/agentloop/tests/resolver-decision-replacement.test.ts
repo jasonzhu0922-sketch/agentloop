@@ -1,3 +1,6 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -36,15 +39,15 @@ test("a rejected semantic proposal can replace its uncommitted dependent decisio
   let plannerCalls = 0;
   let rejectedRunId: string | undefined;
   try {
-    const service = new RunService({ database, workspaceRoot: root, skills: new SkillService(database),
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, workspaceRoot: root, skills: new SkillService(database),
       timeZone: "UTC", clock: () => Date.parse("2026-12-15T12:00:00Z"),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (!request.runId.startsWith("conversation-turn:")) return { content: "10 observations.", finishReason: "stop", toolCalls: [] };
         resolverCalls++;
         if (phase === "seed") return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "seed", name: "resolve_conversation_turn", arguments: {
-          mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: seedGoal,
+          mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: seedGoal,
           taskIntent: { deliverables: [], operation: "lookup" },
-          evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
+          evidenceStrategy: "none", userConstraints: [],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
           timeRequirements: [{ kind: 'interval', expression: "2025-01-02", period: "2025-01-02" }],
         } }] };
@@ -53,37 +56,37 @@ test("a rejected semantic proposal can replace its uncommitted dependent decisio
         assert.ok(candidate, "the Runtime should present the matching prior goal candidate");
         if (resolverCalls === 2) {
           const base = {
-            mode: "reply", relation: "new_goal", inputMode: "none", effectiveGoal: "Count device A observations for the selected observation period.",
+            mode: "reply", relation: "new_goal", inputs: [], effectiveGoal: "Count device A observations for the selected observation period.",
             taskIntent: { deliverables: [], operation: "lookup" },
-            evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
-            memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [{ kind: "skill", reference: "inferred-unselected-method" }],
-            timeRequirements: [{ kind: 'interval', expression: "2025-01-02", period: "2025-01-02" }],
+            evidenceStrategy: "none", userConstraints: [],
+            memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+            timeRequirements: "invalid",
           };
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "rejected", name: "resolve_conversation_turn", arguments: base }] };
         }
         assert.equal(request.tools[0]?.name, "submit_conversation_turn_correction");
         const correctionTool = request.tools[0]!.inputSchema as any;
         assert.ok(correctionTool.oneOf.some((branch: any) => branch.required.includes("replacement")));
-        assert.ok(correctionTool.properties.replacement.required.includes("requiredCapabilityReferences"), "full replacement must preserve the complete resolver contract");
+        assert.deepEqual(correctionTool.properties.replacement.properties.requiredCapabilityReferences.default, []);
         assert.equal(correctionTool.properties.replacement.properties.targetGoalCandidateId, undefined);
         const draft = JSON.parse(request.runtimeContext!.promptSections!.sections.find(section => section.key === "resolver.correction")!.content);
         const replacement = {
-          ...draft.candidate, mode: "execute",
+          ...draft.candidate, mode: "execute", timeRequirements: [{ kind: "interval", expression: "2025-01-02", period: "2025-01-02" }],
           requiredCapabilityReferences: [],
           relation: "correct_prior",
-          inputMode: "refresh_sources",
+          inputs: [],
           scopeChanges: [{ dimension: "subject", sourceQuote: correction }],
           effectiveGoal: "Count device A observations for the selected period using the corrected device_code field.",
         };
         return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "replacement", name: "submit_conversation_turn_correction",
           arguments: { replacement } }] };
       } }),
-      plannerFactory: () => ({ plan: async task => {
+      compiledPlan: () => ({ plan: async task => {
         plannerCalls++;
         if (phase === "seed") return singleStepTestPlanner().plan(task);
         const resolution = task.canonicalState.intent.turnResolution!;
         assert.equal(resolution.relation, "correct_prior");
-        assert.equal(resolution.inputMode, "refresh_sources");
+        assert.equal(resolution.inputs.flatMap(i => i.kind === "result" ? [i.result] : []).length, 0);
         assert.ok(resolution.targetRunId);
         assert.equal(resolution.temporalScope?.startInclusive, "2025-01-02T00:00:00.000Z");
         assert.equal(resolution.temporalScope?.endExclusive, "2025-01-03T00:00:00.000Z");

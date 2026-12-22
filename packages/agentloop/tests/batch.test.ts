@@ -1,3 +1,6 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { BatchService } from "../src/batch/batch-service.ts";
@@ -15,9 +18,9 @@ test("Batch enforces concurrency, idempotency, continue, and fail-fast policies"
     const skills = new SkillService(database);
     const owner = testOwner();
     const tracker = { active: 0, maximum: 0, calls: 0 };
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database, skills, modelFactory: () => new BatchModel(tracker),
-      plannerFactory: () => singleStepTestPlanner(),
+      compiledPlan: () => singleStepTestPlanner(),
       assessorFactory: () => approvingTestAssessor(),
     });
     const batches = new BatchService(database, runs);

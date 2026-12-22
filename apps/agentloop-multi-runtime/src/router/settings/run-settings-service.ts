@@ -9,12 +9,21 @@ export class RunSettingsService {
   private readonly registry: AgentRegistry;
   private readonly defaults: RuntimeRunSettings;
   constructor(database: SqlConnection, registry: AgentRegistry,
-    defaults: RuntimeRunSettings = { assessmentMode: "model", promptLayout: "legacy" }) {
+    defaults: RuntimeRunSettings = { assessmentMode: "advisory", promptLayout: "legacy" }) {
     this.database = database; this.registry = registry; this.defaults = parseRunSettings(defaults);
+  }
+  /** Run once at Router startup. Preserve the full previous policy in the audited CAS update. */
+  async migrateReviewMode(): Promise<void> {
+    const saved = await this.registry.get<{ schema: string; revision: number; assessmentMode: string; promptLayout: string }>("runtime-run-settings", "current");
+    if (!saved || saved.schema === "agentloop.platformRunSettings/v2") return;
+    if (saved.schema !== "agentloop.platformRunSettings/v1" || !["model", "auto_approve"].includes(saved.assessmentMode))
+      throw new PlatformError("invalid_run_settings", 400);
+    await this.save({ expectedRevision: saved.revision, promptLayout: saved.promptLayout,
+      assessmentMode: saved.assessmentMode === "model" ? "advisory" : "auto_approve" }, "runtime-settings-migration");
   }
   async snapshot(): Promise<RunSettingsSnapshot> {
     return await this.registry.get<RunSettingsSnapshot>("runtime-run-settings", "current")
-      ?? { schema: "agentloop.platformRunSettings/v1", revision: 0, saved: false, ...this.defaults };
+      ?? { schema: "agentloop.platformRunSettings/v2", revision: 0, saved: false, ...this.defaults };
   }
   async save(body: unknown, actor: string): Promise<RunSettingsSnapshot> {
     const value = body as RuntimeRunSettings & { expectedRevision: number };
@@ -30,7 +39,7 @@ export class RunSettingsService {
       for (const catalog of await this.registry.list<{ configuration: unknown }>("model-catalog-revision")) {
         try { assertRunSettingsPlacement(settings, catalog.configuration); } catch { throw new PlatformError("run_settings_placement_conflict", 400); }
       }
-      const next: RunSettingsSnapshot = { schema: "agentloop.platformRunSettings/v1", revision: current.revision + 1,
+      const next: RunSettingsSnapshot = { schema: "agentloop.platformRunSettings/v2", revision: current.revision + 1,
         saved: true, ...settings, updatedAt: Date.now() };
       if (current.saved) {
         const result = await this.database.prepare("UPDATE mr_platform_records SET payload = ? WHERE kind = ? AND id = ? AND payload = ?")

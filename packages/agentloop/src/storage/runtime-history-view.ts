@@ -1,6 +1,7 @@
 import { withRegisteredArtifactRef } from "../runtime/artifact-reference.ts";
 import { createHash } from 'node:crypto';
-import type { RuntimeHistoryReader } from './runtime-history.ts';
+import { committedFileProjection } from '../runtime/committed-files.ts';
+import type { RuntimeHistoryReader, RuntimeHistoryRun } from './runtime-history.ts';
 import type { RuntimePersistence } from './runtime-records.ts';
 import type { RuntimeArchiveStore } from './runtime-record-maintenance.ts';
 import { AppError } from '../shared/errors.ts';
@@ -15,6 +16,17 @@ export class RuntimeHistoryView {
   private readonly archives?: RuntimeArchiveStore;
   constructor(state: RuntimePersistence, reader: RuntimeHistoryReader, live: RunService, archives?: RuntimeArchiveStore) { this.state=state;this.reader=reader;this.live=live;this.archives=archives; }
   listConversations(owner: string, page?: { limit?: number; cursor?: string }) { return this.reader.listConversations(owner,page); }
+  // A terminal claim can precede the matching outbox update. Only project
+  // validated registered descriptors, retaining the archive locator and identity.
+  private async published(run: RuntimeHistoryRun): Promise<RuntimeHistoryRun> {
+    if (!run.artifacts?.some(a => a.registration?.status === 'registered' && a.role === 'process')) return run;
+    const [row] = await this.state.records.find('canonical_run_states', { run_id: run.id });
+    if (!row) return run;
+    const project = committedFileProjection(JSON.parse(row.state_json));
+    return { ...run, artifacts: run.artifacts.map(a =>
+      a.registration?.status === 'registered' && a.role === 'process' && !run.artifactConflicts?.some(c => c.path === a.path)
+        ? project(a as ProcessArtifact) : a) };
+  }
   async getConversation(owner: string,id: string) {
     const history = await this.reader.getConversation(owner,id);
     const active = await this.state.records.find('runs',{owner_user_id:owner,conversation_id:id,status:'running',parent_run_id:null});
@@ -25,6 +37,7 @@ export class RuntimeHistoryView {
       const current = (await this.state.records.find('runs',{id:run.id,owner_user_id:owner}))[0];
       if (current?.status === 'running') runs.set(run.id,await this.live.get(owner,run.id));
       else if (run.status === 'running') throw new AppError('CONFLICT','成果正在入库，请稍后重试',503);
+      else if (current) runs.set(run.id, await this.published(run));
     }
     for (const row of active) runs.set(row.id,await this.live.get(owner,row.id));
     return { conversation:history?.conversation ?? (await this.live.getConversation(owner,id)).conversation,
@@ -33,7 +46,8 @@ export class RuntimeHistoryView {
   async getRun(owner: string,id: string) {
     const current = (await this.state.records.find('runs',{id,owner_user_id:owner}))[0];
     if (current?.status === 'running') return { run:await this.live.get(owner,id),humanLoop:await this.live.currentHumanLoop(owner,id),dataSource:'runtime' as const };
-    const run = await this.reader.getRun(owner,id);
+    const snapshot = await this.reader.getRun(owner,id);
+    const run = snapshot && current ? await this.published(snapshot) : snapshot;
     if ((!run || run.status === 'running') && current) return {
       run: await this.live.get(owner, id), humanLoop: null, artifacts: await this.live.processArtifacts(owner, id), dataSource: 'runtime' as const,
     };
@@ -43,7 +57,8 @@ export class RuntimeHistoryView {
   private async artifactSnapshot(owner: string, id: string) {
     const current = (await this.state.records.find('runs', { id, owner_user_id: owner }))[0];
     if (current?.status === 'running') return { current, run: undefined };
-    const run = await this.reader.getRun(owner, id);
+    const snapshot = await this.reader.getRun(owner, id);
+    const run = snapshot && current ? await this.published(snapshot) : snapshot;
     // Terminal status is committed before asynchronous archive descriptors. It
     // cannot by itself revoke the URLs already published by the live stream.
     if ((!run || run.status === 'running') && !current)

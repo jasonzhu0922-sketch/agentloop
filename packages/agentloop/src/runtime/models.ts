@@ -10,7 +10,7 @@ import { UnsupportedFunctionalityError, InvalidArgumentError } from "@ai-sdk/pro
 import type { LanguageModelV4, LanguageModelV4CallOptions, LanguageModelV4GenerateResult, LanguageModelV4Prompt, LanguageModelV4StreamPart } from "@ai-sdk/provider";
 import { AppError } from "../shared/errors.ts";
 import type { ModelAdapter, ModelInvocation, ModelRequestLogContext, ModelResponse, ModelRetryReporter, ModelStreamRawCaptureWriter, ModelStreamSink, ModelToolCall } from "./contracts.ts";
-import { assertPromptLayout, isHistoryPromptLayout } from "./prompt-configuration.ts";
+import { assertPromptLayout, isHistoryPromptLayout } from "./prompt-layout.ts";
 import { encodeOpenAICompatiblePrompt, type RuntimeContextPlacement } from "./prompt-protocol.ts";
 import { type OpenAICompatibleModelOptions, type ResponsesReasoningContinuationStore } from "./model-provider-options.ts";
 import { ProviderTransport, JsonProviderResponse, normalizeJsonPayload, type ProviderProtocol } from "./model-provider-transport.ts";
@@ -229,7 +229,7 @@ class AiSdkModel implements ModelAdapter {
 
   complete(invocation: ModelInvocation, signal?: AbortSignal): Promise<ModelResponse> {
     // Responses-compatible servers already use the stream path for semantic complete.
-    return this.invoke(invocation, this.protocol === "responses", async () => undefined, signal);
+    return this.invoke(invocation, this.protocol === "responses", undefined, signal);
   }
 
   streamComplete(invocation: ModelInvocation, sink: ModelStreamSink, signal?: AbortSignal): Promise<ModelResponse> {
@@ -364,7 +364,7 @@ class AiSdkModel implements ModelAdapter {
     this.reasoningContinuationStore.set(this.reasoningContinuationScope, runId, items);
   }
 
-  private async invoke(invocation: ModelInvocation, stream: boolean, sink: ModelStreamSink, signal?: AbortSignal): Promise<ModelResponse> {
+  private async invoke(invocation: ModelInvocation, stream: boolean, sink: ModelStreamSink | undefined, signal?: AbortSignal): Promise<ModelResponse> {
     // Execution/compaction retain their explicit ContextPolicy budgets. This
     // fills the previously unguarded planning/assessment entry points.
     if (invocation.phase === "planning" || invocation.phase === "assessment") {
@@ -373,12 +373,16 @@ class AiSdkModel implements ModelAdapter {
     const request = this.requestLogContext(invocation, stream);
     const contextPresentation = prepareContextPresentation(invocation, this.encodePrompt(invocation), this.protocol);
     const attempts: Record<string, unknown>[] = [];
-    for (let attempt = 1; attempt <= this.maxAttempts; attempt += 1) {
+    const maxAttempts = invocation.phase === "assessment" ? 1 : this.maxAttempts;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       const timeout = policy.createStreamingModelTimeout(this.timeoutMs, signal);
       const budget = policy.createModelResponseBudget(invocation, this.limits);
       const transport = new ProviderTransport({ protocol: this.protocol, invocation, request, apiKey: this.apiKey, model: this.model,
         sdkReasoning: this.reasoning !== undefined || this.providerOptions !== undefined || this.providerKind !== "openai-compatible",
-        budget, limits: this.limits, parameters: this.providerParameters,
+        budget, limits: this.limits,
+        // The Responses SDK strips this vendor extension from SDK options.
+        parameters: this.protocol === "responses" && this.providerKind === "openai-compatible" && this.enableThinking !== undefined
+          ? { enable_thinking: this.enableThinking, ...this.providerParameters } : this.providerParameters,
         ...(!isHistoryPromptLayout(request.promptLayout) ? {} : {
           expectedRuntimeTail: String(this.encodePrompt(invocation).messages.at(-1)!.content),
         }),
@@ -416,10 +420,9 @@ class AiSdkModel implements ModelAdapter {
           responseReceived: transport.response !== undefined, responseCompleted: true, decisionCommitted: "unknown",
         }, ...policy.providerResponseIdentity(transport.terminal ?? transport.jsonPayload),
           ...providerCacheUsage(transport.rawUsage), ...(result.usage === undefined ? {} : { usage: result.usage }) });
-        if (policy.requestRequiresToolCall(request.toolChoice) && result.toolCalls.length === 0 && result.finishReason !== "error" && !transport.diagnostics.hadSinkEmission && attempt < this.maxAttempts) {
-          await policy.retryAfter(this.onRetry, this.maxAttempts, this.retryDelayMs, attempt, signal ?? policy.NEVER_ABORT_SIGNAL, undefined, request, result);
-          continue;
-        }
+        // A completed response belongs to the deciding stage, including a
+        // missing required control. Preserve it for contextual correction;
+        // never regenerate the same decision invisibly in the transport.
         const cache = providerCacheUsage(transport.rawUsage);
         const { inputTokensNoCache: _noCache, cacheReadInputTokens: _read, cacheWriteInputTokens: _write, ...totals } = result.usage ?? {};
         const { cacheUsageReporting, ...cacheTokens } = cache;
@@ -447,7 +450,7 @@ class AiSdkModel implements ModelAdapter {
         const emitted = transport.diagnostics.hadSinkEmission;
         const httpFailure = error instanceof AppError && typeof error.details?.status === "number" ? error.details.status as number : undefined;
         const inputBudgetFailure = error instanceof AppError && error.details?.inputBudgetExceeded === true;
-        const retry = !sdkConfigurationFailure && !inputBudgetFailure && attempt < this.maxAttempts && !emitted && (timeout.aborted
+        const retry = !sdkConfigurationFailure && !inputBudgetFailure && attempt < maxAttempts && !emitted && (timeout.aborted
           ? policy.isRetryableStreamingAbort(timeout.abortReason)
           : httpFailure !== undefined ? policy.isRetryableStatus(httpFailure)
             : !response || error instanceof policy.StreamConsumptionError || (!stream && !(error instanceof AppError)));
@@ -461,7 +464,7 @@ class AiSdkModel implements ModelAdapter {
         if (retry) {
           const identity = response ? policy.providerRequestIdentity(response) : {};
           const providerErrorBody = error instanceof AppError ? error.details?.providerErrorBody : undefined;
-          await policy.retryAfter(this.onRetry, this.maxAttempts, this.retryDelayMs, attempt, signal ?? policy.NEVER_ABORT_SIGNAL, httpFailure, request, {
+          await policy.retryAfter(this.onRetry, maxAttempts, this.retryDelayMs, attempt, signal ?? policy.NEVER_ABORT_SIGNAL, httpFailure, request, {
             ...identity, ...(typeof providerErrorBody === "string" ? { providerErrorBody } : {}),
           });
           continue;
@@ -480,7 +483,7 @@ class AiSdkModel implements ModelAdapter {
     throw new AppError("MODEL_ERROR", "Model request exhausted its attempts", 502);
   }
 
-  private async consumeSdkStream(provider: LanguageModelV4, call: LanguageModelV4CallOptions, transport: ProviderTransport, sink: ModelStreamSink, budget: policy.ModelResponseBudget): Promise<ModelResponse> {
+  private async consumeSdkStream(provider: LanguageModelV4, call: LanguageModelV4CallOptions, transport: ProviderTransport, sink: ModelStreamSink | undefined, budget: policy.ModelResponseBudget): Promise<ModelResponse> {
     let content = "";
     let reasoningContent = "";
     let reason = "error";
@@ -491,6 +494,7 @@ class AiSdkModel implements ModelAdapter {
     const calls = new Map<string, ModelToolCall>();
     const ready = new Set<string>();
     const emit = async (event: Parameters<ModelStreamSink>[0]) => {
+      if (!sink) return;
       transport.diagnostics.hadSinkEmission = true;
       const started = performance.now();
       try {

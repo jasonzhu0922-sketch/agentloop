@@ -1,4 +1,6 @@
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
 import assert from "node:assert/strict";
+import { conversationDecisionToolName } from "./runtime-test-helpers.ts";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,11 +18,10 @@ import { connectorOperationTools } from "../../connector-sdk/src/agentloop-adapt
 import { create126MailConnector } from "../../connector-126-mail/src/index.ts";
 import { queryScope, timeCoverage } from "../../connector-126-mail/src/mail-query.ts";
 
-function resolve(goal: string, extra: Record<string, unknown> = {}): ModelResponse {
-  return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
-    mode: "reply", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
-    evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-    userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+function resolve(goal: string, extra: Record<string, unknown>, controlName: string): ModelResponse {
+  return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: controlName, arguments: {
+    mode: "reply", relation: "new_goal", inputs: [], effectiveGoal: goal,
+    evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
     taskIntent: { deliverables: [], operation: "answer" },
     ...extra,
   } }] };
@@ -65,13 +66,13 @@ for (const fixture of [
       await skills.refreshSkillDirectory();
       const skill = (await skills.resolveForConversation("owner"))[0]!;
       await mkdir(join(root, "workspace"));
-      const service = new RunService({ database: db, skills, workspaceRoot: join(root, "workspace"),
+      const service = new RunService({ decisions: testDecisions, database: db, skills, workspaceRoot: join(root, "workspace"),
         assessorFactory: () => approvingTestAssessor(),
         modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
           if (request.runId.startsWith("conversation-turn:")) return resolve(fixture.goal, {
             evidenceStrategy: fixture.evidenceStrategy,
             taskIntent: { deliverables: [], operation: "lookup" },
-          });
+          }, conversationDecisionToolName(request));
           if (request.phase === "planning") {
             planningTurns++;
             assert.deepEqual(request.tools.map(tool => tool.name), ["select_methods", "request_planning_input", "request_work_graph", "report_unavailable_method"]);
@@ -137,7 +138,7 @@ test("reply can select a generic service reader and then a visible file without 
     capabilities: [{ id: "catalog.observe", category: "information_retrieval", sourceKinds: [] }], execute: async () => { reads++; return { status: "live-observation" }; } };
   try {
     await writeFile(join(visible, "state.txt"), "file-observation");
-    const service = new RunService({ database: db, skills: new SkillService(db), workspaceRoot: root,
+    const service = new RunService({ decisions: testDecisions, database: db, skills: new SkillService(db), workspaceRoot: root,
       tools: [observe, tool("read_mutation", "write"), tool("unclassified")],
       assessorFactory: () => ({ assess: async input => {
         assessments++;
@@ -146,8 +147,7 @@ test("reply can select a generic service reader and then a visible file without 
         return approvingTestAssessor().assess(input);
       } }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
-        if (request.runId.startsWith("conversation-turn:")) return resolve("Explain the current state", { evidenceStrategy: "bound_visible_sources",
-          sourceBinding: { mode: "primary_data", visibleDirectoryIds: ["visible_dir_1"] } });
+        if (request.runId.startsWith("conversation-turn:")) return resolve("Explain the current state", { inputs: [{ id: "visible_dir_1" }] }, conversationDecisionToolName(request));
         if (request.phase === "planning") {
           planningTurns++;
           assert.deepEqual(request.tools.map(item => item.name), ["select_methods", "request_planning_input", "request_work_graph", "report_unavailable_method"]);
@@ -209,15 +209,15 @@ test("a reply reads a bound prior Result exactly and publishes its provenance wi
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) {
           turn++;
-          if (turn === 1) return resolve("State the stored definitions");
+          if (turn === 1) return resolve("State the stored definitions", {}, conversationDecisionToolName(request));
           const context = JSON.parse(request.runtimeContext!.content.split("\n").slice(1, -1).join("\n"));
-          assert.equal(context.conversationWorkingSet.reusableResultCandidates.length > 0, true);
+          assert.equal(context.inputCandidates.filter((item: any) => item.kind === "run_reply" || item.kind === "step_result").length > 0, true);
           if (turn === 3) {
-            assert.ok(context.priorGoalCandidates.some((item: { priorIntent?: { mode: string; inputMode: string } }) =>
-              item.priorIntent?.mode === "reply" && item.priorIntent.inputMode === "prior_result"));
-            return resolve("Acknowledge the prior explanation");
+            assert.ok(context.priorGoalCandidates.some((item: { priorIntent?: { mode: string; selectedInputIds?: string[] } }) =>
+              item.priorIntent?.mode === "reply" && item.priorIntent.selectedInputIds?.length));
+            return resolve("Acknowledge the prior explanation", {}, conversationDecisionToolName(request));
           }
-          return resolve("Explain group from the stored definitions", { relation: "continue_prior", inputMode: context.conversationWorkingSet.reusableResultCandidates[0].inputMode });
+          return resolve("Explain group from the stored definitions", { relation: "continue_prior", inputs: [{ id: context.inputCandidates.filter((item: any) => item.kind === "run_reply" || item.kind === "step_result")[0].id }] }, conversationDecisionToolName(request));
         }
         if (turn === 3) return text("Understood.");
         if (turn === 1) return text("Definitions: demo is demonstration data; group is consolidated group reporting.");
@@ -230,20 +230,20 @@ test("a reply reads a bound prior Result exactly and publishes its provenance wi
         return text("group means consolidated group reporting in the prior definitions.");
       } }),
     } satisfies ConstructorParameters<typeof RunService>[0];
-    const service = new RunService(options);
+    const service = new RunService({ decisions: testDecisions, ...options });
     const first = await service.executeConversation("owner", "State the stored definitions");
     const second = await service.executeConversation("owner", "Explain group from those definitions", { conversationId: first.conversationId });
     assert.equal(second.status, "completed"); assert.equal(turn, 2); assert.equal(read, true);
     const events = await service.events("owner", second.id);
     assert.equal(events.some(event => event.type === "conversation.turn.resolution_rejected"), false);
     const resolution = events.find(event => event.type === "conversation.turn.resolved")!.data;
-    assert.equal(resolution.mode, "reply"); assert.equal(resolution.inputMode, "prior_result");
+    assert.equal(resolution.mode, "reply"); assert.equal(resolution.inputs.flatMap(i => i.kind === "result" ? [i.result] : [])?.length, 1);
     assert.equal(events.some(event => event.type === "candidate.dependency_results_unread"), false);
-    assert.equal((resolution.targetResult as { resultId: string }).resultId, resultId);
+    assert.equal((resolution.inputs.flatMap(i => i.kind === "result" ? [i.result] : [])?.[0] as { resultId: string }).resultId, resultId);
     const { plan } = await service.plan("owner", second.id);
     assert.ok(plan.steps[0].evidence?.publishedResult?.inputs.some(ref => ref.resultId === resultId));
     assert.equal(plan.steps[0].evidence?.toolCalls.filter(item => item.toolName === "read_result").length, 1);
-    const restarted = new RunService(options);
+    const restarted = new RunService({ decisions: testDecisions, ...options });
     const third = await restarted.executeConversation("owner", "Understood", { conversationId: first.conversationId });
     assert.equal(third.status, "completed");
     assert.equal(turn, 3);
@@ -255,7 +255,7 @@ test("current execution tools still obey operation policies before any side effe
   const db = new AppDatabase(":memory:");
   let writes = 0, turns = 0, policyChecks = 0;
   try {
-    const service = new RunService({ database: db, skills: new SkillService(db), workspaceRoot: root,
+    const service = new RunService({ decisions: testDecisions, database: db, skills: new SkillService(db), workspaceRoot: root,
       tools: [{ ...tool("observe_resource", "read"),
         source: { id: "resource-service", transport: "mcp", displayName: "Resource service" },
         capabilities: [{ id: "resource.observe", category: "resource", producesEvidenceKinds: ["source_summary"] }] },
@@ -271,7 +271,7 @@ test("current execution tools still obey operation policies before any side effe
       assessorFactory: () => approvingTestAssessor(),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) return resolve("Explain the resource using Resource service", { mode: "execute",
-          requiredCapabilityReferences: [{ kind: "tool_source", reference: "Resource service" }], taskIntent: { deliverables: [], operation: "lookup" } });
+          requiredCapabilityReferences: [{ kind: "tool_source", reference: "Resource service" }], taskIntent: { deliverables: [], operation: "lookup" } }, conversationDecisionToolName(request));
         if (request.tools.some(tool => tool.name === "select_methods"))
           return call("select_methods", { capabilityIds: ["resource.observe", "resource.mutate"] });
         assert.ok(request.tools.some(item => item.name === "mutate_resource"));
@@ -313,7 +313,7 @@ for (const recovery of [false, true]) {
       read: async input => { operations.push("read"); assert.equal(input.messageId, message.id); return message; },
     })).connect({ connection, credentialProvider });
     try {
-      const service = new RunService({ database: db, skills: new SkillService(db), workspaceRoot: root,
+      const service = new RunService({ decisions: testDecisions, database: db, skills: new SkillService(db), workspaceRoot: root,
         runToolProvider: { resolve: async input => {
           assert.deepEqual(input.connectionIds, [connection.id]);
           return connectorOperationTools(instance, { ...input, connection, credentialProvider })
@@ -328,7 +328,7 @@ for (const recovery of [false, true]) {
         modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
           if (request.runId.startsWith("conversation-turn:")) return resolve("整理我今天收到的邮件", {
             evidenceStrategy: "source_grounded", requiredCapabilityReferences: [{ kind: "tool_source", reference: "126 邮箱" }],
-          });
+          }, conversationDecisionToolName(request));
           if (request.tools.some(tool => tool.name === "select_methods"))
             return call("select_methods", { capabilityIds: ["email.count", "email.search", "email.read"] });
           if (request.phase === "planning") {

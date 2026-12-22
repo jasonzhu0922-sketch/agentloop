@@ -18,6 +18,8 @@
     "test": "node --test --test-isolation=process tests/*.test.ts"
   },
   "dependencies": {
+    "@zhujun/agentloop-resolver-default": "0.1.0",
+    "@zhujun/agentloop-planner-default": "0.1.0",
     "@zhujun/agentloop": "*",
     "@zhujun/agentloop-connector-sdk": "*",
     "@zhujun/agentloop-memory": "*",

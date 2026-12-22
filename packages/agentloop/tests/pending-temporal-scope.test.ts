@@ -1,3 +1,6 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -17,11 +20,15 @@ import { approvingTestAssessor, singleStepTestPlanner, TEST_MODEL_LIMITS } from 
 const goal = 'Explain observations for the operational reporting cycle.';
 const expression = 'operational reporting cycle';
 const scope = { expression, basis: 'user_explicit', startInclusive: '2026-11-01T00:00:00.000Z', endExclusive: '2026-12-01T00:00:00.000Z' };
-const resolution = (extra = {}) => ({ mode: 'execute', relation: 'new_goal', inputMode: 'none', effectiveGoal: goal,
+const resolution = (extra = {}) => ({ mode: 'execute', relation: 'new_goal', inputs: [], effectiveGoal: goal,
   taskIntent: { deliverables: [], operation: 'lookup' },
-  evidenceStrategy: 'none', sourceBinding: { mode: 'none', visibleDirectoryIds: [] }, userConstraints: [], memoryAction: 'none', memoryIntents: [],
-  requiredCapabilityReferences: [], timeRequirements: [{ kind: 'pending', expression }], ...extra });
+  evidenceStrategy: 'none', userConstraints: [], memoryAction: 'none', memoryIntents: [],
+  requiredCapabilityReferences: [], timeRequirements: [{ kind: 'business_calendar', expression }], ...extra });
 const call = (id: string, name: string, args: unknown) => ({ content: '', finishReason: 'tool_calls' as const, toolCalls: [{ id, name, arguments: args }] });
+
+const calendarSource: RuntimeTool = { name: 'lookup_cycle', description: 'Lookup the requested calendar period', effect: 'read',
+  providesTemporalDefinition: true, inputSchema: { type: 'object', properties: {} }, parse: x => x,
+  execute: async () => ({ status: 'succeeded', definition: null }) };
 
 test('a missing business calendar can remain pending while the minimal Plan is admitted', async () => {
   const workspace = await mkdtemp(join(tmpdir(), 'malformed-temporal-plan-'));
@@ -29,9 +36,9 @@ test('a missing business calendar can remain pending while the minimal Plan is a
   let resolverCalls = 0, plans = 0;
   const userInput = '查询本财年的营收、销售额、合同金额三个指标的具体数值';
   try {
-    const service = new RunService({ deferLocalDecisions: true, database, skills: new SkillService(database), workspaceRoot: workspace,
-      clock: () => Date.parse('2026-12-14T00:00:00Z'), timeZone: 'UTC',
-      plannerFactory: () => ({ plan: async task => {
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, deferLocalDecisions: true, database, skills: new SkillService(database), workspaceRoot: workspace,
+      tools: [calendarSource], clock: () => Date.parse('2026-12-14T00:00:00Z'), timeZone: 'UTC',
+      compiledPlan: () => ({ plan: async task => {
         plans++;
         assert.deepEqual(task.canonicalState.intent.turnResolution?.pendingTemporalRequirements, [{ expression: '本财年' }]);
         assert.equal(task.canonicalState.intent.turnResolution?.temporalScope, undefined);
@@ -45,7 +52,7 @@ test('a missing business calendar can remain pending while the minimal Plan is a
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (!request.runId.startsWith('conversation-turn:')) return { content: 'The results are pending temporal validation.', finishReason: 'stop', toolCalls: [] };
         resolverCalls++;
-        return call('intent', 'resolve_conversation_turn', resolution({ timeRequirements: [{ kind: 'pending', expression: '本财年' }] }));
+        return call('intent', 'resolve_conversation_turn', resolution({ timeRequirements: [{ kind: 'business_calendar', expression: '本财年' }] }));
       } }),
     });
     await assert.rejects(service.executeConversation('owner', userInput));
@@ -65,9 +72,9 @@ for (const layout of ['stable-prefix-v1', 'history-prefix-v1'] as const) for (co
   const database = new AppDatabase(':memory:');
   const snapshots: EffectiveTemporalContext[] = [];
   let executionCalls = 0, resolverCalls = 0, evidenceId = '', adoptionRevision = 0, assessed = false, controlAttempts = 0, revoked = false;
-  const definitions: RuntimeTool = { isAvailableInGrant: () => !revoked, name: 'inspect_definition', description: 'Read authorized period definition.', effect: 'read', replaySafe: true, executionMode: 'parallel',
+  const definitions: RuntimeTool = { isAvailableInGrant: () => !revoked, name: 'inspect_definition', providesTemporalDefinition: true, description: 'Read authorized period definition.', effect: 'read', replaySafe: true, executionMode: 'parallel',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false }, parse: () => ({}), execute: async ctx => {
-      snapshots.push(ctx.temporalContext!); return { status: 'succeeded', definition: { startInclusive: scope.startInclusive, endExclusive: scope.endExclusive } };
+      snapshots.push(ctx.temporalContext!); return { status: 'succeeded', definition: { expression, startInclusive: scope.startInclusive, endExclusive: scope.endExclusive } };
     } };
   const query: RuntimeTool = { ...definitions, name: 'query_observations', description: 'Read observations using the adopted period.', execute: async ctx => {
     snapshots.push(ctx.temporalContext!);
@@ -83,10 +90,10 @@ for (const layout of ['stable-prefix-v1', 'history-prefix-v1'] as const) for (co
       endExclusive: adoptedScope.endExclusive, timeZone: adoptedScope.timeZone, complete: true } };
   } };
   try {
-    const service = new RunService({ deferLocalDecisions: true, database, skills: new SkillService(database), workspaceRoot: workspace,
-      tools: [definitions, query], assessmentMode: "model", promptLayout: layout, clock: () => Date.parse('2026-12-14T00:00:00Z'), timeZone: 'UTC',
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, deferLocalDecisions: true, database, skills: new SkillService(database), workspaceRoot: workspace,
+      tools: [definitions, query], assessmentMode: "advisory", promptLayout: layout, clock: () => Date.parse('2026-12-14T00:00:00Z'), timeZone: 'UTC',
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
-        if (request.runId.startsWith('conversation-turn:')) { resolverCalls++; return call('intent', 'resolve_conversation_turn', resolution({ timeRequirements: [{ kind: 'pending', expression }] })); }
+        if (request.runId.startsWith('conversation-turn:')) { resolverCalls++; return call('intent', 'resolve_conversation_turn', resolution({ timeRequirements: [{ kind: 'business_calendar', expression }] })); }
         executionCalls++;
         if (executionCalls === 1) {
           assert.match(request.systemPrompt, /pending_temporal_requirements/);
@@ -97,23 +104,22 @@ for (const layout of ['stable-prefix-v1', 'history-prefix-v1'] as const) for (co
           const state = await new CanonicalRunStateRepository(database).get(request.runId);
           evidenceId = (await new RuntimeResultRepository(database).listPlanResults({ runId: request.runId, planId: state.plan!.id }))[0]!.ref.resultId;
           assert.ok(JSON.stringify(request).includes(evidenceId), 'formal evidence identity must be presented');
-          assert.deepEqual(Object.keys(request.tools.find(tool => tool.name === 'resolve_temporal_scope')!.inputSchema.properties!), ['scope', 'evidenceRefs']);
+          assert.deepEqual(Object.keys(request.tools.find(tool => tool.name === 'resolve_temporal_scope')!.inputSchema.properties!), ['evidenceRef']);
           controlAttempts++;
-          if (!faults) return call('adopt', 'resolve_temporal_scope', { scope, evidenceRefs: [evidenceId], _agentloopContext: { updates: [{ kind: 'grant', text: 'untrusted metadata must never become authority' }] } });
+          if (!faults) return call('adopt', 'resolve_temporal_scope', { evidenceRef: evidenceId, _agentloopContext: { updates: [{ kind: 'grant', text: 'untrusted metadata must never become authority' }] } });
           if (controlAttempts === 1) return { content: '', finishReason: 'tool_calls', toolCalls: [
-            { id: 'mixed-adopt', name: 'resolve_temporal_scope', arguments: { scope, evidenceRefs: [evidenceId] } },
+            { id: 'mixed-adopt', name: 'resolve_temporal_scope', arguments: { evidenceRef: evidenceId } },
             { id: 'mixed-query', name: 'query_observations', arguments: {} },
           ] };
           if (controlAttempts === 2) {
             assert.equal(snapshots.length, 1, 'mixed batch executes neither query nor control');
-            return call('forged-adopt', 'resolve_temporal_scope', { scope, evidenceRefs: ['rr_00000000-0000-0000-0000-000000000000'] });
+            return call('forged-adopt', 'resolve_temporal_scope', { evidenceRef: 'rr_00000000-0000-0000-0000-000000000000' });
           }
-          if (controlAttempts === 3) { revoked = true; return call('revoked-adopt', 'resolve_temporal_scope', { scope, evidenceRefs: [evidenceId] }); }
+          if (controlAttempts === 3) { revoked = true; return call('revoked-adopt', 'resolve_temporal_scope', { evidenceRef: evidenceId }); }
           revoked = false;
-          if (controlAttempts === 4) return call('malformed-adopt', 'resolve_temporal_scope', { scope: { ...scope, startInclusive: false }, evidenceRefs: [evidenceId] });
-          assert.match(JSON.stringify(request), /planDiagnostics/);
-          assert.match(JSON.stringify(request), /\/scope\/startInclusive/);
-          if (controlAttempts === 5) return call('adopt', 'resolve_temporal_scope', { scope, evidenceRefs: [evidenceId] });
+          if (controlAttempts === 4) return call('malformed-adopt', 'resolve_temporal_scope', { scope: { ...scope, startInclusive: false }, evidenceRef: evidenceId });
+          assert.match(JSON.stringify(request), /Do not supply dates/);
+          if (controlAttempts === 5) return call('adopt', 'resolve_temporal_scope', { evidenceRef: evidenceId });
         }
         if (executionCalls === (faults ? 7 : 3)) {
           adoptionRevision = (await new CanonicalRunStateRepository(database).get(request.runId)).revision;
@@ -126,10 +132,10 @@ for (const layout of ['stable-prefix-v1', 'history-prefix-v1'] as const) for (co
           return call('query', 'query_observations', {});
         }
         return { content: 'The cycle has 7 observations.', finishReason: 'stop', toolCalls: [] };
-      } }), plannerFactory: () => ({ plan: async task => {
+      } }), compiledPlan: () => ({ plan: async task => {
         assert.deepEqual(task.canonicalState.intent.turnResolution!.pendingTemporalRequirements, [{ expression }]);
         return singleStepTestPlanner().plan(task);
-      } }), assessorFactory: model => ({ assess: async input => {
+      } }), assessorFactory: () => ({ assess: async input => {
         assessed = true;
         const snapshot = effectiveTemporalContext(input.canonicalState!);
         assert.equal(snapshot.temporalScope!.startInclusive, scope.startInclusive);
@@ -138,7 +144,6 @@ for (const layout of ['stable-prefix-v1', 'history-prefix-v1'] as const) for (co
         assert.deepEqual(snapshot.decisionObligations ?? [], []);
         assert.equal(snapshot.canonicalRevision, adoptionRevision);
         assert.equal(snapshot.temporalScope!.adoption!.evidenceRefs[0], evidenceId);
-        await model.complete({ runId: 'assessment-probe', phase: 'assessment', systemPrompt: 'Assess the adopted interval.', messages: [], tools: [] });
         return approvingTestAssessor().assess(input);
       } }),
     });
@@ -200,15 +205,15 @@ for (const malformed of [false, true]) test(`resolver preserves pending and defe
   const workspace = await mkdtemp(join(tmpdir(), 'pending-resolver-'));
   const database = new AppDatabase(':memory:'); let resolverCalls = 0, planningCalls = 0;
   try {
-    const service = new RunService({ deferLocalDecisions: true, database, workspaceRoot: workspace, skills: new SkillService(database),
-      modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, deferLocalDecisions: true, database, workspaceRoot: workspace, skills: new SkillService(database),
+      tools: [calendarSource], modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         resolverCalls++;
         if (resolverCalls > 1) {
           const draft = JSON.parse(request.runtimeContext!.promptSections!.sections.find(item => item.key === 'resolver.correction')!.content);
-          return call('correction', request.tools[0].name, { edits: [{ pointer: '/timeRequirements/0', value: { kind: 'pending', expression } }] });
+          return call('correction', request.tools[0].name, { edits: [{ pointer: '/timeRequirements/0', value: { kind: 'business_calendar', expression } }] });
         }
         return call('intent', 'resolve_conversation_turn', resolution(malformed ? { timeRequirements: [{ kind: 'interval', expression: 'invented period' }] } : {}));
-      } }), plannerFactory: () => ({ plan: async task => {
+      } }), compiledPlan: () => ({ plan: async task => {
         planningCalls++;
         assert.deepEqual(task.canonicalState.intent.turnResolution!.pendingTemporalRequirements, [{ expression }]);
         assert.equal(task.canonicalState.intent.turnResolution!.temporalScope, undefined);
@@ -228,17 +233,17 @@ for (const pauseAfterAdoption of [false, true]) test(`HIL reopen retains tempora
   const workspace = await mkdtemp(join(tmpdir(), 'pending-reopen-'));
   const path = join(workspace, 'runtime.db'); let database = new AppDatabase(path);
   let observed = 0, queried = 0, paused = false, adopted = false;
-  const tool: RuntimeTool = { name: 'inspect_definition', description: 'Read authorized cycle definition', effect: 'read', replaySafe: true, executionMode: 'parallel',
+  const tool: RuntimeTool = { name: 'inspect_definition', providesTemporalDefinition: true, description: 'Read authorized cycle definition', effect: 'read', replaySafe: true, executionMode: 'parallel',
     inputSchema: { type: 'object', properties: {} }, parse: value => value, execute: async ctx => {
       observed++; assert.equal(ctx.temporalContext!.pendingTemporalRequirements[0]!.expression, expression);
       return { status: 'succeeded', definition: scope };
     } };
-  const createService = () => new RunService({ deferLocalDecisions: true, database, workspaceRoot: workspace, skills: new SkillService(database),
+  const createService = () => withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, deferLocalDecisions: true, database, workspaceRoot: workspace, skills: new SkillService(database),
     clock: () => Date.parse('2026-12-14T00:00:00Z'), timeZone: 'UTC',
     tools: [tool, { ...tool, name: 'query_observations', execute: async ctx => {
       queried++; assert.equal(ctx.temporalContext!.temporalScope!.startInclusive, scope.startInclusive);
       return { status: 'succeeded', count: 7 };
-    } }], plannerFactory: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
+    } }], compiledPlan: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       if (request.runId.startsWith('conversation-turn:')) return call('intent', 'resolve_conversation_turn', resolution());
       if (!observed) return call('definition', 'inspect_definition', {});
@@ -251,7 +256,7 @@ for (const pauseAfterAdoption of [false, true]) test(`HIL reopen retains tempora
         const state = await new CanonicalRunStateRepository(database).get(request.runId);
         const record = (await new RuntimeResultRepository(database).listPlanResults({ runId: request.runId, planId: state.plan!.id })).find(r => r.producer.toolName === 'inspect_definition')!;
         assert.ok(request.tools.some(t => t.name === 'resolve_temporal_scope'));
-        adopted = true; return call('adopt', 'resolve_temporal_scope', { scope, evidenceRefs: [record.ref.resultId] });
+        adopted = true; return call('adopt', 'resolve_temporal_scope', { evidenceRef: record.ref.resultId });
       }
       assert.match(request.systemPrompt, /resolved_temporal_scope/);
       if (!queried) return call('query', 'query_observations', {});
@@ -280,20 +285,53 @@ for (const pauseAfterAdoption of [false, true]) test(`HIL reopen retains tempora
   } finally { await database.close(); await rm(workspace, { recursive: true, force: true }); }
 });
 
-test('an unresolved time interpretation requires substantive assessment instead of automatic approval', async () => {
+test('ordinary Results cannot choose a period; a durable HIL answer binds the dates before resuming', async () => {
   const workspace = await mkdtemp(join(tmpdir(), 'pending-block-'));
-  const database = new AppDatabase(':memory:');
+  const path = join(workspace, 'reopen.db');
+  let database = new AppDatabase(path), observed = 0, turns = 0;
+  const create = () => withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+    database, workspaceRoot: workspace, skills: new SkillService(database), assessmentMode: 'auto_approve',
+    compiledPlan: singleStepTestPlanner, timeZone: 'America/New_York',
+    tools: [calendarSource, { name: 'geocode', description: 'Return the coordinates of a place', effect: 'read', replaySafe: true,
+      inputSchema: { type: 'object', properties: {} }, parse: x => x, execute: async () => {
+        observed++;
+        return { status: 'succeeded', location: '121.474539,31.229381', definition: scope };
+      } }],
+    modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+      if (request.runId.startsWith('conversation-turn:')) return call('intent', 'resolve_conversation_turn', resolution());
+      assert.ok(!request.tools.some(tool => tool.name === 'resolve_temporal_scope'));
+      if (++turns === 1) return call('geo', 'geocode', {});
+      if (turns === 2) return { content: 'Unconfirmed period.', finishReason: 'stop', toolCalls: [] };
+      assert.match(request.systemPrompt, /resolved_temporal_scope/);
+      return { content: 'Confirmed for March 8.', finishReason: 'stop', toolCalls: [] };
+    } }),
+  });
   try {
-    const service = new RunService({ deferLocalDecisions: true, database, workspaceRoot: workspace, skills: new SkillService(database), assessmentMode: 'auto_approve', maxSteps: 2,
-      plannerFactory: singleStepTestPlanner, modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => request.runId.startsWith('conversation-turn:')
-        ? call('intent', 'resolve_conversation_turn', resolution())
-        : { content: 'All cycles are covered.', finishReason: 'stop', toolCalls: [] } }),
-    });
-    let run;
-    try { run = await service.executeConversation('owner', goal); } catch { /* bounded exhaustion is an allowed stopped outcome */ }
-    assert.notEqual(run?.status, 'completed');
-    const published = await database.prepare("SELECT COUNT(*) AS count FROM plan_steps WHERE status='completed'").get() as { count: number };
-    assert.equal(published.count, 0);
+    let service = create();
+    const run = await service.executeConversation('owner', goal);
+    const question = await service.currentHumanLoop('owner', run.id);
+    assert.ok(question?.stepId);
+    assert.equal(question.responseSchema.type, 'form');
+    assert.equal(question.resume.mode, 'continue_step');
+    const events = await service.events('owner', run.id);
+    assert.ok(events.some(e => e.type === 'run.waiting_user' && e.data.requestId === question.id && e.data.request));
+    assert.ok(!events.some(e => ['candidate.rejected','run.completed','runtime.temporal_scope.adopted'].includes(e.type)));
+    await database.close(); database = new AppDatabase(path); service = create();
+    const answer = (endDate: string) => service.respondHumanLoop('owner', run.id, question.id,
+      { startDate: '2026-03-08', endDate }, question.revision);
+    await assert.rejects(answer('2026-03-07'), /结束日期/);
+    await assert.rejects(answer('2026-02-30'), /有效日期/);
+    assert.equal((await service.currentHumanLoop('owner', run.id))?.id, question.id);
+    const accepted = await answer('2026-03-08');
+    for (let n = 0; n < 200 && (await service.get('owner', run.id)).status === 'running'; n++) await new Promise(resolve => setTimeout(resolve, 10));
+    const state = await new CanonicalRunStateRepository(database).get(run.id);
+    const bound = state.intent.turnResolution!.temporalScope!;
+    assert.equal(bound.startInclusive, '2026-03-08T05:00:00.000Z');
+    assert.equal(bound.endExclusive, '2026-03-09T04:00:00.000Z');
+    assert.deepEqual(bound.adoption!.evidenceRefs, [accepted.id]);
+    assert.equal((await service.get('owner', run.id)).status, 'completed');
+    assert.equal(observed, 1);
+    assert.equal(turns, 3);
   } finally { await database.close(); await rm(workspace, { recursive: true, force: true }); }
 });
 
@@ -318,15 +356,15 @@ test('required-method routing view stays unknown when continuing a legacy intent
   const database = new AppDatabase(':memory:'); const views: unknown[] = [];
   const plainGoal = 'Explain a neutral definition.'; let turns = 0;
   try {
-    const service = new RunService({ deferLocalDecisions: true, database, workspaceRoot: workspace, skills: new SkillService(database),
-      plannerFactory: () => ({ plan: async task => { views.push(task.explicitlyRequiredSkillIds); return singleStepTestPlanner().plan(task); } }),
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, deferLocalDecisions: true, database, workspaceRoot: workspace, skills: new SkillService(database),
+      compiledPlan: () => ({ plan: async task => { views.push(task.explicitlyRequiredSkillIds); return singleStepTestPlanner().plan(task); } }),
       assessorFactory: approvingTestAssessor,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (!request.runId.startsWith('conversation-turn:')) return { content: 'A neutral definition.', finishReason: 'stop', toolCalls: [] };
         turns++;
         return call(`intent-${turns}`, 'resolve_conversation_turn', resolution({ effectiveGoal: plainGoal, timeRequirements: [],
           taskIntent: { deliverables: [], operation: 'answer' },
-          ...(turns > 1 ? { relation: 'continue_prior', targetGoalCandidateId: 'goal_candidate_1' } : {}),
+          ...(turns > 1 ? { relation: 'continue_prior' } : {}),
         }));
       } }),
     });
@@ -343,9 +381,9 @@ for (const legacy of [false, true]) test(`historical Result keeps its production
   const workspace = await mkdtemp(join(tmpdir(), 'historical-temporal-'));
   const database = new AppDatabase(':memory:'); let turns = 0, plans = 0;
   try {
-    const service = new RunService({ deferLocalDecisions: true, database, workspaceRoot: workspace, skills: new SkillService(database),
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, deferLocalDecisions: true, database, workspaceRoot: workspace, skills: new SkillService(database),
       clock: () => Date.parse('2026-12-14T00:00:00Z'), timeZone: 'UTC',
-      plannerFactory: () => ({ plan: async task => {
+      compiledPlan: () => ({ plan: async task => {
         plans++;
         assert.equal(task.canonicalState.intent.turnResolution!.temporalScope!.startInclusive, scope.startInclusive);
         assert.equal(task.canonicalState.intent.turnResolution!.temporalScope!.endExclusive, scope.endExclusive);
@@ -355,7 +393,7 @@ for (const legacy of [false, true]) test(`historical Result keeps its production
         if (!request.runId.startsWith('conversation-turn:')) return { content: 'The documented reporting cycle.', finishReason: 'stop', toolCalls: [] };
         turns++;
         return call(`intent-${turns}`, 'resolve_conversation_turn', resolution({ timeRequirements: [],
-          ...(turns === 1 ? { timeRequirements: [{ kind: 'interval', expression: '2026年11月', period: '2026-11' }] } : { relation: 'continue_prior', targetGoalCandidateId: 'goal_candidate_1', inputMode: { resultCandidateId: 'result_candidate_1' } }),
+          ...(turns === 1 ? { timeRequirements: [{ kind: 'interval', expression: '2026年11月', period: '2026-11' }] } : { relation: 'continue_prior', inputs: [{ id: 'result_candidate_1' }] }),
         }));
       } }),
     });

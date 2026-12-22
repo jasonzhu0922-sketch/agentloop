@@ -18,8 +18,8 @@ const runtime = await createAgentRuntime({ runtimeId: binding.runtimeId, state: 
   module: reportModule, moduleConfig: { python: resolve(process.env.REPORT_MODULE_PYTHON ?? "data/report-runtime-python/bin/python") },
   deployment: { ...binding, endpoint: "http://isolated-verification", serviceTokenEnv: "VERIFICATION_TOKEN", modelKeys: [modelKey], capabilities: ["document", "python"] },
   release: { schema: "agentloop.agentRelease/v1", agentId: binding.agentId, releaseId: binding.releaseId, module: { specifier: "candidate-source", sha256: "1".repeat(64) }, kernel: "installed-host-kernel", skills: "candidate-source", python: "existing-report-venv", executionConfig: "isolated-mock", modelKeys: [modelKey] },
-  runOptions: { computerCommandEnvironment: { REPORT_AGENT_MOCK_CONFIG: mockConfig }, computerCommandSandbox: { mode: "required", readOnlyRoots: [mockConfig] }, modelFactory: retry => providers.create(modelKey, retry), modelKeys: [modelKey], requireExplicitModel: true, planningDraftProtocol: "v2", stepCandidateControl: true,
-    assessmentMode: "model", promptLayout: "history-prefix-v1", maxPlanningTurns: 4, maxSteps: 12 },
+  runOptions: { computerCommandEnvironment: { REPORT_AGENT_MOCK_CONFIG: mockConfig }, computerCommandSandbox: { mode: "required", readOnlyRoots: [mockConfig] }, modelFactory: retry => providers.create(modelKey, retry), modelKeys: [modelKey], requireExplicitModel: true, stepCandidateControl: true,
+    assessmentMode: "advisory", promptLayout: "history-prefix-v1", maxPlanningTurns: 4, maxSteps: 12 },
   authorize: async () => {}, moduleAccess: async () => ({ skillNames: ["prepay-overdue-report"] }), maxConcurrentRuns: 1,
   attachmentToken: "unused", resourceImporter: () => ({ importForRun: async () => [] }),
 });

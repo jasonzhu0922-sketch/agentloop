@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { reportContinuation, requiredReportInput, emptyReportSources } from "../agents/report-agent/src/report-continuation.mjs";
+import { reportContinuation, requiredReportInput, emptyReportSources, reportDeliverySet } from "../agents/report-agent/src/report-continuation.mjs";
 import { inspectToolOutput } from "@zhujun/agentloop";
 
 const query = { sourceId: "chosen", operation: "report_data_call", name: "native_query", capabilityIds: ["report_data.call"] };
@@ -96,4 +96,16 @@ test("preparing Report sources permits an absent bundle and binds a supplied one
       assert.equal(action.args.at(-1), "{{input-file}}");
     }
   }
+});
+
+test("delivery membership stays with the receipt and main-only needs user authority", () => {
+  const skillName = "banned-supplier-report";
+  const members = [1,2,3].map(i => ({path: "/reports/" + i, sha256: "a".repeat(64), bytes: i}));
+  const read = (artifacts, request = {}) => reportDeliverySet({ skillName, executorId: "report", actionId: "generate",
+    userText: "仅交付主件", stdout: JSON.stringify({ schema: "report-agent.delivery/v1", skill: skillName,
+      kind: "report", status: "success", request, artifacts }) });
+  assert.deepEqual(read(members), members);
+  assert.deepEqual(read([members[0]], { mainOnlyQuote: "仅交付主件" }), [members[0]]);
+  assert.throws(() => read([members[0]], { mainOnlyQuote: "invented" }), /ungrounded/);
+  assert.throws(() => read([members[0],members[0]]), /invalid/);
 });

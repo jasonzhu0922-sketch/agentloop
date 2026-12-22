@@ -1,3 +1,6 @@
+import { withPlanFixture } from "./compiled-plan.ts";
+import { testDecisions } from "./in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../../src/runtime/work-policy.ts";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { RunService } from "../../src/runtime/run-service.ts";
@@ -13,8 +16,8 @@ export const paths = ["SKILL.md", "scripts/render_route_svg.py", "references/rou
 
 export async function seedDirectory(database: AppDatabase, workspaceRoot: string, artifactArchiveStore: FileRuntimeArchiveStore) {
   let answer = "早先的路线图已完成。";
-  const runs = new RunService({ database, workspaceRoot, artifactArchiveStore, skills: new SkillService(database),
-    plannerFactory: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, workspaceRoot, artifactArchiveStore, skills: new SkillService(database),
+    compiledPlan: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => ({ content: answer, finishReason: "stop", toolCalls: [] }) }) });
   const first = await runs.execute("owner", "请介绍自驾路线图");
   const conversationId = first.conversationId!;

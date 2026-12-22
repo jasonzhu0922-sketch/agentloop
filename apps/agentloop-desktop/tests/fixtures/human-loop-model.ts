@@ -13,7 +13,7 @@ export function humanLoopModel(requirement = selectionRequirement, onResume: (co
   const base = greetingModel(); let asked = false;
   const call = (name: string, args: unknown): ModelResponse => ({ content: '', finishReason: 'tool_calls', toolCalls: [{ id: name, name, arguments: args }] });
   return { limits: base.limits, async complete(input, signal) {
-    if (input.tools.some(tool => tool.name === 'resolve_conversation_turn')) {
+    if (input.tools.some(tool => tool.name === 'submit_first_decision' || tool.name === 'resolve_conversation_turn')) {
       const response = await base.complete(input, signal);
       return { ...response, toolCalls: response.toolCalls.map(tool => ({ ...tool, arguments: {
         ...(tool.arguments as Record<string, unknown>), mode: 'execute', effectiveGoal: '请根据用户选择回答',
@@ -24,7 +24,7 @@ export function humanLoopModel(requirement = selectionRequirement, onResume: (co
       schema: 'agentloop.planDraft/v2', shape: 'single_leaf',
       leaves: [{ key: 'answer', objective: '根据用户选择回答', role: 'deliver', targetIds: ['answer'], execution: { kind: 'conversation' } }],
     });
-    if (input.tools.some(tool => tool.name === 'submit_assessment')) return base.complete(input, signal);
+    if (input.tools.some(tool => tool.name === 'submit_review')) return base.complete(input, signal);
     if (!asked) { asked = true; assert.ok(input.tools.some(tool => tool.name === 'request_human_loop')); return call('request_human_loop', requirement); }
     onResume(input.runtimeContext?.content ?? '');
     return { content: '已收到用户回答并完成原任务。', finishReason: 'stop', toolCalls: [] };

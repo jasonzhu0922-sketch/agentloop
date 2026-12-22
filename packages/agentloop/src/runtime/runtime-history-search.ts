@@ -4,13 +4,11 @@ import { hostname } from 'node:os';
 import { ComputerExecutor } from '../computer/computer-executor.ts';
 import { runtimePersistence, type RuntimePersistence, type RuntimePersistenceInput } from '../storage/runtime-records.ts';
 import { RuntimeResultRepository } from './runtime-result-repository.ts';
-import { parseRuntimeResult, type RuntimeResultRecord } from './runtime-result.ts';
 import { AppError } from '../shared/errors.ts';
 import { HistorySearchIndex, HISTORY_SEARCH_CHARACTER_LIMIT, historySearchHash, parseHistorySearchQuery, validHistoryPath, type HistorySearchDocument, type HistorySearchQuery } from './history-search-index.ts';
 
 const RUN_BATCH = 48, FILE_BATCH = 48, FILE_BYTES = 1_000_000, ENTRY_LIMIT = 10_000;
 const TEXT_EXTENSIONS = /\.(?:txt|md|markdown|json|jsonl|csv|tsv|html?|xml|ya?ml|toml|ini|log|sql|js|mjs|cjs|ts|tsx|jsx|py|sh|css|svg)$/iu;
-const EXCLUDED = new Set(['.git', 'node_modules', '.agentloop', '.venv', 'venv', '__pycache__']);
 export interface HistorySearchHit {
   readonly sourceId: string;
   readonly metadata: HistorySearchDocument;
@@ -42,25 +40,6 @@ export class RuntimeHistorySearch {
     if (!conversation || !run) throw new AppError('FORBIDDEN', 'History search scope is no longer authorized', 403);
     if (run.status !== 'running') throw new AppError('CANCELLED', 'Run is no longer active', 409);
   }
-  private async published(runId: string): Promise<{ result: RuntimeResultRecord; title: string }[]> {
-    const run = (await this.database.records.find('runs', { id: runId, owner_user_id: this.actorUserId, conversation_id: this.conversationId }))[0];
-    if (!run || run.parent_run_id !== null) return [];
-    const entries: { result: RuntimeResultRecord; title: string }[] = [];
-    const outcome = (await this.database.records.find('run_outcomes', { run_id: runId, status: 'completed' }))[0];
-    const parse = (value: string | null | undefined) => { try { return value ? parseRuntimeResult(JSON.parse(value)) : undefined; } catch { return undefined; } };
-    const final = parse(outcome?.result_json);
-    if (final?.kind === 'run' && final.publication.status === 'published' && final.producer.runId === runId && final.ref.resultId === outcome?.result_ref)
-      entries.push({ result: final, title: run.input.slice(0, 1200) });
-    for (const plan of await this.database.records.find('plans', { run_id: runId }))
-      for (const step of await this.database.records.find('plan_steps', { plan_id: plan.id, status: 'completed' })) {
-        let result: RuntimeResultRecord | undefined;
-        try { result = parseRuntimeResult(JSON.parse(step.evidence_json ?? '{}').publishedResult); } catch { /* malformed old records remain unavailable */ }
-        if (result?.kind === 'step' && result.publication.status === 'published' && result.producer.runId === runId
-          && result.producer.planId === plan.id && result.producer.stepId === step.step_id)
-          entries.push({ result, title: `${run.input.slice(0, 600)} ${step.objective.slice(0, 600)}` });
-      }
-    return entries;
-  }
   private async inventory() {
     const paths: { path: string; fingerprint: string; bytes: number; modifiedAt: number }[] = [];
     const queue = ['']; let entries = 0, skipped = 0, failed = 0;
@@ -74,7 +53,6 @@ export class RuntimeHistorySearch {
         const handle = await fs.opendir(canonical);
         for await (const entry of handle) {
           if (++entries > ENTRY_LIMIT) break;
-          if (entry.name.startsWith('.') || EXCLUDED.has(entry.name)) { skipped++; continue; }
           const path = directory ? `${directory}/${entry.name}` : entry.name;
           if (!validHistoryPath(path) || entry.isSymbolicLink()) { skipped++; continue; }
           if (entry.isDirectory()) queue.push(path);
@@ -103,12 +81,14 @@ export class RuntimeHistorySearch {
       const stamp = historySearchHash(JSON.stringify(['v1', run.input, run.status, run.finished_at, plans.map(p => [p.id, p.version, p.updated_at]).sort()]));
       if (manifests.get(this.index.sourceId(`manifest:${run.id}`))?.fingerprint === stamp) continue;
       if (refreshedRuns >= RUN_BATCH) { pendingRuns++; continue; }
-      const published = await this.published(run.id), current = new Set(published.map(e => e.result.ref.resultId));
+      const { entries: published } = await this.results.publishedResults(this.actorUserId, this.conversationId, run.id);
+      const current = new Set(published.map(e => e.result.ref.resultId));
       for (const row of previous) {
         const m = JSON.parse(row.metadata_json) as HistorySearchDocument;
         if (m.kind === 'result' && m.runId === run.id && !current.has(m.resultId!)) await this.index.remove(row.source_id);
       }
-      for (const { result, title } of published) {
+      for (const { result, title: objective } of published) {
+        const title = result.kind === "step" ? run.input.slice(0, 600) + " " + objective : objective;
         const n = Math.min(result.payload.content.length, HISTORY_SEARCH_CHARACTER_LIMIT);
         const metadata: HistorySearchDocument = { kind: 'result', title, runId: run.id, resultId: result.ref.resultId, resultKind: result.kind as 'run' | 'step',
           version: result.payload.sha256, createdAt: result.createdAt, status: run.status, indexedCharacters: n,

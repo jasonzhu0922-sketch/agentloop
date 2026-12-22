@@ -39,6 +39,7 @@ export class StepResultCommitter {
     }
     const assessments = await this.plans.assessments(persistedPlan.id);
     const assessment = assessments.filter((item) => item.stepId === step.id).at(-1);
+    if (assessment?.assessmentMethod === "model") throw new AppError("ASSESSMENT_ERROR", "A model opinion cannot authorize publication", 409);
     const publicationIdentityDigest = stepPublicationIdentityDigest(input.evidence);
     if (assessment?.publicationIdentityDigest && assessment.publicationIdentityDigest !== publicationIdentityDigest) {
       throw new AppError("ASSESSMENT_ERROR", "Assessed candidate or delivery identity changed before Step result publication", 409, {

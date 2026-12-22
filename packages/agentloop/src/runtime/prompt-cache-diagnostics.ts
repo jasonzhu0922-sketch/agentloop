@@ -1,4 +1,4 @@
-import { isHistoryPromptLayout } from "./prompt-configuration.ts";
+import { isHistoryPromptLayout } from "./prompt-layout.ts";
 import { createHash } from "node:crypto";
 import type { RuntimePromptSections } from "./contracts.ts";
 

@@ -42,6 +42,12 @@
                     "minLength": 6,
                     "maxLength": 6
                   },
+                  "mainOnlyQuote": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "description": "仅在用户明确限定单公司报告只交付主件时引用该原话，其他情况省略。"
+                  },
                   "kind": {
                     "type": "string",
                     "enum": [
@@ -114,6 +120,12 @@
                     "type": "string",
                     "minLength": 6,
                     "maxLength": 6
+                  },
+                  "mainOnlyQuote": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "description": "仅在用户明确限定单公司报告只交付主件时引用该原话，其他情况省略。"
                   },
                   "kind": {
                     "type": "string",

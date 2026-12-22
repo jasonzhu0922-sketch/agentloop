@@ -1,3 +1,6 @@
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { fixturePlanner } from "../scripts/fixture-planner.ts";
+import { createDefaultResolver } from "@zhujun/agentloop-resolver-default";
 import assert from 'node:assert/strict';
 import { randomUUID,createHash } from 'node:crypto';
 import { mkdir,writeFile,mkdtemp,readFile } from 'node:fs/promises';
@@ -12,7 +15,7 @@ import { RuntimeRedisClient } from '../src/storage/runtime-redis-client.ts';
 import { RunService } from '../src/runtime/run-service.ts';
 import { SkillService } from '../src/skills/skill-service.ts';
 import { AppDatabase } from '../src/storage/database.ts';
-import { singleStepTestPlanner,approvingTestAssessor,TEST_MODEL_LIMITS } from '../tests/runtime-test-helpers.ts';
+import { approvingTestAssessor,TEST_MODEL_LIMITS } from '../tests/runtime-test-helpers.ts';
 import { RuntimeRecordMaintenance,FileRuntimeArchiveStore } from '../src/storage/runtime-record-maintenance.ts';
 const original=process.env.DATA_AGENT_HISTORY_TIDB_URL??process.env.DATA_AGENT_TIDB_URL!;
 const control=await connectRuntimeHistory({url:original,timeoutMs:5000});
@@ -31,7 +34,7 @@ try {
  const history=createRuntimeHistory({state,namespace,config:{...config,intervalMs:20},content:archive,onError:error=>{throw error;}});
  const catalogue=new AppDatabase(join(directory,'catalogue.sqlite'));await catalogue.ready();
  const content='name,value\nfixture,42\n',path='evidence.csv';let turns=0;
- const service=new RunService({database:state,skills:new SkillService(catalogue),workspaceRoot:workspace,plannerFactory:singleStepTestPlanner,assessorFactory:approvingTestAssessor,
+ const service=new RunService({ decisions: { resolver: createDefaultResolver(), planner: fixturePlanner(["workspace_artifact_write"]), workPolicy: HOST_WORK_POLICY },database:state,skills:new SkillService(catalogue),workspaceRoot:workspace,assessorFactory:approvingTestAssessor,
   modelFactory:()=>({limits:TEST_MODEL_LIMITS,complete:async()=>++turns===1?{content:'',finishReason:'tool_calls',toolCalls:[{id:randomUUID(),name:'computer_write_file',arguments:{path,content}}]}:{content:'Wrote support evidence; fixture value is 42.',finishReason:'stop',toolCalls:[]}})});
  const maintenance=new RuntimeRecordMaintenance({state,namespace,archive,artifacts:id=>service.processArtifacts('owner',id),artifactContent:async artifact=>(await service.readProcessArtifact('owner',artifact.runId,artifact.id)).content});
  try {

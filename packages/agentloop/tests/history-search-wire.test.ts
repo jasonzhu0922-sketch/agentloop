@@ -1,3 +1,6 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -23,8 +26,8 @@ test(`search_history schema, snippets, issued selection and native pairs survive
     const found = outputs.map((m: any) => { try { return JSON.parse(m.content ?? m.output); } catch { return undefined; } }).find((m: any) => m?.schema === 'agentloop.historySearch/v1');
     const name = bodies.length === 1 ? 'search_history' : 'resolve_conversation_turn';
     const args = bodies.length === 1 ? { query: '华东 INV_38', sourceKind: 'result' } : {
-      mode: 'execute', relation: 'refine_prior', inputMode: { resultCandidateId: found.matches[0].resultCandidateId },
-      effectiveGoal: '根据历史快照总结华东 INV_38', evidenceStrategy: 'none', sourceBinding: { mode: 'none', visibleDirectoryIds: [] }, userConstraints: [], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
+      mode: 'execute', relation: 'refine_prior', inputs: [{ id: found.matches[0].resultCandidateId }],
+      effectiveGoal: '根据历史快照总结华东 INV_38', evidenceStrategy: 'none', userConstraints: [], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
       taskIntent: { deliverables: [], operation: 'analysis' },
     };
     return new Response(JSON.stringify(protocol === 'responses'
@@ -32,9 +35,9 @@ test(`search_history schema, snippets, issued selection and native pairs survive
       : { choices: [{ finish_reason: 'tool_calls', message: { role: 'assistant', content: '', tool_calls: [{ id: `call-${bodies.length}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }] } }] }), { headers: { 'content-type': 'application/json' } });
   });
   try {
-    const service = new RunService({ database, skills: new SkillService(database), workspaceRoot: root, promptLayout, modelFactory: () => seed ? { limits: TEST_MODEL_LIMITS, complete: async () => ({ content: 'prefix '.repeat(400) + ' 华东 INV_38 amount=0 flag=false empty=null', finishReason: 'stop', toolCalls: [] }) } : model,
-      plannerFactory: () => ({ plan: async task => {
-        if (!seed) { assert.ok(task.canonicalState.intent.turnResolution?.targetResult); throw new AppError('PLANNING_ERROR', 'search wire checked', 422, { initialPlanningTechnicalFailure: true }); }
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: root, promptLayout, modelFactory: () => seed ? { limits: TEST_MODEL_LIMITS, complete: async () => ({ content: 'prefix '.repeat(400) + ' 华东 INV_38 amount=0 flag=false empty=null', finishReason: 'stop', toolCalls: [] }) } : model,
+      compiledPlan: () => ({ plan: async task => {
+        if (!seed) { assert.ok(task.canonicalState.intent.turnResolution?.inputs.flatMap(i => i.kind === "result" ? [i.result] : [])?.[0]); throw new AppError('PLANNING_ERROR', 'search wire checked', 422, { initialPlanningTechnicalFailure: true }); }
         return singleStepTestPlanner().plan(task);
       } }), assessorFactory: approvingTestAssessor,
     });
@@ -50,7 +53,9 @@ test(`search_history schema, snippets, issued selection and native pairs survive
     const prefix = (body: any) => protocol === 'chat' ? body.messages[0].content : body.instructions;
     const a = prefix(bodies[0]), b = prefix(bodies[1]); let common = 0;
     while (common < a.length && a[common] === b[common]) common++;
-    assert.ok(common > 8000);
+    assert.match(a, /Test resolver for conversation/);
+    if (promptLayout === "history-prefix-v1") assert.equal(a, b, "static instructions must be identical across discovery");
+    else assert.ok(common > a.indexOf("Test resolver for conversation") + "Test resolver for conversation".length);
     const messages = protocol === 'chat' ? bodies[1].messages : bodies[1].input;
     const outputs = messages.filter((m: any) => protocol === 'chat' ? m.role === 'tool' : m.type === 'function_call_output');
     assert.equal(outputs.length, 1);

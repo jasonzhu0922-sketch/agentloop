@@ -1,3 +1,4 @@
+import { resultCatalogVersion } from "./conversation-goals.ts";
 import { activeLeafSteps } from "../planning/plan-utils.ts";
 import type {
   ConversationFailedBoundary,
@@ -53,6 +54,8 @@ export class RuntimeConversationWorkingSetQueryService {
     readonly events: (runId: string) => Promise<readonly ConversationWorkingSetEvent[]>;
     readonly answers?: (runId: string) => Promise<readonly RuntimeHumanLoopAnswer[]>;
     readonly outcome: (runId: string) => Promise<ConversationWorkingSetOutcome | undefined>;
+    readonly publications: (run: ConversationWorkingSetRun) =>
+      ReturnType<import("./runtime-result-repository.ts").RuntimeResultRepository["publishedResults"]>;
     readonly plan: (runId: string) => Promise<ExecutionPlan | undefined>;
     readonly reusableArtifacts: (run: ConversationWorkingSetRun, events: readonly ConversationWorkingSetEvent[], plan: ExecutionPlan | undefined) => Promise<readonly ConversationReusableArtifact[]>;
     readonly artifactDirectories?: (run: ConversationWorkingSetRun) => Promise<NonNullable<ConversationWorkingSet["artifactDirectories"]>>;
@@ -72,6 +75,7 @@ export class RuntimeConversationWorkingSetQueryService {
     readonly runIds: readonly string[];
     /** The caller pages the returned cards; default working sets remain bounded. */
     readonly allResultCards?: boolean;
+    readonly allArtifacts?: boolean;
   }): Promise<ConversationWorkingSet | undefined> {
     const allRuns = await this.input.runs(conversationId);
     if (allRuns.length === 0) return undefined;
@@ -81,6 +85,8 @@ export class RuntimeConversationWorkingSetQueryService {
     const reusableArtifacts: ConversationReusableArtifact[] = [];
     const directories: import("../planning/contracts.ts").ConversationArtifactDirectory[] = [];
     const resultCards: RuntimeResultCard[] = [];
+    const positions = new Map(allRuns.map((run, i) => [run.id, i + 1]));
+    const versions = new Map<string, string | undefined>();
     const completedStepContexts: ConversationStepContext[] = [];
     const failedBoundaries: ConversationFailedBoundary[] = [];
     const requiredSkillIds = new Set<string>();
@@ -105,7 +111,9 @@ export class RuntimeConversationWorkingSetQueryService {
       }
       const initialResolution = this.input.turnResolution(events);
       const resolution = await this.input.canonicalTurnResolution?.(run.id) ?? initialResolution;
-      if (resolution !== undefined) resolvedIntents.push({ runId: run.id, resolution, initialTemporalInterpretation: {
+      // Keep archived outcomes, user decisions and receipts available independently
+      // of whether the old binding can still be interpreted by this Runtime.
+      if (resolution?.schema === "agentloop.conversationTurnResolution/v3") resolvedIntents.push({ runId: run.id, resolution, initialTemporalInterpretation: {
         temporalRoles: initialResolution?.temporalRoles, temporalScope: initialResolution?.temporalScope, recurringTime: initialResolution?.recurringTime,
         pendingTemporalRequirements: initialResolution?.pendingTemporalRequirements,
       } });
@@ -154,35 +162,26 @@ export class RuntimeConversationWorkingSetQueryService {
       const artifacts = await this.input.reusableArtifacts(run, events, plan);
       if (this.input.artifactDirectories) directories.push(...await this.input.artifactDirectories(run));
       reusableArtifacts.push(...artifacts);
-      const publishedRunResult = outcome?.status === "completed" ? outcome.result : undefined;
-      if ((publishedRunResult === undefined || selection?.allResultCards) && plan !== undefined) {
-        for (const step of plan.steps) {
-          const result = step.status === "completed" ? step.evidence?.publishedResult : undefined;
-          if (result === undefined || (selection?.allResultCards && result.publication.status !== "published")) continue;
-          const content = result.payload.content;
-          const summary = truncate(content, 1_200);
-          resultCards.push(createRuntimeResultCard({
-            result, goal: truncate(step.objective, 600), summary,
-            summaryTruncated: summary.length < content.replace(/\s+/g, " ").trim().length,
-            artifactPaths: artifacts.filter((artifact) => artifact.sourcePlanStepId === step.id).map((artifact) => artifact.path),
-            evidenceRefs: [`run:${run.id}`, `plan:${plan.id}`, `step:${step.id}`,
-              ...(result.publication.assessmentRef === undefined ? [] : [`assessment:${result.publication.assessmentRef}`])],
-          }));
-        }
-      }
-      if (publishedRunResult !== undefined) {
-        const content = publishedRunResult.payload.content;
+      const { entries, complete } = await this.input.publications(run);
+      const members = entries.map(({ result, title }) => {
+        const { planId, stepId } = result.producer;
+        const content = result.payload.content;
         const summary = truncate(content, 1_200);
-        resultCards.push(createRuntimeResultCard({
-          result: publishedRunResult, goal: truncate(plan?.goal ?? run.input, 600), summary,
+        return createRuntimeResultCard({
+          result, goal: truncate(result.kind === "run" ? plan?.goal ?? title : title, 600), summary,
           summaryTruncated: summary.length < content.replace(/\s+/g, " ").trim().length,
-          artifactPaths: artifacts.map((artifact) => artifact.path),
-          evidenceRefs: [`run:${run.id}`, ...(publishedRunResult.producer.planId === undefined ? [] : [`plan:${publishedRunResult.producer.planId}`])],
-        }));
-      }
+          artifactPaths: artifacts.filter(item => !stepId || item.sourcePlanStepId === stepId).map(item => item.path),
+          evidenceRefs: [`run:${run.id}`, ...(planId ? [`plan:${planId}`] : []), ...(stepId ? [`step:${stepId}`] : []),
+            ...(result.publication.assessmentRef ? [`assessment:${result.publication.assessmentRef}`] : [])],
+        });
+      });
+      if (complete) versions.set(run.id, resultCatalogVersion(members));
+      const hasReply = members.some(card => card.kind === "run");
+      resultCards.push(...members.filter(card => selection?.allResultCards || !hasReply || card.kind === "run"));
     }
 
-    const boundedArtifacts = reusableArtifacts.slice(-ARTIFACT_LIMIT);
+    const boundedArtifacts = selection?.allArtifacts ? reusableArtifacts : [...reusableArtifacts].sort((a, b) =>
+      Number(a.deliveryRole === "final") - Number(b.deliveryRole === "final")).slice(-ARTIFACT_LIMIT);
     const boundedResultCards = selection?.allResultCards ? resultCards : resultCards.slice(-RESULT_LIMIT);
     const boundedSourceSummaries = sourceSummaries.slice(-SOURCE_SUMMARY_LIMIT);
     const boundedStepContexts = completedStepContexts.slice(-STEP_CONTEXT_LIMIT);
@@ -197,13 +196,17 @@ export class RuntimeConversationWorkingSetQueryService {
     const resumeSuggestion = this.input.resumeSuggestion(activeGoal, planCursors, boundedArtifacts, failedBoundaries);
     return {
       schema: "conversation.workset/v1", conversationId, runCount: allRuns.length,
-      priorRuns: recentRuns.map((run) => ({ runId: run.id, input: run.input, status: run.status })),
+      priorRuns: recentRuns.map((run) => ({ runId: run.id, input: run.input, status: run.status,
+        position: positions.get(run.id), resultCatalogVersion: versions.get(run.id) })),
       ...(activeGoal === undefined ? {} : { activeGoal }), planCursors,
       ...(resolvedIntents.length === 0 ? {} : { resolvedIntents }), resultCards: boundedResultCards,
       ...(userDecisions.length === 0 ? {} : { userDecisions: userDecisions
         .filter(decision => !outcomeRelations.some(relation => relation.targetRunId === decision.runId)).slice(-8) }),
       reusableArtifacts: boundedArtifacts, failedBoundaries,
-      ...(directories.length ? { artifactDirectories: directories.slice(-ARTIFACT_LIMIT) } : {}),
+      directoryCounts: Object.fromEntries(recentRuns.map(run => [run.id, directories.filter(d => d.runId === run.id).length])),
+      artifactCounts: Object.fromEntries(recentRuns.map(run => [run.id,
+        reusableArtifacts.filter(item => item.runId === run.id && item.deliveryRole === "final").length])),
+      ...(directories.length ? { artifactDirectories: selection?.allArtifacts ? directories : directories.slice(-ARTIFACT_LIMIT) } : {}),
       ...(outcomeRelations.length === 0 ? {} : { outcomeRelations }),
       recommendedCapabilities: { skillIds: [...requiredSkillIds], capabilityIds: [...recommendedCapabilityIds] },
       ...(boundedSourceSummaries.length === 0 ? {} : { evidenceLedger: { schema: "conversation.evidenceLedger/v1", sourceSummaries: boundedSourceSummaries } }),

@@ -1,5 +1,5 @@
 import type { ModelInvocation, ModelMessage, PromptLayout } from "./contracts.ts";
-import { assertPromptLayout, isHistoryPromptLayout } from "./prompt-configuration.ts";
+import { assertPromptLayout, isHistoryPromptLayout } from "./prompt-layout.ts";
 import { assertModelPromptSections } from "./prompt-sections.ts";
 
 /**

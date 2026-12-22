@@ -1,4 +1,4 @@
-import type { PlanningCapability, PlanningToolSummary } from "./contracts.ts";
+import type { PlanningCapability, PlanningToolSummary, RuntimeStepExecutionBinding } from "./contracts.ts";
 import type { ToolCapability } from "../tools/tool-registry.ts";
 
 export const CAPABILITY_DEFINITIONS: readonly PlanningCapability[] = [
@@ -194,8 +194,15 @@ export function isBaseOperation(tool: Pick<PlanningToolSummary, "scopeRole" | "s
   return tool.scopeRole === "base" && tool.source === undefined;
 }
 
-export function baseOperationAvailable(tool: Pick<PlanningToolSummary, "scopeRole" | "source" | "effect">, readOnly: boolean): boolean {
-  return isBaseOperation(tool) && (!readOnly || tool.effect === "read");
+/** Scope within the grant. Without a Step this describes only ambient use.
+ * A broad catalog or optional implementation cannot establish a dependency. */
+export function baseOperationAvailable(
+  tool: Pick<PlanningToolSummary, "name" | "scopeRole" | "source" | "effect" | "capabilities">,
+  readOnly: boolean, binding?: RuntimeStepExecutionBinding,
+): boolean {
+  return isBaseOperation(tool) && (!readOnly || tool.effect === "read" ||
+    !!binding?.resolvedToolNames.includes(tool.name) && !!tool.capabilities?.some(c =>
+      c.id !== "authorized_tool_use" && binding.requiredCapabilities.includes(c.id)));
 }
 
 // Outside the base set, external operations still require a method decision.

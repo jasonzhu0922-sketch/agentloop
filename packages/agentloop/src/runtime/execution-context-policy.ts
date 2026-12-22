@@ -49,7 +49,8 @@ export function buildStepRuntimeContextSnapshot(input: {
   readonly requiresFileOutput: boolean;
   readonly readableResultIds?: ReadonlySet<string>;
   readonly conversationWorkingSet?: ConversationWorkingSet;
-  readonly priorArtifactInput?: import("../planning/contracts.ts").StepAssessmentInput["priorArtifactInput"];
+  readonly runDepth?: number;
+  readonly priorArtifactInputs?: import("../planning/contracts.ts").StepAssessmentInput["priorArtifactInputs"];
   readonly decisionLedger?: readonly RuntimeDecisionCommit[];
   readonly userAuthority?: RuntimeUserAuthorityContext;
   readonly providedAuthorityInstruction?: string;
@@ -64,6 +65,14 @@ export function buildStepRuntimeContextSnapshot(input: {
   const usesWebTools = stepHasSourceKind(input.step, "web");
   const usesVisibleDirectoryTools = stepHasSourceKind(input.step, "visible_directory");
   const usesSourceTools = stepHasSourceKind(input.step, "uploaded_source");
+  const resultBindings = runtimeResultBindingsForStep(input.plan, input.step);
+  // Discovery is complete. Exact files are supplied by priorArtifactInputs.
+  // Do not reintroduce the discovery catalog as competing execution evidence.
+  const workset = input.conversationWorkingSet;
+  // Historical user wording is provenance, never a second instruction stream.
+  // Prior answers can enter only through the admitted Result path.
+  const historicalRequests = workset?.priorRuns?.map(({ position, status, input }) => ({ position, status, input }))
+    .sort((a, b) => (a.position ?? Infinity) - (b.position ?? Infinity));
   const stepSemanticFrame = deriveStepSemanticFrame({
     step: input.step,
     plan: input.plan,
@@ -73,14 +82,12 @@ export function buildStepRuntimeContextSnapshot(input: {
     taskProfile: input.taskProfile,
     operationProfileId: input.operationProfile.id,
     requiresFileOutput: input.requiresFileOutput,
-    conversationWorkingSet: input.conversationWorkingSet,
   });
   const stepDependencyContexts = buildStepDependencyContexts(input.step, input.plan, stepSemanticFrame);
-  const resultBindings = runtimeResultBindingsForStep(input.plan, input.step);
   const hasStructuredJsonArtifactDependencies = hasStructuredJsonArtifacts(stepDependencyContexts);
-  const conversationReuseContext = buildConversationReuseContext(input.conversationWorkingSet, resultBindings,
+  const conversationReuseContext = buildConversationReuseContext(workset, resultBindings,
     input.readableResultIds);
-  const boundOutcomeConversion = boundOutcomeConversionDirective(input);
+  const boundOutcomeConversion = resultBindings.some(b => b.relation !== "dependency") ? boundOutcomeConversionDirective(input) : undefined;
   const planStepHandoffFrame = buildPlanStepHandoffFrame(input.step, input.plan, stepSemanticFrame);
   const evidenceAcquisitionDiscipline = buildEvidenceAcquisitionDiscipline({
     stepSemanticFrame,
@@ -91,7 +98,14 @@ export function buildStepRuntimeContextSnapshot(input: {
   const userAuthority = input.userAuthority === undefined ? undefined : projectUserAuthorityForPrompt(input.userAuthority, input.providedAuthorityInstruction);
   const stageInput = { scope: { runId: input.plan.runId, planId: input.plan.id,
     planVersion: input.plan.version, stepId: input.step.id, phase: "execution" }, required: [
-    { key: "priorArtifactInput", sourceId: "execution:prior-artifact", role: "input", value: input.priorArtifactInput, optional: true },
+    // This is the pre-submission snapshot. Bounded messages, Result cards and
+    // child runs cannot establish the extent of the conversation.
+    { key: "conversationHistoryScope", sourceId: "execution:conversation-history-scope", role: "facts",
+      value: workset && { priorTopLevelRuns: workset.runCount, includesCurrentRun: false,
+        ...(historicalRequests?.length && { historicalRequests }),
+        ...(input.runDepth === 0 && { currentTopLevelRunOrdinal: workset.runCount + 1 }),
+        ...(workset.priorRuns && { priorRunIndexCoverage: workset.priorRuns.length < workset.runCount ? "partial" : "complete" }) }, optional: true },
+    { key: "priorArtifactInputs", sourceId: "execution:prior-artifact", role: "input", value: input.priorArtifactInputs, optional: true },
     { key: "userAuthority", sourceId: "execution:user-authority", role: "goal", value: userAuthority, optional: true },
     { key: "currentPlanStep", sourceId: "execution:local-contract", role: "local_contract", value: {
           id: input.step.id,
@@ -143,9 +157,6 @@ export function buildStepRuntimeContextSnapshot(input: {
           ...(root.invocationMode === "named-actions" ? {} : { env: skillExecutionRootEnvName(root) }),
           readOnly: true,
         })),
-        ...(input.conversationWorkingSet?.evidenceLedger === undefined
-          ? {}
-          : { conversationEvidenceLedger: input.conversationWorkingSet.evidenceLedger }),
         ...(conversationReuseContext === undefined ? {} : { conversationReuseContext }),
         // The paired profile below owns guidance; this view retains its identity.
         operationProfile: input.systemProfileGuidanceProvided
@@ -182,7 +193,7 @@ export function buildStepRuntimeContextSnapshot(input: {
               + "maxChunks as the window size. "
               + "Do not use computer_read_file for uploaded sources; uploaded source storage "
               + "paths are not a workspace authorization surface. Do not claim complete file analysis beyond "
-              + "the summary and chunks actually inspected.",
+              + "the actual table or text coverage. For group comparisons and totals, use computer_compute_table when available immediately after extraction. The committed extraction binds the table directly. Use exact manifest field names, without reading raw rows to aggregate. Use its exact results, denominators and exclusions in the answer. Never estimate aggregates from displayed rows.",
           }
           : {}),
   } } satisfies Parameters<typeof assembleStageContext>[0];
@@ -204,7 +215,7 @@ export function buildStepRuntimeContextSnapshot(input: {
     // exact reference anchors above must not put changing decision metadata
     // before the work contract. Reordering preserves every key and reference.
     const decisionKeys = ["runtimeResultContext", "decisionWorkingSet", "loopStepFrame", "contextOrganization",
-      "userAuthority", "decisionLedger", "resolvedOperationBindings"];
+      "conversationHistoryScope", "userAuthority", "decisionLedger", "resolvedOperationBindings"];
     const decisionSet = new Set(decisionKeys);
     const ordered = Object.fromEntries([
       ...Object.entries(encoded).filter(([key]) => !decisionSet.has(key)),
@@ -279,8 +290,7 @@ function boundOutcomeConversionDirective(input: {
   const resolvedTools = new Set(stepResolvedToolNames(input.step));
   const needsArtifactAcceptance = input.step.evidenceContract?.requiredKinds.includes("artifact_acceptance") === true;
   if (
-    (input.plan.resultBindings?.length ?? 0) === 0
-    || !input.requiresFileOutput
+    !input.requiresFileOutput
     || input.taskProfile.deliverySurface !== "workspace_artifact"
     || !needsArtifactAcceptance
     || !resolvedTools.has("computer_write_file")
@@ -781,56 +791,17 @@ function buildConversationReuseContext(
   workset: ConversationWorkingSet | undefined,
   resultBindings: readonly RuntimeResultBinding[],
   readable: ReadonlySet<string> | undefined,
-):
-  | {
-      readonly schema: "agentloop.conversationReuseContext/v2";
-      readonly instruction: string;
-      readonly resultCards?: NonNullable<ConversationWorkingSet["resultCards"]>;
-      readonly historicalResultCandidates?: readonly {
-        readonly candidateId: string;
-        readonly kind: NonNullable<ConversationWorkingSet["resultCards"]>[number]["kind"];
-        readonly summary: string;
-        readonly summaryTruncated: boolean;
-        readonly characters: number;
-        readonly goal: string;
-        readonly status: "candidate_only";
-      }[];
-      readonly readableResultIds: readonly string[];
-      readonly reusableArtifacts: ConversationWorkingSet["reusableArtifacts"];
-      readonly sourceSummaries?: NonNullable<ConversationWorkingSet["evidenceLedger"]>["sourceSummaries"];
-      readonly completedStepContexts?: NonNullable<ConversationWorkingSet["completedStepContexts"]>;
-      readonly userDecisions?: ConversationWorkingSet["userDecisions"];
-    }
-  | undefined {
-  if (workset === undefined) return undefined;
-  const resultCards = workset.resultCards ?? [];
-  const boundResultIds = new Set(resultBindings.map(binding => binding.result.resultId));
-  const boundCards = resultCards.filter(card => boundResultIds.has(card.result.resultId));
-  const historicalResultCandidates = resultCards.flatMap((card, index) => boundResultIds.has(card.result.resultId) ? [] : [{
-    candidateId: `result_candidate_${index + 1}`,
-    kind: card.kind,
-    summary: card.summary,
-    summaryTruncated: card.summaryTruncated,
-    characters: card.characters,
-    goal: card.goal,
-    status: "candidate_only" as const,
-  }]);
-  const readableResultIds = [...boundResultIds].filter(id => readable?.has(id));
-  const sourceSummaries = workset.evidenceLedger?.sourceSummaries ?? [];
-  const completedStepContexts = workset.completedStepContexts ?? [];
-  const userDecisions = workset.userDecisions ?? [];
-  if (resultCards.length === 0 && workset.reusableArtifacts.length === 0 && sourceSummaries.length === 0 && completedStepContexts.length === 0 && userDecisions.length === 0) return undefined;
+) {
+  if (!workset) return;
+  const ids = new Set(resultBindings.map(binding => binding.result.resultId));
+  const resultCards = workset.resultCards?.filter(card => ids.has(card.result.resultId));
+  const decisions = workset.userDecisions;
+  if (!resultCards?.length && !decisions?.length) return;
   return {
-    schema: "agentloop.conversationReuseContext/v2",
-    instruction:
-      "Use prepared current-step Result inputs, step contexts, conversation artifacts, and source summaries before re-running equivalent acquisition. resultCards are bound inputs for this step; read omitted content only through readableResultIds. historicalResultCandidates are discovery hints, not current evidence, bindings, read coverage, or reader authorization. A prior result's source lineage is provenance, not an automatic instruction to reacquire it. Step contexts describe completed process boundaries and capability lineage only; they contain no result content and cannot substitute for a ResultBinding. Historical userDecisions describe choices in their original task only. Use them to make a required confirmation informed and concise; they never become this Run's decisionLedger or waive a Skill confirmation. Bind new subjects, periods and requested values from the current task and validate current source definitions; do not reuse old numeric answers for changed parameters.",
-    ...(userDecisions.length === 0 ? {} : { userDecisions }),
-    ...(boundCards.length === 0 ? {} : { resultCards: boundCards }),
-    ...(historicalResultCandidates.length === 0 ? {} : { historicalResultCandidates }),
-    readableResultIds,
-    reusableArtifacts: workset.reusableArtifacts,
-    ...(sourceSummaries.length === 0 ? {} : { sourceSummaries }),
-    ...(completedStepContexts.length === 0 ? {} : { completedStepContexts }),
+    schema: "agentloop.conversationReuseContext/v3",
+    ...(resultCards?.length && { resultCards, readableResultIds: [...ids].filter(id => readable?.has(id)) }),
+    ...(decisions?.length && { userDecisions: decisions,
+      instruction: "Historical choices apply only to their original task and cannot waive current confirmation." }),
   };
 }
 

@@ -31,7 +31,7 @@ test("shared Factory carries configured MCP knowledge into a reply without invok
     limits: base.limits,
     async complete(input, signal) {
       const response = await base.complete(input, signal);
-      if (input.tools.some(tool => tool.name === "resolve_conversation_turn")) {
+      if (input.tools.some(tool => tool.name === "submit_first_decision" || tool.name === "resolve_conversation_turn")) {
         const content = input.runtimeContext!.content;
         assert.match(content, /runtime_configured/);
         assert.match(content, /Archive service/);
@@ -42,7 +42,7 @@ test("shared Factory carries configured MCP knowledge into a reply without invok
         } }));
         return { ...response, toolCalls };
       }
-      if (input.tools.some(tool => tool.name === "submit_assessment")) return response;
+      if (input.tools.some(tool => tool.name === "submit_review")) return response;
       assert.ok(input.tools.some(tool => tool.name === "read_result"));
       assert.ok(!input.tools.some(tool => tool.name === "computer_write_file"), "inventory reply needs no writer");
       assert.ok(!input.tools.some(tool => tool.name.endsWith("archive_search")), "inventory knowledge does not select a search method");

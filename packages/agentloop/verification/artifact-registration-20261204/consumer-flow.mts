@@ -1,3 +1,6 @@
+import { HOST_WORK_POLICY } from "../../src/runtime/work-policy.ts";
+import { fixturePlanner } from "../../scripts/fixture-planner.ts";
+import { createDefaultResolver } from "@zhujun/agentloop-resolver-default";
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { mkdtemp, mkdir, rm, writeFile, readFile } from 'node:fs/promises';
@@ -23,8 +26,7 @@ zip.file('xl/worksheets/sheet1.xml', '<worksheet><sheetData><row><c t="inlineStr
 const content = await zip.generateAsync({ type: 'nodebuffer' });
 let runId = '', calls = 0;
 let sourcePath = '';
-const runs = new RunService({ database, workspaceRoot, skills: new SkillService(database), artifactArchiveStore: new FileRuntimeArchiveStore(join(root, 'archive')),
-  plannerFactory: () => ({ plan: async task => ({ goal: task.canonicalState.intent.userInput, selectedSkillIds: [], steps: [{ id: 'answer', objective: '给出各组织人数', dependencies: [], skillIds: [], requiredCapabilities: ['conversation_delivery'], successCriteria: [{ id: 'answer', description: '准确回答人数', source: 'task' }] }] }) }),
+const runs = new RunService({ decisions: { resolver: createDefaultResolver(), planner: fixturePlanner(), workPolicy: HOST_WORK_POLICY }, database, workspaceRoot, skills: new SkillService(database), artifactArchiveStore: new FileRuntimeArchiveStore(join(root, 'archive')),
   modelFactory: () => ({ limits: { contextWindowTokens: 1000000, maxOutputTokens: 8192 }, complete: async request => {
     runId = request.runId;
     if (++calls === 1) {

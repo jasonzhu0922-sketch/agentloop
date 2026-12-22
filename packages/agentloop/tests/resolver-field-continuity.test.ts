@@ -1,3 +1,6 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -17,21 +20,21 @@ test("an explicit calendar year is compiled once before planning", async () => {
   const goal = "查询2026年销售情况";
   let resolverCalls = 0, plannerCalls = 0;
   try {
-    const service = new RunService({ database, workspaceRoot: directory, skills: new SkillService(database),
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, workspaceRoot: directory, skills: new SkillService(database),
       timeZone: "Asia/Shanghai", clock: () => Date.parse("2026-12-07T06:21:00.095Z"),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (!request.runId.startsWith("conversation-turn:")) return { content: "已汇总。", finishReason: "stop", toolCalls: [] };
         resolverCalls++;
         if (resolverCalls === 1) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
-          mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
+          mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
           taskIntent: { deliverables: [], operation: "lookup" },
-          evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
+          evidenceStrategy: "none", userConstraints: [],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
           timeRequirements: [{ kind: 'interval', expression: "2026年", period: "2026" }],
         } }] };
         assert.fail("The complete civil-year decision should reach planning on the first attempt");
       } }),
-      plannerFactory: () => ({ plan: async task => {
+      compiledPlan: () => ({ plan: async task => {
         plannerCalls++;
         const scope = task.canonicalState.intent.turnResolution!.temporalScope!;
         assert.equal(scope.startInclusive, "2025-12-31T16:00:00.000Z");
@@ -54,15 +57,14 @@ for (const reopen of [false, true]) test(`resolver field corrections preserve th
   let database = new AppDatabase(path);
   const goal = "Summarize the supplied instrument observations for 2026年11月; preserve instrument A and source S.";
   const candidate = {
-    mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
+    mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
     taskIntent: { deliverables: [], operation: "analysis" },
-    evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-    userConstraints: ["preserve instrument A", "source S"], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+    evidenceStrategy: "none", userConstraints: ["preserve instrument A", "source S"], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
     timeRequirements: [{ kind: "calendar_day", expression: "2026年11月" }],
   };
   let resolverCalls = 0, plannerCalls = 0, executionCalls = 0;
   const requests: ModelInvocation[] = [];
-  const createService = () => new RunService({ database, workspaceRoot: directory, skills: new SkillService(database),
+  const createService = () => withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, workspaceRoot: directory, skills: new SkillService(database),
     timeZone: "Asia/Shanghai", clock: () => Date.parse("2026-12-06T12:00:00Z"), promptLayout: "history-prefix-v1",
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       if (request.runId.startsWith("conversation-turn:")) {
@@ -74,14 +76,14 @@ for (const reopen of [false, true]) test(`resolver field corrections preserve th
         assert.deepEqual({ ...draft.candidate, timeRequirements: candidate.timeRequirements }, candidate);
         assert.deepEqual(draft.diagnostics.map((d: any) => d.pointer), ["/timeRequirements/0"]);
         return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `fix-${resolverCalls}`, name: "submit_conversation_turn_correction", arguments: {
-          edits: [{ pointer: "/timeRequirements/0", value: { expression: "2026年11月", period: "2026-11", kind: resolverCalls < (reopen ? 4 : 3) ? "invalid_kind_" + resolverCalls : "interval" } }],
+          edits: [{ pointer: "/timeRequirements/0", value: { expression: "2026年11月", period: "2026-11", kind: reopen ? "invalid_kind_" + resolverCalls : "interval" } }],
         } }] };
       }
       executionCalls++;
       assert.match(request.runtimeContext!.content, /instrument A/);
       return { content: "Instrument A, source S: the supplied observation is 42 for 2026年11月.", finishReason: "stop", toolCalls: [] };
     } }),
-    plannerFactory: () => ({ plan: async task => {
+    compiledPlan: () => ({ plan: async task => {
       plannerCalls++;
       const resolved = task.canonicalState.intent.turnResolution!;
       assert.equal(resolved.effectiveGoal, goal);
@@ -105,14 +107,14 @@ for (const reopen of [false, true]) test(`resolver field corrections preserve th
       assert.ok(resolverCheckpointFromEvents(events, rejected.data.resolverBasis));
       assert.equal(resolverCheckpointFromEvents(events, "changed-authority"), undefined);
       assert.equal((await service.get("owner", run.id)).status, "failed");
-      assert.equal(resolverCalls, 3);
+      assert.equal(resolverCalls, 2);
       assert.equal(plannerCalls, 0);
       assert.equal(executionCalls, 0);
       return;
     }
     assert.equal(run.status, "completed", JSON.stringify((await service.events("owner", run.id)).filter(e => /failed/.test(e.type))));
     assert.match(run.output!, /42/);
-    assert.equal(resolverCalls, 3); assert.equal(plannerCalls, 1); assert.equal(executionCalls, 1);
+    assert.equal(resolverCalls, 2); assert.equal(plannerCalls, 1); assert.equal(executionCalls, 1);
     const events = await service.events("owner", run.id);
     assert.ok(events.every(event => !Object.hasOwn(event.data, "privateResolverDraft")));
     if (!reopen) assert.equal(await service.currentHumanLoop("owner", run.id), undefined);
@@ -128,7 +130,7 @@ for (const reopen of [false, true]) test(`resolver field corrections preserve th
       for (const layout of ["stable-prefix-v1", "history-prefix-v1"] as const) for (const Model of [OpenAICompatibleModel, ResponsesModel]) {
         const adapter = new Model({ baseUrl: "https://resolver-continuity.example.test/v1", apiKey: "fixture", model: "fixture",
           contextWindowTokens: 128000, maxOutputTokens: 4096, maxAttempts: 1, promptLayout: layout });
-        for (const request of requests.slice(1)) await adapter.complete({ ...request, promptLayout: layout });
+        for (const request of requests) await adapter.complete({ ...request, promptLayout: layout });
         const [first, second] = wires.slice(-2);
         const isResponses = Model === ResponsesModel;
         const items = second.input ?? second.messages;
@@ -140,7 +142,7 @@ for (const reopen of [false, true]) test(`resolver field corrections preserve th
         assert.equal(secondHead.slice(0, stableEnd), firstHead.slice(0, stableEnd));
         assert.doesNotMatch(firstHead.slice(0, stableEnd), /resolverDraft|candidateRevision|calendar_month alignment/);
         if (layout === "history-prefix-v1") assert.equal(secondHead, firstHead);
-        assert.deepEqual(first.tools, second.tools);
+        assert.equal((second.tools[0].function ?? second.tools[0]).name, "submit_conversation_turn_correction");
         assert.match(JSON.stringify(second), /resolverDraft/);
         if (layout === "history-prefix-v1") {
           assert.ok(["system", "developer"].includes(items.at(-1).role));

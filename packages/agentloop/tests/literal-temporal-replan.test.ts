@@ -1,3 +1,6 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import { registeredTestTools } from "./registered-runtime-tools.ts";
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -148,8 +151,8 @@ for (const invalid of [false, true]) test(`resolver literal reaches planning onl
   t.after(async () => { await database.close(); await rm(root, { recursive: true, force: true }); });
   const goal = 'Explain observations on 2025年1月2日.';
   let calls = 0, plans = 0;
-  const runs = new RunService({ database, skills: new SkillService(database), workspaceRoot: root, timeZone: clock.timeZone, clock: () => Date.parse(clock.anchorDateTimeIso),
-    plannerFactory: () => ({ plan: async input => {
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: root, timeZone: clock.timeZone, clock: () => Date.parse(clock.anchorDateTimeIso),
+    compiledPlan: () => ({ plan: async input => {
       plans++;
       assert.equal(calls, invalid ? 2 : 1);
       assert.equal(input.canonicalState.intent.turnResolution?.temporalScope?.startInclusive, '2025-01-01T16:00:00.000Z');
@@ -161,9 +164,9 @@ for (const invalid of [false, true]) test(`resolver literal reaches planning onl
       if (!request.runId.startsWith('conversation-turn:')) return { content: 'Observations explained.', finishReason: 'stop', toolCalls: [] };
       calls++;
       if (calls === 1) return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'intent', name: 'resolve_conversation_turn', arguments: {
-        mode: 'execute', relation: 'new_goal', inputMode: 'none', effectiveGoal: goal,
+        mode: 'execute', relation: 'new_goal', inputs: [], effectiveGoal: goal,
         taskIntent: { deliverables: [], operation: 'lookup' },
-        evidenceStrategy: 'none', sourceBinding: { mode: 'none', visibleDirectoryIds: [] }, userConstraints: [], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
+        evidenceStrategy: 'none', userConstraints: [], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
         timeRequirements: [{ kind: 'interval', expression: '2025年1月2日', period: invalid ? '2025-02-30' : '2025-01-02' }],
       } }] };
       assert.equal(request.tools[0].name, 'submit_conversation_turn_correction');
@@ -201,8 +204,8 @@ for (const mode of ['approve', 'result-reject', 'cancel', 'stale', 'commit-failu
       }
       return update(table, where, change);
     };
-    const runs = new RunService({ database, skills, workspaceRoot: root, assessmentMode: 'model', maxSteps: 4,
-      timeZone: clock.timeZone, clock: () => Date.parse(clock.anchorDateTimeIso), plannerFactory: singleStepTestPlanner,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills, workspaceRoot: root, assessmentMode: 'advisory', maxSteps: 4,
+      timeZone: clock.timeZone, clock: () => Date.parse(clock.anchorDateTimeIso), compiledPlan: singleStepTestPlanner,
       assessorFactory: () => ({ assess: async input => {
         assessments++;
         const result = await approvingTestAssessor().assess(input);
@@ -216,9 +219,9 @@ for (const mode of ['approve', 'result-reject', 'cancel', 'stale', 'commit-failu
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.tools[0]?.name === 'resolve_conversation_turn') return { content: '', finishReason: 'tool_calls', toolCalls: [{
           id: 'intent', name: 'resolve_conversation_turn', arguments: {
-            mode: 'execute', relation: 'new_goal', inputMode: 'none', effectiveGoal: goal, evidenceStrategy: 'none',
+            mode: 'execute', relation: 'new_goal', inputs: [], effectiveGoal: goal, evidenceStrategy: 'none',
             taskIntent: { deliverables: [], operation: 'answer' },
-            sourceBinding: { mode: 'none', visibleDirectoryIds: [] }, userConstraints: [], memoryAction: 'none', memoryIntents: [],
+            userConstraints: [], memoryAction: 'none', memoryIntents: [],
             requiredCapabilityReferences: [], timeRequirements: [{ kind: 'interval', expression: '2026年12月', period: '2026-12' }],
           },
         }] };

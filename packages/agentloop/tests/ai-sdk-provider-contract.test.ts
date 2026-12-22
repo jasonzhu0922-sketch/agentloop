@@ -96,6 +96,37 @@ test("ordinary content mentioning protocol names does not cause raw capture", as
   } finally { globalThis.fetch = previous; }
 });
 
+for (const externalSink of [false, true]) test("Responses " + (externalSink ? "streamComplete" : "complete") + " preserves missing controls without hidden replay or false emission receipts", async () => {
+  const previous = globalThis.fetch;
+  let requests = 0, retries = 0, callbacks = 0, captures = 0;
+  const text = "Hello!";
+  globalThis.fetch = async () => {
+    requests++;
+    return response(sse(
+      { type: "response.output_text.delta", delta: text },
+      { type: "response.completed", response: { id: "plain-response", status: "completed",
+        output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text }] }] } },
+    ));
+  };
+  try {
+    const model = new ResponsesModel({ ...settings, maxAttempts: 3, onRetry: () => { retries++; },
+      streamRawCaptureWriter: async () => { captures++; throw Error("ordinary internal SSE is not anomalous"); } });
+    const request = { ...invocation, phase: "planning" as const, toolChoice: "required" as const };
+    const result = externalSink ? await model.streamComplete(request, () => { callbacks++; }) : await model.complete(request);
+    assert.equal(requests, 1);
+    assert.equal(retries, 0);
+    assert.equal(result.content, text);
+    assert.deepEqual(result.toolCalls, []);
+    assert.equal(result.finishReason, "stop");
+    assert.equal(result.streamReceipt?.sinkEmissionObserved, externalSink);
+    assert.equal(result.performanceTiming?.sinkCallbackCount, externalSink ? 1 : 0);
+    assert.equal(callbacks, externalSink ? 1 : 0);
+    assert.deepEqual(result.streamReceipt?.observedDeltaFields, ["content"]);
+    assert.deepEqual(result.streamReceipt?.anomalyReasons, []);
+    assert.equal(captures, 0);
+  } finally { globalThis.fetch = previous; }
+});
+
 test("SDK migration preserves opaque Responses schemas including constraints OpenAI would remove", async () => {
   const previous = globalThis.fetch;
   const schema = { type: "object", propertyNames: true, properties: { q: { type: "string", pattern: "^(?!bad).*$" } }, required: ["q"], additionalProperties: false };
@@ -202,6 +233,7 @@ test("unknown response events retain raw evidence while SDK decodes known conten
   const previous = globalThis.fetch;
   const raw = sse(
     { type: "response.future_unknown_event", delta: "uninterpreted" },
+    { type: "response.reasoning_text.delta", delta: null },
     { type: "response.output_text.delta", delta: "known" },
     { type: "response.completed", response: { status: "completed", output_text: "known" } },
   );
@@ -214,10 +246,51 @@ test("unknown response events retain raw evidence while SDK decodes known conten
         rawBytes: input.rawBytes, rawSha256: input.rawSha256, truncated: input.truncated };
     } }).streamComplete(invocation, () => undefined);
     assert.equal(result.content, "known");
-    assert.equal(result.streamReceipt?.unrecognizedJsonEventCount, 1);
+    assert.equal(result.streamReceipt?.unrecognizedJsonEventCount, 2);
+    assert.equal(result.performanceTiming?.requestToFirstReasoningDeltaMs, undefined);
     assert.ok(result.streamReceipt?.anomalyReasons.includes("unrecognized_json_event"));
     assert.equal(Buffer.from(captured.rawSse).toString(), raw);
   } finally { globalThis.fetch = previous; }
+});
+
+test("Responses measures Bailian reasoning activity without projecting its text or losing the native tool call", async t => {
+  const reasoningText = "provider reasoning fixture";
+  const reasoning = { item_id: "reasoning-1", output_index: 0, content_index: 0 };
+  const tool = { id: "function-1", type: "function_call", call_id: "call-1", name: "lookup", arguments: '{"q":"evidence"}' };
+  const raw = sse(
+    { type: "response.created", response: { id: "bailian-response" } },
+    { type: "response.output_item.added", output_index: 0, item: { id: reasoning.item_id, type: "reasoning", summary: [] } },
+    { type: "response.reasoning_text.delta", ...reasoning, delta: reasoningText },
+    { type: "response.reasoning_text.done", ...reasoning, text: reasoningText },
+    { type: "response.output_item.added", output_index: 1, item: { ...tool, arguments: "" } },
+    { type: "response.function_call_arguments.delta", item_id: tool.id, output_index: 1, delta: tool.arguments },
+    { type: "response.function_call_arguments.done", item_id: tool.id, output_index: 1, arguments: tool.arguments },
+    { type: "response.output_item.done", output_index: 1, item: tool },
+    { type: "response.completed", response: { id: "bailian-response", status: "completed", output: [
+      { id: reasoning.item_id, type: "reasoning", summary: [], content: [{ type: "reasoning_text", text: reasoningText }] },
+      tool,
+    ], usage: { input_tokens: 2048, input_tokens_details: { cached_tokens: 1024 }, output_tokens: 64 } } },
+  );
+  let captures = 0;
+  t.mock.method(globalThis, "fetch", async () => response(raw));
+  const model = new ResponsesModel({ ...settings, reasoningVisibility: "hidden", streamRawCaptureWriter: async () => {
+    captures += 1;
+    throw new Error("expected no anomalous raw capture");
+  } });
+  const events: ModelStreamEvent[] = [];
+  const result = await model.streamComplete(invocation, event => { events.push(event); });
+  assert.equal(result.streamReceipt?.unrecognizedJsonEventCount, 0);
+  assert.deepEqual(result.streamReceipt?.anomalyReasons, []);
+  assert.deepEqual(result.streamReceipt?.observedDeltaFields, ["reasoning_content", "tool_calls"]);
+  const firstReasoningMs = result.performanceTiming?.requestToFirstReasoningDeltaMs;
+  assert.ok(typeof firstReasoningMs === "number" && firstReasoningMs >= 0);
+  assert.equal(captures, 0);
+  assert.equal(JSON.stringify({ events, result }).includes(reasoningText), false);
+  assert.equal(result.reasoningContent, undefined);
+  assert.equal(result.finishReason, "tool_calls");
+  assert.deepEqual(result.toolCalls, [{ id: "call-1", name: "lookup", arguments: { q: "evidence" } }]);
+  assert.equal(events.filter(event => event.type === "tool_call_ready").length, 1);
+  assert.equal(result.usage?.cacheReadInputTokens, 1024);
 });
 
 test("post-stream continuation rejection preserves its error and original stream receipt", async () => {
@@ -341,6 +414,32 @@ test('portable Responses reasoning and a summary survive the transport for a cus
   });
   await sdkRegistry('openai-compatible', { protocol: 'responses', reasoning: 'medium', reasoningSummary: 'auto' }).create().complete({ ...invocation, tools: [] });
   assert.deepEqual(sent.reasoning, { effort: 'medium', summary: 'auto' });
+});
+
+test("Bailian thinking configuration reaches the final Responses body for JSON and SSE", async t => {
+  let sent: Record<string, unknown> = {};
+  t.mock.method(globalThis, "fetch", async (url: URL | string, init: RequestInit) => {
+    assert.match(String(url), /\/responses$/u);
+    sent = JSON.parse(String(init.body));
+    const terminal = { status: "completed", output_text: "OK" };
+    return sent.stream ? response(sse({ type: "response.completed", response: terminal }))
+      : new Response(JSON.stringify(terminal), { headers: { "content-type": "application/json" } });
+  });
+  for (const stream of [false, true]) {
+    for (const enableThinking of [false, true, undefined]) {
+      const model = sdkRegistry("openai-compatible", { protocol: "responses", ...(enableThinking === undefined ? {} : { enableThinking }) }).create();
+      const result = stream ? await model.streamComplete!({ ...invocation, tools: [] }, () => undefined)
+        : await model.complete({ ...invocation, tools: [] });
+      assert.equal(result.content, "OK");
+      assert.equal(Object.hasOwn(sent, "enable_thinking"), enableThinking !== undefined);
+      assert.equal(sent.enable_thinking, enableThinking);
+      assert.equal(Object.hasOwn(sent, "enableThinking"), false);
+    }
+  }
+  // A configured vendor wire parameter remains authoritative.
+  await sdkRegistry("openai-compatible", { protocol: "responses", enableThinking: false, enable_thinking: true })
+    .create().complete({ ...invocation, tools: [] });
+  assert.equal(sent.enable_thinking, true);
 });
 
 for (const kind of ['alibaba', 'deepseek']) test(`${kind} SDK streaming preserves Runtime tool schemas, call identity and matching results`, async t => {

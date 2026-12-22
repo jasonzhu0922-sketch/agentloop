@@ -1,13 +1,15 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { promises as fs } from "node:fs";
 import { registeredTestTools } from "./registered-runtime-tools.ts";
 import { readLoopStepFrame } from "./fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ComputerExecutor } from "../src/computer/computer-executor.ts";
 import { admitPlan } from "../src/planning/admission.ts";
-import { ModelStepAssessor } from "../src/planning/assessor.ts";
 import { runAgentLoop } from "../src/runtime/agent-loop.ts";
 import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
 import { ContextAssembler } from "../src/runtime/context-assembler.ts";
@@ -622,11 +624,11 @@ test("RunService gives every successful Tool Action a persisted ref and emits it
       execute: async () => ({ schema: "example.values/v1", values: [3, 5, 8] }),
     };
     let calls = 0;
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills,
       tools: [tool],
-      plannerFactory: () => singleStepTestPlanner(),
+      compiledPlan: () => singleStepTestPlanner(),
       assessorFactory: () => ({
         assess: async (input) => ({
           id: "assessment",
@@ -634,7 +636,7 @@ test("RunService gives every successful Tool Action a persisted ref and emits it
           stepId: input.step.id,
           attempt: input.attempt,
           assessmentProfile: input.assessmentProfile,
-          assessmentMethod: "model" as const,
+          assessmentMethod: "rule" as const,
           approved: true,
           criteria: input.step.successCriteria.map((criterion) => ({ criterionId: criterion.id, satisfied: true, evidenceRefs: ["values-1"] })),
           skills: [],
@@ -705,11 +707,11 @@ test("authority-loss reconciliation aborts the active Tool executor", async () =
         });
       },
     };
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills,
       tools: [tool],
-      plannerFactory: () => singleStepTestPlanner(),
+      compiledPlan: () => singleStepTestPlanner(),
       modelFactory: () => ({
         limits: { contextWindowTokens: 64_000, maxOutputTokens: 4_096 },
         complete: async () => ({
@@ -766,7 +768,7 @@ test("checkpoint continuation preserves the parent Run's connector selections", 
         });
       },
     };
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills,
       tools: [tool],
@@ -779,7 +781,7 @@ test("checkpoint continuation preserves the parent Run's connector selections", 
           return [];
         },
       },
-      plannerFactory: () => singleStepTestPlanner(),
+      compiledPlan: () => singleStepTestPlanner(),
       modelFactory: () => ({
         limits: { contextWindowTokens: 64_000, maxOutputTokens: 4_096 },
         complete: async () => {
@@ -832,15 +834,15 @@ test("RunService records read_result as an audited observation without publishin
       execute: async () => ({ schema: "example.values/v1", values: [3, 5, 8] }),
     };
     let calls = 0;
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills,
       tools: [sourceTool],
-      plannerFactory: () => singleStepTestPlanner(),
+      compiledPlan: () => singleStepTestPlanner(),
       assessorFactory: () => ({
         assess: async (input) => ({
           id: "assessment", planId: input.planId, stepId: input.step.id, attempt: input.attempt,
-          assessmentProfile: input.assessmentProfile, assessmentMethod: "model" as const, approved: true,
+          assessmentProfile: input.assessmentProfile, assessmentMethod: "rule" as const, approved: true,
           criteria: input.step.successCriteria.map((criterion) => ({ criterionId: criterion.id, satisfied: true, evidenceRefs: ["produce"] })),
           skills: [], evidenceDigest: "result-read", feedback: "approved", createdAt: Date.now(),
         }),
@@ -988,11 +990,11 @@ test("an assessed Step result becomes the next Step's formal readable input", as
     let dependencyResultId = "";
     let consumed = false;
     let fabricatedDependencyCandidateRejected = false;
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills,
-      assessmentMode: "model",
-      plannerFactory: () => ({
+      assessmentMode: "advisory",
+      compiledPlan: () => ({
         plan: async (task) => ({
           schema: "agentloop.outcomePlan/v2",
           shape: "fact_then_produce",
@@ -1031,7 +1033,7 @@ test("an assessed Step result becomes the next Step's formal readable input", as
           stepId: input.step.id,
           attempt: input.attempt,
           assessmentProfile: input.assessmentProfile,
-          assessmentMethod: "model" as const,
+          assessmentMethod: "rule" as const,
           approved: !input.evidence.candidateOutput.includes("969"),
           criteria: input.step.successCriteria.map((criterion) => ({
             criterionId: criterion.id,
@@ -1101,9 +1103,9 @@ test("original command rows flow through assessed fact Result and ResultBinding 
     const scopes: string[] = [];
     let commandResultId = "";
     let dependencyResultId = "";
-    const runs = new RunService({ database, skills: new SkillService(database), workspaceRoot: workspace,
-      computerExecutableAliases: { "trusted-node": process.execPath }, maxSteps: 5, assessmentMode: "model",
-      plannerFactory: () => ({ async plan(task) { return {
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: workspace,
+      computerExecutableAliases: { "trusted-node": process.execPath }, maxSteps: 5, assessmentMode: "advisory",
+      compiledPlan: () => ({ async plan(task) { return {
         schema: "agentloop.outcomePlan/v2", shape: "fact_then_produce", goal: task.canonicalState.intent.userInput,
         selectedSkillIds: [], selectedSkillRoles: [], steps: [
           { id: "collect-months", role: "fact_acquisition", objective: "Publish the requested monthly facts for downstream consumption.",
@@ -1114,17 +1116,14 @@ test("original command rows flow through assessed fact Result and ResultBinding 
             successCriteria: [{ id: "answer", description: "List both monthly amounts in the reply.", source: "planner" }] },
         ],
       }; } }),
-      assessorFactory: model => new ModelStepAssessor(model),
       modelFactory: () => ({ limits: { contextWindowTokens: 64000, maxOutputTokens: 4096 }, async complete(request) {
         const context = request.runtimeContext?.content ?? "";
         if (request.phase === "assessment") {
           const view = JSON.parse(context.match(/<assessment_context source="server">\n([^\n]+)\n/)![1]!).resultContext;
           scopes.push(view.responsibility.scope);
           for (const row of rows) assert.ok(view.result.output.includes(String(row.amount)));
-          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "assess", name: "submit_assessment", arguments: {
-            criteria: view.semanticRequirements.map(() => ({ satisfied: true, rationale: "The selected result contains the requested amounts.",
-              contractCheck: { status: "valid", rationale: "The result answers the user's requested monthly amounts." } })),
-            feedback: "", repairPrerequisite: "existing_evidence",
+          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "assess", name: "submit_review", arguments: {
+            findings: [],
           } }] };
         }
         const read = request.messages.findLast(message => message.role === "tool" && message.name === "read_result");
@@ -1160,7 +1159,7 @@ test("original command rows flow through assessed fact Result and ResultBinding 
     });
     const run = await runs.execute(owner.user.id, "Read the prepared monthly series and list each month's amount.");
     assert.equal(run.status, "completed", JSON.stringify((await runs.events(owner.user.id, run.id)).filter(event => /failed|rejected/.test(event.type))));
-    assert.deepEqual(scopes, ["fact_result", "user_delivery"]);
+    assert.deepEqual(scopes, ["user_delivery"]);
     for (const row of rows) assert.ok(run.output?.includes(String(row.amount)));
     const plan = await new PlanRepository(database).getByRun(run.id);
     const facts = plan.steps.find(step => step.id === "collect-months")!.evidence!.publishedResult!;

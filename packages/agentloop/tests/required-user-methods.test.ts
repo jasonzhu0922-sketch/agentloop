@@ -1,3 +1,7 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { conversationDecisionToolName } from "./runtime-test-helpers.ts";
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -18,8 +22,8 @@ for(const method of ['open','fixed'] as const)test(`explicit user methods are Ru
   let reads=0,sums=0,earlyCandidate=false,assessments=0;
   let priorResult:any,priorRunId:string|undefined,priorGoalInput=goal,followupInput='Explain the same result again.';
   try{
-    const runs=new RunService({database,workspaceRoot:root,skills:new SkillService(database),assessmentMode:'model',maxSteps:8,
-      ...(method==='fixed'?{plannerFactory:()=>({plan:async()=>({goal,selectedSkillIds:[],steps:[{id:'answer',objective:goal,role:'deliver' as const,
+    const runs=withPlanFixture({ decisions: { ...testDecisions, workPolicy: method === "fixed" ? HOST_WORK_POLICY : testDecisions.workPolicy },database,workspaceRoot:root,skills:new SkillService(database),assessmentMode:'advisory',maxSteps:8,
+      ...(method==='fixed'?{compiledPlan:()=>({plan:async()=>({goal,selectedSkillIds:[],steps:[{id:'answer',objective:goal,role:'deliver' as const,
         dependencies:[],skillIds:[],requiredCapabilities:['conversation_delivery'],targetIds:['answer'],successCriteria:[{id:'answer',source:'task' as const,description:goal}]}]})})}:{}),
       tools:[{name:'lookup_value',description:'Read an observed value',effect:'read',replaySafe:true,inputSchema:{type:'object',properties:{}},parse:value=>value,
         execute:async()=>({value:42,reads:++reads})},
@@ -34,25 +38,31 @@ for(const method of ['open','fixed'] as const)test(`explicit user methods are Ru
           let resultCandidateId:string|undefined;
           if(priorResult){
             const context=JSON.parse(request.runtimeContext!.content.split('\n')[1]);
-            const workset=context.conversationWorkingSet;
             const prior=context.priorGoalCandidates.find((item:any)=>item.input===priorGoalInput);
             if(!prior)return call('read_conversation_history',{view:'runs'});
-            const selected=workset.reusableResultCandidates.find((item:any)=>item.goalCandidateId===prior.candidateId);
+            const selected=context.inputCandidates.find((item:any)=>item.goal===prior.candidateId && item.kind==="run_reply");
             if(!selected)return call('read_conversation_history',{view:'results',goalCandidateId:prior.candidateId});
             const inspected=request.messages.some(message=>message.role==='tool'&&message.name==='read_conversation_history'
-              && JSON.parse(message.content).view==='result'&&JSON.parse(message.content).resultCandidateId===selected.inputMode.resultCandidateId);
-            if(!inspected)return call('read_conversation_history',{view:'result',resultCandidateId:selected.inputMode.resultCandidateId});
-            resultCandidateId=selected.inputMode.resultCandidateId;
+              && JSON.parse(message.content).view==='result'&&JSON.parse(message.content).resultCandidateId===selected.id);
+            if(!inspected)return call('read_conversation_history',{view:'result',resultCandidateId:selected.id});
+            resultCandidateId=selected.id;
           }
-          return call('resolve_conversation_turn',{
-          mode:'execute',relation:priorResult?'continue_prior':'new_goal',inputMode:resultCandidateId?{resultCandidateId}:'none',effectiveGoal:priorResult?followupInput:goal,
-          evidenceStrategy:'none',sourceBinding:{mode:'none',visibleDirectoryIds:[]},
-          userConstraints:['Use lookup_value and total_numbers'],memoryAction:'none',memoryIntents:[],
+          return call(conversationDecisionToolName(request),{
+          mode:'execute',relation:priorResult?'continue_prior':'new_goal',inputs:resultCandidateId?[{id:resultCandidateId}]:[],effectiveGoal:priorResult?followupInput:goal,
+          evidenceStrategy:'none',userConstraints:['Use lookup_value and total_numbers'],memoryAction:'none',memoryIntents:[],
           requiredCapabilityReferences:priorResult?[]:[{kind:'tool',reference:'lookup_value'},{kind:'tool',reference:'total_numbers'}],
           taskIntent:{ deliverables: [], operation:'analysis' },
         });
         }
-        assert.ok(request.tools.some(tool=>tool.name==='total_numbers'),'user-selected method remains available under a fixed graph');
+        if (request.tools[0]?.name === 'select_methods') return call('select_methods', { skillIds: ['unavailable'] });
+        if (priorResult) {
+          assert.ok(!request.tools.some(tool => tool.name === 'lookup_value' || tool.name === 'total_numbers'),
+            'consuming a published result does not renew the producer’s operations');
+          assert.ok(request.runtimeContext?.boundResults?.entries.some(entry => entry.integrity === 'verified' && entry.complete),
+            'the selected published result remains available in full');
+        } else {
+          assert.ok(request.tools.some(tool=>tool.name==='total_numbers'),'user-selected method remains available under a fixed graph');
+        }
         if(!reads)return call('lookup_value',{});
         if(!earlyCandidate){earlyCandidate=true;return {content:'The result is 43.',finishReason:'stop',toolCalls:[]};}
         if(!sums)return call('total_numbers',{a:42,b:1});
@@ -67,9 +77,18 @@ for(const method of ['open','fixed'] as const)test(`explicit user methods are Ru
     if(method==='open'){
       let previous=run;
       for(const question of ['Explain the same result again.','Explain that result once more.']){
+        if (previous !== run) await new SkillService(database).create('owner', {
+          name: 'analysis', description: 'Explain a result', instructions: 'Additional analysis guidance',
+        });
         const {plan}=await runs.plan('owner',previous.id);
         priorResult=plan.steps.find(step=>step.status==='completed')!.evidence!.publishedResult!.ref;priorRunId=previous.id;followupInput=question;
         const followup=await runs.executeConversation('owner',question,{conversationId:run.conversationId});
+        if (previous !== run) {
+          const trace = await runs.events('owner', followup.id);
+          assert.equal(trace.filter(e => e.type === 'planning.draft.rejected').length, 2);
+          assert.ok(trace.some(e => e.type === 'planning.methods.deferred' && e.data.next === 'prepare_bound_results'));
+          assert.ok(!trace.some(e => e.type === 'run.waiting_user'));
+        }
         assert.equal(followup.status,'completed',JSON.stringify((await runs.events('owner',followup.id)).filter(e=>/failed|rejected/.test(e.type))));
         assert.equal(reads,1,'verified bound Results carry method receipts through multiple Run generations');assert.equal(sums,1);
         const {plan:consumerPlan}=await runs.plan('owner',followup.id), consumer=consumerPlan.steps.find(step=>step.status==='completed')!;

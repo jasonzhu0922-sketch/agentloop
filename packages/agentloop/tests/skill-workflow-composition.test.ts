@@ -1,3 +1,4 @@
+import { testPlanner } from "./fixtures/in-memory-decisions.ts";
 import { registeredTestTools } from "./registered-runtime-tools.ts";
 import { planningCapabilitiesFromTools } from "../src/planning/step-execution-binding.ts";
 import assert from "node:assert/strict";
@@ -9,7 +10,7 @@ import { discoverSkillDirectory } from "../src/skills/skill-directory.ts";
 import type { PrivateSkill } from "../src/skills/skill-service.ts";
 import { inspectSkillPackage } from "../src/skills/skill-package.ts";
 import { planningCapabilitiesFromSkills, } from "../src/planning/step-execution-binding.ts";
-import { ModelPlanner, compilePlanDraft } from "../src/planning/planner.ts";
+import { GraphDecisionRuntime, compilePlanDraft } from "../src/planning/planner.ts";
 import { admitPlan } from "../src/planning/admission.ts";
 import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
 import { understandTask } from "../src/runtime/task-intent.ts";
@@ -63,7 +64,7 @@ for (const pipeline of [false, true]) test(`selected source workflow and real PP
   const producer = { key: "deck", objective: task.canonicalState.intent.userInput, role: "produce" as const, targetIds: ["deck"],
     execution: { kind: "skills" as const, bindings: [binding("presentation"), ...(!pipeline ? [binding(workflow.id)] : [])],
       additionalCapabilityIds: ["workspace_artifact_write", ...(!pipeline ? ["web_research"] : [])] } };
-  const proposal = await new ModelPlanner({ limits: TEST_MODEL_LIMITS, complete: async request => {
+  const proposal = await new GraphDecisionRuntime(testPlanner, { limits: TEST_MODEL_LIMITS, complete: async request => {
     calls++;
     assert.equal((request.tools[0]!.inputSchema as any).properties.schema.const, "agentloop.planDraft/v2");
     return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "compose", name: "submit_outcome_plan", arguments: {

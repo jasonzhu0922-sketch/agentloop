@@ -1,3 +1,5 @@
+import { selectedFiles } from "../src/planning/selected-inputs.ts";
+import { testPlanner } from "./fixtures/in-memory-decisions.ts";
 import { registeredTestTools } from "./registered-runtime-tools.ts";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
@@ -6,7 +8,7 @@ import { selectPlanningSkillRoles, selectPlanningSkills } from "../src/runtime/r
 import { understandTask } from "../src/runtime/task-intent.ts";
 import { inspectSkillPackage } from "../src/skills/skill-package.ts";
 import type { PrivateSkill } from "../src/skills/skill-service.ts";
-import { compilePlanDraft, ModelPlanner } from "../src/planning/planner.ts";
+import { compilePlanDraft, GraphDecisionRuntime } from "../src/planning/planner.ts";
 import type { PlanDraftV2Input } from "../src/planning/plan-draft.ts";
 import { admitPlan } from "../src/planning/admission.ts";
 import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
@@ -127,12 +129,12 @@ test("an existing HTML source never overwrites an explicit PPTX delivery target"
   const selected = selectPlanningSkillRoles(skills, understanding, []);
   assert.ok(selected.some(item => item.skill.name === "pptx"));
   const resolution: ConversationTurnResolution = {
-    schema: "agentloop.conversationTurnResolution/v1", source: "model_guarded", mode: "execute",
-    relation: "refine_prior", inputMode: "prior_artifact", targetRunId: "prior",
-    targetArtifact: { runId: "prior", path: "slides.html" }, effectiveGoal: objective,
+    schema: "agentloop.conversationTurnResolution/v3", source: "model_guarded", mode: "execute",
+    relation: "refine_prior", targetRunId: "prior",
+    inputs: [{ kind: "prior_artifact", runId: "prior", path: "slides.html" }], effectiveGoal: objective,
     taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "transform_artifact", requiresExecution: true,
       deliverables: understanding.deliverables! },
-    evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, evidenceDemand: "none",
+    evidenceStrategy: "none", evidenceDemand: "none",
     userConstraints: [], memoryAction: "none", memoryIntents: [],
   };
   const names = ["load_skill", "computer_read_file", "computer_write_file", "computer_run_command", "verify_artifact_acceptance"];
@@ -152,7 +154,7 @@ test("an existing HTML source never overwrites an explicit PPTX delivery target"
         mimeType: "text/html", sourceTool: "computer_write_file", reusable: true }] },
   };
   let calls = 0;
-  const proposal = await new ModelPlanner({ limits: { contextWindowTokens: 128000, maxOutputTokens: 4096 },
+  const proposal = await new GraphDecisionRuntime(testPlanner, { limits: { contextWindowTokens: 128000, maxOutputTokens: 4096 },
     complete: async () => {
       calls++;
       return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "convert", name: "submit_outcome_plan", arguments: {
@@ -258,13 +260,13 @@ test("structured document formats select their own builders without changing sou
 test("v2 prior PDF merge preserves the selected inputs and their requested order", async () => {
   const goal = "你把第二部分和第三部分合并为一个文件，第二部分在前";
   const resolution: ConversationTurnResolution = {
-    schema: "agentloop.conversationTurnResolution/v1", source: "model_guarded", mode: "execute",
-    relation: "refine_prior", inputMode: "prior_artifact", targetRunId: "prior",
-    targetArtifact: { runId: "prior", path: "outputs/part2.pdf" }, effectiveGoal: goal,
+    schema: "agentloop.conversationTurnResolution/v3", source: "model_guarded", mode: "execute",
+    relation: "refine_prior", targetRunId: "prior",
+    inputs: [{ kind: "prior_artifact", runId: "prior", path: "outputs/part2.pdf" }], effectiveGoal: goal,
     taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "transform_artifact", requiresExecution: true,
       deliverables: [{ targetId: "merged", purpose: goal, expectedArtifactCount: 1, action: "transform",
         kind: "document", format: "pdf", surface: "workspace_artifact" }] },
-    evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, evidenceDemand: "none",
+    evidenceStrategy: "none", evidenceDemand: "none",
     userConstraints: [], memoryAction: "none", memoryIntents: [],
   };
   const understanding = understandTask({ objective: goal, evidenceDemand: "none", sourceArtifactKind: "document",
@@ -288,7 +290,7 @@ test("v2 prior PDF merge preserves the selected inputs and their requested order
         name: `part${part}.pdf`, bytes: 1024, mimeType: "application/pdf", sourceTool: "computer_run_command", reusable: true })) },
   };
   let calls = 0;
-  const proposal = await new ModelPlanner({ limits: { contextWindowTokens: 40000, maxOutputTokens: 4096 },
+  const proposal = await new GraphDecisionRuntime(testPlanner, { limits: { contextWindowTokens: 40000, maxOutputTokens: 4096 },
     complete: async () => { calls++; return { content: "", finishReason: "tool_calls", toolCalls: [{
       id: "merge", name: "submit_outcome_plan", arguments: { schema: "agentloop.planDraft/v2", leaves: [{
         key: "merge", objective: "Merge outputs/part2.pdf followed by outputs/part3.pdf, preserving this order.",
@@ -315,11 +317,11 @@ async function splitTransformationTask(input: "prior" | "uploaded" = "prior", gr
     action: input === "uploaded" ? uploadedOutputAction : "create", kind: "document" as const, format: "pdf", surface: "workspace_artifact" as const,
   }));
   const resolution: ConversationTurnResolution = {
-    schema: "agentloop.conversationTurnResolution/v1", source: "model_guarded", mode: "execute", relation: "refine_prior",
-    inputMode: input === "prior" ? "prior_artifact" : "none", effectiveGoal: goal,
-    ...(input === "prior" ? { targetRunId: "prior", targetArtifact: { runId: "prior", path: "merged.pdf" } } : {}),
+    schema: "agentloop.conversationTurnResolution/v3", source: "model_guarded", mode: "execute", relation: "refine_prior",
+    effectiveGoal: goal,
+    ...(input === "prior" ? { targetRunId: "prior", inputs: [{ kind: "prior_artifact", runId: "prior", path: "merged.pdf" }] } : { inputs: [{ kind: "upload", id: "source" }] }),
     taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "transform_artifact", requiresExecution: true, deliverables },
-    evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, evidenceDemand: "none",
+    evidenceStrategy: "none", evidenceDemand: "none",
     userConstraints: [], memoryAction: "none", memoryIntents: [],
   };
   const source = { id: "source", originalName: "merged.pdf", mimeType: "application/pdf", extension: ".pdf", byteSize: 1024,
@@ -348,13 +350,13 @@ function splitDraft(task: TaskSpec, shape: "single_leaf" | "multi_deliverable" |
       ? { kind: "skills", bindings: [{ skillId: "discovered:pdf", role: "primary_builder", reason: "Native PDF transformation." }],
           additionalCapabilityIds: ["workspace_file_read", "workspace_artifact_write"] }
       : { kind: "capabilities", capabilityIds: ["workspace_file_read", "workspace_artifact_write", "artifact_acceptance"] },
-    ...(task.sources?.length ? { inputs: [{ kind: "uploaded_source", id: task.sources[0]!.id }] } : {}),
+    ...(task.sources?.length ? { inputs: [{ kind: "uploaded_source", id: task.sources[0]!.id }] } : { inputs: [{ kind: "selected_file", id: selectedFiles(task.canonicalState.intent.turnResolution)[0]!.id }] }),
   }] };
 }
 
 test("uploaded PDF transform binds its format Skill when the new output is classified as create", async () => {
   const task = await splitTransformationTask("uploaded", false, "create"); let calls = 0;
-  const proposal = await new ModelPlanner({ limits: { contextWindowTokens: 128000, maxOutputTokens: 4096 },
+  const proposal = await new GraphDecisionRuntime(testPlanner, { limits: { contextWindowTokens: 128000, maxOutputTokens: 4096 },
     complete: async request => {
       calls++;
       if (calls === 2) assert.match(request.runtimeContext?.content ?? "", /Eligible primary-builder Skill IDs:.*discovered:pdf/u);
@@ -379,11 +381,11 @@ function admitDraft(task: TaskSpec, draft: PlanDraftV2Input) {
 for (const input of ["prior", "uploaded"] as const) for (const grouped of [false, true]) {
   test(`v2 native PDF transformation owns all three outputs once (${input}, grouped=${grouped})`, async () => {
     const task = await splitTransformationTask(input, grouped); let calls = 0;
-    const proposal = await new ModelPlanner({ limits: { contextWindowTokens: 128000, maxOutputTokens: 4096 },
+    const proposal = await new GraphDecisionRuntime(testPlanner, { limits: { contextWindowTokens: 128000, maxOutputTokens: 4096 },
       complete: async request => {
         calls++;
         assert.ok(request.tools.some(tool => tool.name === "submit_outcome_plan"));
-        assert.match(request.systemPrompt, /agentloop.planDraft\/v2/);
+        assert.match(request.systemPrompt, /Test planner for work_graph/);
         return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "plan", name: "submit_outcome_plan", arguments: splitDraft(task) }] };
       },
     }).plan(task);
@@ -415,11 +417,11 @@ test("v2 Admission rejects a missing requested output without weakening the rema
 });
 test("v2 binds only the chosen workflow and Admission retains the user's explicit method requirement", async () => {
   const goal = "Use the chosen workflow to explain the supplied value.";
-  const resolution: ConversationTurnResolution = { schema: "agentloop.conversationTurnResolution/v1", mode: "execute",
-    relation: "new_goal", inputMode: "none", effectiveGoal: goal, source: "model",
+  const resolution: ConversationTurnResolution = { schema: "agentloop.conversationTurnResolution/v3", mode: "execute",
+    relation: "new_goal",  effectiveGoal: goal, source: "model",
     taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "answer", requiresExecution: true,
       deliverables: [{ targetId: "answer", purpose: goal, expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] },
-    evidenceStrategy: "none", evidenceDemand: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
+    evidenceStrategy: "none", evidenceDemand: "none", inputs: [],
     userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [{ kind: "skill", reference: "required" }] };
   const skills = [{ id: "required", name: "required", description: "Required workflow." },
     { id: "candidate", name: "candidate", description: "Optional workflow." }] as PrivateSkill[];
@@ -431,7 +433,7 @@ test("v2 binds only the chosen workflow and Admission retains the user's explici
   assert.throws(() => admitDraft(task, draft), /required|workflow|Skill/i);
   draft.leaves[0]!.execution = { kind: "skills", bindings: [{ skillId: "required", role: "support", reason: "The user explicitly chose this workflow." }] };
   let calls = 0;
-  const proposal = await new ModelPlanner({ limits: { contextWindowTokens: 50000, maxOutputTokens: 4096 },
+  const proposal = await new GraphDecisionRuntime(testPlanner, { limits: { contextWindowTokens: 50000, maxOutputTokens: 4096 },
     complete: async () => { calls++; return { content: "", finishReason: "tool_calls",
       toolCalls: [{ id: "plan", name: "submit_outcome_plan", arguments: draft }] }; } }).plan(task);
   const plan = admitPlan({ runId: task.runId, canonicalState: state, proposal, availableSkills: skills, availableToolNames: new Set(["load_skill"]), availableTools: registeredTestTools(new Set(["load_skill"])) });

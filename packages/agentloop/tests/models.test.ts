@@ -1052,7 +1052,7 @@ test("OpenAI-compatible adapter can lower constrained tool choice for reasoning-
   }
 });
 
-test("OpenAI-compatible adapter retries when required tool choice returns no tool calls", async () => {
+test("OpenAI-compatible adapter preserves a missing required control for the deciding stage", async () => {
   const originalFetch = globalThis.fetch;
   let attempts = 0;
   const retries: Array<{ attempt: number; maxAttempts: number; status: number }> = [];
@@ -1060,7 +1060,7 @@ test("OpenAI-compatible adapter retries when required tool choice returns no too
     attempts += 1;
     if (attempts === 1) {
       return new Response(JSON.stringify({
-        choices: [{ finish_reason: "stop", message: { content: "" } }],
+        choices: [{ finish_reason: "stop", message: { content: "Unsubmitted proposal" } }],
       }), { status: 200, headers: { "content-type": "application/json" } });
     }
     return new Response(JSON.stringify({
@@ -1094,10 +1094,11 @@ test("OpenAI-compatible adapter retries when required tool choice returns no too
       tools: [{ name: "submit", description: "Submit", inputSchema: { type: "object" } }],
       toolChoice: { name: "submit" },
     });
-    assert.equal(attempts, 2);
-    assert.deepEqual(retries, [{ attempt: 1, maxAttempts: 2, status: 0 }]);
-    assert.equal(result.finishReason, "tool_calls");
-    assert.equal(result.toolCalls[0].name, "submit");
+    assert.equal(attempts, 1);
+    assert.deepEqual(retries, []);
+    assert.equal(result.finishReason, "stop");
+    assert.deepEqual(result.toolCalls, []);
+    assert.equal(result.content, "Unsubmitted proposal");
   } finally {
     globalThis.fetch = originalFetch;
   }

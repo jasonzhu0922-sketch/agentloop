@@ -1,12 +1,5 @@
 import { MEMORY_APPLICABILITY_SCHEMA } from './memory-plugin.ts';
 
-/** Resolver control definitions only; candidates are never a persistence receipt or a grant. */
-export const CONVERSATION_MEMORY_INTAKE_INSTRUCTION = [
-  'Judge durable memory semantically from the latest user message. Propose every independent preference or objective user fact explicitly established for future use, including unfamiliar concepts. Temporary task instructions, a one-time HIL choice, hypothetical examples, unadopted quoted/attached content and assistant statements do not establish durable memory.',
-  'Preserve who the preference or fact concerns. Put user conditions and exclusions in applicability.conditions/exclusions; contentMarkdown alone does not restrict future use. Distinguish how the user wishes to be addressed from what the user calls the assistant; an assistant nickname is an interaction convention, not an objective identity claim. Prior preferences help match the same subject/property but are not evidence for a new instruction.',
-  'Return memoryAction and memoryIntents using their schema. Proposals are not persistence receipts and never authorize tools or effects.',
-].join('\n');
-
 export const CONVERSATION_MEMORY_ACTION_SCHEMA = {
   type: 'string', enum: ['none', 'commit'],
   description: 'Required durability decision: commit with one or more explicit durable-memory proposals; otherwise none with memoryIntents=[]. The two fields must agree.',

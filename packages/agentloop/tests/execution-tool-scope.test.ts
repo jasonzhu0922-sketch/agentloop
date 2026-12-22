@@ -159,6 +159,24 @@ test("83f79338: admitted Result materialization does not require its own output 
   assert.ok(!executionToolScope({ ...input, step: fixed }).names.includes("unknown_method"));
 });
 
+test("delivery mode cannot remove a required operation or grant ambient writes to a reply", () => {
+  const input = fixture("composite", false);
+  const tools = registeredTestTools(["materialize_result_json", "computer_write_file", "computer_run_command"]);
+  const required = ["runtime_result_json_materialization"];
+  const bound = ["materialize_result_json"];
+  const names = (mode: "reply" | "execute", requiredCapabilities: string[], resolvedToolNames: string[], granted = tools) =>
+    executionToolScope({ state: { ...input.state, intent: { ...input.state.intent, turnResolution: { mode } },
+      targets: { out: { ...input.state.targets.out!, surface: "conversation" } } } as typeof input.state,
+      step: { executionBinding: { ...input.step.executionBinding, requiredCapabilities, resolvedToolNames } },
+      tools: granted }).names;
+  assert.deepEqual(names("reply", required, bound), bound);
+  assert.ok(names("execute", required, bound).includes(bound[0]!));
+  assert.deepEqual(names("reply", [], bound), []);
+  assert.deepEqual(names("reply", ["authorized_tool_use"], bound), []);
+  assert.deepEqual(names("reply", required, []), []);
+  assert.deepEqual(names("reply", required, bound, tools.slice(1)), []);
+});
+
 test("an extracted-text answer and an original-file operation have different upload methods", () => {
   const input = fixture("create_artifact", false);
   const state = { ...input.state, targets: { out: { ...input.state.targets.out!, surface: "conversation" as const } },

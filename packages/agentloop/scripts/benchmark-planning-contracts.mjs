@@ -1,3 +1,6 @@
+import { OPEN_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { createDefaultPlanner } from "@zhujun/agentloop-planner-default";
+import { createDefaultResolver } from "@zhujun/agentloop-resolver-default";
 // Isolated, fixed-data full-Run comparison. Never installs or changes a consumer.
 import { readFile, mkdir, writeFile, appendFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -8,13 +11,12 @@ for (const name of ['--kernel', '--config', '--model', '--output']) if (!process
 const kernel = resolve(arg('--kernel')), output = resolve(arg('--output'));
 const samples = Number(process.argv.includes('--samples') ? arg('--samples') : 3);
 const layout = process.argv.includes('--layout') ? arg('--layout') : 'legacy';
-const assessmentMode = process.argv.includes('--assessment-mode') ? arg('--assessment-mode') : 'model';
-if (!['auto_approve', 'model'].includes(assessmentMode)) throw Error('Unknown --assessment-mode');
+const assessmentMode = process.argv.includes('--assessment-mode') ? arg('--assessment-mode') : 'advisory';
+if (!['auto_approve', 'advisory'].includes(assessmentMode)) throw Error('Unknown --assessment-mode');
 const entry = process.argv.includes('--entry') ? arg('--entry') : 'conversation';
 if (!['conversation', 'direct'].includes(entry)) throw Error('--entry must be conversation or direct');
 const scenarios = process.argv.includes('--scenarios') ? arg('--scenarios').split(',') : ['initial', 'recovery'];
 if (scenarios.some(scenario => !['initial', 'recovery'].includes(scenario))) throw Error('Unknown --scenarios value');
-if (assessmentMode === 'auto_approve' && scenarios.includes('recovery')) throw Error('Injected model-assessment rejection requires --assessment-mode model');
 const config = JSON.parse(await readFile(resolve(arg('--config')), 'utf8'));
 const modelKey = arg('--model');
 const selected = config.models[modelKey];
@@ -24,14 +26,14 @@ const frozenConfig = structuredClone(config);
 const provider = frozenConfig.providers[selected.providerKey];
 Object.assign(provider, { maxAttempts: 1, timeoutMs: 60000 });
 const load = path => import(pathToFileURL(resolve(kernel, 'src', path)));
-const [{ RunService }, { AppDatabase }, { SkillService }, { LlmProviderRegistry }, { ModelStepAssessor }] = await Promise.all([
+const [{ RunService }, { AppDatabase }, { SkillService }, { LlmProviderRegistry }, { AutoApprovedStepAssessor }] = await Promise.all([
   load('runtime/run-service.ts'), load('storage/database.ts'), load('skills/skill-service.ts'), load('runtime/provider-registry.ts'), load('planning/assessor.ts'),
 ]);
 await mkdir(output, { recursive: true });
 await writeFile(resolve(output, 'manifest.json'), JSON.stringify({ kernel, modelKey, providerModel: selected.providerModel, layout, entry, scenarios, assessmentMode, samples, maxAttempts: 1, requestTimeoutMs: 60000,
   data: [{ subject: 'A', amount: 17 }, { subject: 'B', amount: 29 }, { subject: 'C', amount: 5 }],
   question: '使用 ledger-math 处理已提供数据 A=17、B=29、C=5。只回答一行：合计=<三个值之和>；B-A=<差值>。不查询外部来源，不创建文件。',
-  limitations: ['Synthetic supplied-data business task, not production database/Excel acceptance', 'Recovery boundary injected once after actual model assessment', 'Small sample P90 is descriptive only'],
+  limitations: ['Synthetic supplied-data business task, not production database/Excel acceptance', 'Recovery boundary injected by the application validator', 'Small sample P90 is descriptive only'],
 }, null, 2));
 const rows = [];
 for (let sample = 0; sample < samples; sample++) for (const scenario of scenarios) {
@@ -72,10 +74,10 @@ for (let sample = 0; sample < samples; sample++) for (const scenario of scenario
       const value = Reflect.get(target, key, target); return typeof value === 'function' ? value.bind(target) : value;
     } });
   };
-  const runs = new RunService({ database, skills, workspaceRoot: directory, modelFactory, promptLayout: layout, planningDraftProtocol: "v2",
+  const runs = new RunService({ decisions: { resolver: createDefaultResolver(), planner: createDefaultPlanner(), workPolicy: OPEN_WORK_POLICY }, database, skills, workspaceRoot: directory, modelFactory, promptLayout: layout,
     clock: () => Date.parse('2026-12-05T02:00:00Z'), timeZone: 'Asia/Shanghai', assessmentMode,
-    ...(scenario === 'recovery' ? { assessorFactory: model => ({ assess: async (...args) => {
-      const assessment = await new ModelStepAssessor(model).assess(...args);
+    ...(scenario === 'recovery' ? { assessorFactory: () => ({ assess: async (...args) => {
+      const assessment = await new AutoApprovedStepAssessor().assess(args[0]);
       if (injected) return assessment;
       injected = true;
       return { ...assessment, approved: false, criteria: assessment.criteria.map(criterion => ({ ...criterion, satisfied: false })),

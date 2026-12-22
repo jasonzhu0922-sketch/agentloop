@@ -51,15 +51,8 @@ export function readPlanDiagnostics(details: Readonly<Record<string, unknown>> |
     && (item.removable === undefined || typeof item.removable === "boolean")) ? value : undefined;
 }
 
-export const PLAN_FIELD_CORRECTION_TOOL = {
-  name: "submit_plan_field_correction",
-  description: "Correct only diagnosed JSON pointers in the rejected versioned draft. Provide value to replace that field, or remove=true to delete an optional field or a collection member explicitly marked removable. Array indices refer to the original candidate. Every other decision is retained exactly; the merged candidate is compiled and admitted again.",
-  inputSchema: { type: "object", additionalProperties: false, required: ["expectedRevision", "edits"], properties: {
-    expectedRevision: { type: "integer", minimum: 1 },
-    edits: { type: "array", minItems: 1, maxItems: 100, items: { type: "object", additionalProperties: false,
-      required: ["pointer"], properties: { pointer: { type: "string" }, value: {}, remove: { type: "boolean" } } } },
-  } },
-} as const;
+export const fieldEditsSchema = { type: "array", minItems: 1, maxItems: 100, items: { type: "object", additionalProperties: false,
+      required: ["pointer"], properties: { pointer: { type: "string" }, value: {}, remove: { type: "boolean" } } } } as const;
 
 /** Only validator-selected fields can be edited. Array removal requires an
  * explicit diagnostic and uses original indices, never shifting later edits. */

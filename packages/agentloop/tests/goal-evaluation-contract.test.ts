@@ -1,3 +1,7 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testPlanner } from "./fixtures/in-memory-decisions.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import { activeTestAssessmentInput } from "./runtime-test-helpers.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -22,8 +26,8 @@ import { PlanRepository } from "../src/planning/plan-repository.ts";
 import { approvingTestAssessor, TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
 import { CanonicalRunStateRepository } from "../src/runtime/canonical-run-state-repository.ts";
 import { RunRepository } from "../src/storage/repositories/run-repository.ts";
-import { enforceAdmittedAssessment, ModelStepAssessor } from "../src/planning/assessor.ts";
-import { ModelPlanner } from "../src/planning/planner.ts";
+import { enforceAdmittedAssessment, ModelResultReviewer, AutoApprovedStepAssessor } from "../src/planning/assessor.ts";
+import { GraphDecisionRuntime } from "../src/planning/planner.ts";
 
 function admitted(current = state()) {
   const tools = createComputerTools(new ComputerExecutor(tmpdir()));
@@ -83,7 +87,7 @@ test("browser requirement needs ready declared capability; optional unavailable 
 test("Planner scopes result requirement IDs and repairs the exact invalid ownership field", async () => {
   const current = state(), tools = createComputerTools(new ComputerExecutor(tmpdir()));
   let calls = 0;
-  const result = await new ModelPlanner({ limits: TEST_MODEL_LIMITS, complete: async request => {
+  const result = await new GraphDecisionRuntime(testPlanner, { limits: TEST_MODEL_LIMITS, complete: async request => {
     calls++;
     if (calls === 1) {
       const schema = request.tools[0]!.inputSchema as any;
@@ -253,17 +257,17 @@ test("file evidence cannot approve wrong requested values or waive a frozen cont
     evidence: { candidateOutput: "Revenue 800, cost 520, profit 280; files ready", modelSteps: 1,
       toolCalls: [{ toolCallId: "verify-wrong-content", toolName: "verify_artifact_acceptance", isError: false, admittedEvidenceKinds: receipt.evidenceKinds.satisfied,
         result: JSON.stringify({ ...receipt, evaluationContractDigest: step.executionBinding.evaluationContract!.digest }) }] } });
-  const assessment = await new ModelStepAssessor({ limits: TEST_MODEL_LIMITS, complete: async request => {
+  const findings = await new ModelResultReviewer({ limits: TEST_MODEL_LIMITS, complete: async request => {
     assert.match(request.runtimeContext!.content, /800,520,999/);
     assert.doesNotMatch(request.runtimeContext!.content, /evidenceTimeline/);
-    return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "assess", name: "submit_assessment", arguments: {
-      criteria: (await import("../src/planning/result-context-assessment.ts")).resultContextCriteria(input).map(() => ({ satisfied: false,
-        rationale: "Actual CSV profit 999 violates requested 280 despite valid syntax.", contractCheck: { status: "valid", rationale: "Requested properties" } })),
-      feedback: "Repair actual numerical values", repairPrerequisite: "existing_evidence",
+    return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "review", name: "submit_review", arguments: {
+      findings: [{ location: "summary.csv", observation: "Profit 999 violates requested 280", evidence: "row 2", suggestion: "Recalculate" }],
     } }] };
-  } }).assess(input);
-  assert.equal(assessment.approved, false);
-  assert.equal(assessment.criteria.find(row => row.criterionId === "content")!.blocking, true);
+  } }).review(input, { goal: "goal", candidate: "csv", basis: "receipt", attempt: 1 });
+  assert.match(findings![0].observation, /999/);
+  const submitted = await new AutoApprovedStepAssessor().assess(input);
+  const assessment = { ...submitted, criteria: submitted.criteria.map(row => row.criterionId === "content"
+    ? { ...row, satisfied: false, rationale: "Independent application calculation found wrong profit." } : row) };
   const attemptedWaiver = enforceAdmittedAssessment(input, { ...assessment, criteria: assessment.criteria.map(criterion =>
     criterion.criterionId === "content" ? { ...criterion, contractIssue: "Attempted deletion after admission", blocking: false } : criterion) });
   assert.equal(attemptedWaiver.criteria.find(row => row.criterionId === "content")!.blocking, true);
@@ -274,10 +278,10 @@ test("full Run persists the same contract through execution, assessment and fina
   await workspace(async (root) => {
     const database = new AppDatabase(":memory:"); let wrote = false;
     try {
-      const runs = new RunService({ database, workspaceRoot: root, skills: new SkillService(database), maxSteps: 8,
-        plannerFactory: () => ({ plan: async () => ({ goal, selectedSkillIds: [], steps: [{ id: "produce", objective: goal, dependencies: [], skillIds: [], targetIds: ["csv", "html"], requiredCapabilities: ["workspace_artifact_write", "artifact_acceptance"], successCriteria: [{ id: "content", description: goal, source: "task", verification: "model_judged" }] }] }) }),
+      const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, workspaceRoot: root, skills: new SkillService(database), maxSteps: 8,
+        compiledPlan: () => ({ plan: async () => ({ goal, selectedSkillIds: [], steps: [{ id: "produce", objective: goal, dependencies: [], skillIds: [], targetIds: ["csv", "html"], requiredCapabilities: ["workspace_artifact_write", "artifact_acceptance"], successCriteria: [{ id: "content", description: goal, source: "task", verification: "model_judged" }] }] }) }),
         assessorFactory: () => approvingTestAssessor(), modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
-          if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: { mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal, evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [], taskIntent: { deliverables: deliverables.map(({targetId, purpose, kind, format}) => ({targetId, purpose, kind, format})) } } }] };
+          if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: { mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal, evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [], taskIntent: { deliverables: deliverables.map(({targetId, purpose, kind, format}) => ({targetId, purpose, kind, format})) } } }] };
           if (!wrote) { wrote = true; return { content: "", finishReason: "tool_calls", toolCalls: [
             { id: "write-csv", name: "computer_write_file", arguments: { path: "summary.csv", content: "收入,成本,利润\n800,520,280\n", deliveryTargetId: "csv" } },
             { id: "write-html", name: "computer_write_file", arguments: { path: "report.html", content: "<!doctype html><html><body><table><tr><td>800</td><td>520</td><td>280</td></tr></table></body></html>", deliveryTargetId: "html" } },

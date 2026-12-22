@@ -1,4 +1,8 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import assert from "node:assert/strict";
+import { conversationDecisionToolName } from "./runtime-test-helpers.ts";
 import test from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -19,9 +23,9 @@ const quote = (expression: string, kind = "interval") => ({ kind, expression, ..
   expression === "昨天" ? { window: calendar("day", -1) } : expression === "今天" ? { window: calendar("day", 0) }
     : expression === "上月" ? { window: calendar("month", -1) } : { period: "2026-10" }) });
 const candidate = (extra = {}) => ({
-  mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: input,
+  mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: input,
   taskIntent: { deliverables: [], operation: "analysis" },
-  evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: ["注意分组打分差异"],
+  evidenceStrategy: "none", userConstraints: ["注意分组打分差异"],
   memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [], ...extra,
 });
 const response = (arguments_: unknown, name = "resolve_conversation_turn") => ({
@@ -35,6 +39,20 @@ test("time schema exposes complete interval choices", () => {
   for (const value of [null, {}, [{ kind: "none" }], [{ ...quote("昨天"), startInclusive: "2026-01-01" }]]) {
     assert.equal(validate.safeParse(value).success, false);
   }
+});
+
+test("5ffac75d: no date preference cannot enter execution as an unresolved requirement", () => {
+  const mistake = { kind: "pending", expression: "出行日期未指定，路线规划不按具体日期过滤" };
+  const original = candidate({ effectiveGoal: "我想从上海去甘肃兰州自驾，你帮我规划路线", timeRequirements: [mistake] });
+  const parsed = parseResolverTimeRequirements(original.timeRequirements, clock);
+  assert.deepEqual(parsed.requirements, []);
+  assert.equal(parsed.diagnostics[0]?.pointer, "/timeRequirements/0");
+  assert.ok(!z.fromJSONSchema(RESOLVER_TIME_REQUIREMENTS_SCHEMA as any).safeParse([mistake]).success);
+  const repaired = applyResolverFieldEdits({ revision: 1, basis: "user", candidate: original, diagnostics: parsed.diagnostics },
+    { edits: [{ pointer: "/timeRequirements/0", remove: true }] });
+  assert.deepEqual(repaired, { ...original, timeRequirements: [] });
+  assert.equal(parseResolverTimeRequirements([{ kind: "business_calendar", expression: "本财年" }], clock).diagnostics.length, 1);
+  assert.equal(parseResolverTimeRequirements([mistake], clock, undefined, true).diagnostics.length, 1);
 });
 
 test("independent malformed time decisions are diagnosed together", () => {
@@ -69,7 +87,7 @@ test("Runtime derives only known intervals, preserves recurrence and keeps local
   assert.deepEqual(prepared.recurringTime, { kind: "recurring", expression: "每周一" });
   assert.deepEqual(prepared.temporalRoles.map(item => item.expression), ["订单日期为9月"]);
   assert.deepEqual(prepared.pendingTemporalRequirements, []);
-  const fiscal = parseResolverTimeRequirements([quote("本财年", "pending")], clock);
+  const fiscal = parseResolverTimeRequirements([quote("本财年", "business_calendar")], clock, undefined, true);
   assert.deepEqual(prepareResolverTimeRequirements(fiscal.requirements).pendingTemporalRequirements, [{ expression: "本财年" }]);
 });
 
@@ -81,9 +99,9 @@ for (const layout of ["stable-prefix-v1", "history-prefix-v1"] as const) for (co
     let calls = 0, plans = 0;
     const original = candidate({ effectiveGoal: '分析附件《2026年7月至11月绩效清单.xlsx》，比较分组打分差异',
       timeRequirements: invalid ? [quote("2026年7月至11月", "invalid"), {}] : [] });
-    const runs = new RunService({ database, skills: new SkillService(database), workspaceRoot: workspace, promptLayout: layout,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: workspace, promptLayout: layout,
       timeZone: "Asia/Shanghai", clock: () => Date.parse(clock.anchorDateTimeIso), assessorFactory: approvingTestAssessor,
-      plannerFactory: () => ({ plan: async task => {
+      compiledPlan: () => ({ plan: async task => {
         plans++;
         assert.equal(task.canonicalState.intent.turnResolution?.temporalScope, undefined);
         assert.equal(task.canonicalState.intent.turnResolution?.recurringTime, undefined);
@@ -101,7 +119,7 @@ for (const layout of ["stable-prefix-v1", "history-prefix-v1"] as const) for (co
           assert.equal(intent.properties.schema, undefined);
           assert.equal(intent.properties.requiresExecution, undefined);
           for (const field of ["temporalScope", "recurringTime", "pendingTemporalRequirements"]) assert.equal(schema.properties[field], undefined);
-          return response(original);
+          return response(original, conversationDecisionToolName(request));
         }
         assert.equal(request.tools[0].name, "submit_conversation_turn_correction");
         const draft = JSON.parse(request.runtimeContext!.promptSections!.sections.find(item => item.key === "resolver.correction")!.content);
@@ -122,11 +140,11 @@ test("retired resolver fields are diagnosed together and can be withdrawn withou
   const database = new AppDatabase(":memory:");
   t.after(async () => { await database.close(); await rm(workspace, { recursive: true, force: true }); });
   let calls = 0;
-  const runs = new RunService({ database, skills: new SkillService(database), workspaceRoot: workspace,
-    plannerFactory: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: workspace,
+    compiledPlan: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       if (!request.runId.startsWith("conversation-turn:")) return { content: "完成", finishReason: "stop", toolCalls: [] };
-      if (++calls === 1) return response(candidate({ temporalScope: { expression: "2026年7月至11月" }, recurringTime: {} }));
+      if (++calls === 1) return response(candidate({ temporalScope: { expression: "2026年7月至11月" }, recurringTime: {} }), conversationDecisionToolName(request));
       const draft = JSON.parse(request.runtimeContext!.promptSections!.sections.find(item => item.key === "resolver.correction")!.content);
       assert.deepEqual(draft.diagnostics.map((item: any) => item.pointer), ["/temporalScope", "/recurringTime"]);
       return response({ edits: draft.diagnostics.map((item: any) => ({ pointer: item.pointer, remove: true })) }, request.tools[0].name);
@@ -142,11 +160,11 @@ test("an unchanged field correction stops after the first ineffective edit", asy
   t.after(async () => { await database.close(); await rm(workspace, { recursive: true, force: true }); });
   let calls = 0, plans = 0;
   const original = candidate({ timeRequirements: [quote("invented date", "invalid")] });
-  const runs = new RunService({ database, skills: new SkillService(database), workspaceRoot: workspace,
-    plannerFactory: () => ({ plan: async task => { plans++; return singleStepTestPlanner().plan(task); } }), assessorFactory: approvingTestAssessor,
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: workspace,
+    compiledPlan: () => ({ plan: async task => { plans++; return singleStepTestPlanner().plan(task); } }), assessorFactory: approvingTestAssessor,
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       calls++;
-      if (calls === 1) return response(original);
+      if (calls === 1) return response(original, conversationDecisionToolName(request));
       const draft = JSON.parse(request.runtimeContext!.promptSections!.sections.find(item => item.key === "resolver.correction")!.content);
       return response({ edits: [{ pointer: "/timeRequirements/0", value: original.timeRequirements[0] }] }, request.tools[0].name);
     } }),
@@ -158,7 +176,8 @@ test("an unchanged field correction stops after the first ineffective edit", asy
   assert.equal(plans, 0);
 });
 
-test("supplied itinerary dates are source values: a pending interpretation cannot veto a tool-free JSON transformation", async t => {
+// Sanitized 62397ef8. Source dates and presentation do not imply filters or files.
+for (const scenario of ["direct", "repair", "stalled"]) test("inline transformation with dates: " + scenario, async t => {
   const workspace = await mkdtemp(join(tmpdir(), "itinerary-source-dates-"));
   const database = new AppDatabase(":memory:");
   t.after(async () => { await database.close(); await rm(workspace, { recursive: true, force: true }); });
@@ -167,20 +186,40 @@ test("supplied itinerary dates are source values: a pending interpretation canno
     + narrative + "。未提供的信息置空，不抄模板，不用工具，直接交付。";
   const expected = { departDate: "2026-12-01", leaveDate: "2026-12-03", returnDate: "2026-12-04", amount: "" };
   let assessed = 0, resolverCalls = 0;
-  const runs = new RunService({ database, skills: new SkillService(database), workspaceRoot: workspace,
+  const runs = new RunService({ decisions: testDecisions, database, skills: new SkillService(database), workspaceRoot: workspace,
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       if (request.runId.startsWith("conversation-turn:")) {
         resolverCalls++;
-        return response(candidate({ mode: "reply", effectiveGoal: "提取2026-12-01出发、2026-12-03离开、2026-12-04返回的已给定事实",
-          taskIntent: { deliverables: [], operation: "analysis" },
+        if (scenario === "direct") {
+          assert.equal(request.tools[0].name, "submit_first_decision");
+          return response({ output: JSON.stringify(expected) }, request.tools[0].name);
+        }
+        if (resolverCalls === 1) return response(candidate({ mode: "reply", effectiveGoal: "按模板提取已给定事实",
+          taskIntent: { deliverables: [], operation: "transform_artifact", conversationOutputs: ["在对话中返回提取结果"] },
           userConstraints: ["不用工具", "未知字段置空，不照抄模板"],
-          timeRequirements: [],
-        }));
+          timeRequirements: [{ kind: "interval", expression: narrative, role: "行程" }],
+        }), conversationDecisionToolName(request));
+        const tool = request.tools[0];
+        assert.equal(tool.name, "submit_conversation_turn_correction");
+        const schema = z.fromJSONSchema(tool.inputSchema as any);
+        const edits = [{ pointer: "/taskIntent/operation", remove: true }, { pointer: "/timeRequirements/0", remove: true }];
+        assert.ok(schema.safeParse({ edits }).success);
+        for (const pointer of ["/taskIntent/deliverables", "/userConstraints", "/effectiveGoal"]) {
+          assert.equal(schema.safeParse({ edits: [{ pointer, remove: true }] }).success, false);
+        }
+        return response({ edits: scenario === "repair" ? edits : [
+          { pointer: "/taskIntent/operation", value: "transform_artifact" },
+        ] }, tool.name);
       }
       return { content: JSON.stringify(expected), finishReason: "stop", toolCalls: [] };
     } }),
     assessorFactory: () => ({ assess: async input => {
       assessed++;
+      const intent = input.canonicalState.intent.turnResolution!;
+      assert.equal(intent.taskIntent.operation, "answer");
+      assert.equal(intent.taskIntent.requiresExecution, false);
+      assert.deepEqual(intent.taskIntent.deliverables.map(item => item.surface), ["conversation"]);
+      if (scenario === "repair") assert.deepEqual(intent.userConstraints, ["不用工具", "未知字段置空，不照抄模板"]);
       assert.ok(input.canonicalState.intent.userInput.includes(narrative));
       assert.equal(input.canonicalState.intent.turnResolution.temporalScope, undefined);
       assert.deepEqual(JSON.parse(input.evidence.candidateOutput), expected);
@@ -188,10 +227,19 @@ test("supplied itinerary dates are source values: a pending interpretation canno
       return approvingTestAssessor().assess(input);
     } }),
   });
+  if (scenario === "stalled") {
+    const failed = await runs.executeConversation("owner", source).catch(error => runs.get("owner", error.details.runId));
+    assert.equal(failed.status, "failed");
+    assert.equal(resolverCalls, 2);
+    assert.equal(assessed, 0);
+    assert.equal(await runs.currentHumanLoop("owner", failed.id), undefined);
+    return;
+  }
   const run = await runs.executeConversation("owner", source);
+  assert.deepEqual(await runs.processArtifacts("owner", run.id), []);
   assert.equal(run.status, "completed");
   assert.deepEqual(JSON.parse(run.output!), expected);
-  assert.equal(resolverCalls, 1); assert.equal(assessed, 1);
+  assert.equal(resolverCalls, scenario === "direct" ? 1 : 2); assert.equal(assessed, 1);
   const events = await runs.events("owner", run.id);
   assert.equal(events.filter(event => event.type === "candidate.rejected").length, 0);
   assert.equal(events.filter(event => event.type === "tool.planned").length, 0);
@@ -229,9 +277,9 @@ for (const layout of ["stable-prefix-v1", "history-prefix-v1"] as const) {
     const original = candidate({ effectiveGoal: goal, userConstraints: ["公司：宝武资源", "期间：2026 年10月"],
       timeRequirements: [quote("宝武资源 2026年10月", "invalid")],
       requiredCapabilityReferences: [{ kind: "tool_source", reference: "宝武帐套查询" }] });
-    const runs = new RunService({ database, skills: new SkillService(database), workspaceRoot: workspace,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: workspace,
       promptLayout: layout, timeZone: "Asia/Shanghai", clock: () => Date.parse(clock.anchorDateTimeIso),
-      plannerFactory: () => ({ plan: async task => {
+      compiledPlan: () => ({ plan: async task => {
         plans++;
         const resolved = task.canonicalState.intent.turnResolution!;
         assert.deepEqual(resolved.requiredCapabilityReferences, []);
@@ -243,7 +291,7 @@ for (const layout of ["stable-prefix-v1", "history-prefix-v1"] as const) {
       } }), assessorFactory: approvingTestAssessor,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (!request.runId.startsWith("conversation-turn:")) return { content: "测试查询结果", finishReason: "stop", toolCalls: [] };
-        if (++calls === 1) return response(original);
+        if (++calls === 1) return response(original, conversationDecisionToolName(request));
         const draft = JSON.parse(request.runtimeContext!.promptSections!.sections.find(item => item.key === "resolver.correction")!.content);
         assert.deepEqual(draft.diagnostics.map((item: any) => item.pointer),
           ["/requiredCapabilityReferences/0", "/timeRequirements/0"]);
@@ -272,9 +320,9 @@ for (const layout of ["stable-prefix-v1", "history-prefix-v1"] as const) {
     const database = new AppDatabase(":memory:");
     t.after(async () => { await database.close(); await rm(workspace, { recursive: true, force: true }); });
     let calls = 0, plans = 0;
-    const runs = new RunService({ database, skills: new SkillService(database), workspaceRoot: workspace,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: workspace,
       promptLayout: layout, timeZone: "Asia/Shanghai", clock: () => Date.parse(clock.anchorDateTimeIso),
-      plannerFactory: () => ({ plan: async task => {
+      compiledPlan: () => ({ plan: async task => {
         plans++;
         assert.equal(task.canonicalState.intent.userInput, goal);
         assert.ok(task.canonicalState.intent.turnResolution!.temporalRoles?.some(role => role.expression === expression));
@@ -283,7 +331,7 @@ for (const layout of ["stable-prefix-v1", "history-prefix-v1"] as const) {
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (!request.runId.startsWith("conversation-turn:")) return { content: "测试结果", finishReason: "stop", toolCalls: [] };
         calls++;
-        return response(candidate({ effectiveGoal: goal, timeRequirements: [{ kind: "interval", expression, period: "2026-10", role: "账套" }] }));
+        return response(candidate({ effectiveGoal: goal, timeRequirements: [{ kind: "interval", expression, period: "2026-10", role: "账套" }] }), conversationDecisionToolName(request));
       } }),
     });
     const run = await runs.executeConversation("owner", goal);

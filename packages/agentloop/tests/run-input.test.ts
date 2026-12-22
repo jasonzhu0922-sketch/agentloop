@@ -1,10 +1,17 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testPlanner } from "./fixtures/in-memory-decisions.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
+import { OpenAICompatibleModel, ResponsesModel } from "../src/runtime/models.ts";
+import { runInputControl } from "../src/module-api/resolver.ts";
+import { decideRunInput } from "../src/runtime/run-input-decision.ts";
 import { AppDatabase } from "../src/storage/database.ts";
 import { RunInputRepository } from "../src/runtime/run-input-repository.ts";
 import { RuntimeActionRepository } from "../src/runtime/runtime-action-repository.ts";
 import { RunService } from "../src/runtime/run-service.ts";
-import { ModelPlanner } from "../src/planning/planner.ts";
+import { GraphDecisionRuntime } from "../src/planning/planner.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
 import { TerminalCommitter } from "../src/runtime/terminal-committer.ts";
 import { approvingTestAssessor, singleStepTestPlanner, TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
@@ -48,15 +55,15 @@ for (const boundary of ["before_dispatch", "tool_completed", "terminal_commit"] 
     return originalCommit.call(this, runId, planId, output);
   };
   try {
-    runs = new RunService({ database: db, skills: new SkillService(db),
-      plannerFactory: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
+    runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database: db, skills: new SkillService(db),
+      compiledPlan: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
       tools: [{ name: "external_effect", description: "Record a confirmed external action", inputSchema: { type: "object" },
         executionMode: "exclusive", replaySafe: false, parse: value => value,
         execute: async context => { effects++; if (boundary === "tool_completed") await inject(context.grant.runId); return { receipt: "effect-confirmed" }; } }],
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.tools.some(tool => tool.name === "submit_run_input_decision")) {
           const properties = request.tools.find(tool => tool.name === "submit_run_input_decision")!.inputSchema.properties as any;
-          assert.deepEqual(properties.userConstraints.anyOf, [{ type: "array", items: { type: "string" } }, { type: "null" }]);
+          assert.deepEqual(properties.userConstraints.anyOf, [{ type: "array", items: { type: "string", maxLength: 4000 } }, { type: "null" }]);
           assert.deepEqual(properties.effectiveGoal.type, ["string", "null"]);
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "decision", name: "submit_run_input_decision", arguments: { kind: "progress_question", explanation: "The recorded task is in progress." } }] };
         }
@@ -83,8 +90,8 @@ test("input during initial planning pauses before admission and resumes the same
   let runs: RunService, plans = 0, decisions = 0, executions = 0;
   const planner = singleStepTestPlanner();
   try {
-    runs = new RunService({ database: db, skills: new SkillService(db), assessorFactory: approvingTestAssessor,
-      plannerFactory: () => ({ plan: async task => {
+    runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database: db, skills: new SkillService(db), assessorFactory: approvingTestAssessor,
+      compiledPlan: () => ({ plan: async task => {
         if (++plans === 1) await runs.submitInput("owner", task.runId, { requestId: "planning-input", text: "Use the other scope" });
         return planner.plan(task);
       } }),
@@ -131,13 +138,13 @@ for (const kind of ["answer", "amend", "clarify"] as const) test(`active Run con
   let runs: RunService, injected = false, calls = 0, plans = 0, decisions = 0;
   const base = singleStepTestPlanner();
   try {
-    runs = new RunService({ database: db, skills: new SkillService(db), assessorFactory: () => approvingTestAssessor(),
-      plannerFactory: () => ({ plan: async task => { plans++; return await base.plan(task); } }),
+    runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database: db, skills: new SkillService(db), assessorFactory: () => approvingTestAssessor(),
+      compiledPlan: () => ({ plan: async task => { plans++; return await base.plan(task); } }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
-          mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: "Answer the requested question.",
+          mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: "Answer the requested question.",
           taskIntent: { deliverables: [], operation: "answer" },
-          evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+          evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         } }] };
         if (request.tools.some(tool => tool.name === "submit_run_input_decision")) {
           decisions++;
@@ -145,10 +152,10 @@ for (const kind of ["answer", "amend", "clarify"] as const) test(`active Run con
             return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "progress", name: "submit_run_input_decision",
               arguments: { kind: "progress_question", explanation: "The task is in progress.", effectiveGoal: null, userConstraints: null, taskIntent: null } }] };
           }
-          const state = (await runs.plan("owner", request.runId)).plan;
-          const target = state.steps[0]!.executionBinding.targetIds[0]!;
+          if (kind === "clarify" && decisions === 1) return { content: "", finishReason: "tool_calls",
+            toolCalls: [{ id: "question", name: "submit_run_input_decision", arguments: { kind, explanation: "Which geographic scope?" } }] };
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "decision", name: "submit_run_input_decision", arguments: {
-            kind: kind === "clarify" && decisions > 1 ? "amend" : kind, explanation: "Focus the answer on East China.",
+            kind: "amend", explanation: "Focus the answer on East China.",
             effectiveGoal: "Answer the requested question, focused on East China.", userConstraints: ["Focus on East China"],
             taskIntent: { deliverables: [], operation: "answer" },
           } }] };
@@ -198,18 +205,17 @@ test("Steer replans a follow-up with its existing prior Result exactly once", as
   const intent = { schema: "agentloop.conversationTaskIntent/v1", operation: "answer", requiresExecution: true,
     deliverables: [{ targetId: "answer", purpose: "Answer the question", expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] };
   try {
-    runs = new RunService({ database: db, skills: new SkillService(db), assessorFactory: approvingTestAssessor,
-      plannerFactory: model => ({ plan: async task => {
+    runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database: db, skills: new SkillService(db), assessorFactory: approvingTestAssessor,
+      compiledPlan: model => ({ plan: async task => {
         if (task.roundResultBindings === undefined) return base.plan(task);
         steerPlans++;
         selectedResultId = task.roundResultBindings[0]?.result.resultId;
-        return new ModelPlanner(model).plan(task);
+        return new GraphDecisionRuntime(testPlanner, model).plan(task);
       } }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
-          mode: "execute", relation: "refine_prior", targetGoalCandidateId: "goal_candidate_1", inputMode: { resultCandidateId: "result_candidate_1" },
-          effectiveGoal: "Explain the prior result.", taskIntent: { deliverables: [], operation: "answer" }, evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-          userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+          mode: "execute", relation: "refine_prior", inputs: [{ id: "result_candidate_1" }],
+          effectiveGoal: "Explain the prior result.", taskIntent: { deliverables: [], operation: "answer" }, evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         } }] };
         if (request.tools.some(tool => tool.name === "submit_run_input_decision")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "decision", name: "submit_run_input_decision", arguments: {
           kind: "amend", explanation: "Broaden the answer.", effectiveGoal: "Explain all of the prior result.", userConstraints: ["Include all records"], taskIntent: { deliverables: [], operation: "answer" },
@@ -249,18 +255,18 @@ test("Steer replans a follow-up with its existing prior Result exactly once", as
 
 for (const scenario of ["corrected", "exhausted"] as const) test(`Steer Admission ${scenario} preserves the last committed graph`, async () => {
   const db = new AppDatabase(":memory:");
-  let runs: RunService, injected = false, plans = 0, allowResume = false;
+  let runs: RunService, injected = false, plans = 0;
   const base = singleStepTestPlanner();
   const intent = { schema: "agentloop.conversationTaskIntent/v1", operation: "answer", requiresExecution: true,
     deliverables: [{ targetId: "answer", purpose: "Answer the question", expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] };
   try {
-    runs = new RunService({ database: db, skills: new SkillService(db), assessorFactory: approvingTestAssessor,
-      plannerFactory: () => ({ plan: async task => {
+    runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database: db, skills: new SkillService(db), assessorFactory: approvingTestAssessor,
+      compiledPlan: () => ({ plan: async task => {
         if (task.planningExtensionContexts?.some(context => context.kind === "steer")) {
           plans++;
           const content = task.planningExtensionContexts[0]!.content as { revisionFeedback: { feedback: string }[] };
           if (content.revisionFeedback.length) assert.match(content.revisionFeedback.at(-1)!.feedback, /canonical target|target.*unknown|unknown.*target/i);
-          if (!allowResume && (scenario === "exhausted" || plans === 1)) {
+          if ((scenario === "exhausted" || plans === 1)) {
             const invalid = await base.plan(task);
             return { ...invalid, steps: invalid.steps.map(step => ({ ...step, targetIds: ["unissued-target"] })) };
           }
@@ -269,8 +275,8 @@ for (const scenario of ["corrected", "exhausted"] as const) test(`Steer Admissio
       } }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
-          mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: "Answer the question.", taskIntent: { deliverables: [], operation: "answer" },
-          evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+          mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: "Answer the question.", taskIntent: { deliverables: [], operation: "answer" },
+          evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         } }] };
         if (request.tools.some(tool => tool.name === "submit_run_input_decision")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "decision", name: "submit_run_input_decision", arguments: {
           kind: "amend", explanation: "Use the shorter answer.", effectiveGoal: "Answer briefly.", userConstraints: ["Be brief"], taskIntent: { deliverables: [], operation: "answer" },
@@ -279,27 +285,77 @@ for (const scenario of ["corrected", "exhausted"] as const) test(`Steer Admissio
         return { content: "A brief answer.", finishReason: "stop", toolCalls: [] };
       } }),
     });
-    const run = await runs.executeConversation("owner", "Answer the question.");
+    const run = await runs.executeConversation("owner", "Answer the question.").catch(error => {
+      assert.equal(scenario, "exhausted");
+      assert.equal(error.code, "PLAN_NOT_ADMITTED");
+      assert.equal(error.details.initialPlanningTechnicalFailure, true);
+      return runs.get("owner", error.details.runId);
+    });
     const events = await runs.events("owner", run.id);
-    assert.equal(plans, scenario === "exhausted" ? 3 : 2);
-    assert.equal(events.filter(event => event.type === "plan.steer_revision_attempt_failed").length, scenario === "exhausted" ? 3 : 1);
+    assert.equal(plans, 2);
+    assert.equal(events.filter(event => event.type === "plan.steer_revision_attempt_failed").length, scenario === "exhausted" ? 2 : 1);
     assert.equal(events.some(event => event.type === "plan.steer_revision_assessed"), false, "Admission does not invoke model Plan QA");
     assert.equal(events.filter(event => event.type === "plan.steer_revision_admitted").length, scenario === "exhausted" ? 0 : 1);
-    assert.equal((await runs.inputMessages("owner", run.id))[0]?.status, scenario === "exhausted" ? "needs_clarification" : "applied");
-    assert.equal(run.status, scenario === "exhausted" ? "running" : "completed");
+    assert.equal((await runs.inputMessages("owner", run.id))[0]?.status, scenario === "exhausted" ? "unprocessed" : "applied");
+    assert.equal(run.status, scenario === "exhausted" ? "failed" : "completed");
+    const starts = events.filter(event => event.type === "run.input.decision_attempt_started");
+    assert.equal(starts.length, 1);
+    assert.equal(new Set(starts.map(event => event.data.requestId)).size, starts.length);
+    assert.ok(starts.every(event => event.data.actionId && event.data.messageId));
+    assert.ok(events.every(event => !Object.hasOwn(event.data, "privateResolverDraft")));
     if (scenario === "exhausted") {
-      const request = await runs.currentHumanLoop("owner", run.id);
-      assert.equal(request?.resume.mode, "run_input");
+      assert.ok(!events.some(event => event.type === "run.waiting_user"));
       assert.equal((await runs.plan("owner", run.id)).plan.version, 1);
-      assert.ok(!events.some(event => event.type === "run.failed"));
-      allowResume = true;
-      await runs.respondHumanLoop("owner", run.id, request!.id, { clarification: "Please try again" }, request!.revision);
-      let resumed = await runs.get("owner", run.id);
-      for (let attempt = 0; attempt < 100 && resumed.status === "running"; attempt++) {
-        await new Promise(resolve => setTimeout(resolve, 5)); resumed = await runs.get("owner", run.id);
-      }
-      assert.equal(resumed.status, "completed");
-      assert.deepEqual((await runs.inputMessages("owner", run.id)).map(message => message.status), ["needs_clarification", "applied"]);
+      assert.equal(events.filter(event => event.type === "run.input.decision_received").length, 1);
     }
   } finally { await db.close(); }
+});
+
+test("steering cannot smuggle amendments or select unavailable inputs", () => {
+  const { parse } = runInputControl(["issued"]);
+  const change = { kind: "amend", explanation: "Use the selected input", effectiveGoal: "Review that input",
+    taskIntent: null, userConstraints: [], inputs: [{id:"issued"}] };
+  assert.deepEqual(parse(change), change);
+  for (const kind of ["cancel", "clarify", "progress_question", ["cancel"]])
+    assert.throws(() => parse({ ...change, kind }), { code: "PLANNING_ERROR" });
+  for (const inputs of [[], [{id:"removed"}], [{id:"issued"}, {id:"issued"}], "current_attachments"])
+    assert.throws(() => parse({ ...change, inputs }), { code: "PLANNING_ERROR" });
+  assert.throws(() => parse({ ...change, replaceWithUploadIds: ["removed"] }), { code: "PLANNING_ERROR" });
+  assert.throws(() => runInputControl([]).parse(change), { code: "PLANNING_ERROR" });
+});
+
+for (const Model of [OpenAICompatibleModel, ResponsesModel]) for (const layout of ["stable-prefix-v1", "history-prefix-v1"] as const)
+test("steering projects only the current input contract on " + Model.name + " " + layout, async t => {
+  const requests: any[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    requests.push(body);
+    const tool = body.tools[0].function ?? body.tools[0];
+    const args = JSON.stringify({ kind: "progress_question", explanation: "Work is in progress." });
+    return Response.json(Model === ResponsesModel
+      ? { id: "r", status: "completed", output: [{ type: "function_call", call_id: "s", name: tool.name, arguments: args }] }
+      : { choices: [{ finish_reason: "tool_calls", message: { role: "assistant", content: "", tool_calls: [
+          { id: "s", type: "function", function: { name: tool.name, arguments: args } }] } }] });
+  });
+  const model = new Model({ baseUrl: "https://fixture.invalid/v1", apiKey: "fixture", model: "fixture",
+    contextWindowTokens: 128000, maxOutputTokens: 4096, maxAttempts: 1, promptLayout: layout });
+  const file = { id: "removed-input", name: "submitted", extension: "", attachedToThisRun: true,
+    status: "ready" as const, chunkCount: 1, truncated: false };
+  for (const uploads of [[file], []]) {
+    const decision = await decideRunInput({ decisions: testDecisions, model, uploads, evidence: {},
+      message: { id: "m", runId: "r", requestId: "msg", text: "How far along?", status: "processing", seq: 1, createdAt: 1, updatedAt: 1 } });
+    assert.equal(decision.kind, "answer");
+  }
+  const prefix = (body: any) => (body.instructions ?? body.messages[0].content).split("<runtime_context")[0];
+  assert.equal(prefix(requests[0]), prefix(requests[1]));
+  assert.match(prefix(requests[0]), /Test resolver for run_input/);
+  for (const [index, body] of requests.entries()) {
+    assert.equal(body.tools.length, 1);
+    const tool = body.tools[0].function ?? body.tools[0];
+    assert.equal(tool.name, "submit_run_input_decision");
+    assert.equal(!!tool.parameters.properties.inputs, index === 0);
+    if (!index) assert.match(JSON.stringify(tool.parameters), /removed-input/);
+    else assert.doesNotMatch(JSON.stringify(body), /removed-input/);
+    if (layout === "history-prefix-v1") assert.ok(["system", "developer"].includes((body.messages ?? body.input).at(-1).role));
+  }
 });

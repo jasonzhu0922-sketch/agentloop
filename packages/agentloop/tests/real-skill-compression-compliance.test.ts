@@ -1,13 +1,15 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { promises as fs } from "node:fs";
 import { readActiveSkillBodies } from "./fixtures/prompt-context.ts";
 import { testOwner, TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
 import assert from "node:assert/strict";
-import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import type { ModelAdapter, ModelInvocation, ModelResponse } from "../src/runtime/contracts.ts";
 import { compilePlanDraft } from "../src/planning/planner.ts";
-import { ModelStepAssessor } from "../src/planning/assessor.ts";
 import { RunService } from "../src/runtime/run-service.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
 import { removeSkillPackage } from "../src/skills/skill-package.ts";
@@ -72,10 +74,10 @@ test("real frontend-design retains exact instructions during result repair witho
   let turns = 0, assessments = 0, exactBodyChecks = 0;
   const model: ModelAdapter = { limits: TEST_MODEL_LIMITS, complete: async request => {
     if (request.runId.startsWith("conversation-turn:")) return toolResponse("resolve", "resolve_conversation_turn", {
-      mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: scenario.task, evidenceStrategy: "none",
-      sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [],
+      mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: scenario.task, evidenceStrategy: "none",
+      userConstraints: [], memoryAction: "none", memoryIntents: [],
       requiredCapabilityReferences: [],
-      taskIntent: { operation: "create_artifact", deliverables: [{ targetId: "page", purpose: scenario.task, kind: "html", format: "html" }] },
+      taskIntent: { deliverables: [{ targetId: "page", purpose: scenario.task, kind: "html", format: "html" }] },
     });
     if (request.phase === "assessment") {
       assessments++;
@@ -84,10 +86,8 @@ test("real frontend-design retains exact instructions during result repair witho
       assert.equal(Object.hasOwn(view, "skills"), false);
       assert.ok(view.observations.resultContents.some((file: any) => file.content.includes("Find a crossing")));
       const satisfied = view.result.output === scenario.finalOutput;
-      return toolResponse(`assess-${assessments}`, "submit_assessment", {
-        criteria: view.semanticRequirements.map(() => ({ satisfied, rationale: satisfied ? "The page and description satisfy the requested archive." : "The candidate does not describe the delivered page.",
-          contractCheck: { status: "valid", rationale: "Compare the delivered page with the user's request." } })),
-        feedback: satisfied ? "" : "Describe the delivered page and its user purpose.", repairPrerequisite: "existing_evidence",
+      return toolResponse(`assess-${assessments}`, "submit_review", {
+        findings: satisfied ? [] : [{ location: "page", observation: "Missing description", evidence: "registered page", suggestion: "Describe the delivered page and purpose." }],
       });
     }
     turns++;
@@ -99,19 +99,18 @@ test("real frontend-design retains exact instructions during result repair witho
     if (turns === 2) return toolResponse("register", "register_artifacts", { files: [{ path: scenario.deliveryFiles[0]!.path }] });
     return { content: turns === 3 ? "UNVERIFIED DRAFT" : scenario.finalOutput, finishReason: "stop", toolCalls: [] };
   } };
-  const runs = new RunService({ database, skills, workspaceRoot: workspace, assessmentMode: "model", modelFactory: () => model,
-    plannerFactory: () => ({ plan: async task => compilePlanDraft({ schema: "agentloop.planDraft/v2", leaves: [{ key: "page", objective: scenario.task,
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills, workspaceRoot: workspace, assessmentMode: "advisory", modelFactory: () => model,
+    compiledPlan: () => ({ plan: async task => compilePlanDraft({ schema: "agentloop.planDraft/v2", leaves: [{ key: "page", objective: scenario.task,
       targetIds: ["page"], execution: { kind: "skills", bindings: [{ skillId: skill.id, role: "primary_builder", reason: "Design the requested page." }], additionalCapabilityIds: ["workspace_artifact_write"] } }] }, task) }),
-    assessorFactory: model => new ModelStepAssessor(model),
   });
   const run = await runs.executeConversation(owner.user.id, scenario.task, { allowDangerousTools: true }).catch(async error => { throw new Error(JSON.stringify((await runs.events(owner.user.id, error.details.runId)).filter(event => /failed|rejected/.test(event.type))), { cause: error }); });
   const events = await runs.events(owner.user.id, run.id);
   assert.equal(run.status, "completed", JSON.stringify(events.filter(event => /failed|rejected/.test(event.type))));
   assert.equal(run.output, scenario.finalOutput + "\n\n[" + scenario.task + "](" + scenario.deliveryFiles[0]!.path + ")");
-  assert.equal(assessments, 2); assert.ok(exactBodyChecks >= 4);
+  assert.equal(assessments, 1); assert.ok(exactBodyChecks >= 4);
   const { plan, assessments: saved } = await runs.plan(owner.user.id, run.id);
   assert.deepEqual(plan.selectedSkillIds, [skill.id]);
-  assert.deepEqual(saved.map(assessment => assessment.approved), [false, true]);
+  assert.deepEqual(saved.map(assessment => assessment.approved), [true]);
   assert.ok(saved.every(assessment => assessment.skills.every(skill => skill.status === "not_assessed")));
   assert.equal(events.filter(event => event.type === "tool.completed" && event.data.toolName === "computer_write_file").length, 1);
   assert.equal(events.filter(event => event.type === "tool.completed" && event.data.toolName === "load_skill").length, 1);

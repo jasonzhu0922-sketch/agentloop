@@ -19,9 +19,10 @@ test("Factory records file facts and persists unavailable Skill checks without b
   let wrote = false, sawCapabilities = false;
   const model: ModelAdapter = { limits: { contextWindowTokens: 128_000, maxOutputTokens: 8192 }, async complete(input) {
     const call = (name: string, args: unknown) => ({ content: "", finishReason: "tool_calls" as const, toolCalls: [{ id: name, name, arguments: args }] });
-    if (input.tools.some(tool => tool.name === "resolve_conversation_turn")) return call("resolve_conversation_turn", {
-      mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
-      evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
+    const intentControl = input.tools.find(tool => tool.name === "submit_first_decision" || tool.name === "resolve_conversation_turn");
+    if (intentControl) return call(intentControl.name, {
+      mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
+      evidenceStrategy: "none", userConstraints: [],
       memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
       taskIntent: { operation: "analysis", deliverables: deliverables.map(({ targetId, purpose, kind, format }) => ({ targetId, purpose, kind, format })) },
     });
@@ -38,18 +39,8 @@ test("Factory records file facts and persists unavailable Skill checks without b
     }
     if (!sawCapabilities && input.tools.some(tool => tool.name === "request_work_transition"))
       return call("request_work_transition", { kind: "replan", reason: "Add the independent optional rendering check to the HTML target." });
-    const assessment = input.tools.find(tool => tool.name === "submit_assessment");
-    if (assessment) {
-      const schema = assessment.inputSchema as any;
-      const context = input.runtimeContext!.content;
-      const view = JSON.parse(context.match(/<assessment_context source="server">\n([^\n]+)/)![1]!);
-      const requirements = view.resultContext.semanticRequirements;
-      assert.equal(requirements.length, schema.properties.criteria.minItems);
-      return call("submit_assessment", { criteria: requirements.map(({ description }: { description: string }) => ({
-        satisfied: !description.includes("Browser rendering"), rationale: description.includes("Browser rendering")
-          ? "Browser rendering is unavailable." : "CSV and HTML contain 42.",
-        contractCheck: { status: "valid", rationale: "Admitted output scope" },
-      })), feedback: "", repairPrerequisite: "existing_evidence" });
+    if (input.tools.some(tool => tool.name === "submit_review")) {
+      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "review", name: "submit_review", arguments: { findings: [] } }] };
     }
     if (!wrote) { wrote = true; return { content: "", finishReason: "tool_calls", toolCalls: [
       { id: "write-csv", name: "computer_write_file", arguments: { path: "summary.csv", content: "value\n42\n", deliveryTargetId: "csv" } },
@@ -59,7 +50,7 @@ test("Factory records file facts and persists unavailable Skill checks without b
   } };
   const definition = { id: "local", displayName: "Local", storageKey: "default", isDefault: true };
   const configuration = { customSkillDirectories: [], mcpServers: [], integrationEnvironment: { WEB_SEARCH_DISABLED: "1",
-    AGENTLOOP_STEP_ASSESSMENT_MODE: "model",
+    AGENTLOOP_STEP_ASSESSMENT_MODE: "advisory",
     AGENTLOOP_BROWSER_EXECUTABLE_PATH: join(root, "unused-browser-path") } };
   const factory = new LocalRuntimeFactory({ databasePath: join(root, "runtime.db"), skillPackageStoreRoot: join(root, "packages"), models: modelPort(model),
     environment: { AGENTLOOP_BUNDLED_SKILL_DIRECTORIES: skills } });
@@ -87,7 +78,7 @@ test("Factory records file facts and persists unavailable Skill checks without b
   const restored = await new PlanRepository(runtime.runtimeState ?? runtime.database).getByRun(run.id);
   assert.equal(restored!.steps.find(step => !step.retiredAt)!.executionBinding.evaluationContract!.digest, contract.digest);
   assert.equal((await new CanonicalRunStateRepository(runtime.runtimeState ?? runtime.database).get(run.id)).evaluationContractVersion, contract.schema);
-  assert.equal((await new CanonicalRunStateRepository(runtime.runtimeState ?? runtime.database).get(run.id)).assessmentMode, "model");
+  assert.equal((await new CanonicalRunStateRepository(runtime.runtimeState ?? runtime.database).get(run.id)).assessmentMode, "advisory");
   assert.deepEqual(await runtime.runs.events("owner", run.id), events);
 });
 
@@ -101,12 +92,13 @@ for (const prematureCandidate of [true, false]) test(`automatic approval deliver
   let resolverAttempts = 0;
   const model: ModelAdapter = { limits: { contextWindowTokens: 128_000, maxOutputTokens: 8192 }, async complete(input) {
     const call = (name: string, args: unknown) => ({ content: "", finishReason: "tool_calls" as const, toolCalls: [{ id: name, name, arguments: args }] });
-    if (input.tools.some(tool => tool.name === "resolve_conversation_turn")) {
+    const intentControl = input.tools.find(tool => tool.name === "submit_first_decision" || tool.name === "resolve_conversation_turn");
+    if (intentControl) {
       resolverAttempts++;
-      return call("resolve_conversation_turn", {
-      mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal, evidenceStrategy: "none",
-      sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-      taskIntent: { operation: "create_artifact", deliverables: [
+      return call(intentControl.name, {
+      mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal, evidenceStrategy: "none",
+      userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+      taskIntent: { deliverables: [
         { purpose: goal, expectedArtifactCount: 1, kind: "html", format: "html" },
       ] },
       });

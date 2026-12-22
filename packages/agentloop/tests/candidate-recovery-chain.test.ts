@@ -1,3 +1,7 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { conversationDecisionToolName } from "./runtime-test-helpers.ts";
 import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
 import { readLoopStepFrame } from "./fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
@@ -42,8 +46,8 @@ for (const continuation of ["stop", "alternate", "alternate-with-hil"] as const)
     let failureResultId = "", gapId = "";
     const capabilities = [{ id: "source.observe", category: "source_acquisition", sourceKinds: ["api"], producesEvidenceKinds: ["source_summary"] }];
     const source = { id: "authorized-source", transport: "api" as const };
-    const runs = new RunService({ assessmentMode: "model", database, workspaceRoot: root, skills: new SkillService(database), maxSteps: 16,
-      plannerFactory: () => ({ plan: async task => {
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, assessmentMode: "advisory", database, workspaceRoot: root, skills: new SkillService(database), maxSteps: 16,
+      compiledPlan: () => ({ plan: async task => {
         const plan = await singleStepTestPlanner().plan(task);
         return { ...plan, steps: plan.steps.map(step => ({ ...step, requiredCapabilities: ["source.observe", "conversation_delivery"],
           evidenceContract: { requiredKinds: ["source_summary" as const], caveatPolicy: "none" as const } })) };
@@ -145,7 +149,7 @@ test("aa952fb7: successful repeated computations hand exact Results to Recovery 
   t.after(() => database.close());
   const goal = "Compute the supplied value and deliver an HTML result document.";
   let computations = 0, recoveries = 0, wrote = false, selectedResultId = "";
-  const runs = new RunService({ assessmentMode: "model", database, workspaceRoot: root, skills: new SkillService(database), maxSteps: 20,
+  const runs = new RunService({ decisions: testDecisions, assessmentMode: "advisory", database, workspaceRoot: root, skills: new SkillService(database), maxSteps: 20,
     tools: [{ name: "computation_probe", description: "Compute a fixture value", effect: "write", executionMode: "exclusive", replaySafe: false,
       capabilities: [{ id: "computation_probe", category: "data_analysis", sourceKinds: [] }], source: { id: "fixture-computation" },
       inputSchema: { type: "object" }, parse: value => value, execute: async () => {
@@ -162,10 +166,10 @@ test("aa952fb7: successful repeated computations hand exact Results to Recovery 
       selectedResultId = result.result.resultId;
       return replan(input, [delivery(input, "construct-result", ["workspace_artifact_write"], [selectedResultId], goal)]);
     } }), modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
-      if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
-        mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal, evidenceStrategy: "none",
-        sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-        taskIntent: { operation: "create_artifact", deliverables: [{ targetId: "result", purpose: "Computed result document", format: "html", kind: "html" }] },
+      if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: conversationDecisionToolName(request), arguments: {
+        mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal, evidenceStrategy: "none",
+        userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+        taskIntent: { deliverables: [{ targetId: "result", purpose: "Computed result document", format: "html", kind: "html" }] },
       } }] };
       if (request.phase === "planning") {
         assert.deepEqual(request.tools.map(tool => tool.name), ["select_methods", "request_planning_input", "request_work_graph", "report_unavailable_method"]);
@@ -207,7 +211,7 @@ test("artifact repair stagnation creates one canonical Gap and Recovery complete
     action: "create" as const, kind: "html" as const, surface: "workspace_artifact" as const }];
   const capabilities = ["workspace_artifact_write", "artifact_acceptance", "construction_probe"];
   let turns = 0, recoveries = 0, repaired = false, failureReports = 0;
-  const runs = new RunService({ assessmentMode: "model", database, workspaceRoot: root, skills: new SkillService(database), maxSteps: 64,
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, assessmentMode: "advisory", database, workspaceRoot: root, skills: new SkillService(database), maxSteps: 64,
     tools: [{ name: "construction_probe", effect: "write", description: "Probe artifact construction", inputSchema: { type: "object" },
       capabilities: [{ id: "construction_probe", category: "artifact_build" }], source: { id: "construction",  },
       executionMode: "exclusive", replaySafe: false, parse: value => value,
@@ -216,7 +220,7 @@ test("artifact repair stagnation creates one canonical Gap and Recovery complete
       execute: async () => ({ exitCode: 1, stderr: `unrepaired construction error ${turns}`,
         executionReceipt: { schema: "agentloop.commandExecutionReceipt/v1", startState: "started", completionState: "exited",
           effectScope: "workspace", workspaceFileChanges: { coverage: "complete", changes: [] } } }) }],
-    plannerFactory: () => ({ plan: async () => ({ goal, selectedSkillIds: [], steps: [{ id: "training", objective: goal,
+    compiledPlan: () => ({ plan: async () => ({ goal, selectedSkillIds: [], steps: [{ id: "training", objective: goal,
       dependencies: [], skillIds: [], requiredCapabilities: capabilities, targetIds: ["training"],
       successCriteria: [{ id: "training-created", description: "Deliver an openable HTML document preserving the supplied text.", source: "task" }] }] }) }),
     assessorFactory: approvingTestAssessor,
@@ -230,9 +234,8 @@ test("artifact repair stagnation creates one canonical Gap and Recovery complete
     } }),
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{
-        id: "resolve", name: "resolve_conversation_turn", arguments: { mode: "execute", relation: "new_goal", inputMode: "none",
-          effectiveGoal: goal, evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-          userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+        id: "resolve", name: conversationDecisionToolName(request), arguments: { mode: "execute", relation: "new_goal", inputs: [],
+          effectiveGoal: goal, evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
           taskIntent: { deliverables: deliverables.map(({ targetId, purpose, kind }) => ({ targetId, purpose, kind, format: "html" })) } },
       }] };
       if ((request.runtimeContext?.content ?? "").includes("<runtime_failure_report>")) {
@@ -279,8 +282,8 @@ for (const finish of ["complete", "stop"] as const) {
     let dependencyResultId = "";
     let reports = 0;
     try {
-      const runs = new RunService({ assessmentMode: "model", database, skills: new SkillService(database), maxSteps: 6,
-        plannerFactory: singleStepTestPlanner,
+      const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, assessmentMode: "advisory", database, skills: new SkillService(database), maxSteps: 6,
+        compiledPlan: singleStepTestPlanner,
         tools: [{ name: "observe_total", description: "Observe an immutable total", inputSchema: { type: "object" },
           capabilities: [{ id: "totals.observe", category: "source_acquisition",
             sourceKinds: ["api"], producesEvidenceKinds: ["source_summary"] }], source: { id: "totals", transport: "api",  },
@@ -389,7 +392,7 @@ test("a recovery exception reports later committed receipts rather than the orig
   let observations = 0;
   let reports = 0;
   try {
-    const runs = new RunService({ assessmentMode: "model", database, skills: new SkillService(database), plannerFactory: singleStepTestPlanner,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, assessmentMode: "advisory", database, skills: new SkillService(database), compiledPlan: singleStepTestPlanner,
       tools: [{ name: "observe_artifact", capabilities: builtinToolCapabilities("custom_tool_call"), description: "Observe current artifact checks", inputSchema: { type: "object" },
         executionMode: "parallel", replaySafe: true, parse: value => value,
         execute: async () => { observations += 1; return { artifact: { path: "result.png", bytes: 143656 }, verdict: "accepted", marker: "LATEST_ACCEPTED_ARTIFACT" }; } }],
@@ -440,12 +443,12 @@ test("repeated prepare rejection enters canonical Recovery with prior Results an
   let recoveries = 0;
   let contextResultId = "";
   try {
-    const runs = new RunService({ assessmentMode: "model",
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, assessmentMode: "advisory",
       database,
       workspaceRoot: root,
       skills: new SkillService(database),
       maxSteps: 12,
-      plannerFactory: singleStepTestPlanner,
+      compiledPlan: singleStepTestPlanner,
       assessorFactory: approvingTestAssessor,
       tools: [
         {

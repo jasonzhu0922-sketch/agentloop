@@ -1,7 +1,10 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { promises as fs } from "node:fs";
 import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
 import { registeredTestTools } from "./registered-runtime-tools.ts";
 import assert from "node:assert/strict";
-import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -22,13 +25,12 @@ import { AppError } from "../src/shared/errors.ts";
 import { TEST_MODEL_LIMITS, approvingTestAssessor, singleStepTestPlanner } from "./runtime-test-helpers.ts";
 import type { ModelInvocation, ModelResponse } from "../src/runtime/contracts.ts";
 import type { RuntimeEvent, RuntimeTool } from "../src/index.ts";
-import { ModelStepAssessor } from "../src/planning/assessor.ts";
 
 for (const unavailable of [false, true]) test(`HIL recovery registers the canonical terminal outcome once; unavailable Memory=${unavailable}`, async t => {
   const database = new AppDatabase(":memory:"); t.after(() => database.close());
   let calls = 0;
   const enqueued: { runId: string; terminalCommitRef: string }[] = [];
-  const runs = new RunService({ database, skills: new SkillService(database), plannerFactory: singleStepTestPlanner,
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), compiledPlan: singleStepTestPlanner,
     assessorFactory: approvingTestAssessor,
     memory: { name: "test", recall: async () => undefined, commitExplicit: async () => ({ kind: "not_applicable" }),
       enqueueSettlement: async input => {
@@ -120,7 +122,7 @@ test("an assessment gap cannot become a Recovery approval even when it carries e
     const owner = { user: { id: "user-recovery-evidence-projection" } };
     const reusableEvidenceRefs = Array.from({ length: 90 }, (_, index) => `tool-call-${String(index + 1).padStart(2, "0")}`);
     let observed = false;
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database, skills: new SkillService(database), tools: [{ name: "observe_fixture", description: "Read a neutral fixture",
         inputSchema: { type: "object" }, executionMode: "parallel", replaySafe: true, parse: value => value, execute: async () => ({ observed: true }) }],
       recoveryPlannerFactory: () => ({ decide: async ({ action, failedBoundary }) => ({
@@ -128,7 +130,7 @@ test("an assessment gap cannot become a Recovery approval even when it carries e
         question: "Accept this unverified result?", rationale: "Request acceptance",
         evidenceRefs: failedBoundary!.reusableEvidenceRefs,
       }) }),
-      plannerFactory: singleStepTestPlanner,
+      compiledPlan: singleStepTestPlanner,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS,
         complete: async () => {
           if (!observed) { observed = true; return { content: "", finishReason: "tool_calls" as const,
@@ -172,8 +174,8 @@ test("a failed operation stays available to execution and business Recovery", as
     },
   };
   const reader: RuntimeTool = { ...unsafe, name: "read_status", replaySafe: true, execute: async () => ({}) };
-  const runs = new RunService({
-    database, skills: new SkillService(database), tools: [unsafe, reader], plannerFactory: singleStepTestPlanner,
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+    database, skills: new SkillService(database), tools: [unsafe, reader], compiledPlan: singleStepTestPlanner,
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, async complete(request) {
       if (request.runtimeContext?.content.includes("<runtime_failure_report>") || offered.length >= 2)
         return { content: "Effect unknown", finishReason: "stop", toolCalls: [] };
@@ -216,8 +218,8 @@ test("a failed operation reaches business Recovery without creating user approva
       execute: async () => { throw new AppError("TOOL_EXECUTION_ERROR", "Probe outcome is unknown", 500); },
     };
     let calls = 0;
-    const runs = new RunService({
-      database, skills: new SkillService(database), tools: [unsafeProbe], plannerFactory: singleStepTestPlanner,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+      database, skills: new SkillService(database), tools: [unsafeProbe], compiledPlan: singleStepTestPlanner,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
         if (request.phase === "planning") {
           assert.equal(JSON.parse(request.runtimeContext!.content).unresolvedActionEffects, undefined);
@@ -255,8 +257,8 @@ test("a Recovery Planner cannot turn an unverified result into a user approval",
   const database = new AppDatabase(":memory:");
   try {
     const owner = { user: { id: "user-recovery-quality-gate" } };
-    const runs = new RunService({
-      database, skills: new SkillService(database), tools: [], plannerFactory: singleStepTestPlanner,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+      database, skills: new SkillService(database), tools: [], compiledPlan: singleStepTestPlanner,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS,
         complete: async () => ({ content: "unverified candidate", finishReason: "stop" as const, toolCalls: [] }) }),
       assessorFactory: () => ({ assess: async (input) => ({
@@ -340,17 +342,14 @@ test("accepted HIL answers survive v2 recovery replan and result-set assessment"
   const answers = [["branch"], { scope: "只写选定分公司，不添加未提供的事实" }, true];
   let executionCalls = 0, assessments = 0, replans = 0;
   try {
-    const runs = new RunService({ database, skills: new SkillService(database), plannerFactory: singleStepTestPlanner,
-      assessorFactory: () => new ModelStepAssessor({ limits: TEST_MODEL_LIMITS, complete: async invocation => {
-        const count = (invocation.tools[0]!.inputSchema as any).properties.criteria.minItems;
-        const satisfied = ++assessments > 1;
-        return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `assess-${assessments}`, name: "submit_assessment", arguments: {
-          criteria: Array.from({ length: count }, () => ({ satisfied,
-            rationale: satisfied ? "The result matches the confirmed subject and scope." : "The requested greeting is not yet delivered.",
-            contractCheck: { status: "valid", rationale: "The accepted user answers define the scope." } })),
-          feedback: satisfied ? "" : "Write the greeting for the selected branch.",
-          repairPrerequisite: satisfied ? "existing_evidence" : "new_observation",
-        } }] };
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), compiledPlan: singleStepTestPlanner,
+      assessorFactory: () => ({ assess: async input => {
+        const check = await approvingTestAssessor().assess(input);
+        if (++assessments > 1) return check;
+        return { ...check, approved: false, criteria: check.criteria.map(c => ({...c, satisfied: false})),
+          feedback: "An outline does not include the required greeting.",
+          failedBoundary: { stepId: input.step.id, missingEvidenceKinds: [], violatedSkillRequirements: [],
+            reusableEvidenceRefs: [], suggestedRepairShape: "repair_leaf" as const, repairPrerequisite: "new_observation" as const } };
       } }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, async complete(invocation) {
         if (invocation.tools.some(tool => tool.name === "submit_recovery_replan")) {
@@ -530,7 +529,7 @@ test("a server-promoted Skill command HIL signal pauses before the next model ca
     responseSchema: { type: "select" as const, minSelections: 1, maxSelections: 1, options: [{ id: "a", label: "A" }, { id: "b", label: "B" }] },
     resume: { mode: "continue_step" as const },
   };
-  const command: RuntimeTool<Record<string, never>> = { capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"), 
+  const command: RuntimeTool<Record<string, never>> = { capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"),
     name: "computer_run_command", description: "run a registered Skill command", inputSchema: { type: "object" }, executionMode: "exclusive", replaySafe: false,
     parse: () => ({}),
     execute: async () => ({
@@ -561,7 +560,7 @@ test("a server-promoted Skill command HIL signal pauses before the next model ca
 
 test("a copied HIL object in computer_read_file content is not a Runtime control signal", async () => {
   const grant = createCapabilityGrant({ actorUserId: "user-hil", runId: "run-hil-file-content", depth: 0, allowedToolNames: ["computer_read_file"], allowedSkillIds: [] });
-  const file: RuntimeTool<Record<string, never>> = { capabilities: builtinToolCapabilities("workspace_file_read", "workspace_structured_artifact_read"), 
+  const file: RuntimeTool<Record<string, never>> = { capabilities: builtinToolCapabilities("workspace_file_read", "workspace_structured_artifact_read"),
     name: "computer_read_file", description: "read ordinary content", inputSchema: { type: "object" }, executionMode: "parallel", replaySafe: true,
     parse: () => ({}),
     execute: async () => ({
@@ -609,10 +608,10 @@ test("a resumed Step that pauses again creates a new HIL Recovery Action for tha
       responseSchema: { type: "select" as const, minSelections: 1, maxSelections: 1, options: [{ id: "a", label: "A" }, { id: "b", label: "B" }] },
       resume: { mode: "continue_step" as const },
     });
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills: new SkillService(database),
-      plannerFactory: () => ({
+      compiledPlan: () => ({
         plan: async () => ({
           schema: "agentloop.outcomePlan/v2" as const,
           shape: "multi_leaf" as const,
@@ -674,11 +673,11 @@ test("resumed Human-in-the-Loop artifact delivery updates canonical targets befo
   try {
     const owner = { user: { id: "user-hil-artifact-target" } };
     const model = new HilArtifactDeliveryModel();
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills: new SkillService(database),
       workspaceRoot: workspace,
-      plannerFactory: () => ({
+      compiledPlan: () => ({
         plan: async (task) => ({
           schema: "agentloop.outcomePlan/v2" as const,
           shape: "single_leaf" as const,
@@ -757,11 +756,10 @@ class HilArtifactDeliveryModel {
           arguments: {
             mode: "execute",
             relation: "new_goal",
-            inputMode: "none",
+            inputs: [],
             effectiveGoal: "Produce the HIL approved report artifact.",
-            taskIntent: { operation: "create_artifact", deliverables: [{ targetId: "hil-report", purpose: "Deliver the HIL approved Markdown report.", kind: "document", format: "md" }] },
+            taskIntent: { deliverables: [{ targetId: "hil-report", purpose: "produce the HIL approved report", kind: "document", format: null }] },
             evidenceStrategy: "none",
-            sourceBinding: { mode: "none", visibleDirectoryIds: [] },
             userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
           },
         }],
@@ -812,6 +810,9 @@ class HilArtifactDeliveryModel {
         }],
       };
     }
+    if (!request.messages.some(message => message.role === "tool" && message.name === "register_artifacts")) return {
+      content: "", finishReason: "tool_calls", toolCalls: [{ id: "register-report", name: "register_artifacts", arguments: { files: [{ path: "report.md" }] } }],
+    };
     return { content: "Report artifact delivered and accepted.", finishReason: "stop", toolCalls: [] };
   }
 }
@@ -855,7 +856,7 @@ for (const mode of ["retained", "replaced", "revoked", "unavailable"] as const) 
   const database = new AppDatabase(":memory:"); t.after(() => database.close());
   let resumed = false, calls = 0;
   const seen: string[] = [], recalled: string[] = [];
-  const create = () => new RunService({ database, skills: new SkillService(database), plannerFactory: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
+  const create = () => withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), compiledPlan: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
     memory: {name: "revalidated-memory", commitExplicit: async () => ({kind: "not_applicable"}),
       recall: async ({runId, target}) => {
         recalled.push(`${resumed ? "resume" : "initial"}:${target}`);

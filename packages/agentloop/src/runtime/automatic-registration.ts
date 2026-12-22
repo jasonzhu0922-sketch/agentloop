@@ -45,7 +45,6 @@ export function automaticRegistration(input: {
       : item.role !== "unknown" && paths.has(item.path))
       || semantics.issues.some(item => item.applicability === "current" && paths.has(item.path))) return;
 
-  let newlyProduced = false;
   for (const binding of selected) {
     const { path, targetId, deliveryTargetId, versionId, sha256, bytes, observedByToolCallId: callId } = binding;
     if (!step.executionBinding.targetIds.includes(deliveryTargetId)
@@ -76,10 +75,9 @@ export function automaticRegistration(input: {
       if (sets.length !== 1 || sets[0]!.some(member => !selected.some(other => other.path === member
           && other.deliveryTargetId === deliveryTargetId && other.observedByToolCallId === callId))) return;
     }
-    newlyProduced ||= fresh.some(item => item.toolCallId === callId);
   }
   // A prior or competing selection for the same target requires a decision.
-  if (!newlyProduced || history.observations.some(item => item.deliveryTargetId !== undefined
+  if (history.observations.some(item => item.deliveryTargetId !== undefined
       && !selected.some(binding => binding.path === item.path && binding.observedByToolCallId === item.source.toolCallId))) return;
   return selected;
 }

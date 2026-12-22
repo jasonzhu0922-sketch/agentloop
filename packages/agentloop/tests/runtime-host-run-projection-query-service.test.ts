@@ -1,3 +1,6 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { RuntimeHostRunProjectionQueryService } from "../src/runtime/runtime-host-run-projection-query-service.ts";
@@ -49,8 +52,8 @@ test("RunService auto approval repairs state echoes and Host reads protect pre-u
   const echo = '<current_turn_state source="server">{"schema":"agentloop.currentTurnState/v1","decisionWorkingSet":{"instruction":"PRIVATE-CONTEXT"}}</current_turn_state>';
   let calls = 0;
   try {
-    const runs = new RunService({ database, skills: new SkillService(database), assessmentMode: "auto_approve",
-      plannerFactory: () => singleStepTestPlanner(),
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), assessmentMode: "auto_approve",
+      compiledPlan: () => singleStepTestPlanner(),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => ({ content: ++calls === 1 ? echo : "已完成。", toolCalls: [], finishReason: "stop" }) }),
     });
     const run = await runs.execute("owner", "只回复完成状态");
@@ -71,8 +74,8 @@ test("repeated Runtime-context echoes fail the Run without leaking into terminal
   const database = new AppDatabase(":memory:");
   const echo = '<current_turn_state source="server">{"schema":"agentloop.currentTurnState/v1","decisionWorkingSet":{"instruction":"PRIVATE-CONTEXT-REPEATED"}}</current_turn_state>';
   try {
-    const runs = new RunService({ database, skills: new SkillService(database), assessmentMode: "auto_approve",
-      plannerFactory: () => singleStepTestPlanner(),
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), assessmentMode: "auto_approve",
+      compiledPlan: () => singleStepTestPlanner(),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => ({ content: echo, toolCalls: [], finishReason: "stop" }) }),
     });
     let runId: string;
@@ -94,8 +97,8 @@ test("af08db9f: automatic approval publishes the rewritten fact result, never th
   const fact = "设计稿事实：六年一祭；双主角；五幕地图；两种结局。";
   let calls = 0;
   try {
-    const runs = new RunService({ database, skills: new SkillService(database), assessmentMode: "auto_approve",
-      plannerFactory: () => singleStepTestPlanner(),
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), assessmentMode: "auto_approve",
+      compiledPlan: () => singleStepTestPlanner(),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS,
         complete: async () => { throw new Error("stream expected"); },
         streamComplete: async (request, sink) => {

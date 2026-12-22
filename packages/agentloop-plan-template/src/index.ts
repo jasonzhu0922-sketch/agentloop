@@ -1,3 +1,4 @@
+export { createTemplatePlanner } from "./template-planner.ts";
 export {
   DEFAULT_PLAN_TEMPLATE_FAST_PATH_CONFIG,
   DEFAULT_PLAN_TEMPLATE_MINING_CONFIG,

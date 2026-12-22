@@ -269,6 +269,7 @@ type ResolvedSourceFormat = Exclude<SourceFormat, "auto">;
 type TargetFormat = typeof TARGET_FORMATS[number];
 
 export interface ConvertArtifactInput {
+  readonly binding?: { readonly path: string; readonly sha256: string };
   readonly inputPath: string;
   readonly outputPath: string;
   readonly sourceFormat: SourceFormat;
@@ -280,21 +281,45 @@ export interface ConvertArtifactInput {
 }
 
 export function createArtifactConverterTools(executor: ComputerExecutor): RuntimeTool<unknown>[] {
+  const properties = {
+    inputPath: { type: "string", maxLength: 4_000, description: "Existing workspace-relative file; absolute, @skills and @visible paths are rejected." },
+    outputPath: { type: "string", maxLength: 4_000, description: "Workspace-relative destination; absolute, @skills and @visible paths are rejected." },
+    sourceFormat: { type: "string", enum: SOURCE_FORMATS, description: "Defaults to auto." },
+    targetFormat: { type: "string", enum: TARGET_FORMATS },
+    overwrite: { type: "boolean", description: "Defaults to false." },
+    timeoutMs: { type: "integer", minimum: MIN_CONVERSION_TIMEOUT_MS, maximum: MAX_CONVERSION_TIMEOUT_MS, description: `Milliseconds; defaults to ${DEFAULT_CONVERSION_TIMEOUT_MS}.` },
+    deliveryTargetId: { type: "string", minLength: 1, maxLength: 128, description: "Current admitted delivery target for a final artifact; omit for intermediate conversions." },
+  };
+  const inputSchema = objectSchema(["inputPath", "outputPath", "targetFormat"], properties);
   return [{
     scopeRole: "delivery",
     capabilities: builtinToolCapabilities("workspace_artifact_write"),
     name: "convert_artifact",
     effect: "write",
     description: "Convert an existing artifact between declared document formats; requires dangerous-tool consent. PPTX sources currently support PDF output only. Materialize generated Markdown as a .md file first. Returns artifactReceipt; delivery requires verify_artifact_acceptance and register_artifacts, with required Skill checks remaining independent.",
-    inputSchema: objectSchema(["inputPath", "outputPath", "targetFormat"], {
-      inputPath: { type: "string", maxLength: 4_000, description: "Existing workspace-relative file; absolute, @skills and @visible paths are rejected." },
-      outputPath: { type: "string", maxLength: 4_000, description: "Workspace-relative destination; absolute, @skills and @visible paths are rejected." },
-      sourceFormat: { type: "string", enum: SOURCE_FORMATS, description: "Defaults to auto." },
-      targetFormat: { type: "string", enum: TARGET_FORMATS },
-      overwrite: { type: "boolean", description: "Defaults to false." },
-      timeoutMs: { type: "integer", minimum: MIN_CONVERSION_TIMEOUT_MS, maximum: MAX_CONVERSION_TIMEOUT_MS, description: `Milliseconds; defaults to ${DEFAULT_CONVERSION_TIMEOUT_MS}.` },
-      deliveryTargetId: { type: "string", minLength: 1, maxLength: 128, description: "Current admitted delivery target for a final artifact; omit for intermediate conversions." },
-    }),
+    inputSchema,
+    bindInputs(_inputs, grant) {
+      const files = grant.selectedFiles ?? [];
+      if (files.length > 1) return { inputSchema, parse(value) {
+        const input = parseConvertArtifactInput(value);
+        const matches = files.filter(file => file.path === normalizeWorkspacePath(input.inputPath));
+        if (matches.length > 1) throw badRequest("Ambiguous original version. Use the prepared input.");
+        return matches.length ? { ...input, binding: matches[0] } : input;
+      } };
+      const selected = files[0];
+      if (!selected || !inferSourceFormat(selected.path)) return { inputSchema, parse: parseConvertArtifactInput };
+      return {
+        inputSchema: { ...inputSchema, required: ["outputPath", "targetFormat"], properties: {
+          ...properties, inputPath: { type: "string", maxLength: 4000,
+            description: "Omit to convert the bound original at its selected version. Supply only a different intermediate workspace file." },
+        } },
+        parse(value) {
+          const args = requireRecord(value, "convert_artifact arguments");
+          const input = parseConvertArtifactInput({ inputPath: selected.path, ...args });
+          return normalizeWorkspacePath(input.inputPath) === selected.path ? { ...input, binding: selected } : input;
+        },
+      };
+    },
     executionMode: "exclusive",
     replaySafe: false,
     timeoutMs: MAX_CONVERSION_TIMEOUT_MS,
@@ -302,7 +327,7 @@ export function createArtifactConverterTools(executor: ComputerExecutor): Runtim
     execute: async (context, value) => executeArtifactConversion(
       executorForContext(executor, context),
       value as ConvertArtifactInput,
-      context.signal,
+      context.signal, context.grant.selectedFiles?.find(file => file.path === normalizeWorkspacePath((value as ConvertArtifactInput).inputPath)),
     ),
   }];
 }
@@ -337,8 +362,15 @@ async function executeArtifactConversion(
   executor: ComputerExecutor,
   input: ConvertArtifactInput,
   signal?: AbortSignal,
+  selected?: { readonly path: string; readonly sha256: string },
 ): Promise<Record<string, unknown>> {
+  if (input.binding && (selected?.path !== input.binding.path || selected.sha256 !== input.binding.sha256))
+    throw new AppError("FORBIDDEN", "The original input binding has changed", 403);
   const source = await executor.inspectFile(input.inputPath);
+  const pinned = selected && (selected.path === source.path || normalizeWorkspacePath(input.inputPath) === selected.path);
+  if (pinned && (source.sha256 !== selected.sha256 || source.path !== selected.path)) {
+    throw new AppError("CONFLICT", "The selected original is no longer available at this workspace path. Use its prepared version.", 409);
+  }
   if (source.bytes === 0) throw badRequest("inputPath must identify a non-empty artifact");
   const sourceFormat = input.sourceFormat === "auto" ? inferSourceFormat(source.path) : input.sourceFormat;
   if (sourceFormat === undefined) {
@@ -395,6 +427,8 @@ async function executeArtifactConversion(
     commands.push({ engine: "pandoc", args, exitCode: result.exitCode });
     assertCommandSucceeded("pandoc", result);
   }
+  if (pinned && (await executor.inspectFile(source.path)).sha256 !== selected.sha256)
+    throw new AppError("CONFLICT", "Input changed during conversion. Output has no verified conversion receipt.", 409);
   const artifact = await executor.inspectFile(preparedOutput.path);
   if (artifact.bytes === 0) throw new AppError("TOOL_EXECUTION_ERROR", "Artifact conversion produced an empty output file", 500);
   const receipt = buildOpaqueArtifactReceipt("convert_artifact", artifact, {

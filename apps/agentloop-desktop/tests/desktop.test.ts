@@ -37,7 +37,7 @@ test("root development scripts pin the Account Service and Desktop topology", as
   assert.equal(manifest.scripts["restart:accounts"], "node apps/agentloop-account-service/scripts/local-service-manager.mjs --background");
   assert.equal(manifest.scripts["start:desktop"], "npm run restart:accounts && AGENTLOOP_DESKTOP_AUTH_BASE_URL=http://127.0.0.1:8795 npm run start --workspace agentloop-desktop -- --development");
   const desktop = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")) as { scripts: Record<string, string> };
-  assert.equal(desktop.scripts.prestart, "npm run build --workspace @zhujun/agentloop && npm run build --workspace @zhujun/agentloop-memory && npm run build --workspace @zhujun/agentloop-local-runtime");
+  assert.equal(desktop.scripts.prestart, "npm run build --workspace @zhujun/agentloop && npm run build --workspace @zhujun/agentloop-resolver-default && npm run build --workspace @zhujun/agentloop-planner-default && npm run build --workspace @zhujun/agentloop-memory && npm run build --workspace @zhujun/agentloop-artifact-preview && npm run build --workspace @zhujun/agentloop-local-runtime");
 });
 
 test("Desktop host approves the built-in Connector modules", () => {
@@ -306,10 +306,9 @@ for (const protocol of ["chat-completions", "responses"] as const) test(`saved D
   const provider = await fixtureProvider(undefined, { ...base, async complete(request, signal) {
     const reply = await base.complete(request, signal);
     return { ...reply, toolCalls: reply.toolCalls.map(tool => {
-      if (tool.name !== "resolve_conversation_turn") return tool;
-      const resolution = tool.arguments as { taskIntent: Record<string, unknown> };
-      return { ...tool, arguments: { ...resolution, mode: "execute",
-        taskIntent: { ...resolution.taskIntent, requiresExecution: true } } };
+      if (tool.name !== "submit_first_decision") return tool;
+      const { inputs, relation, ...resolution } = tool.arguments as Record<string, unknown>;
+      return { ...tool, arguments: { ...resolution, mode: "execute" } };
     }) };
   } });
   t.after(() => provider.close());
@@ -332,7 +331,7 @@ for (const protocol of ["chat-completions", "responses"] as const) test(`saved D
   const { run } = await jsonCall(call, "/api/runs", { requestId: "saved-config", input: "你好", modelKey: "local:fixture" });
   assert.equal((await settled(call, run.id)).status, "completed"); assert.equal(provider.calls[0]?.authorization, `Bearer ${credential}`);
   assert.ok(provider.calls.every(({ body }) => !(JSON.stringify(body.tools) ?? "").includes("submit_outcome_plan")));
-  assert.ok(provider.calls.some(({ body }) => (JSON.stringify(body.tools) ?? "").includes("resolve_conversation_turn")));
+  assert.equal(provider.calls.filter(({ body }) => (JSON.stringify(body.tools) ?? "").includes("submit_first_decision")).length, 1);
   assert.ok(provider.calls.every(request => request.path === (protocol === "responses" ? "/v1/responses" : "/v1/chat/completions")));
   assert.equal((await call("/api/model-configuration", input)).status, 409);
   const restored = await reopen(); const after = client(restored.origin, await session(restored.origin));
@@ -502,11 +501,9 @@ test("Desktop v2 admits the first draft and reads the exact source before answer
   const { app } = await fixture(t, modelPort({ ...base, async complete(request, signal) {
     const tool = request.tools[0]?.name;
     if (tool === "resolve_conversation_turn") return toolCall(tool, {
-      mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
-      taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "analysis", requiresExecution: true,
-        deliverables: [{ targetId: "answer", purpose: goal, expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] },
-      evidenceStrategy: "source_grounded", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-      userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+      mode: "execute", relation: "new_goal", inputs: [{ id: sourceId }], effectiveGoal: goal,
+      taskIntent: { operation: "analysis", deliverables: [] },
+      evidenceStrategy: "source_grounded", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
     });
     if (tool === "submit_outcome_plan") return toolCall(tool, {
       schema: "agentloop.planDraft/v2",
@@ -515,7 +512,9 @@ test("Desktop v2 admits the first draft and reads the exact source before answer
         execution: { kind: "capabilities", capabilityIds: ["uploaded_source_read"] } }],
     });
     assert.notEqual(tool, "submit_plan_field_correction");
-    if (tool === "submit_assessment") return base.complete(request, signal);
+    if (tool === "submit_review") return base.complete(request, signal);
+    if (tool === "select_methods") return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "methods", name: tool,
+      arguments: Object.fromEntries(Object.keys((request.tools[0].inputSchema as any).properties).map(key => [key, []])) }] };
     if (reads === 0) {
       assert.ok(request.tools.some(item => item.name === "read_source"));
       reads++;
@@ -550,18 +549,18 @@ test("Desktop v2 exposes the write mode and carries the committed file into a fu
   });
   const { app } = await fixture(t, modelPort({ ...base, async complete(request, signal) {
     const tool = request.tools[0]?.name;
-    if (tool === "resolve_conversation_turn") return callTool(tool, {
-      mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
-      taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "analysis", requiresExecution: true,
-        deliverables: [{ targetId: "answer", purpose: goal, expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] },
-      evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-      userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [{ kind: "tool", reference: "computer_write_file" }],
+    if (tool === "submit_first_decision") return callTool(tool, {
+      mode: "execute", effectiveGoal: goal,
+      taskIntent: { operation: "analysis", deliverables: [] },
+      evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [{ kind: "tool", reference: "computer_write_file" }],
     });
     if (tool === "submit_outcome_plan") return callTool(tool, {
       schema: "agentloop.planDraft/v2", leaves: [{ key: "revise", objective: goal, targetIds: ["answer"], role: "deliver",
         inputs: [], execution: { kind: "capabilities", capabilityIds: ["workspace_artifact_write"] } }],
     });
-    if (tool === "submit_assessment") return base.complete(request, signal);
+    if (tool === "submit_review") return base.complete(request, signal);
+    if (tool === "select_methods") return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "methods", name: tool,
+      arguments: Object.fromEntries(Object.keys((request.tools[0].inputSchema as any).properties).map(key => [key, []])) }] };
     const writer = request.tools.find(item => item.name === "computer_write_file");
     assert.ok(writer, JSON.stringify(request.tools.map(tool => tool.name)));
     assert.ok((writer.inputSchema.required as string[]).includes("mode"));
@@ -872,16 +871,16 @@ test("Desktop admits ordinary delivery once and serves the authored file with an
       resolverSawAttachment = request.messages.some(message => message.role === "user"
         && message.content.includes("unrelated.md") && message.content.includes(goal));
       return toolCall(tool, {
-        mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
-        taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "create_artifact", requiresExecution: true,
-          deliverables: [{ targetId: "report", purpose: goal, expectedArtifactCount: 1, action: "create", kind: "html", format: "html", surface: "workspace_artifact" }] },
-        evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-        userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+        mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
+        taskIntent: { deliverables: [{ targetId: "report", purpose: goal, format: "html" }] },
+        evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
       });
     }
     assert.notEqual(tool, "submit_outcome_plan");
     assert.notEqual(tool, "submit_plan_field_correction");
-    if (tool === "submit_assessment") return base.complete(request, signal);
+    if (tool === "submit_review") return base.complete(request, signal);
+    if (tool === "select_methods") return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "methods", name: tool,
+      arguments: Object.fromEntries(Object.keys((request.tools[0].inputSchema as any).properties).map(key => [key, []])) }] };
     executionTurns++;
     if (executionTurns === 1) return toolCall("computer_write_file", { path: "weekly.html", mode: "create", content: html, deliveryTargetId: "report" });
     if (executionTurns === 2) {
@@ -904,7 +903,8 @@ test("Desktop admits ordinary delivery once and serves the authored file with an
   assert.equal(events.filter((e: { type: string }) => e.type === "plan.admitted").length, 1);
   const resolution = events.find((e: { type: string }) => e.type === "conversation.turn.resolved").data;
   assert.equal(resolution.evidenceStrategy, "none");
-  assert.deepEqual(resolution.requiredUploadedSourceIds, []);
+  assert.equal(resolution.schema, "agentloop.conversationTurnResolution/v3");
+  assert.deepEqual(resolution.inputs, []);
   assert.equal(resolution.taskIntent.deliverables[0].targetId, "report");
   assert.ok(!events.some((e: { data: { toolName?: string } }) => e.data.toolName === "read_source"));
   const { artifacts } = await jsonCall(call, `/api/runs/${run.id}/artifacts`);

@@ -44,6 +44,7 @@ class ImmutableStringSet implements ReadonlySet<string> {
 export function createCapabilityGrant(input: {
   executionContexts?: CapabilityGrant["executionContexts"];
   evaluationContract?: CapabilityGrant["evaluationContract"];
+  selectedFiles?: CapabilityGrant["selectedFiles"];
   actorUserId: string;
   runId: string;
   planId?: string;
@@ -63,6 +64,9 @@ export function createCapabilityGrant(input: {
 }): CapabilityGrant {
   return Object.freeze({
     ...(input.executionContexts === undefined ? {} : { executionContexts: freezeContext(parseHostExecutionContexts(input.executionContexts)) }),
+    ...(input.selectedFiles?.length && { selectedFiles: Object.freeze(input.selectedFiles.map(file =>
+      Object.freeze({ id: file.id, path: file.path, sha256: file.sha256,
+        ...(file.continueText === true && { continueText: true as const }) }))) }),
     ...(input.evaluationContract === undefined ? {} : { evaluationContract: input.evaluationContract }),
     actorUserId: input.actorUserId,
     runId: input.runId,

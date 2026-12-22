@@ -11,14 +11,14 @@ export async function loadRouterRunSettings(options: { routerUrl: string; runtim
   const text = await response.text(); if (text.length > 8192) throw new Error("router_run_settings_oversize");
   const value = JSON.parse(text) as RunSettingsSnapshot;
   parseRunSettings(value);
-  if (value.schema !== "agentloop.platformRunSettings/v1" || !Number.isSafeInteger(value.revision) || value.revision < 0
+  if (value.schema !== "agentloop.platformRunSettings/v2" || !Number.isSafeInteger(value.revision) || value.revision < 0
     || typeof value.saved !== "boolean" || value.saved !== (value.revision > 0)) throw new Error("router_run_settings_invalid");
   return value;
 }
 
 /** A saved central value wins, including explicit legacy. An unsaved/old Router preserves deployment behavior. */
 export function runtimeOptionsFromSettings(settings: RunSettingsSnapshot | undefined, deployment: {
-  assessmentMode?: "auto_approve" | "model"; promptLayout?: "legacy" | "stable-prefix-v1" | "history-prefix-v1" | "history-prefix-v2";
+  assessmentMode?: "auto_approve" | "advisory"; promptLayout?: "legacy" | "stable-prefix-v1" | "history-prefix-v1" | "history-prefix-v2";
 }) {
   const selected = settings?.saved ? parseRunSettings(settings) : deployment;
   return { ...selected };

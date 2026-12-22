@@ -292,14 +292,14 @@ test("reply deliverables initialize canonical targets and gaps from the same fro
     }],
   };
   const turnResolution = {
-    schema: "agentloop.conversationTurnResolution/v1" as const,
+    schema: "agentloop.conversationTurnResolution/v3" as const,
     mode: "reply" as const,
     relation: "new_goal" as const,
-    inputMode: "none" as const,
+
     effectiveGoal: "Greet the user and ask how to help.",
     taskIntent: replyIntent,
     evidenceStrategy: "none" as const,
-    sourceBinding: { mode: "none" as const, visibleDirectoryIds: [] },
+    inputs: [],
     evidenceDemand: "none" as const,
     userConstraints: [],
     source: "model" as const,

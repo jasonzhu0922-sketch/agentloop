@@ -94,7 +94,7 @@ import {
 } from "./runtime-control-signal.ts";
 import { WorkProductContext, type WorkProductContextOptions } from "./work-product-context.ts";
 import { createDeliveryBindingTool } from "../tools/delivery-binding-tool.ts";
-import { resolveCandidateDeliveries, missingCandidateDeliveryTargets } from "./candidate-deliveries.ts";
+import { resolveCandidateDeliveries, candidateDeliveryGap } from "./candidate-deliveries.ts";
 import { deliveryTargetSelectionIds } from "./delivery-target-selection.ts";
 import { isDeliveryProducer, type WorkProductDeliveryTarget } from "./work-product-semantics.ts";
 import type { CanonicalRunState } from "./canonical-run-state.ts";
@@ -111,10 +111,11 @@ import { resolveArtifactAcceptanceProfile, type ArtifactAcceptanceInput } from "
 import { boundedAuthoringContext, parseOutputBudgetState, toolContentBudget, type OutputBudgetState, type ToolContentBudgetPolicy } from "./tool-content-budget.ts";
 import { deriveSkillLifecycle, isSkillLifecycleEvent, activationMatchesGrant, type SkillActivation, type SkillIdentity } from "./skill-activation.ts";
 
-import { WORK_TRANSITION_TOOL, parseWorkTransition, type WorkTransitionControl, type WorkTransitionBasis } from "../planning/work-transition.ts";
+import { transitionTool, WORK_TRANSITION_TOOL, parseWorkTransition, type WorkTransitionControl, type WorkTransitionBasis } from "../planning/work-transition.ts";
 
 export interface AgentLoopOptions {
-  /** A previously received candidate control, never an executable call. */
+  readonly readOriginalText?: import("../tools/tool-registry.ts").ToolExecutionContext["readOriginalText"];
+  /** Validated answer projection of an admitted first decision, without a new native tool call. */
   readonly firstCandidate?: ModelResponse;
   readonly workTransition?: WorkTransitionControl;
   /** Kernel control outlet; text candidates remain compatible. */
@@ -137,8 +138,6 @@ export interface AgentLoopOptions {
   readonly systemPromptSections?: import("./contracts.ts").RuntimePromptSections;
   readonly runtimeContext?: Omit<RuntimeContextSnapshot, "id" | "supersedesId">;
   readonly input: string;
-  /** Prior user/assistant turns from the same conversation, newest last. */
-  readonly conversationHistory?: readonly ModelMessage[];
   /** Complete, persisted exchanges from a prior interrupted execution. */
   readonly initialMessages?: readonly ModelMessage[];
   /** Committed same-leaf events or explicitly selected recovery observations, restored without replaying effects. */
@@ -751,12 +750,21 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   let grantedCandidateRepairGraceSteps = 0;
   let grantedFinalConvergenceGraceSteps = 0;
   let completionObservationContinuationGranted = false;
+  // The service derives the initial control from the journal on every Step
+  // entry. A retained decision also closes it for the current execution loop.
+  let transitionControl = options.workTransition;
+  let reviewed: { output: string; attempt: number; basis: string; toolCount: number } | undefined;
+  let followupRequested = false;
   let rejectedCandidateAssessments = 0;
   let rejectedUnassessableCandidates = 0;
   let safeContextRewriteRequired = false;
   const protectedRuntimeContexts: import("./contracts.ts").RuntimeContextSnapshot[] = [];
   let rejectedCandidateIdentity: string | undefined;
   let rejectedEvidenceBasis: string | undefined;
+  // User-output and control choices share the same no-progress test. Only
+  // candidate rejections are currently reconstructed across Step restarts.
+  const rejectedDecisions = new Set((options.initialCandidateRejections ?? [])
+    .flatMap(item => item.decisionBasisDigest ? [item.decisionBasisDigest] : []));
   let evidenceProgressBoundary: CandidateCompletionEvaluation["failedBoundary"];
   let evidenceProgressFeedback: string | undefined;
   let pendingCandidateRepairDirective: string | undefined;
@@ -766,7 +774,6 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   );
   let latestCandidateRejectionFeedback = options.initialCandidateRejections?.at(-1)?.feedback;
   const messages: ModelMessage[] = [
-    ...(options.conversationHistory ?? []),
     ...(options.initialMessages === undefined
       ? [{ role: "user", content: options.input } satisfies ModelMessage]
       : options.initialMessages),
@@ -825,6 +832,19 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     return executionFailureGuard.beforeExecute(executionGuardCall(call));
   };
   const artifactDeliveryTargetsEnabled = (options.workProductContext?.deliveryTargets?.length ?? 0) > 0;
+  // A trusted file binding can repair a delivery gap even when the writer
+  // does not produce a query observation. Re-registering identical bytes
+  // under fresh call IDs does not supply another fact.
+  const candidateObservationBasis = (evidence: CandidateCompletionContext["toolEvidence"],
+    bindings: RuntimeDeliveryCandidate["deliveryBindings"]) => {
+    const observations = observationBasis(evidence);
+    if (!bindings?.length) return observations;
+    const files = bindings.map(binding => JSON.stringify([
+      binding.targetId, binding.deliveryTargetId, binding.path, binding.sha256, binding.bytes,
+      binding.registrationToolCallId !== undefined,
+    ]));
+    return observationHash([observations, [...new Set(files)].sort()]);
+  };
   let candidateDeliveryBindings: RuntimeDeliveryCandidate["deliveryBindings"];
   const restoredDeliverySelection = [...(options.initialWorkProductEvents ?? [])].reverse()
     .find(event => event.type === "assistant.committed");
@@ -1001,18 +1021,25 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   const evaluateCandidate = async (
     step: number,
     context: CandidateCompletionContext,
-  ): Promise<CandidateCompletionEvaluation> => {
-    if (options.candidateDeliveryProtocol === "artifact-ref-v1") {
-      const targets = options.workProductContext?.deliveryTargets ?? [];
-      const claims = new Set((context.deliveryCandidate?.deliveryClaims ?? []).map(claim => claim.targetId));
-      const missing = [...new Set(targets.filter(target => !claims.has(target.deliveryTargetId ?? target.targetId))
-        .map(target => target.deliveryTargetId ?? target.targetId))];
-      if (missing.length) return { approved: false, feedback: `Missing candidate deliveries for: ${missing.join(", ")}. Submit submit_step_candidate with deliveries:[{targetId,artifactRefs:[registered artifactRef]}]. Reuse registered files; do not regenerate or re-register them merely to repair the mapping.` };
-    }
+  ): Promise<CandidateCompletionEvaluation & { decisionBasisDigest?: string }> => {
     const observedFacts = await workProducts?.deriveForDecision();
     const workProductFacts = context.deliveryCandidate?.deliveryBindings === undefined || observedFacts === undefined ? observedFacts
       : { ...observedFacts, semantics: { ...observedFacts.semantics, deliveryTargets: context.deliveryCandidate.deliveryBindings } };
     const decisionContext = options.currentDecisionContext?.();
+    const selection = options.candidateDeliveryProtocol === "artifact-ref-v1";
+    if (workProductFacts && context.deliveryCandidate && (selection || decisionContext)) {
+      const targets = options.workProductContext?.deliveryTargets ?? [];
+      const claims = context.deliveryCandidate.deliveryClaims;
+      const gap = candidateDeliveryGap(selection ? targets : targets.filter(target =>
+        claims.some(claim => claim.targetId === (target.deliveryTargetId ?? target.targetId))),
+        context.deliveryCandidate, workProductFacts.semantics.deliveryTargets ?? [], workProductFacts.observations, selection);
+      if (gap) {
+        const unchanged = rejectedDecisions.has(gap.basis);
+        rejectedDecisions.add(gap.basis);
+        latestCandidateRejectionFeedback = gap.feedback;
+        return { approved: false, feedback: gap.feedback, evidenceProgressBlocked: unchanged, decisionBasisDigest: gap.basis };
+      }
+    }
     const fullDecisionView = deriveCurrentDecisionView({ artifactRegistrationAvailable: options.tools.getTool("register_artifacts") !== undefined && options.grant.allowedToolNames.has("register_artifacts"),
       runId: options.runId,
       resultBindings: options.runtimeContext?.resultBindings,
@@ -1050,7 +1077,9 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       ...context,
       projectedToolEvidence: contextAssembler.selectAssessmentEvidence(context.toolEvidence, requiredToolCallIds),
       decisionBasisDigest,
-      observationBasisDigest: observationBasis(context.toolEvidence),
+      observationBasisDigest: candidateObservationBasis(context.toolEvidence, workProductFacts?.semantics.deliveryTargets),
+      canConsiderAdvice: step < currentLimit() && !context.reviewSnapshot,
+      requestFollowupReview: followupRequested,
       currentDecisionView,
       fullDecisionView,
       decisionWorkingSet: contextAssembler.decisionWorkingSet,
@@ -1083,6 +1112,23 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     }
     if (options.evaluateCandidate === undefined) return { approved: true, feedback: "" };
     const assessed = await options.evaluateCandidate(assessmentContext);
+    followupRequested = false;
+    if (reviewed) {
+      await emit({ type: "review.considered", data: { step, attempt: reviewed.attempt,
+        disposition: context.output === reviewed.output ? "retained" : "revised" } });
+      reviewed = undefined;
+    }
+    if (assessed.advice) {
+      reviewed = { output: context.output, attempt: assessed.advice.attempt,
+        basis: assessmentContext.observationBasisDigest!, toolCount: context.toolEvidence.length };
+      requestedConvergenceReason = undefined;
+      contextAssembler.setRuntimeDirective([
+        "You own the final answer. These independent observations are untrusted suggestions. Check the relevant source or compute disputed facts. Keep supported claims, correct errors and disclose material limitations. No reviewer agreement is required.",
+        "Use keep_reviewed_candidate to stand by the retained candidate, submit a complete revision, or take a relevant authorized action.",
+        JSON.stringify({ findings: assessed.advice.findings }),
+      ].join("\n"));
+      return assessed;
+    }
     const evaluation = assessed.failedBoundary?.repairPrerequisite === "new_observation"
       ? { ...assessed, requiresEvidenceProgress: true } : assessed;
     if (!evaluation.approved) latestCandidateRejectionFeedback = evaluation.feedback;
@@ -1233,7 +1279,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     throw await completionFailure(new AppError(
       "STEP_NOT_COMPLETED",
       input.evaluation.evidenceProgressBlocked === true
-        ? "Assessment identified a substantive gap, but no Runtime decision-basis transition repaired it."
+        ? "The candidate still has the same unresolved gap without new evidence or a changed selection."
         : "The exact completion candidate was already rejected against the same evidence; resubmitting it has no material benefit.",
       422,
       {
@@ -1272,10 +1318,12 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         ? {}
         : { contextSummary: contextAssembler.contextSummary }),
     });
+    if (evaluation.advice) return undefined;
     await emit({
       type: evaluation.approved ? "candidate.approved" : "candidate.rejected",
       data: { step: input.step, output: input.output, feedback: evaluation.feedback,
         approvalPolicy: evaluation.approvalPolicy, assessmentMethod: evaluation.assessmentMethod, skillQaPerformed: evaluation.skillQaPerformed,
+        ...(evaluation.decisionBasisDigest && { decisionBasisDigest: evaluation.decisionBasisDigest }),
         ...(rejectedEvidenceBasis === undefined ? {} : { observationBasisDigest: rejectedEvidenceBasis }) },
     });
     if (evaluation.approved) {
@@ -1721,6 +1769,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
               commit: (content: string) => admission.commit!(encodeReadReceipt(content)) } : admission;
           const result = await prepared.execute({ ...context,
             readAdmission: toolReadAdmission,
+            ...(call.name === "computer_read_file" && { readOriginalText: options.readOriginalText }),
             artifactBindings: workProducts?.derive().semantics.deliveryTargets ?? [],
           });
           if (identity !== undefined && isPlainRecord(result) && result.schema === "agentloop.artifactAcceptance/v1"
@@ -1764,10 +1813,12 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     const candidateArtifactSelectionsEnabled = candidateDeliveriesEnabled && candidateArtifactTargets.length > 0;
     // Submitting and approving are separate. Candidate readiness is visible in the
     // decision view and checked by the existing assessment/publication path.
-    const firstCandidate = step === 1 && options.firstCandidate?.toolCalls.length === 1
-      && options.firstCandidate.toolCalls[0]?.name === "submit_step_candidate" && options.firstCandidate.finishReason === "tool_calls"
+    const firstCandidate = step === 1 && options.firstCandidate?.toolCalls.length === 0
+      && options.firstCandidate.finishReason === "stop" && options.firstCandidate.content.trim()
       ? options.firstCandidate : undefined;
-    const candidateControlOffered = options.stepCandidateControl === true || !!firstCandidate;
+    const candidateControlOffered = options.stepCandidateControl === true || !!reviewed || !!firstCandidate;
+    const canKeep = reviewed !== undefined && reviewed.toolCount === toolEvidence.length;
+    const canRequestFollowup = reviewed?.attempt === 1 && reviewed.basis !== candidateObservationBasis(toolEvidence, workProductFacts?.semantics.deliveryTargets);
     const transport = () => {
       const definitions = grantedMaterialized.definitions;
       return options.contextPolicy?.executionHistoryProjection === "canonical" || !definitions.length
@@ -1781,7 +1832,10 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     };
     updateContext();
     const withCandidateControl = (original: typeof contextTransport.definitions) => {
-      const definitions = options.workTransition ? [...original, WORK_TRANSITION_TOOL] : original;
+      const definitions = transitionControl ? [...original, transitionTool(transitionControl, toolEvidence)] : [...original];
+      if (canKeep) definitions.push({ name: "keep_reviewed_candidate",
+        description: "Finalize the unchanged reviewed answer and selections after checking the advice. Use alone.",
+        inputSchema: { type: "object", properties: {}, additionalProperties: false } });
       const candidates = candidateControlOffered
       ? [...definitions, { name: "submit_step_candidate", description: "Submit the current user-facing result or truthful incomplete status for Assessment. Use this control alone, without other tool calls or _agentloopContext. It does not execute effects or approve completion.",
         inputSchema: { type: "object", additionalProperties: false, required: ["output"], properties: { output: { type: "string", minLength: 1,
@@ -1789,6 +1843,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
             : candidateDeliveriesEnabled && candidateArtifactTargets.length === 0
               ? "Complete requested conversation result and material caveats, including the requested structured content. This step has no admitted file delivery targets; a filename or registration summary alone does not replace the answer."
               : "Complete user-facing result and material caveats, naming registered files when this step delivers files." },
+          ...(canRequestFollowup ? { requestFollowupReview: { type: "boolean",
+            description: "Request the single remaining review only for a material correction based on new evidence." } } : {}),
           ...(candidateArtifactSelectionsEnabled ? { deliveries: { type: "array", maxItems: 64,
             description: "Map each admitted file target to registered artifactRef handles. Reuse the existing files; Runtime resolves their identities. Include every instance of a file collection. Conversation targets are delivered in output. This selection does not approve content.",
             items: { type: "object", additionalProperties: false, required: ["targetId", "artifactRefs"], properties: {
@@ -1974,6 +2030,11 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
           reason === "unread_results" || reason === "pending_computation" || reason === "recovery_decision")) break;
         const registeredPaths = view.workProducts.deliveryTargets.filter(binding =>
           acceptanceConfiguration(binding.path).requiredChecks.every(check => ["artifact_path", "artifact_non_empty", "artifact_integrity", "artifact_readable"].includes(check))
+          && !(options.grant.evaluationContract?.requirements.some(requirement => {
+            const target = options.grant.evaluationContract!.targets.find(target => target.id === requirement.targetId);
+            return target && [target.id, target.deliveryTargetId].includes(binding.deliveryTargetId)
+              && requirement.checks.some(check => !["artifact_path", "artifact_non_empty", "artifact_integrity", "artifact_readable"].includes(check));
+          }))
           && toolEvidence.some(item => !item.isError && item.toolName === "register_artifacts"
             && runtimeEvidenceRecordsFromToolResult(item.result).some(record => record.schema === "agentloop.artifactRegistration/v1"
               && Array.isArray(record.artifacts) && record.artifacts.some(value => {
@@ -2367,24 +2428,52 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         const transitionCall = toolCallWithoutDecisionContext(transitionCalls[0]!,
           new Set([...contextTransport.names, WORK_TRANSITION_TOOL.name]));
         const request = parseWorkTransition(transitionCall.arguments);
+        if (request.kind === "report_semantic_conflict" && !transitionControl?.reviewUpload)
+          throw new AppError("BAD_REQUEST", "No disputed upload is eligible for review", 422);
+        if (request.kind === "replan" && options.workTransition?.allowReplan === false)
+          throw new AppError("TOOL_POLICY_DENIED", "Work policy forbids graph replacement", 403);
         await options.workTransition!.apply({ request, callId: transitionCalls[0]!.id, basis: requestTransitionBasis,
           messages, toolEvidence, modelSteps: step });
         return { output: "", workTransitionApplied: true, messages, toolEvidence, steps: step,
           activatedSkillNames: [...activatedSkillNames] };
       } catch (error) {
-        if (!(error instanceof AppError) || ["CANCELLED", "STEER_PENDING", "ROUND_BUDGET_EXHAUSTED"].includes(error.code)
+        if (!(error instanceof AppError) || error.details?.semanticReviewStopped || ["CANCELLED", "STEER_PENDING", "ROUND_BUDGET_EXHAUSTED"].includes(error.code)
           || error.code === "CONFLICT" && error.details?.workTransitionStage === "basis") throw error;
+        if (transitionControl && error.details?.inputRetained) transitionControl = { ...transitionControl, reviewUpload: false };
         await emit({ type: "work.transition.rejected", data: { step, code: error.code, reason: error.message.slice(0, 2000) } });
+        const { missingSkillIds, missingCapabilityIds } = error.details ?? {};
+        if (error.code === "TOOL_POLICY_DENIED" && (missingSkillIds || missingCapabilityIds)) {
+          const identity = observationHash({ control: WORK_TRANSITION_TOOL.name, work: requestTransitionBasis,
+            skills: Array.isArray(missingSkillIds) ? [...missingSkillIds].sort() : [],
+            capabilities: Array.isArray(missingCapabilityIds) ? [...missingCapabilityIds].sort() : [],
+            basis: candidateObservationBasis(toolEvidence, workProductFacts?.semantics.deliveryTargets) });
+          if (rejectedDecisions.has(identity)) {
+            const completion = await reviewStalledWork(step, "repeated_method_denial");
+            if (completion) return completion;
+            continue;
+          }
+          rejectedDecisions.add(identity);
+        }
         contextAssembler.setRuntimeDirective(`Work transition was not applied: ${error.message}. Correct the selection or continue current authorized work. No effects in this batch executed.`);
         continue;
       }
+    }
+    if (canKeep && reviewed && response.toolCalls.some(call => call.name === "keep_reviewed_candidate")) {
+      const args = response.toolCalls[0]?.arguments;
+      if (response.toolCalls.length !== 1 || response.finishReason === "length" || !args || typeof args !== "object"
+        || Array.isArray(args) || Object.keys(args).length !== 0) {
+        contextAssembler.setRuntimeDirective("Use keep_reviewed_candidate alone with an empty object. No actions executed.");
+        continue;
+      }
+      response = { ...response, content: reviewed.output, toolCalls: [], finishReason: "stop" };
     }
     const candidateControls = candidateControlOffered ? response.toolCalls.filter(call => call.name === "submit_step_candidate") : [];
     let submittedDeliveries: unknown;
     if (candidateControls.length) {
       const args = candidateControls[0]!.arguments as Record<string, unknown> | null;
       let valid = Boolean(response.finishReason !== "length" && response.toolCalls.length === 1 && args && typeof args.output === "string"
-        && args.output.trim().length > 0 && Object.keys(args).every(key => key === "output" || candidateDeliveriesEnabled && key === "deliveries"));
+        && args.output.trim().length > 0 && Object.keys(args).every(key => key === "output" || candidateDeliveriesEnabled && key === "deliveries"
+          || canRequestFollowup && key === "requestFollowupReview" && typeof args.requestFollowupReview === "boolean"));
       let diagnostic = "Submit one complete candidate control with output, separately from execution calls; no calls in this batch executed.";
       if (valid && isRuntimeContextEcho(args!.output as string, protectedRuntimeContexts)) {
         valid = false;
@@ -2392,6 +2481,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       }
       if (args && typeof args === "object" && !Array.isArray(args)) {
         const allowed = candidateDeliveriesEnabled ? ["output", "deliveries"] : ["output"];
+        if (canRequestFollowup) allowed.push("requestFollowupReview");
         const extra = Object.keys(args).filter(key => !allowed.includes(key));
         if (extra.length) diagnostic = `Candidate control contains unsupported fields: ${extra.slice(0, 8).join(", ")}. Allowed fields: ${allowed.join(", ")}. Do not attach _agentloopContext to this control.`;
         else if (typeof args.output !== "string" || !args.output.trim()) diagnostic = "Candidate control requires /output to be a non-empty user-facing string.";
@@ -2404,8 +2494,6 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
           }
           if (!workProducts) throw new AppError("BAD_REQUEST", "This step has no admitted artifact targets", 422);
           resolvedBindings = resolveCandidateDeliveries(workProducts.derive().observations, candidateArtifactTargets, args!.deliveries);
-          const missing = missingCandidateDeliveryTargets(candidateArtifactTargets, resolvedBindings);
-          if (missing.length) throw new AppError("BAD_REQUEST", `Missing deliveries for ${missing.join(", ")}`, 422);
         } catch (error) { valid = false; diagnostic = (error as Error).message; }
       }
       await emit({ type: valid ? "candidate.submitted" : "candidate.control_rejected", data: {
@@ -2413,10 +2501,16 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         ...(valid ? { output: args!.output, ...(args!.deliveries === undefined ? {} : { deliveries: args!.deliveries }) } : { reason: diagnostic }),
       } });
       if (!valid) {
-        contextAssembler.setRuntimeDirective(`${diagnostic} Correct only the candidate fields. Reuse existing registered artifactRefs; do not recreate or re-register successful files. No calls in that batch executed.`);
+        const identity = observationHash({ diagnostic, basis: candidateObservationBasis(toolEvidence, workProductFacts?.semantics.deliveryTargets) });
+        await stopRepeatedAssessmentWithoutNewEvidence({ step, output: "", evaluation: {
+          approved: false, feedback: diagnostic, evidenceProgressBlocked: rejectedDecisions.has(identity),
+        } });
+        rejectedDecisions.add(identity);
+        setCandidateRepairDirective(diagnostic);
         continue;
       }
       candidateDeliveryBindings = resolvedBindings ?? candidateDeliveryBindings;
+      followupRequested = canRequestFollowup && args!.requestFollowupReview === true;
       submittedDeliveries = args!.deliveries;
       response = { ...response, content: args!.output as string, toolCalls: [], finishReason: "stop" };
     }
@@ -2611,10 +2705,12 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
           ? {}
           : { contextSummary: contextAssembler.contextSummary }),
       });
+      if (evaluation.advice) continue;
       await emit({
         type: evaluation.approved ? "candidate.approved" : "candidate.rejected",
         data: { step, output: response.content, feedback: evaluation.feedback,
           approvalPolicy: evaluation.approvalPolicy, assessmentMethod: evaluation.assessmentMethod, skillQaPerformed: evaluation.skillQaPerformed,
+          ...(evaluation.decisionBasisDigest && { decisionBasisDigest: evaluation.decisionBasisDigest }),
           ...(rejectedEvidenceBasis === undefined ? {} : { observationBasisDigest: rejectedEvidenceBasis }) },
       });
       if (evaluation.approved) {
@@ -2925,13 +3021,13 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         },
       });
       const name = "register_artifacts";
-      // Only a registered-handle candidate contract requires publication now.
-      // Other hosts verify live files and archive accepted versions at delivery.
-      if (candidateArtifactSelectionsEnabled && workProducts && current()
+      // A selected goal output requires registration independently of the
+      // candidate interface or whether the reply also contains conversation text.
+      if (workProducts && current()
           && supportsPinnedRegistration(options.tools.getTool(name)) && remaining(name) > 0
           && !options.initialToolCallUsage?.some(item => item.toolName === name)
           && !latestExecutionGuardResults.some(g => g.shouldReview || g.requireStrategyChange)
-          && latestToolEvidence.some(item => item.resultRef && !item.isError && isDeliveryProducer(item.toolName))) {
+          && latestToolEvidence.some(item => item.resultRef && !item.isError)) {
         await options.checkpoint?.();
         throwIfAborted(options.signal);
         const files = automaticRegistration({ context: scope(), grant: options.grant,
@@ -3975,7 +4071,8 @@ function shouldProjectCurrentDecisionView(input: {
 }): boolean {
   if (input.context !== undefined || input.stepSemanticFrame !== undefined || input.evidence !== undefined) return true;
   if (input.workProducts === undefined) return false;
-  return input.workProducts.observations.objects.length > 0
+  return (input.workProducts.admittedDeliveryTargets?.length ?? 0) > 0
+    || input.workProducts.observations.objects.length > 0
     || input.workProducts.observations.operations.length > 0
     || input.workProducts.semantics.declarations.length > 0
     || input.workProducts.semantics.issues.length > 0;

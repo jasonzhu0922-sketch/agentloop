@@ -1,0 +1,6 @@
+candidate/
+*.log
+tsconfig-*.json
+attachment-xlsx-candidate.test.ts
+report-planning-tools-candidate.ts
+candidate-loader.mjs

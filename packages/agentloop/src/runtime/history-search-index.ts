@@ -70,9 +70,15 @@ export function parseHistorySearchQuery(value: unknown): HistorySearchQuery {
   if (args.extension !== undefined && (typeof args.extension !== 'string' || !/^\.[a-z0-9]{1,12}$/iu.test(args.extension))) throw badRequest('extension must be a suffix such as .json');
   return args as unknown as HistorySearchQuery;
 }
+const excludedWorkspaceNames = new Set(["node_modules", "venv", "__pycache__"]);
+
+export function discoverableWorkspaceName(name: string) {
+  return !name.startsWith(".") && !excludedWorkspaceNames.has(name);
+}
+
 export function validHistoryPath(path: string, prefix = false): boolean {
   return !!path && path.length <= 4000 && !path.includes('\\') && !path.includes('\0') && !path.startsWith('/') && !/^[a-z]:/iu.test(path)
-    && path.split('/').every((part, i, all) => !!part && part !== '.' && part !== '..' || prefix && i === all.length - 1 && part === '');
+    && path.split('/').every((part, i, all) => !!part && discoverableWorkspaceName(part) || prefix && i === all.length - 1 && part === '');
 }
 
 /** Persistent positions/postings only. Exact bodies and authorization stay at

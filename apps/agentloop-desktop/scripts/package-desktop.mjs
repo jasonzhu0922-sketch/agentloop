@@ -78,7 +78,7 @@ async function nodeRuntime(destination) {
   return { version: nodeVersion, archive: archiveName, sha256: actual };
 }
 try {
-  for (const workspace of ['@zhujun/agentloop', '@zhujun/agentloop-identity', '@zhujun/agentloop-artifact-preview', '@zhujun/agentloop-skills', '@zhujun/agentloop-memory', '@zhujun/agentloop-connector-sdk', '@zhujun/connector-feishu', '@zhujun/connector-126-mail', '@zhujun/connector-wps', '@zhujun/agentloop-local-runtime', 'agentloop-desktop']) npm(['run', 'build', '--workspace', workspace]);
+  for (const workspace of ['@zhujun/agentloop', '@zhujun/agentloop-resolver-default', '@zhujun/agentloop-planner-default', '@zhujun/agentloop-identity', '@zhujun/agentloop-artifact-preview', '@zhujun/agentloop-skills', '@zhujun/agentloop-memory', '@zhujun/agentloop-connector-sdk', '@zhujun/connector-feishu', '@zhujun/connector-126-mail', '@zhujun/connector-wps', '@zhujun/agentloop-local-runtime', 'agentloop-desktop']) npm(['run', 'build', '--workspace', workspace]);
   const backend = join(staging, 'desktop');
   await mkdir(backend);
   await cp(join(appRoot, 'distribution/backend.mjs'), join(backend, 'backend.mjs'));

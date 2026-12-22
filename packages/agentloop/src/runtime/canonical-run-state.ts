@@ -20,11 +20,10 @@ export type CanonicalRunPhase =
   | "cancelled";
 
 /**
- * Completion assessment policy is fixed when a Run starts.  An automatic
- * approval still records an assessment for the terminal/result contract; it
- * only avoids asking the model to adjudicate the already-produced candidate.
+ * The review mode is pinned when the Run starts. Both modes require
+ * Runtime checks before publication. Only advisory permits model opinions.
  */
-export type AssessmentMode = "auto_approve" | "model";
+export type AssessmentMode = "auto_approve" | "advisory";
 
 export type CanonicalStepStatus = "pending" | "running" | "satisfied" | "repairable" | "blocked" | "retired";
 
@@ -119,10 +118,10 @@ export interface CanonicalDeliveryTarget {
 export interface CanonicalRunState {
   readonly planningState?: import("../planning/progressive-plan.ts").RunPlanningState;
   /** Historical records remain inspectable; only the current protocol executes. */
-  readonly executionProtocol?: { readonly orchestration?: "goal-execution-v1"; readonly workTransitions?: "v1"; readonly planningDraft: "v2"; readonly stepCandidateControl: boolean; readonly candidateDeliveries?: "artifact-ref-v1"; readonly planAdmission?: "progressive-v1"; readonly assessment?: "result-context-v1"; readonly localDecisions?: "deferred-v1"; readonly domainContext?: { readonly mode: "focused-v1"; readonly extensionId: string } };
+  readonly executionProtocol?: { readonly orchestration?: "goal-execution-v1"; readonly workTransitions?: "v1"; readonly planningDraft: "v2"; readonly stepCandidateControl: boolean; readonly candidateDeliveries?: "artifact-ref-v1"; readonly planAdmission?: "progressive-v1"; readonly assessment?: "execution-led-v1" | "result-context-v1"; readonly localDecisions?: "deferred-v1"; readonly domainContext?: { readonly mode: "focused-v1"; readonly extensionId: string } };
   /** Absent on historical snapshots; those snapshots are readable but cannot use an older evaluator. */
   readonly evaluationContractVersion?: "agentloop.goalEvaluationContract/v1";
-  /** Absent only on legacy Runs, which retain the historical model assessment. */
+  /** Historical model-gated records are inspectable but cannot resume. */
   readonly assessmentMode?: AssessmentMode;
   readonly schema: "agentloop.canonicalRunState/v1";
   readonly stateId: string;
@@ -156,6 +155,12 @@ export interface CanonicalRunState {
   };
   readonly createdAt: number;
   readonly updatedAt: number;
+}
+
+/** Use one active business goal across planning routes. Original messages
+ * remain user authority. Delivery ownership is bound separately by targetIds. */
+export function canonicalTaskGoal(intent: Pick<CanonicalRunState["intent"], "turnResolution" | "userInput">): string {
+  return intent.turnResolution?.effectiveGoal ?? intent.userInput;
 }
 
 export function createCanonicalRunState(input: {
@@ -198,12 +203,12 @@ export function createCanonicalRunState(input: {
     openedAt: now,
   }));
   const state: CanonicalRunState = Object.freeze({
-    executionProtocol: Object.freeze({ planningDraft: "v2" as const, stepCandidateControl: false,
+    executionProtocol: Object.freeze({ planningDraft: "v2" as const, stepCandidateControl: false, assessment: "execution-led-v1" as const,
       ...input.executionProtocol,
       ...(input.planningState ? { orchestration: "goal-execution-v1" as const, workTransitions: "v1" as const, planAdmission: "progressive-v1" as const } : {}) }),
     ...(input.planningState === undefined ? {} : { planningState: input.planningState }),
     evaluationContractVersion: "agentloop.goalEvaluationContract/v1" as const,
-    assessmentMode: input.assessmentMode ?? "model",
+    assessmentMode: input.assessmentMode ?? "advisory",
     schema: "agentloop.canonicalRunState/v1",
     stateId: randomUUID(),
     runId: input.runId,
@@ -342,9 +347,10 @@ export function beginCanonicalRound(state: CanonicalRunState, now = Date.now()):
   }, now);
 }
 
-/** A new intent revision invalidates delivery acceptance, never recorded Actions or facts. */
+/** Carry only unchanged, independent accepted claims. Recorded Actions and Results remain immutable. */
 export function amendCanonicalIntent(state: CanonicalRunState, input: {
   readonly messageId: string; readonly seq: number; readonly text: string; readonly explanation: string;
+  readonly affectedStepIds?: ReadonlySet<string>;
   readonly understanding: StructuredTaskUnderstanding;
   readonly turnResolution?: ConversationTurnResolution;
 }, now = Date.now()): CanonicalRunState {
@@ -353,15 +359,30 @@ export function amendCanonicalIntent(state: CanonicalRunState, input: {
     understanding: input.understanding, ...(input.turnResolution === undefined ? {} : { turnResolution: input.turnResolution }), now });
   const amendments = [...(state.intent.amendments ?? []), { messageId: input.messageId, seq: input.seq, text: input.text, explanation: input.explanation }];
   const originalUserInput = state.intent.originalUserInput ?? state.intent.userInput;
+  const retained = new Map<string, CanonicalDeliveryTarget>();
+  const before = state.intent.turnResolution;
+  const after = input.turnResolution;
+  if (input.affectedStepIds && before && after && JSON.stringify(before.userConstraints) === JSON.stringify(after.userConstraints)) {
+    for (const [id, target] of Object.entries(state.targets)) {
+      const prior = before.taskIntent.deliverables.find(d => d.targetId === id);
+      const current = after.taskIntent.deliverables.find(d => d.targetId === id);
+      if (!prior || !fresh.targets[id] || target.status !== "accepted" || !target.claims.length
+          || target.claims.some(claim => input.affectedStepIds!.has(claim.stepId))
+          || JSON.stringify(prior) !== JSON.stringify(current)) continue;
+      if (before.effectiveGoal !== after.effectiveGoal && before.taskIntent.deliverables.length === 1) continue;
+      retained.set(id, target);
+    }
+  }
   const progressed = next(state, {
     phase: state.plan === undefined ? "understood" : state.phase,
-    targets: fresh.targets,
+    targets: Object.freeze({ ...fresh.targets, ...Object.fromEntries(retained) }),
     // Keep open goal identities/budgets when the target survives the amendment.
     // Superseded Step contracts remain in the historical state revisions.
     gaps: [...state.gaps.filter(gap => gap.targetId === undefined),
       ...state.gaps.filter(gap => gap.targetId !== undefined && fresh.targets[gap.targetId] === undefined).map(gap => ({ ...gap, status: "resolved" as const, resolvedAt: now, supersededByMessageId: input.messageId })),
       ...fresh.gaps.map(gap => {
       const previous = state.gaps.find(old => old.targetId === gap.targetId);
+      if (previous && gap.targetId && retained.has(gap.targetId)) return previous;
       return previous === undefined ? gap : { ...gap, id: previous.id, openedAt: previous.openedAt, repairAttempts: previous.repairAttempts };
     })],
   }, now);
@@ -873,7 +894,7 @@ export function acceptedCanonicalDelivery(target: CanonicalDeliveryTarget): Cano
 }
 
 /** Planning schedules unresolved obligations; accepted realizations remain Run-owned. */
-export function canonicalDeliveryPlanScope(state: CanonicalRunState, targetIds = Object.keys(state.targets)): {
+export function canonicalDeliveryPlanScope(state: CanonicalRunState, targetIds: readonly string[] = Object.keys(state.targets)): {
   readonly acceptedTargets: readonly CanonicalDeliveryTarget[];
   readonly outstandingTargets: readonly CanonicalDeliveryTarget[];
 } {

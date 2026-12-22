@@ -1,3 +1,4 @@
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { OpenAICompatibleModel, ResponsesModel } from "../src/runtime/models.ts";
@@ -8,39 +9,187 @@ import { PlanRepository } from "../src/planning/plan-repository.ts";
 import type { ModelInvocation, ModelResponse } from "../src/runtime/contracts.ts";
 import { TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
 import type { RuntimeTool } from "../src/tools/tool-registry.ts";
+import { AppError } from "../src/shared/errors.ts";
+
+import { openingCheckpoint, resumeOpening, resumeOpeningCorrection } from "../src/runtime/first-decision-checkpoint.ts";
+import { publicRunEvent } from "../src/runtime/runtime-event-query-service.ts";
+import { conversationTurnResolutionFromEvents } from "../src/runtime/resolver-binding.ts";
+import { decideConversationWork } from "../src/runtime/conversation-resolution.ts";
+import { createRuntimeClock } from "../src/runtime/runtime-clock.ts";
+import { firstDecisionOptions } from "../src/runtime/first-decision.ts";
+import { bindResolver, prepareResolver } from "../src/runtime/resolver-module.ts";
+import { decideRunInput } from "../src/runtime/run-input-decision.ts";
+import { HOST_WORK_POLICY, OPEN_WORK_POLICY, freezeWorkPolicy } from "../src/runtime/work-policy.ts";
+
+test("work policy and planner support are validated before a run starts", async t => {
+  const database = new AppDatabase(":memory:");
+  t.after(() => database.close());
+  const options = { database, skills: new SkillService(database), modelFactory: () => { throw Error("unused"); } };
+  assert.throws(() => new RunService({ ...options, decisions: { ...testDecisions, workPolicy: undefined } } as any), /work policy/);
+  assert.throws(() => new RunService({ ...options, decisions: { ...testDecisions, planner: undefined } } as any), /explicit Planner/);
+  const planner = { ...testDecisions.planner, descriptor: { ...testDecisions.planner.descriptor, purposes: ["work_graph"] as const } };
+  assert.throws(() => new RunService({ ...options, decisions: { ...testDecisions, planner } }), /explicit Planner/);
+  const runs = new RunService({ ...options, decisions: { ...testDecisions, planner, workPolicy: HOST_WORK_POLICY } });
+  await runs.closeRunEvents();
+});
+
+test("Resolver registration fails closed for missing or unsupported decision purposes", async t => {
+  const database = new AppDatabase(":memory:");
+  t.after(() => database.close());
+  const options = { database, skills: new SkillService(database), modelFactory: () => { throw Error("unused"); } };
+  assert.throws(() => new RunService({ ...options, decisions: { ...testDecisions, resolver: undefined } } as any), /resolver\/v4/);
+  for (const change of [{ contract: "resolver/unknown" }, { purposes: ["conversation"] }, { kind: "deterministic" }]) {
+    const resolver = { ...testDecisions.resolver, descriptor: { ...testDecisions.resolver.descriptor, ...change } };
+    assert.throws(() => new RunService({ ...options, decisions: { ...testDecisions, resolver } } as any), /resolver\/v4/);
+  }
+});
+
+test("Resolver sees immutable copies and can only return a preparation for its own purpose", () => {
+  const facts = { catalog: [{ id: "known" }] };
+  const correction = { candidate: { value: [1] } };
+  const view = { purpose: "conversation" as const, facts, userText: "request",
+    historyReviewOnly: false, reconstructing: false, hasHistory: false };
+  const base = testDecisions.resolver;
+  let checked = false;
+  prepareResolver({ ...base, prepare(input, retry) {
+    assert.notEqual(input.facts, facts);
+    assert.ok(Object.isFrozen((input.facts.catalog as any)[0]));
+    assert.ok(Object.isFrozen((retry?.candidate as any).value));
+    checked = true;
+    return base.prepare(input);
+  } }, view, correction);
+  assert.ok(checked);
+  assert.ok(!Object.isFrozen(facts.catalog[0]));
+  for (const value of [{ kind: "model", prompt: { instructions: "ok", tools: [] } },
+    { kind: "model", prompt: { instructions: "ok" }, authorization: true },
+    { kind: "proposal", proposal: { control: "clarify_goal", arguments: {} } }]) {
+    assert.throws(() => prepareResolver({ ...base, prepare: () => value as any }, view), /preparation is invalid/);
+  }
+});
+
+test("model and deterministic Resolver share binding without manufacturing a model request", async () => {
+  const context = { submissionRunIds: {}, sources: [], visibleDirectories: [] };
+  const args = { mode: "reply", effectiveGoal: "Explain the relation", taskIntent: { deliverables: [] },
+    evidenceStrategy: "none", requiredCapabilityReferences: [] };
+  const events: string[] = [];
+  const emit = async event => { events.push(event.type); };
+  let calls = 0;
+  const model = { completeWithRequestTelemetry: async request => {
+    calls++;
+    assert.match(request.systemPrompt, /Test resolver for conversation/);
+    return call("resolve_conversation_turn", args);
+  } };
+  const resolve = decisions => decideConversationWork(decisions, model, emit, args.effectiveGoal, [], context);
+  const reference = await resolve(bindResolver(testDecisions, HOST_WORK_POLICY));
+  assert.ok(events.includes("conversation.turn.attempt_started"));
+  events.length = 0;
+  const direct = proposal => bindResolver({ resolver: {
+    descriptor: { id: "test.direct", version: "1", kind: "deterministic", contract: "resolver/v4",
+      purposes: ["conversation", "run_input"] },
+    prepare: () => ({ kind: "proposal", proposal }),
+  } }, HOST_WORK_POLICY);
+  const submit = value => resolve(direct({ control: "resolve_conversation_turn", arguments: value }));
+  const result = await submit(args);
+  assert.equal(result.opening, undefined);
+  assert.deepEqual(result.resolution, { ...reference.resolution, source: "deterministic" });
+  assert.equal(conversationTurnResolutionFromEvents([{ type: "conversation.turn.resolved",
+    data: { ...result.resolution } }])?.source, "deterministic");
+  await assert.rejects(submit({ ...args, grant: true }), /current control/);
+  await assert.rejects(submit({ ...args, taskIntent: { deliverables: [], operation: "transform_artifact" } }), { code: "PLANNING_ERROR" });
+  const steer = value => decideRunInput({ decisions: direct({ control: "submit_run_input_decision", arguments: value }),
+    message: { id: "message", runId: "run", seq: 1, text: "progress?" } as any, evidence: {}, emit, model: model as any });
+  assert.deepEqual(await steer({ kind: "progress_question", explanation: "pending" }), { kind: "answer", explanation: "pending" });
+  await assert.rejects(steer({ kind: "amend", explanation: "pending" }), { code: "PLANNING_ERROR" });
+  assert.deepEqual(events, []);
+  assert.equal(calls, 1);
+});
+
+test("host work policy restricts both the first control and rejected out-of-policy responses", () => {
+  const resolver = { name: "resolve", description: "", inputSchema: { required: [], properties: { taskIntent: {}, mode: {} } } };
+  const catalog = { skillIds: ["skill"], capabilityIds: [] };
+  for (const allowFirstMethods of [true, false]) {
+    const policy = freezeWorkPolicy({ ...OPEN_WORK_POLICY, allowFirstMethods, allowFirstAnswer: !allowFirstMethods });
+    const first = firstDecisionOptions(catalog, resolver, undefined, policy);
+    const titles = (first.controls[0]!.inputSchema as any).oneOf.map((choice: any) => choice.title);
+    assert.deepEqual(titles, ["constraints", allowFirstMethods ? "methods" : "answer", "clarification"]);
+    const forbidden = allowFirstMethods ? { output: "answer" } : { taskIntent: {}, skillIds: [], evidenceStrategy: "none" };
+    const result = first.read(call("submit_first_decision", forbidden), "request", { id: "r", phase: "planning", content: "" });
+    assert.ok("feedback" in result && result.feedback.includes("unavailable"));
+  }
+  assert.throws(() => freezeWorkPolicy({ ...OPEN_WORK_POLICY, allowReplan: null as any }), /Invalid work policy/);
+});
 
 const call = (name: string, args: unknown): ModelResponse => ({
   content: "", finishReason: "tool_calls", toolCalls: [{ id: "first", name, arguments: args }],
 });
 const amount: RuntimeTool = {
   name: "read_amount", description: "Read amount", source: { id: "books", transport: "mcp" },
-  effect: "read", replaySafe: true, parse: value => value,
+  effect: "read", executionMode: "parallel", replaySafe: true, parse: value => value,
   execute: async () => ({ amount: 42, evidenceReceipt: { schema: "agentloop.toolEvidenceReceipt/v1",
     evidenceKinds: { satisfied: ["source_summary"], caveated: [], failed: [] } } }),
   inputSchema: { type: "object", properties: {}, additionalProperties: false },
   capabilities: [{ id: "books.amount", category: "business", description: "Read amount" }],
 };
 
-async function exercise(input: string, tools: RuntimeTool[], respond: (request: ModelInvocation, index: number) => ModelResponse) {
+async function exercise(input: string, tools: RuntimeTool[], respond: (request: ModelInvocation, index: number) => ModelResponse, allowDangerousTools = false) {
   const db = new AppDatabase(":memory:");
   const requests: ModelInvocation[] = [];
   try {
-    const runs = new RunService({ database: db, assessmentMode: "auto_approve", skills: new SkillService(db), tools,
+    const runs = new RunService({ decisions: testDecisions, database: db, assessmentMode: "auto_approve", skills: new SkillService(db), tools,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         requests.push(request);
         return respond(request, requests.length);
       } }) });
-    const run = await runs.executeConversation("owner", input);
+    const run = await runs.executeConversation("owner", input, { allowDangerousTools });
     await runs.whenRunIdle(run.id);
     const events = await runs.events("owner", run.id);
-    return { requests, events, finished: await runs.get("owner", run.id), plans: await new PlanRepository(db).listByRun(run.id) };
+    const plans = await new PlanRepository(db).listByRun(run.id).catch(error => {
+      if (error instanceof AppError && error.code === "NOT_FOUND") return [];
+      throw error;
+    });
+    return { requests, events, finished: await runs.get("owner", run.id), plans };
   } finally { await db.close(); }
 }
 
+test("opening checkpoints retain rejected method scope and never expose provider data", () => {
+  const resolver = { name: "resolve", description: "", inputSchema: { required: [], properties: { taskIntent: {}, mode: {} } } };
+  const catalog = { skillIds: ["keep"], capabilityIds: ["allowed"] };
+  const first = firstDecisionOptions(catalog, resolver);
+  const context = { id: "r", phase: "planning" as const, content: "" };
+  const decision = first.read(call("submit_first_decision", { taskIntent: { deliverables: [] }, evidenceStrategy: "none",
+    skillIds: ["keep"], capabilityIds: ["unavailable"] }), "request", context);
+  assert.ok("repair" in decision && decision.repair);
+  const rejected = { type: "conversation.turn.resolution_rejected", data: {
+    resolverBasis: "basis", requestId: "first", privatePlanDraft: { correction: decision.repair } } };
+  const saved = JSON.parse(JSON.stringify([rejected]));
+  assert.deepEqual(resumeOpeningCorrection(saved, "changed", catalog), {});
+  const restored = resumeOpeningCorrection(saved, "basis", catalog);
+  assert.ok(restored.correction);
+  const correction = firstDecisionOptions(catalog, resolver, restored.correction);
+  assert.deepEqual(Object.keys((correction.controls[0].inputSchema as any).properties), ["capabilityIds"]);
+  const result = correction.read(call("submit_first_decision", { capabilityIds: ["allowed"] }), "request", context);
+  assert.ok("methods" in result);
+  assert.deepEqual(result.methods, { skillIds: ["keep"], capabilityIds: ["allowed"] });
+
+  const completed = { type: "model.request.completed", data: { requestId: "second", purpose: "first_decision" } };
+  const resolved = { type: "conversation.turn.resolved", data: {
+    privatePlanDraft: openingCheckpoint({ ...result, requestId: "second" }, "scope") } };
+  assert.deepEqual(resumeOpening([completed, resolved], "scope", OPEN_WORK_POLICY)?.methods, result.methods);
+  assert.equal(resumeOpening([completed, resolved], "changed", OPEN_WORK_POLICY), undefined);
+  assert.equal(resumeOpening([resolved], "scope", OPEN_WORK_POLICY), undefined);
+  const candidate = openingCheckpoint({ requestId: "second", resolutionInput: {},
+    candidate: { content: "candidate", reasoningContent: "sensitive", finishReason: "stop", toolCalls: [] } }, "scope");
+  assert.doesNotMatch(JSON.stringify(candidate), /sensitive/);
+  assert.deepEqual(publicRunEvent({ ...resolved, seq: 1, createdAt: 1 }).data, {});
+  const answer = { ...resolved, data: { privatePlanDraft: candidate } };
+  assert.equal(resumeOpening([completed, answer], "scope", OPEN_WORK_POLICY)?.candidate?.content, "candidate");
+  assert.equal(resumeOpening([completed, answer, { type: "plan.admitted", data: {} }], "scope", OPEN_WORK_POLICY), undefined);
+});
+
 test("first candidate reaches formal delivery once without a second model response", async () => {
   const answer = "A triangle has three sides.";
-  const result = await exercise("How many sides does a triangle have?", [], () => call("submit_step_candidate", { output: answer }));
-  assert.ok(result.requests[0].tools.some(t => t.name === "submit_step_candidate"));
+  const result = await exercise("How many sides does a triangle have?", [], () => call("submit_first_decision", { output: answer }));
+  assert.deepEqual(result.requests[0].tools.map(t => t.name), ["submit_first_decision"]);
   assert.equal(result.requests.length, 1);
   assert.equal(result.finished.status, "completed");
   assert.equal(result.events.filter(e => e.type === "conversation.turn.resolved").length, 1);
@@ -48,11 +197,147 @@ test("first candidate reaches formal delivery once without a second model respon
   assert.ok(JSON.stringify(result.finished).includes(answer));
 });
 
+test("a text-only first response is retained as an unexecuted proposal and corrected by its owner", async () => {
+  const rejected = "Hello! What can I help with?";
+  const result = await exercise("Hello", [], (_, index) => index === 1
+    ? { content: rejected, finishReason: "stop", toolCalls: [] }
+    : call("submit_first_decision", { output: "Hello!" }));
+  assert.equal(result.finished.status, "completed");
+  assert.equal(result.finished.output, "Hello!");
+  assert.equal(result.requests.length, 2);
+  const diagnostic = result.requests[1].messages.filter(message => message.role === "user")
+    .map(message => { try { return JSON.parse(message.content); } catch { return undefined; } })
+    .find(value => value?.schema === "agentloop.resolverRejection/v1");
+  assert.equal(diagnostic.operationExecuted, false);
+  assert.equal(diagnostic.rejectedResponse.content, rejected);
+  assert.deepEqual(diagnostic.rejectedResponse.toolCalls, []);
+  assert.match(diagnostic.feedback, /No control decision was submitted/);
+  assert.equal(result.events.filter(e => e.type === "conversation.turn.resolved").length, 1);
+  assert.equal(result.events.filter(e => e.type === "assistant.committed").length, 1);
+  assert.equal(result.plans.length, 1);
+});
+
+test("text-only replies cannot bypass requested files, external evidence or user-mandated methods", async () => {
+  for (const input of ["Create and deliver a DOCX report.", "Read the current account amount.", "Use the books service to answer."]) {
+    await assert.rejects(exercise(input, [amount], () => ({ content: "Done.", finishReason: "stop", toolCalls: [] })),
+      { code: "PLANNING_ERROR" });
+  }
+});
+
+test("a rejected text answer can become source-grounded work without a duplicated lookup", async () => {
+  const result = await exercise("Read the current amount.", [amount], (_, index) => index === 1
+    ? { content: "The amount is 99.", finishReason: "stop", toolCalls: [] }
+    : index === 2 ? call("submit_first_decision", { taskIntent: { deliverables: [] }, capabilityIds: ["books.amount"], evidenceStrategy: "source_grounded" })
+      : index === 3 ? call("read_amount", {}) : { content: "The amount is 42.", finishReason: "stop", toolCalls: [] });
+  assert.equal(result.finished.status, "completed");
+  assert.equal(result.finished.output, "The amount is 42.");
+  assert.equal(result.requests.length, 4);
+  assert.equal(result.plans.length, 1);
+  assert.ok(result.plans[0].steps[0].executionBinding.requiredCapabilities.includes("books.amount"));
+});
+
+test("mixed method and constraint alternatives are corrected without discarding the method choice", async () => {
+  const result = await exercise("Read the current amount.", [amount], (_, index) => index === 1
+    ? call("submit_first_decision", { mode: "execute", taskIntent: { deliverables: [] },
+      evidenceStrategy: "source_grounded", requiredCapabilityReferences: [], capabilityIds: ["books.amount"] })
+    : index === 2 ? call("submit_first_decision", { taskIntent: { deliverables: [] }, capabilityIds: ["books.amount"], evidenceStrategy: "source_grounded" })
+      : index === 3 ? call("read_amount", {}) : { content: "42", finishReason: "stop", toolCalls: [] });
+  assert.equal(result.finished.status, "completed");
+  assert.equal(result.requests.length, 4);
+  const rejected = result.events.filter(event => event.type === "conversation.turn.resolution_rejected");
+  assert.equal(rejected.length, 1);
+  assert.match(String(rejected[0].data.feedback), /cannot be mixed.*\/capabilityIds/);
+  assert.ok(result.plans[0].steps[0].executionBinding.requiredCapabilities.includes("books.amount"));
+});
+
+test("the single first decision can request a real user clarification without admitting work", async () => {
+  const result = await exercise("Compare those two options.", [], () => call("submit_first_decision", {
+    subject: "the two options", question: "Which two options should I compare?", rationale: "Neither option is identified.",
+    responseFormat: { choices: ["A and B", "C and D"] },
+  }));
+  // Run.status remains running while the formal HIL request owns waiting.
+  assert.equal(result.finished.status, "running");
+  assert.equal(result.requests.length, 1);
+  assert.equal(result.plans.length, 0);
+  const waiting = result.events.find(e => e.type === "run.waiting_user");
+  assert.ok(waiting?.data.request);
+  assert.deepEqual((waiting.data.request as any).responseSchema.options.map((option: any) => option.label), ["A and B", "C and D"]);
+});
+
+test("the first decision has one callable entry and rejects retired parallel first controls", async () => {
+  await assert.rejects(exercise("Compare the options.", [], () => call("clarify_goal", {
+    subject: "Options", question: "Which options?", rationale: "No options were supplied.",
+  })), { code: "PLANNING_ERROR" });
+  for (const name of ["resolve_conversation_turn", "submit_step_candidate", "select_methods", "clarify_goal"]) {
+    await assert.rejects(exercise("Hello", [], () => call(name, { output: "Hello!" })), { code: "PLANNING_ERROR" });
+  }
+});
+
+test("an old resolver call cannot bypass the renamed first-decision entry", async () => {
+  const result = await exercise("Hello", [], (_, index) => index === 1
+    ? call("resolve_conversation_turn", { mode: "reply", evidenceStrategy: "none",
+      taskIntent: { deliverables: [] }, requiredCapabilityReferences: [] })
+    : call("submit_first_decision", { output: "Hello!" }));
+  assert.equal(result.finished.status, "completed");
+  assert.equal(result.requests.length, 2);
+  const rejected = result.events.filter(event => event.type === "conversation.turn.resolution_rejected");
+  assert.equal(rejected.length, 1);
+  assert.match(String(rejected[0].data.feedback), /current first-decision control is submit_first_decision/);
+});
+
+test("an unavailable mandatory method preserves the file obligation before reporting capability failure", async () => {
+  const database = new AppDatabase(":memory:");
+  let modelCalls = 0;
+  const runs = new RunService({ decisions: testDecisions, database, assessmentMode: "auto_approve", skills: new SkillService(database),
+    modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+      modelCalls++;
+      assert.deepEqual(request.tools.map(tool => tool.name), ["submit_first_decision"]);
+      const schema = request.tools[0].inputSchema as any;
+      const constraints = schema.oneOf.find((alternative: any) => alternative.title === "constraints");
+      assert.match(constraints.properties.mode.description, /File delivery/);
+      assert.match(constraints.properties.taskIntent.description, /mandatory method are unavailable/);
+      return call("submit_first_decision", { mode: "execute", evidenceStrategy: "none",
+        requiredCapabilityReferences: [{ kind: "tool_source", reference: "required-service" }],
+        taskIntent: { deliverables: [{ purpose: "Report", format: "docx" }] } });
+    } }) });
+  try {
+    const run = await runs.startConversation("owner", "Use required-service to create a DOCX report.");
+    await runs.whenRunIdle(run.id);
+    const events = await runs.events("owner", run.id);
+    const resolution = events.find(event => event.type === "conversation.turn.resolved")?.data;
+    assert.equal(modelCalls, 1);
+    assert.equal((await runs.get("owner", run.id)).status, "failed");
+    assert.equal(resolution?.mode, "execute");
+    assert.ok((resolution?.taskIntent as any).deliverables.some((file: any) => file.format === "docx"));
+    assert.ok(events.some(event => event.type === "run.failed" && event.data.code === "CAPABILITY_UNAVAILABLE"));
+    assert.ok(!events.some(event => event.type === "assistant.committed"));
+  } finally { await runs.closeRunEvents(); await database.close(); }
+});
+
+test("method correction preserves file delivery and does not reopen evidence or other methods", async () => {
+  const result = await exercise("Read the amount and deliver it in a Markdown file.", [amount], (request, index) => {
+    if (index === 1) return call("submit_first_decision", { taskIntent: { deliverables: [
+      { purpose: "Report", format: "md", targetId: "report" }] }, capabilityIds: ["wrong"], evidenceStrategy: "source_grounded" });
+    if (index === 2) {
+      assert.deepEqual((request.tools[0].inputSchema as any).required, ["capabilityIds"]);
+      return call("submit_first_decision", { capabilityIds: ["books.amount"] });
+    }
+    if (index === 3) return call("read_amount", {});
+    if (index === 4) return { content: "", finishReason: "tool_calls", toolCalls: [
+      { id: "write-report", name: "computer_write_file", arguments: { path: "amount.md", content: "# Amount\n42", deliveryTargetId: "report" } },
+    ] };
+    return { content: "Amount 42 in amount.md.", finishReason: "stop", toolCalls: [] };
+  }, true);
+  assert.equal(result.finished.status, "completed");
+  assert.ok(result.events.some(e => e.type === "tool.completed" && e.data.toolName === "register_artifacts"));
+  assert.equal(result.requests.filter(request => request.tools.some(t => t.name === "select_methods")).length, 0);
+});
+
 test("first method selection reaches an admitted operation without a second selection", async () => {
   const result = await exercise("Find the current amount.", [amount], (_, i) =>
-    i === 1 ? call("select_methods", { capabilityIds: ["books.amount"], evidenceStrategy: "source_grounded" })
+    i === 1 ? call("submit_first_decision", { taskIntent: { deliverables: [] }, capabilityIds: ["books.amount"], evidenceStrategy: "source_grounded" })
       : i === 2 ? call("read_amount", {}) : { content: "The amount is 42.", finishReason: "stop", toolCalls: [] });
-  assert.ok(result.requests[0].tools.some(t => t.name === "select_methods"));
+  assert.deepEqual(result.requests[0].tools.map(t => t.name), ["submit_first_decision"]);
   assert.ok(!result.requests[0].tools.some(t => t.name === amount.name));
   assert.ok(result.requests[1]?.tools.some(t => t.name === amount.name));
   assert.equal(result.requests.length, 3);
@@ -62,25 +347,28 @@ test("first method selection reaches an admitted operation without a second sele
 
 test("omitted method and unknown IDs are repaired at the specific selection, never admitted as empty", async () => {
   for (const initial of [{}, { capabilityIds: ["not.offered"] }]) {
-    const result = await exercise("Read the amount.", [amount], (_, index) => {
-      if (index === 1) return call("select_methods", { ...initial, evidenceStrategy: "source_grounded" });
-      if (index === 2) return call("select_methods", { capabilityIds: ["books.amount"], evidenceStrategy: "source_grounded" });
+    const result = await exercise("Read the amount.", [amount], (request, index) => {
+      if (index === 1) return call("submit_first_decision", { ...initial, taskIntent: { deliverables: [] }, evidenceStrategy: "source_grounded" });
+      if (index === 2) {
+        assert.deepEqual(Object.keys((request.tools[0].inputSchema as any).properties), ["capabilityIds"]);
+        return call("submit_first_decision", { capabilityIds: ["books.amount"] });
+      }
       if (index === 3) return call("read_amount", {});
       return { content: "42", finishReason: "stop", toolCalls: [] };
     });
     assert.equal(result.finished.status, "completed");
     const denied = result.events.filter(e => e.type === "conversation.turn.resolution_rejected");
     assert.equal(denied.length, 1);
-    assert.match(String(denied[0].data.feedback), /select_methods\/capabilityIds/);
+    assert.match(String(denied[0].data.feedback), /submit_first_decision\/capabilityIds/);
     assert.equal(result.plans.length, 1);
     assert.equal(result.requests.length, 4);
   }
 });
 
 test("a mixed proposal or a forged delivery cannot become a direct answer", async () => {
-  for (const response of [call("submit_step_candidate", { output: "done", deliveries: [{}] }),
-    { ...call("submit_step_candidate", { output: "done" }), toolCalls: [
-      ...call("submit_step_candidate", { output: "done" }).toolCalls, ...call("read_amount", {}).toolCalls] }]) {
+  for (const response of [call("submit_first_decision", { output: "done", deliveries: [{}] }),
+    { ...call("submit_first_decision", { output: "done" }), toolCalls: [
+      ...call("submit_first_decision", { output: "done" }).toolCalls, ...call("read_amount", {}).toolCalls] }]) {
     await assert.rejects(exercise("Get the amount.", [amount], () => response), { code: "PLANNING_ERROR" });
   }
 });
@@ -94,7 +382,7 @@ test("replace a business method after observation without losing the Result or a
     return { amount: 42, evidenceReceipt: { schema: "agentloop.toolEvidenceReceipt/v1",
       evidenceKinds: { satisfied: ["source_summary"], caveated: [], failed: [] } } };
   } }, second], (_, turn) => {
-    if (turn === 1) return call("select_methods", { capabilityIds: ["books.amount"], evidenceStrategy: "source_grounded" });
+    if (turn === 1) return call("submit_first_decision", { taskIntent: { deliverables: [] }, capabilityIds: ["books.amount"], evidenceStrategy: "source_grounded" });
     if (turn === 2) return { ...call("read_amount", {}), toolCalls: [{ id: "read-amount", name: "read_amount", arguments: {} }] };
     if (turn === 3) return call("request_work_transition", { kind: "select_methods", capabilityIds: ["checks.amount"] });
     if (turn === 4) return { ...call("check_amount", {}), toolCalls: [{ id: "check-amount", name: "check_amount", arguments: {} }] };
@@ -113,19 +401,24 @@ test("replace a business method after observation without losing the Result or a
 });
 
 for (const protocol of ["chat", "responses"] as const) for (const promptLayout of ["stable-prefix-v1", "history-prefix-v1"] as const)
-test("first response is the delivered candidate at the " + protocol + "/" + promptLayout + " HTTP boundary", async t => {
+for (const textFirst of [false, true])
+test((textFirst ? "text-only response is corrected once" : "first response is the delivered candidate") + " at the " + protocol + "/" + promptLayout + " HTTP boundary", async t => {
   const database = new AppDatabase(":memory:");
   const bodies: any[] = [];
   const Model = protocol === 'chat' ? OpenAICompatibleModel : ResponsesModel;
-  const model = new Model({ model: 'fixture', baseUrl: 'https://first.example.test/v1', apiKey: 'fixture', contextWindowTokens: 128000, maxOutputTokens: 4096, promptLayout, maxAttempts: 1 });
+  const model = new Model({ model: 'fixture', baseUrl: 'https://first.example.test/v1', apiKey: 'fixture', contextWindowTokens: 128000, maxOutputTokens: 4096, promptLayout, maxAttempts: 3 });
   t.mock.method(globalThis, 'fetch', async (_url: unknown, init: RequestInit) => {
     const body = JSON.parse(String(init.body)); bodies.push(body);
-    const name = "submit_step_candidate", args = { output: "Three." };
+    if (textFirst && bodies.length === 1) return new Response(JSON.stringify(protocol === 'responses'
+      ? { id: 'unsubmitted', status: 'completed', output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Three sides.' }] }] }
+      : { choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'Three sides.' } }] }),
+      { headers: { 'content-type': 'application/json' } });
+    const name = "submit_first_decision", args = { output: "Three." };
     return new Response(JSON.stringify(protocol === 'responses'
       ? { id: 'response', status: 'completed', output: [{ type: 'function_call', call_id: `call-${bodies.length}`, name, arguments: JSON.stringify(args) }] }
       : { choices: [{ finish_reason: 'tool_calls', message: { role: 'assistant', content: '', tool_calls: [{ id: `call-${bodies.length}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }] } }] }), { headers: { 'content-type': 'application/json' } });
   });
-  const service = new RunService({ database, skills: new SkillService(database), tools: [amount],
+  const service = new RunService({ decisions: testDecisions, database, skills: new SkillService(database), tools: [amount],
     promptLayout, assessmentMode: "auto_approve", modelFactory: () => model });
   try {
     const started = await service.executeConversation("owner", "How many sides does a triangle have?");
@@ -133,20 +426,115 @@ test("first response is the delivered candidate at the " + protocol + "/" + prom
     const result = await service.get("owner", started.id);
     assert.equal(result.status, "completed");
     assert.equal(result.output, "Three.");
-    assert.equal(bodies.length, 1);
+    assert.equal(bodies.length, textFirst ? 2 : 1);
     const [body] = bodies;
     const definitions = body.tools.map((t: any) => t.function ?? t);
-    assert.ok(definitions.some((t: any) => t.name === "submit_step_candidate"));
-    const fields = definitions.find((t: any) => t.name === "select_methods").parameters;
+    assert.deepEqual(definitions.map((t: any) => t.name), ["submit_first_decision"]);
+    const alternatives = definitions[0].parameters.oneOf;
+    assert.deepEqual(alternatives.map((alternative: any) => alternative.title).sort(), ["answer", "clarification", "constraints", "methods"]);
+    const clarification = alternatives.find((alternative: any) => alternative.title === "clarification");
+    assert.ok(clarification.properties.responseFormat);
+    assert.match(JSON.stringify(clarification.properties.responseFormat), /"date_range"/);
+    const time = alternatives.find((s: any) => s.title === "constraints").properties.timeRequirements;
+    assert.deepEqual(time.items.properties.kind.enum, ["interval", "recurring"]);
+    assert.ok(!Object.hasOwn(clarification.properties, "answer"));
+    const fields = alternatives.find((s: any) => s.title === "methods");
     assert.ok(fields.required.includes("capabilityIds"));
+    assert.ok(fields.required.includes("taskIntent"));
+    assert.deepEqual(fields.properties.taskIntent.required, ["deliverables"]);
     assert.ok(!Object.hasOwn(fields.properties.capabilityIds, "default"));
     assert.ok(!definitions.some((t: any) => t.name === amount.name));
-    assert.ok(definitions.find((t: any) => t.name === "select_methods").parameters.properties.capabilityIds.items.enum.includes("books.amount"));
+    assert.ok(fields.properties.capabilityIds.items.enum.includes("books.amount"));
     const messages = body.messages ?? body.input;
     if (promptLayout === "history-prefix-v1") assert.ok(["system", "developer"].includes(messages.at(-1).role));
     assert.ok(!JSON.stringify(body).includes("proposedMethods"));
+    assert.match(JSON.stringify(body), /Submit exactly one next-step decision by calling a provided control tool/);
+    if (textFirst) {
+      const repaired = JSON.stringify(bodies[1]);
+      assert.match(repaired, /Three sides/);
+      assert.match(repaired, /resolverRejection/);
+      assert.match(repaired, /No control decision was submitted/);
+      if (promptLayout === "history-prefix-v1") assert.deepEqual(bodies[1].instructions, body.instructions);
+    }
     const events = await service.events("owner", started.id);
-    assert.equal(events.filter(e => e.type === "model.request.completed" && e.data.purpose === "first_decision").length, 1);
+    assert.equal(events.filter(e => e.type === "model.request.completed" && e.data.purpose === "first_decision").length, textFirst ? 2 : 1);
     assert.equal(events.filter(e => e.type === "assistant.committed").length, 1);
   } finally { await service.closeRunEvents(); await database.close(); }
+});
+
+test("interrupted Resolver resumes the original field correction and never repeats a stopped decision", async () => {
+  const events: any[] = [];
+  const context = { submissionRunIds: {}, sources: [], visibleDirectories: [], openingPolicy: OPEN_WORK_POLICY,
+    runtimeClock: createRuntimeClock(Date.UTC(2026, 11, 21), "UTC") };
+  let requests = 0;
+  const candidate = { mode: "reply", evidenceStrategy: "none", userConstraints: [], memoryAction: "none",
+    memoryIntents: [], requiredCapabilityReferences: [], taskIntent: { operation: "create_artifact", deliverables: [] } };
+  const run = (interrupt: boolean) => decideConversationWork(testDecisions, { completeWithRequestTelemetry: async request => {
+    if (++requests === 1) return call("submit_first_decision", candidate);
+    assert.equal(request.tools[0].name, "submit_conversation_turn_correction");
+    return call(request.tools[0].name, { edits: [{ pointer: "/taskIntent/operation", value: "create_artifact" }] });
+  } }, async event => {
+    events.push(structuredClone(event));
+    if (interrupt && event.type === "conversation.turn.resolution_rejected") throw Error("interrupted");
+  }, "Summarize in one line", [], context, undefined, [...events]);
+  await assert.rejects(run(true), /interrupted/);
+  await assert.rejects(run(false), /after 2 attempts/);
+  const stopped = events.at(-1);
+  assert.equal(stopped.data.reason, "no_progress");
+  assert.ok(stopped.data.failureKey);
+  assert.equal(publicRunEvent(stopped).data.failureKey, undefined);
+  await assert.rejects(run(false), (error: any) => error.details.reason === "no_progress");
+  assert.equal(requests, 2);
+  assert.deepEqual(events.filter(e => e.type === "conversation.turn.attempt_started").map(e => e.data.attempt), [1, 2]);
+});
+
+test("request starts survive a crash and multi-read responses release only one semantic attempt", async () => {
+  const context = { submissionRunIds: {}, sources: [], visibleDirectories: [], openingPolicy: OPEN_WORK_POLICY,
+    runtimeClock: createRuntimeClock(Date.UTC(2026, 11, 21), "UTC") };
+  const started = ["a", "b", "c"].map(requestId => ({ type: "conversation.turn.attempt_started", data: { requestId } }));
+  const attempts: unknown[] = [];
+  const run = (events: any[]) => decideConversationWork(testDecisions, { completeWithRequestTelemetry: async request =>
+    request.tools[0].name === "submit_first_decision" ? call("submit_first_decision", { output: "Ready" })
+      : call("resolve_conversation_turn", { mode: "reply", relation: "new_goal", inputs: [],
+        effectiveGoal: "Ready?", taskIntent: { deliverables: [] }, evidenceStrategy: "none",
+        requiredCapabilityReferences: [], userConstraints: [],
+        memoryAction: "none", memoryIntents: [] }) }, async event => {
+    if (event.type === "conversation.turn.attempt_started") attempts.push(event.data.attempt);
+  }, "Ready?", [], context, undefined, events);
+  await assert.rejects(run(started), /after 3 attempts/);
+  assert.deepEqual(attempts, []);
+  const reads = [1, 2].map(readNumber => ({ type: "conversation.history.read", data: { requestId: "b", readNumber, batchAdvanced: readNumber === 2 } }));
+  assert.equal((await run([...started, ...reads])).resolution.mode, "reply");
+  assert.deepEqual(attempts, [3]);
+  const decision = await run([...started, { type: "human_loop.answered", data: {} }]);
+  assert.equal(decision.opening?.candidate?.content, "Ready");
+  assert.deepEqual(attempts, [3, 1]);
+});
+
+test("combined conflicts repair semantics before method selection, including across both checkpoints", async () => {
+  const events: any[] = [];
+  const context = { submissionRunIds: {}, sources: [], visibleDirectories: [], openingPolicy: OPEN_WORK_POLICY,
+    availableTools: [amount], runtimeClock: createRuntimeClock(Date.UTC(2026, 0, 1), "UTC") };
+  const tools: string[] = [];
+  const decide = () => decideConversationWork(testDecisions, { completeWithRequestTelemetry: async request => {
+    const control = request.tools[0];
+    tools.push(control.name);
+    if (tools.length === 1) return call(control.name, { taskIntent: {}, capabilityIds: ["missing"], evidenceStrategy: "source_grounded" });
+    if (tools.length === 2) {
+      assert.match(JSON.stringify(control.inputSchema), /taskIntent.*deliverables/);
+      return call(control.name, { edits: [{ pointer: "/taskIntent/deliverables", value: [] }] });
+    }
+    assert.deepEqual((control.inputSchema as any).required, ["capabilityIds"]);
+    return call(control.name, { capabilityIds: ["books.amount"] });
+  } }, async event => {
+    events.push(JSON.parse(JSON.stringify(event)));
+    if (event.type === "conversation.turn.resolution_rejected") throw Error("interrupted");
+  }, "Read the amount", [], context, undefined, [...events]);
+  await assert.rejects(decide(), /interrupted/);
+  await assert.rejects(decide(), /interrupted/);
+  const result = await decide();
+  assert.deepEqual(tools, ["submit_first_decision", "submit_conversation_turn_correction", "submit_first_decision"]);
+  assert.deepEqual(result.opening?.methods?.capabilityIds, ["books.amount"]);
+  assert.equal(result.resolution.taskIntent.deliverables[0].surface, "conversation");
+  assert.equal(result.resolution.evidenceStrategy, "source_grounded");
 });

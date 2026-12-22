@@ -1,3 +1,5 @@
+import { PlanningRuntime } from "../../../packages/agentloop/dist/planning/goal-execution.js";
+import { HOST_WORK_POLICY } from "@zhujun/agentloop";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:http";
@@ -221,9 +223,9 @@ test("old Router and unsaved settings preserve deployment behavior; denied and m
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test("public Agent factory preserves module tools alongside platform MCP/search tools in a real Run", async () => {
+test("public Agent factory preserves module tools alongside platform MCP/search tools in a real Run", async t => {
   const { createAgentRuntime } = await import("../src/platform/runtime-factory.ts");
-  const { ModelPlanner, runtimePersistence } = await import("@zhujun/agentloop");
+  const { runtimePersistence } = await import("@zhujun/agentloop");
   const { model } = await import("./fixtures/platform-synthetic-model.ts");
   const root = await mkdtemp(join(tmpdir(), "integration-module-run-")), db = new AppDatabase(":memory:");
   const binding = { agentId: "example", releaseId: "r1", storageDomainId: "private", runtimeId: "host", protocolVersion: 2 as const };
@@ -231,12 +233,20 @@ test("public Agent factory preserves module tools alongside platform MCP/search 
   let knowledgeSeen = false;
   let plannedSource: import("@zhujun/agentloop").RuntimeTool["source"];
   let plannedCapabilities: import("@zhujun/agentloop").RuntimeTool["capabilities"];
+  const plan = PlanningRuntime.prototype.plan;
+  t.mock.method(PlanningRuntime.prototype, "plan", function (this: PlanningRuntime, ...args: Parameters<typeof plan>) {
+    const [task] = args;
+    knowledgeSeen = task.planningExtensionContexts?.some(context => context.extensionName === "example-knowledge" && context.advisory) === true;
+    names = (task.availableTools ?? []).map(tool => tool.name);
+    const tool = task.availableTools?.find(tool => tool.name === "mcp_amap_maps");
+    plannedSource = tool?.source;
+    plannedCapabilities = tool?.capabilities;
+    return plan.apply(this, args);
+  });
   const observed = { ...model, complete: async (input: Parameters<typeof model.complete>[0]) => { layouts.push(input.promptLayout); return model.complete(input); } };
   const tool = (name: string): import("@zhujun/agentloop").RuntimeTool => ({ name, description: "Synthetic capability", inputSchema: { type: "object" }, executionMode: "parallel", replaySafe: true, parse: value => value, execute: async () => ({ ok: true }) });
   const runtime = await createAgentRuntime({ runtimeId: "host", state: runtimePersistence(db), catalogue: db, namespace: "fixture", workspaceRoot: join(root, "workspace"), archiveRoot: join(root, "archive"),
-    skillOptions: { skillDirectories: [] }, runOptions: { modelFactory: () => observed, promptLayout: "stable-prefix-v1", plannerFactory: adapter => {
-      const planner = new ModelPlanner(adapter); return { plan: (task, signal, emit) => { knowledgeSeen = task.planningExtensionContexts?.some(context => context.extensionName === "example-knowledge") === true; names = (task.availableTools ?? []).map(tool => tool.name); plannedSource = task.availableTools?.find(tool => tool.name === "mcp_amap_maps")?.source; plannedCapabilities = task.availableTools?.find(tool => tool.name === "mcp_amap_maps")?.capabilities; return planner.plan(task, signal, emit); } };
-    } },
+    skillOptions: { skillDirectories: [] }, runOptions: { modelFactory: () => observed, promptLayout: "stable-prefix-v1" }, workPolicy: HOST_WORK_POLICY,
     platformTools: [{ ...tool("mcp_amap_maps"), capabilities: [routeCapability], source: { id: mcp.key, displayName: mcp.displayName, aliases: mcpMetadata.aliases, transport: "mcp" } }, tool("websearch")],
     module: { manifest: { schema: "agentloop.agentManifest/v1", agentId: "example", displayName: "Example", description: "Fixture", capabilities: [] }, prepare: () => ({ tools: [tool("module_business")],
       planningKnowledge: { name: "example-knowledge", forSkills: () => ({ schema: "agentloop.planningExtensionContext/v1", extensionName: "example-knowledge", kind: "domain_knowledge", content: { rule: "Use current MCP facts." } }) } }) },
@@ -248,7 +258,7 @@ test("public Agent factory preserves module tools alongside platform MCP/search 
     let result = await runtime.host.getRun(dispatched.remoteRunId);
     for (let attempt = 0; attempt < 100 && result.status === "running"; attempt++) { await new Promise(resolve => setTimeout(resolve, 20)); result = await runtime.host.getRun(dispatched.remoteRunId); }
     assert.equal(result.status, "completed");
-    assert.equal(knowledgeSeen, true, "knowledge reaches the Host-owned Planner without a module plannerFactory");
+    assert.equal(knowledgeSeen, true, "knowledge reaches the Host-owned Planner");
     for (const name of ["mcp_amap_maps", "websearch", "module_business"]) assert.ok(names.includes(name), name + " must reach planner inventory");
     assert.deepEqual(plannedSource?.aliases, mcpMetadata.aliases);
     assert.deepEqual(plannedCapabilities, [routeCapability]);
@@ -257,14 +267,18 @@ test("public Agent factory preserves module tools alongside platform MCP/search 
 });
 
 
-for (const [sample, origin, destination] of [
-  ["7e4f6bef", "人民广场", "西溪湿地"], ["df267ce7", "宝山黄金广场", "杭州千岛湖"],
-]) test(`${sample}: deployed Host uses kernel method selection before route execution without a named provider`, async t => {
+for (const [sample, origin, destination, withKnowledge, hostPlanning, revokeAt] of [
+  ["revoked-resolver", "A", "B", true, true, "resolver"],
+  ["revoked-planner", "A", "B", true, true, "planner"],
+  ["7e4f6bef", "人民广场", "西溪湿地", false, false], ["df267ce7", "宝山黄金广场", "杭州千岛湖", true, true],
+  ["knowledge-only", "A", "B", true, false], ["host-policy-only", "A", "B", false, true],
+] as const) test(`${sample}: deployed Host uses kernel method selection before route execution without a named provider`, async t => {
   const { createAgentRuntime } = await import("../src/platform/runtime-factory.ts");
   const { runtimePersistence } = await import("@zhujun/agentloop");
   const root = await mkdtemp(join(tmpdir(), "route-method-")), db = new AppDatabase(":memory:");
   const state = runtimePersistence(db);
   const binding = { agentId: "example", releaseId: "r1", storageDomainId: "private", runtimeId: "host", protocolVersion: 2 as const };
+  let revoked = false;
   const goal = "帮我规划上海到杭州的驾车路线";
   const calls: string[] = [];
   let plans = 0, asked = false;
@@ -281,29 +295,47 @@ for (const [sample, origin, destination] of [
   const runtime = await createAgentRuntime({ runtimeId: "host", state, catalogue: db, namespace: "route",
     workspaceRoot: join(root, "workspace"), archiveRoot: join(root, "archive"), skillOptions: { skillDirectories: [] },
     platformTools: [operation(geo), operation(driving), operation(weather, { id: "weather.current", category: "weather", label: "Weather", description: "Current weather" })],
-    module: { manifest: { schema: "agentloop.agentManifest/v1", agentId: "example", displayName: "Example", description: "Fixture", capabilities: [] }, prepare: () => ({}) },
+    module: { manifest: { schema: "agentloop.agentManifest/v1", agentId: "example", displayName: "Example", description: "Fixture", capabilities: [] },
+      requirements: hostPlanning ? { hostPlanning: true } : {},
+      prepare: () => withKnowledge ? { planningKnowledge: { name: "route-knowledge", forSkills: () => ({
+        schema: "agentloop.planningExtensionContext/v1", extensionName: "route-knowledge", kind: "domain_knowledge",
+        content: { rule: "Use current MCP facts." },
+      }) } } : {} },
     deployment: { ...binding, endpoint: "http://fixture", serviceTokenEnv: "HOST_TOKEN", modelKeys: ["fixture"], capabilities: [] },
     release: { schema: "agentloop.agentRelease/v1", agentId: "example", releaseId: "r1", module: { specifier: "fixture", sha256: "1".repeat(64) }, kernel: "fixture", skills: "fixture", python: "none", executionConfig: "fixture", modelKeys: ["fixture"] },
-    authorize: async () => {}, resourceImporter: () => ({ importForRun: async () => [] }), maxConcurrentRuns: 1, attachmentToken: "unused",
+    authorize: async () => { if (revoked) throw Error("fixture authorization revoked"); },
+    resourceImporter: () => ({ importForRun: async () => [] }), maxConcurrentRuns: 1, attachmentToken: "unused",
     runOptions: { assessmentMode: "auto_approve", promptLayout: "history-prefix-v1", modelFactory: () => ({
       limits: { contextWindowTokens: 128000, maxOutputTokens: 4096 }, complete: async request => {
         const names = request.tools.map(tool => tool.name);
         const call = (name: string, args: Record<string, unknown>) => ({ content: "", finishReason: "tool_calls" as const,
           toolCalls: [{ id: name, name, arguments: args }] });
+        if (names.includes("submit_first_decision")) {
+          assert.equal(hostPlanning, false);
+          plans++;
+          const choice = (request.tools[0]!.inputSchema as any).oneOf.find((branch: any) => branch.title === "methods");
+          assert.ok(choice.properties.capabilityIds.items.enum.includes(routeCapability.id));
+          assert.equal(choice.properties.skillIds, undefined);
+          return call("submit_first_decision", { taskIntent: { deliverables: [] }, evidenceStrategy: "source_grounded", capabilityIds: [routeCapability.id] });
+        }
+        if (names.includes("resolve_conversation_turn") && revokeAt === "resolver") revoked = true;
         if (names.includes("resolve_conversation_turn")) return call("resolve_conversation_turn", {
-          mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
+          mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
           taskIntent: { deliverables: [], operation: "analysis" },
-          evidenceStrategy: "source_grounded", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-          userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+          evidenceStrategy: "source_grounded", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         });
         if (request.phase === "planning") {
           plans++;
           assert.deepEqual(names, ["select_methods", "request_planning_input", "request_work_graph", "report_unavailable_method"]);
           const context = request.runtimeContext!.content;
+          assert.equal(context.includes("Use current MCP facts."), withKnowledge);
           assert.equal(context.split(routeCapability.id).length, 2);
           assert.ok(context.includes(routeCapability.description) && context.includes("weather.current"));
           assert.ok(!context.includes(geo) && !context.includes(driving));
-          return call("select_methods", { skillIds: [], capabilityIds: [routeCapability.id] });
+          assert.equal(hostPlanning, true);
+          assert.deepEqual((request.tools[0]!.inputSchema as any).required, ["capabilityIds"]);
+          if (revokeAt === "planner") revoked = true;
+          return call("select_methods", { capabilityIds: [routeCapability.id] });
         }
         assert.ok(names.includes(geo) && names.includes(driving) && !names.includes(weather), JSON.stringify(names));
         if (!asked) {
@@ -330,6 +362,17 @@ for (const [sample, origin, destination] of [
     subject: { tenantId: "tenant", userId: "owner" }, assignmentId: sample, dispatchKey: sample,
     conversationId: sample, input: goal, allowDangerousTools: false, requestedModelKey: "fixture", resourceRefs: [] });
   await runtime.runs.whenRunIdle(remoteRunId);
+  if (revokeAt) {
+    const row = (await state.records.find("runs", { id: remoteRunId }))[0]!;
+    const events = await runtime.runs.events(row.owner_user_id, remoteRunId);
+    assert.equal(revoked, true);
+    assert.equal(row.status, "failed");
+    assert.equal(plans, revokeAt === "resolver" ? 0 : 1);
+    assert.equal(events.some(e => e.type === "conversation.turn.resolved"), revokeAt === "planner");
+    assert.ok(!events.some(e => ["plan.admitted", "planning.draft.received", "run.waiting_user"].includes(e.type)));
+    assert.deepEqual(calls, []);
+    return;
+  }
   const question = await runtime.host.currentHumanLoop(remoteRunId);
   assert.ok(question);
   await runtime.host.respondHumanLoop(remoteRunId, question.id, { value: { origin, destination }, expectedRevision: question.revision });

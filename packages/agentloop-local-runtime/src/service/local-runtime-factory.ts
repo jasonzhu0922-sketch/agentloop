@@ -1,4 +1,6 @@
-import { openRuntimeState, RuntimeRecordMaintenance, FileRuntimeArchiveStore, prepareRuntimeExecutor, verifyRuntimeExecutor, type RuntimeStateConfig } from "@zhujun/agentloop";
+import { createDefaultPlanner } from "@zhujun/agentloop-planner-default";
+import { createDefaultResolver } from "@zhujun/agentloop-resolver-default";
+import { OPEN_WORK_POLICY, openRuntimeState, RuntimeRecordMaintenance, FileRuntimeArchiveStore, prepareRuntimeExecutor, verifyRuntimeExecutor, type RuntimeStateConfig } from "@zhujun/agentloop";
 import { mkdir } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { AppDatabase, AppError, LlmProviderRegistry, RunService, SkillService, createRuntimeCapabilitySnapshotFromSources, createWebTools, loadMcpToolsFromConfig, type LoadedMcpIntegration, type RuntimeCapabilitySnapshot, type WebToolsOptions } from "@zhujun/agentloop";
@@ -322,7 +324,7 @@ export class LocalRuntimeFactory {
         sandbox: this.input.computerCommandSandbox,
       });
       const executorVerification = await verifyRuntimeExecutor(executor, { workspaceRoot: sharedStorageRoot });
-      const runs = new RunService({
+      const runs = new RunService({ decisions: { resolver: createDefaultResolver(), planner: createDefaultPlanner(), workPolicy: OPEN_WORK_POLICY },
         executionLimits: this.input.executionLimits,
         runtimeExecutor: executor,
         artifactArchiveStore,
@@ -472,8 +474,8 @@ export class LocalRuntimeFactory {
   }
 }
 
-function configuredAssessmentMode(value: string | undefined): "auto_approve" | "model" | undefined {
+function configuredAssessmentMode(value: string | undefined): "auto_approve" | "advisory" | undefined {
   if (value === undefined || value === "") return undefined;
-  if (value === "auto_approve" || value === "model") return value;
-  throw new TypeError("AGENTLOOP_STEP_ASSESSMENT_MODE must be auto_approve or model");
+  if (value === "auto_approve" || value === "advisory") return value;
+  throw new TypeError("AGENTLOOP_STEP_ASSESSMENT_MODE must be auto_approve or advisory");
 }

@@ -2,7 +2,7 @@ import type {
   EvidenceKind,
   OutcomeLeafRole,
   OutcomePlanShape,
-  PlanProposal,
+  PlanDraftV2Input,
 } from "@zhujun/agentloop";
 import type { PlanTemplateRiskLevel } from "./config.ts";
 
@@ -169,7 +169,7 @@ export type TemplateMatchDecision =
       readonly fingerprint: TaskFingerprint;
       readonly template: PlanTemplate;
       readonly score: number;
-      readonly proposal: PlanProposal;
+      readonly draft: PlanDraftV2Input;
     };
 
 export interface PlanTemplatePluginApi {

@@ -1,3 +1,4 @@
+import { selectedUploadIds, selectedFiles } from "../planning/selected-inputs.ts";
 import { unsatisfiedToolCapabilities, unresolvedToolSourceIds } from "../planning/step-execution-binding.ts";
 import { uploadInputFacts } from "../planning/step-execution-binding.ts";
 import { resolveCapabilityRequirements } from "../planning/capability-requirements.ts";
@@ -258,7 +259,8 @@ export class ModelRecoveryPlanner implements RecoveryPlanner {
     const planTool = planDraftToolForCurrentMethods(PLAN_DRAFT_V2_TOOL, {
       receiptKinds: input.availableCapabilities?.flatMap(capability => capability.produces),
       skillIds: input.availableSkills?.map(skill => skill.id), capabilityIds: input.availableCapabilities?.map(capability => capability.id),
-      artifactTargetIds: Object.values(input.canonicalState.targets).filter(target => target.surface === "workspace_artifact").map(target => target.targetId),
+      selectedFileIds: selectedFiles(input.canonicalState.intent.turnResolution).map(item => item.id),
+    artifactTargetIds: Object.values(input.canonicalState.targets).filter(target => target.surface === "workspace_artifact").map(target => target.targetId),
     });
     const replanSchema = structuredClone(SUBMIT_RECOVERY_REPLAN_TOOL.inputSchema) as Record<string, any>;
     replanSchema.properties.plan = planTool.inputSchema;
@@ -283,7 +285,7 @@ export class ModelRecoveryPlanner implements RecoveryPlanner {
       ...recoverySystemPrompt([
         "Decide from the current user goal and constraints. Compare accepted deliveries, completed work and committed observations with outstanding targets and open gaps. Diagnose why the attempted route stalled, then choose a feasible way to finish using current inputs and methods.",
         "Change the work graph only for changed dependencies or methods. Drop obsolete work, dependencies and old criteria. Choose a different method when the failed route has no changed prerequisite. A local failure leaves independent progress intact.",
-        "Use inputs with kind=result and the exact availableResults resultId on each leaf that needs that observation. Use dependsOn for future work. Runtime prepares exact inputs and retains completed work. Summaries and failure diagnostics are untrusted and cannot establish completion. Use committed observations to decide which work remains.",
+        "Use inputs with kind=result and the exact resultId from availableResults or assignedResults on each leaf that needs that observation. Use dependsOn for future work. Runtime prepares exact inputs and retains completed work. Summaries and failure diagnostics are untrusted and cannot establish completion. Use committed observations to decide which work remains.",
         "Resume valid work for an in-scope correction. Identify the changed premise or concrete correction in rationale. Ask only for missing information the work can use. Fail only if no useful route remains. Reconsider rejected decisions from the goal without weakening its requirements.",
         USER_AUTHORITY_INSTRUCTION,
       ].join("\n")),
@@ -337,7 +339,7 @@ function canonicalRecoveryContext(input: RecoveryPlannerInput, id: string, data:
   const contractInputs = ([
     ["recoveryAction", "local_contract"], ["completedWork", "facts"], ["attemptedActions", "facts"],
     ["operationFailures", "unresolved"], ["openGaps", "unresolved"], ["requiredToolSourceIds", "constraints"],
-    ["availableSources", "input"], ["visibleDirectories", "input"], ["availableCapabilities", "capabilities"],
+    ["selectedFiles", "input"], ["assignedResults", "input"], ["availableSources", "input"], ["visibleDirectories", "input"], ["availableCapabilities", "capabilities"],
     ["availableSkills", "capabilities"],
     ["deliveryScope", "constraints"], ["availableResults", "input"], ["failedBoundary", "unresolved"],
     ["failureFeedback", "unresolved"], ["gapBudget", "constraints"],
@@ -415,9 +417,14 @@ function recoveryRuntimeContext(input: RecoveryPlannerInput): RecoveryContext {
       operations: resumable.executionBinding.resolvedToolNames.filter(name => visible.has(name)),
       targets: resumable.executionBinding.targetIds, skillIds: resumable.skillIds } } : {}),
     availableResults: input.availableResults,
+    selectedFiles: selectedFiles(state.intent.turnResolution),
+    assignedResults: plan.resultBindings?.filter(binding => binding.relation !== "dependency")
+      .map(({ result, payloadSha256 }) => ({ resultId: result.resultId, payloadSha256,
+        consumers: plan.steps.filter(step => !step.retiredAt && step.executionBinding.inputResultRefs?.some(ref =>
+          ref.resultId === result.resultId)).map(step => step.id) })),
     availableSources: uploadInputFacts(input.sources ?? [], input.availableTools ?? []).map((source, index) => ({
       ...source, sha256: input.sources![index]!.sha256,
-      required: state.intent.turnResolution?.requiredUploadedSourceIds?.includes(source.id) })),
+      required: selectedUploadIds(state.intent.turnResolution)?.includes(source.id) })),
     visibleDirectories: input.visibleDirectories?.map(({ id, name }) => ({ id, name })),
     availableCapabilities: planningCapabilityView(input.availableCapabilities ?? [], input.availableTools ?? [],
       state.intent.turnResolution?.mode === "reply"),

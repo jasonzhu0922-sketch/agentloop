@@ -1,6 +1,6 @@
 ---
 name: company-accounts-export
-description: 按指定月份将全部或指定共享中心的报支账套清单导出为 Excel（XLSX），保留代码、名称、本位币和共享中心。
+description: 按月份、共享中心范围导出报支账套清单，保留代码、名称、本位币和共享中心。
 ---
 # 账套清单导出
 

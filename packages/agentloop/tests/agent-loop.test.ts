@@ -1,10 +1,11 @@
+import { testPlanner } from "./fixtures/in-memory-decisions.ts";
 import { requiresArtifactCheck } from "../src/runtime/tool-progress-policy.ts";
 import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
 import { registeredTestTools } from "./registered-runtime-tools.ts";
 import { readLoopStepFrame } from "./fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ModelPlanner } from "../src/planning/planner.ts";
+import { GraphDecisionRuntime } from "../src/planning/planner.ts";
 import { runAgentLoop } from "../src/runtime/agent-loop.ts";
 import { reconstructExecutionFailureGuardState } from "../src/runtime/execution-failure-guard.ts";
 import { buildRuntimeDeliveryCandidate, deliveryClaimsForCurrentTargetBindings } from "../src/runtime/delivery-candidate.ts";
@@ -537,7 +538,7 @@ test("parallel tools settle into model source order while completion events stay
   assert.deepEqual(completionNames, ["fast_square", "slow_double"]);
 });
 
-test("ModelPlanner exposes only v2 decisions while Runtime derivations remain optional", async () => {
+test("GraphDecisionRuntime exposes only v2 decisions while Runtime derivations remain optional", async () => {
   let capturedSchema: Record<string, unknown> | undefined;
   const model: ModelAdapter = {
     limits: TEST_MODEL_LIMITS,
@@ -558,7 +559,7 @@ test("ModelPlanner exposes only v2 decisions while Runtime derivations remain op
     },
   };
   const taskUnderstanding = understandTask({ objective: "回答这个问题。", toolNames: [] });
-  await new ModelPlanner(model).plan({
+  await new GraphDecisionRuntime(testPlanner, model).plan({
     runId: "run-strict-schema-plan",
     canonicalState: createCanonicalRunState({
       runId: "run-strict-schema-plan",

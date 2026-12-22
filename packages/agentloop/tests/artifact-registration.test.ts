@@ -1,3 +1,6 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
@@ -171,13 +174,13 @@ test("registration can support file-task assessment without binding or pretendin
 test("real RunService injects registration for an admitted file-producing leaf and persists after model failure", async t => {
   const f = await fixture(t);
   let calls = 0; let registeredRun: string | undefined;
-  const runs = new RunService({ database: f.database, workspaceRoot: f.workspaceRoot, artifactArchiveStore: f.archive, skills: new SkillService(f.database),
-    plannerFactory: () => ({ plan: async task => ({ goal: task.canonicalState.intent.userInput, selectedSkillIds: [], steps: [{ id: "answer", objective: "Save the supplied counts", dependencies: [], skillIds: [], targetIds: ["counts"], requiredCapabilities: ["workspace_artifact_write"], successCriteria: [{ id: "answer", description: "Answer the user", source: "task" }] }] }) }),
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database: f.database, workspaceRoot: f.workspaceRoot, artifactArchiveStore: f.archive, skills: new SkillService(f.database),
+    compiledPlan: () => ({ plan: async task => ({ goal: task.canonicalState.intent.userInput, selectedSkillIds: [], steps: [{ id: "answer", objective: "Save the supplied counts", dependencies: [], skillIds: [], targetIds: ["counts"], requiredCapabilities: ["workspace_artifact_write"], successCriteria: [{ id: "answer", description: "Answer the user", source: "task" }] }] }) }),
     assessorFactory: approvingTestAssessor,
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
-        mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: "Save the organization counts as CSV", evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-        taskIntent: { operation: "create_artifact", deliverables: [{ targetId: "counts", purpose: "Organization counts", kind: "spreadsheet", format: "csv" }] },
+        mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: "Save the organization counts as CSV", evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+        taskIntent: { deliverables: [{ targetId: "counts", purpose: "Organization counts", kind: "spreadsheet", format: "csv" }] },
       } }] };
       registeredRun = request.runId;
       assert.ok(request.tools?.some(tool => tool.name === "register_artifacts"));
@@ -221,7 +224,7 @@ test(`explicitly requested file with independent semantic assessment (${mode})`,
   let policyCalls = 0;
   let fallbackReceipt: string | undefined;
   let registeredRequest: ModelInvocation | undefined;
-  const runs = new RunService({ assessmentMode: "model", database: f.database, workspaceRoot: f.workspaceRoot, artifactArchiveStore: f.archive,
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, assessmentMode: "advisory", database: f.database, workspaceRoot: f.workspaceRoot, artifactArchiveStore: f.archive,
     skills: new SkillService(f.database),
     stepCandidateControl: mode !== "manual",
     toolExecutionPlugins: [{ id: "test.registration", version: "1", evaluate: async ({ tool, context }) => {
@@ -231,12 +234,12 @@ test(`explicitly requested file with independent semantic assessment (${mode})`,
       }
       return { decision: "allow" };
     } }],
-    plannerFactory: () => ({ plan: async () => ({ goal, selectedSkillIds: [], steps: [{ id: 'report', objective: goal, dependencies: [], skillIds: [], targetIds: ['report'],
+    compiledPlan: () => ({ plan: async () => ({ goal, selectedSkillIds: [], steps: [{ id: 'report', objective: goal, dependencies: [], skillIds: [], targetIds: ['report'],
       requiredCapabilities: ['workspace_artifact_write'], successCriteria: [{ id: 'content', description: 'The report states organization A has 35 employees', source: 'task', verification: 'model_judged' }] }] }) }),
     assessorFactory: approvingTestAssessor,
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       if (request.runId.startsWith('conversation-turn:')) return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'resolve', name: 'resolve_conversation_turn', arguments: {
-        mode: 'execute', relation: 'new_goal', inputMode: 'none', effectiveGoal: goal, evidenceStrategy: 'none', sourceBinding: { mode: 'none', visibleDirectoryIds: [] }, userConstraints: [], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
+        mode: 'execute', relation: 'new_goal', inputs: [], effectiveGoal: goal, evidenceStrategy: 'none', userConstraints: [], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
         taskIntent: { deliverables: [{ targetId: 'report', purpose: goal, kind: 'document', format: 'txt' }] },
       } }] };
       turn++;
@@ -319,6 +322,16 @@ test(`explicitly requested file with independent semantic assessment (${mode})`,
   assert.equal(events.some(e => ['bind_delivery_target', 'verify_artifact_acceptance'].includes(String(e.data.toolName))), false, JSON.stringify(events.filter(e => ['tool.completed','runtime.artifact_acceptance.scheduled'].includes(e.type))));
   const artifacts = await runs.processArtifacts('owner', run.id);
   assert.equal(artifacts.filter(item => item.registration).length, 1);
+  // The live file was removed after registration. The terminal history event
+  // must publish the accepted version, without re-reading the workspace.
+  const delivered = artifacts.find(item => item.registration)!;
+  assert.equal(delivered.role, 'final');
+  const [row] = await f.state.records.find('registered_artifacts', { run_id: run.id, artifact_id: delivered.id });
+  const [update] = historyUpdates('registered_artifacts', 'registered', undefined, row);
+  assert.equal(update!.payload.role, 'final');
+  assert.equal(update!.payload.sha256, delivered.sha256);
+  assert.deepEqual(update!.payload.verification.targetIds, ['report']);
+  assert.equal((await runs.readProcessArtifact('owner', run.id, delivered.id)).artifact.role, 'final');
 });
 
 async function assertRegistrationWire(t: test.TestContext, request: ModelInvocation, callId: string) {

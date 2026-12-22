@@ -1,3 +1,6 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -13,15 +16,19 @@ import { TEST_MODEL_LIMITS, approvingTestAssessor } from './runtime-test-helpers
 import { WorkProductContext } from '../src/runtime/work-product-context.ts';
 import { groundDeliveryFormats, resolveTaskIntent } from '../src/runtime/conversation-task-intent.ts';
 import { requestedArtifactTargets } from '../src/runtime/task-intent.ts';
-import { resolveCandidateDeliveries } from '../src/runtime/candidate-deliveries.ts';
+import { resolveCandidateDeliveries, candidateDeliveryGap } from '../src/runtime/candidate-deliveries.ts';
+import { runAgentLoop } from '../src/runtime/agent-loop.ts';
+import { createCapabilityGrant } from '../src/runtime/capability-grant.ts';
+import { ToolRegistry } from '../src/tools/tool-registry.ts';
+import { normalizeDeliveryCandidate } from '../src/runtime/delivery-candidate.ts';
 import { reconstructRecoveryTranscript } from '../src/runtime/recovery-transcript.ts';
 
 const targets = [1,2,3].map(i => ({ targetId: `part-${i}`, deliveryTargetId: `part-${i}`, purpose: `Part ${i}`, kind: 'document', format: 'txt' }));
 const paths = ['red.txt', 'green.txt', 'blue.txt'];
-const goal = 'Create three independent text documents, one for each requested part.';
+const goal = 'Create three independent text documents, one for each requested part (Part 1, Part 2, Part 3).';
 const calls = (id: string, name: string, args: any) => ({ content: '', finishReason: 'tool_calls' as const, toolCalls: [{id, name, arguments: args}] });
 
-for (const method of ['open','fixed'] as const) for (const assessmentMode of ['auto_approve','model'] as const) for (const repair of ['none','missing','unknown','duplicate','text','assessment_retry','extra_context'] as const) test(`RunService closes three independent same-format targets in one round (${method}, ${assessmentMode}, ${repair})`, async () => {
+for (const method of ['open','fixed'] as const) for (const assessmentMode of ['auto_approve','advisory'] as const) for (const repair of ['none','missing','unknown','duplicate','text','review_unavailable','extra_context'] as const) test(`RunService closes three independent same-format targets in one round (${method}, ${assessmentMode}, ${repair})`, async () => {
   const root = await mkdtemp(join(tmpdir(), 'candidate-delivery-'));
   let database = new AppDatabase(join(root,'state.sqlite')); let turns = 0, plans = 0, assessments = 0;
   let selectedRefs: string[] = [];
@@ -29,28 +36,28 @@ for (const method of ['open','fixed'] as const) for (const assessmentMode of ['a
   try {
     const options = () => ({ database, workspaceRoot: root, skills: new SkillService(database),
       allowDirectWorkspaceCommands: true, assessmentMode, stepCandidateControl: true, maxSteps: 12,
-      
-      ...(method === 'fixed' ? { plannerFactory: () => ({ plan: async () => {
+
+      ...(method === 'fixed' ? { compiledPlan: () => ({ plan: async () => {
         plans++;
         return { goal, selectedSkillIds: [], steps: [{ id: 'produce', objective: goal, dependencies: [], skillIds: [], targetIds: targets.map(t=>t.targetId),
           requiredCapabilities: ['workspace_artifact_write'], successCriteria: targets.map(t=>({ id: `result-${t.targetId}`, targetId: t.targetId, description: t.purpose, source: 'task' as const, verification: 'model_judged' as const })) }] };
       } }) } : {}),
-      assessorFactory: () => ({ assess: async input => {
-        assessments++;
-        if(repair==='assessment_retry'&&assessments===1)throw new AppError('MODEL_ERROR','fixture assessment unavailable',502);
-        assert.equal(input.evidence.deliveryCandidate!.deliveryClaims.length, 3);
-        assert.equal(input.evidence.deliveryCandidate!.deliveryBindings!.length, 3);
-        for (const t of targets) assert.equal(input.canonicalState.targets[t.targetId].artifactBinding!.path, paths[targets.indexOf(t)]);
-        return approvingTestAssessor().assess(input);
-      } }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
-        if (request.runId.startsWith('conversation-turn:')) return calls('resolve','resolve_conversation_turn', {
-          mode: 'execute', relation: 'new_goal', inputMode: 'none', effectiveGoal: goal, evidenceStrategy: 'none',
-          sourceBinding: {mode:'none', visibleDirectoryIds:[]}, userConstraints:[], memoryAction:'none',memoryIntents:[],requiredCapabilityReferences:[],
-          taskIntent: {operation:'create_artifact',
-            deliverables: targets.map(t=>({targetId:t.targetId,purpose:t.purpose,kind:'document',format:'txt'}))},
+        if (request.phase === 'assessment') {
+          assessments++;
+          if (repair === 'review_unavailable') throw new AppError('MODEL_ERROR','fixture review unavailable',502);
+          const view = JSON.parse(request.runtimeContext!.content.split('<assessment_context source="server">\n')[1].split('\n')[0]);
+          assert.equal(view.resultContext.result.deliveries.length, 3);
+          return calls('review','submit_review',{ findings: [] });
+        }
+        if (request.runId.startsWith('conversation-turn:')) return calls('resolve', request.tools.find(tool => tool.name === 'submit_first_decision' || tool.name === 'resolve_conversation_turn')!.name, {
+          mode: 'execute', relation: 'new_goal', inputs: [], effectiveGoal: goal, evidenceStrategy: 'none',
+          userConstraints:[], memoryAction:'none',memoryIntents:[],requiredCapabilityReferences:[],
+          taskIntent: {deliverables: targets.map(t=>({targetId:t.targetId,purpose:t.purpose,kind:'document',format:null}))},
         });
         const currentCandidate = request.tools.find(t=>t.name==='submit_step_candidate');
+        if (turns === 0) assert.match(request.runtimeContext!.content, /locate_or_produce_file/);
+        if (turns === 2) assert.match(request.runtimeContext!.content, /select_registered_versions/);
         assert.ok(currentCandidate, 'the candidate interface must be visible before any output exists');
         if (turns === 0) initialCandidate = currentCandidate;
         else assert.deepEqual(currentCandidate, initialCandidate, 'file creation and registration must leave the schema unchanged');
@@ -69,6 +76,10 @@ for (const method of ['open','fixed'] as const) for (const assessmentMode of ['a
         let deliveries = targets.map((t,i)=>({targetId:t.targetId,artifactRefs:[selectedRefs[i]]}));
         if (turns===3 && repair==='text') return {content:'Three files are ready.',finishReason:'stop',toolCalls:[]};
         if (turns===3 && repair==='missing') deliveries=deliveries.slice(0,2);
+        if (turns===4 && repair==='missing') {
+          assert.match(request.runtimeContext!.content, /Select the intended registered artifactRefs/);
+          assert.doesNotMatch(request.runtimeContext!.content, /Locate or produce the missing file/);
+        }
         if (turns===3 && repair==='unknown') deliveries[1]={...deliveries[1],artifactRefs:['ar_forged']};
         if (turns===3 && repair==='duplicate') deliveries[1]={...deliveries[1],artifactRefs:[selectedRefs[0]]};
         assert.ok(turns <= 4, 'only candidate correction is needed, never another write or registration');
@@ -76,22 +87,20 @@ for (const method of ['open','fixed'] as const) for (const assessmentMode of ['a
           ...(turns===3&&repair==='extra_context'?{_agentloopContext:{decision:{}}}:{})});
       } }),
     });
-    let runs = new RunService(options() as any);
+    let runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: method === "fixed" ? HOST_WORK_POLICY : testDecisions.workPolicy }, ...options() as any });
     let run = await runs.executeConversation('owner',goal,{allowDangerousTools:true}).catch(async error => {
       const rows = await database.prepare('SELECT id FROM runs ORDER BY created_at DESC LIMIT 1').all() as any[];
       const events = rows[0] ? await runs.events('owner', rows[0].id) : [];
       throw new Error(JSON.stringify(events.filter(e => /failed|rejected|error/.test(e.type))), { cause: error });
     });
-    if(repair==='assessment_retry'&&assessmentMode==='model'){
-      assert.equal(run.status,'running');assert.ok(run.assessment);
-      const open = await new CanonicalRunStateRepository(database).get(run.id);
-      assert.ok(Object.values(open.targets).every(t=>t.status==='open'),'unassessed selections must not close targets');
-      await runs.closeRunEvents();await database.close();database=new AppDatabase(join(root,'state.sqlite'));runs=new RunService(options() as any);
-      run=await runs.retryAssessment('owner',run.id);
+    if(repair==='review_unavailable'&&assessmentMode==='advisory'){
+      assert.equal(run.status,'completed');assert.ok(!run.assessment);
+      await runs.closeRunEvents();await database.close();database=new AppDatabase(join(root,'state.sqlite'));runs=withPlanFixture({ decisions: { ...testDecisions, workPolicy: method === "fixed" ? HOST_WORK_POLICY : testDecisions.workPolicy }, ...options() as any });
+      run=await runs.get('owner',run.id);
     }
     const events = await runs.events('owner',run.id);
     assert.equal(run.status,'completed', JSON.stringify(events.filter(e=>/failed|rejected/.test(e.type))));
-    assert.equal(turns,repair==='none'||repair==='assessment_retry'?3:4); assert.equal(plans,method === 'fixed' ? 1 : 0); assert.equal(assessments,assessmentMode==='model'?(repair==='assessment_retry'?2:1):0);
+    assert.equal(turns,repair==='none'||repair==='review_unavailable'?3:4); assert.equal(plans,method === 'fixed' ? 1 : 0); assert.equal(assessments,assessmentMode==='advisory'?1:0);
     assert.equal(events.some(e=>e.type==='round.next.started'),false);
     assert.equal(events.filter(e=>e.type==='tool.completed'&&e.data.toolName==='computer_run_command').length,1);
     assert.equal(events.filter(e=>e.type==='tool.completed'&&e.data.toolName==='register_artifacts').length,1);
@@ -111,6 +120,61 @@ function productFixture() {
     result:JSON.stringify({schema:'agentloop.artifactRegistration/v1',artifacts:paths.map((path,i)=>({path,bytes:100+i,sha256:String(i+1).repeat(64),artifactRef:`ar_${i}`,registration:{status:'registered'}}))})}};
   products.capture(event);return {products,event};
 }
+
+test('missing a distinct file is a candidate gap, unchanged by rewriting the output or reopening the Step', async () => {
+  const {event} = productFixture();
+  const required = [targets[0], { targetId: 'chart', purpose: 'chart', kind: 'image', format: 'svg' }];
+  const events: any[] = [];
+  let submissions = 0;
+  const run = (initialCandidateRejections?: any[]) => runAgentLoop({
+    runId: 'run', input: 'Make a text document and an SVG.', systemPrompt: 'Deliver the requested files.',
+    grant: createCapabilityGrant({ actorUserId:'owner', runId:'run', depth:0, allowedToolNames:[], allowedSkillIds:[] }),
+    tools: new ToolRegistry([]), maxSteps: 12, deferFailureReport: true,
+    model: { limits: TEST_MODEL_LIMITS, complete: async request => {
+      if (submissions) assert.match(request.runtimeContext!.content, /Locate or produce the missing file/);
+      return calls('submit-' + ++submissions, 'submit_step_candidate', {
+        output: 'Reworded summary ' + submissions, deliveries: [{ targetId: 'part-1', artifactRefs: ['ar_0'] }],
+      });
+    } },
+    candidateDeliveryProtocol:'artifact-ref-v1', stepCandidateControl:true,
+    initialWorkProductEvents:[event], initialCandidateRejections,
+    deliveryTargets:required.map(t=>({targetId:t.targetId,surface:'workspace_artifact'})),
+    workProductContext:{workspaceId:'workspace',goalId:'goal',goal:'deliver',deliveryTargets:required,
+      storeSnapshot:async content=>({kind:'content_addressed',path:'state.json',sha256:'0'.repeat(64),bytes:Buffer.byteLength(content),characters:content.length,format:'json'})},
+    emit:e=>{events.push(e);}, evaluateCandidate:async()=>assert.fail('cannot review or publish a missing file'),
+  });
+  const stalled = (error: AppError) => error.code === 'STEP_NOT_COMPLETED' && error.details?.decisionBasisUnchanged === true;
+  await assert.rejects(run(), stalled);
+  assert.equal(submissions, 2);
+  assert.equal(events.filter(e=>e.type==='candidate.control_rejected').length, 0);
+  const rejection = events.find(e=>e.type==='candidate.rejected').data;
+  assert.match(rejection.feedback, /chart/);
+  assert.doesNotMatch(rejection.feedback, /part-1/);
+  assert.ok(rejection.decisionBasisDigest);
+  await assert.rejects(run([rejection]), stalled);
+  assert.equal(submissions, 3);
+});
+
+test('new compatible files and registration change the repair, unrelated actions and duplicate receipts do not', () => {
+  const { products, event } = productFixture();
+  const required = [{ targetId: 'chart', purpose: 'chart', kind: 'image', format: 'svg' }];
+  const gap = () => candidateDeliveryGap(required, normalizeDeliveryCandidate({output:'draft'}), [], products.derive().observations, true)!;
+  const absent = gap();
+  products.capture({...event,data:{...event.data,toolCallId:'other'}});
+  assert.equal(gap().basis, absent.basis);
+  const file = {path:'chart.svg',bytes:123,sha256:'d'.repeat(64)};
+  products.capture({type:'tool.completed',data:{...event.data,toolName:'computer_write_file',toolCallId:'write',result:JSON.stringify(file)}});
+  const produced = gap();
+  assert.notEqual(produced.basis, absent.basis);
+  assert.match(produced.feedback, /existing files/);
+  const result = JSON.stringify({schema:'agentloop.artifactRegistration/v1',artifacts:[{...file,artifactRef:'ar_svg',registration:{status:'registered'}}]});
+  products.capture({...event,data:{...event.data,toolCallId:'register',result}});
+  const registered = gap();
+  assert.notEqual(registered.basis, produced.basis);
+  assert.match(registered.feedback, /Select the intended registered/);
+  products.capture({...event,data:{...event.data,toolCallId:'again',result}});
+  assert.equal(gap().basis, registered.basis);
+});
 
 test('candidate association resolves every identity from receipts, refuses unknown targets and incompatible files',()=>{
   const {products}=productFixture();const facts=products.derive().observations;

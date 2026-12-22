@@ -143,7 +143,7 @@ test("grouped means retain the full valid denominator and exclusions independent
   await fixture([{ g: "a", x: 0 }, { g: "a", x: null }, { g: "b", x: 6 }, { g: "b", x: 9 }, { g: "c" }, { g: "d", x: "-" }], async run => {
     const p = await inspect(run);
     const r = await compute(run, p, [0], [{ operation: "average", groupBy: "g", field: "x", maxGroups: 1 }]);
-    assert.deepEqual(r.results[0].acrossAllGroups, { value: 5, recordCount: 6, numericValueCount: 3, missingCount: 1, nullCount: 1, nonNumericCount: 1 });
+    assert.deepEqual(r.results[0].acrossAllGroups, { value: 5, sum: 15, recordCount: 6, numericValueCount: 3, missingCount: 1, nullCount: 1, nonNumericCount: 1 });
   });
 });
 

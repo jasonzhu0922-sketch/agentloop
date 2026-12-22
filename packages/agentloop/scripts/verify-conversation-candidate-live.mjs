@@ -1,3 +1,6 @@
+import { OPEN_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { createDefaultPlanner } from "@zhujun/agentloop-planner-default";
+import { createDefaultResolver } from "@zhujun/agentloop-resolver-default";
 // Read-only source Run export; isolated real-model Run, never modifies live history.
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
@@ -28,7 +31,7 @@ const pinnedResolution = process.argv.includes('--historical-resolution');
 const { schema: _schema, source: _source, evidenceDemand: _demand, taskIntent: recordedIntent, ...resolutionArguments } = resolved;
 if (pinnedResolution) {
   const files = recordedIntent.deliverables.filter(item => item.surface === 'workspace_artifact').map(
-    ({ targetId, kind, purpose, action, format, expectedArtifactCount }) => ({ targetId, kind, purpose, action, format, expectedArtifactCount }));
+    ({ targetId, kind, purpose, action, format, expectedArtifactCount }) => ({ targetId, kind, purpose, action, format: format ?? null, expectedArtifactCount }));
   const inline = recordedIntent.deliverables.filter(item => item.surface === 'conversation').map(item => item.purpose);
   resolutionArguments.taskIntent = { operation: files.length ? undefined : recordedIntent.operation,
     deliverables: files,
@@ -48,8 +51,8 @@ const modelFactory = () => {
   } });
 };
 const database = new AppDatabase(join(output, 'runtime.sqlite'));
-const runs = new RunService({ database, workspaceRoot: output, skills: new SkillService(database), assessmentMode: 'model',
-  assessmentProtocol: 'result-context-v1', modelFactory, planningDraftProtocol: 'v2', stepCandidateControl: true,
+const runs = new RunService({ decisions: { resolver: createDefaultResolver(), planner: createDefaultPlanner(), workPolicy: OPEN_WORK_POLICY }, database, workspaceRoot: output, skills: new SkillService(database), assessmentMode: 'advisory',
+  modelFactory, stepCandidateControl: true,
   promptLayout: 'history-prefix-v1', maxSteps: 10 });
 const report = { boundary: 'Isolated source RunService; complete original user input; same current catalog model; real resolver/planning/execution/assessment/publication. No live Run mutation or app restart.',
   ...(pinnedResolution ? { boundary: 'Isolated source RunService; complete original user input and recorded resolver decision (not model-tested); real same-model execution/assessment/publication. No live Run mutation or app restart.' } : {}),
@@ -72,7 +75,7 @@ try {
   report.protocol = state?.executionProtocol;
   report.targets = Object.values(state?.targets ?? {}).map(t => ({ surface: t.surface, status: t.status }));
   report.rejections = events.filter(e => /candidate.control_rejected|assessment.validation.rejected|candidate.rejected/.test(e.type)).map(e => ({ type: e.type, reason: String(e.data.reason ?? e.data.feedback ?? '').slice(0, 300) }));
-  report.assessments = events.filter(e => e.type === 'skill.compliance.assessed').map(e => ({ approved: e.data.approved }));
+  report.assessments = events.filter(e => e.type === 'delivery.checked').map(e => ({ approved: e.data.approved }));
   report.failures = events.filter(e => e.type === 'run.failed' || e.type === 'model.request.failed').map(e => ({ type: e.type, code: e.data.code }));
   report.tools = events.filter(e => e.type === 'tool.completed' || e.type === 'tool.failed').map(e => ({ type: e.type, name: e.data.toolName }));
   report.calls = events.filter(e => e.type === 'model.request.completed').map(e => ({ phase: e.data.phase, usage: e.data.usage }));

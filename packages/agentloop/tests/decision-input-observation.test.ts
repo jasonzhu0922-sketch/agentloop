@@ -1,3 +1,4 @@
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { observeDecisionInputs } from "../src/runtime/decision-input-observation.ts";
@@ -112,12 +113,13 @@ test("unavailable shadow reads preserve the actual resolver/HIL control outcome"
   const database = new AppDatabase(":memory:");
   t.mock.method(HumanLoopRepository.prototype, "list", async () => { throw new Error("private-database-failure"); });
   let modelCalls = 0;
-  const runs = new RunService({ database, skills: new SkillService(database), modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async invocation => {
+  const runs = new RunService({ decisions: testDecisions, database, skills: new SkillService(database), modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async invocation => {
       modelCalls++;
       assert.ok(!JSON.stringify(invocation).includes("decisionInputObservation"));
-      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "input", name: "clarify_goal", arguments: {
+      assert.deepEqual(invocation.tools.map(tool => tool.name), ["submit_first_decision"]);
+      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "input", name: invocation.tools[0]!.name, arguments: {
         subject: "Required source", question: "Upload the specified original.",
-        rationale: "The requested transformation needs the original.", answer: { originalFiles: "unspecified" },
+        rationale: "The requested transformation needs the original.", responseFormat: { originalFiles: "unspecified" },
       } }] };
     } }) });
   t.after(async () => { await runs.closeRunEvents(); await database.close(); });

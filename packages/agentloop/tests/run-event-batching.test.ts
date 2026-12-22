@@ -1,3 +1,6 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
@@ -76,7 +79,7 @@ test("Runtime separates transient progress from commit and deduplicates an uncer
   t.after(async () => { await database.close(); await rm(directory, { recursive: true, force: true }); });
   await database.prepare("INSERT INTO runs(id, owner_user_id, parent_run_id, depth, allow_dangerous_tools, status, input, created_at) VALUES ('run', 'owner', NULL, 0, 0, 'running', 'question', 1)").run();
   const outbox = new MemoryOutbox();
-  const create = () => new RunService({ database, skills: new SkillService(database), modelFactory: () => { throw new Error("unused"); },
+  const create = () => new RunService({ decisions: testDecisions, database, skills: new SkillService(database), modelFactory: () => { throw new Error("unused"); },
     eventBatching: { outbox, maxDelayMs: 60000 } });
   const runs = create(); await runs.initializeRunEvents();
   const live: unknown[] = [], committed: unknown[] = [];
@@ -113,8 +116,8 @@ test("a complete Run drains observations before publishing its terminal result",
   const database = new AppDatabase(":memory:");
   const directory = await mkdtemp(join(tmpdir(), "event-batching-execute-"));
   const outbox = new MemoryOutbox();
-  const runs = new RunService({ database, skills: new SkillService(database), workspaceRoot: directory,
-    plannerFactory: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: directory,
+    compiledPlan: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
     eventBatching: { outbox, maxDelayMs: 60000 },
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => ({ content: "Confirmed answer.", finishReason: "stop", toolCalls: [] }) }),
   });

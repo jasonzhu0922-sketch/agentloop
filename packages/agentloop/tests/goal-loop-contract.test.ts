@@ -1,3 +1,7 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testPlanner } from "./fixtures/in-memory-decisions.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import { registeredTestTools } from "./registered-runtime-tools.ts";
 import { readLoopStepFrame } from "./fixtures/prompt-context.ts";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -6,8 +10,8 @@ import { join } from "node:path";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { admitPlan } from "../src/planning/admission.ts";
-import { compilePlanDraft, ModelPlanner } from "../src/planning/planner.ts";
-import { ModelStepAssessor } from "../src/planning/assessor.ts";
+import { compilePlanDraft, GraphDecisionRuntime } from "../src/planning/planner.ts";
+import { AutoApprovedStepAssessor } from "../src/planning/assessor.ts";
 import { goalCriterionBasis } from "../src/planning/criterion-basis.ts";
 import { bindCanonicalPlan, createCanonicalRunState, recordCanonicalAssessment, startCanonicalStep } from "../src/runtime/canonical-run-state.ts";
 import { understandTask } from "../src/runtime/task-intent.ts";
@@ -21,7 +25,6 @@ import { installAssessmentProfileSchema } from "../src/storage/assessment-profil
 import type { SqlConnection, SqlDialect } from "../src/storage/connection.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
 import { singleStepTestPlanner, approvingTestAssessor, TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
-import { HUMAN_LOOP_TOOL_NAME } from "../src/tools/human-loop-tool.ts";
 import { AppError } from "../src/shared/errors.ts";
 
 test("planning failure waits and resumes the same Run after reopening the database", async () => {
@@ -36,11 +39,11 @@ test("planning failure waits and resumes the same Run after reopening the databa
     return { content: "The completed result.", finishReason: "stop" as const, toolCalls: [] };
   } };
   const base = singleStepTestPlanner();
-  const createService = () => new RunService({ database, workspaceRoot: directory, skills: new SkillService(database),
+  const createService = () => withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, workspaceRoot: directory, skills: new SkillService(database),
     memory: { name: "recovery-memory", commitExplicit: async () => { memoryCommits += 1; return { kind: "not_applicable" }; },
       recall: async () => undefined, enqueueSettlement: async () => ({ kind: "enqueued", settlementJobId: "test", enqueuedAt: 1 }) },
     modelFactory: () => model, assessorFactory: () => approvingTestAssessor(),
-    plannerFactory: () => ({ plan: async (task, _signal, emit) => {
+    compiledPlan: () => ({ plan: async (task, _signal, emit) => {
       planningCalls += 1;
       await emit?.({ type: "planning.started", data: { maxPlanningTurns: 1 } });
       await emit?.({ type: "planning.turn.started", data: { turn: 1 } });
@@ -116,11 +119,11 @@ test("a safe model stream interrupted after emission enters recovery_required", 
     },
   };
   try {
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills: new SkillService(database),
       modelFactory: () => model,
-      plannerFactory: singleStepTestPlanner,
+      compiledPlan: singleStepTestPlanner,
       assessorFactory: () => approvingTestAssessor(),
     });
     const run = await runs.execute("owner", "Produce the requested result.");
@@ -180,11 +183,11 @@ test("safe model stream recovery resumes the interrupted Step from committed evi
     },
   };
   try {
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills: new SkillService(database),
       modelFactory: () => model,
-      plannerFactory: singleStepTestPlanner,
+      compiledPlan: singleStepTestPlanner,
       assessorFactory: () => approvingTestAssessor(),
       recoveryPlannerFactory: () => ({
         decide: async (input) => ({
@@ -222,17 +225,17 @@ test("two delivery targets execute in separate Rounds and final Result aggregate
     const model = { limits: TEST_MODEL_LIMITS, complete: async (request: import("../src/runtime/contracts.ts").ModelInvocation) => {
       if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls" as const, toolCalls: [{
         id: "resolve-two-targets", name: "resolve_conversation_turn", arguments: {
-          mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
+          mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
           taskIntent: { operation: "analysis", deliverables: [], conversationOutputs: ["交付 A", "交付 B"] },
-          evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
+          evidenceStrategy: "none", userConstraints: [],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         },
       }] };
       executionCalls += 1;
       return { content: `deliverable-${executionCalls}`, finishReason: "stop" as const, toolCalls: [] };
     } };
-    const runs = new RunService({ database, skills: new SkillService(database), modelFactory: () => model,
-      assessorFactory: () => approvingTestAssessor(), plannerFactory: () => ({ plan: async (task, _signal, emit) => {
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), modelFactory: () => model,
+      assessorFactory: () => approvingTestAssessor(), compiledPlan: () => ({ plan: async (task, _signal, emit) => {
         planningCalls += 1;
         await emit?.({ type: "planning.started", data: { maxPlanningTurns: 1 } });
         await emit?.({ type: "planning.turn.started", data: { turn: 1 } });
@@ -300,17 +303,17 @@ test("next-Round planning failure waits and resumes the same Run", async () => {
     const model = { limits: TEST_MODEL_LIMITS, complete: async (request: import("../src/runtime/contracts.ts").ModelInvocation) => {
       if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls" as const, toolCalls: [{
         id: "resolve-two-targets", name: "resolve_conversation_turn", arguments: {
-          mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
+          mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
           taskIntent: { operation: "analysis", deliverables: [], conversationOutputs: ["交付 A", "交付 B"] },
-          evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
+          evidenceStrategy: "none", userConstraints: [],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         },
       }] };
       executionCalls += 1;
       return { content: `deliverable-${executionCalls}`, finishReason: "stop" as const, toolCalls: [] };
     } };
-    const runs = new RunService({ database, skills: new SkillService(database), modelFactory: () => model,
-      assessorFactory: () => approvingTestAssessor(), plannerFactory: () => ({ plan: async (task, _signal, emit) => {
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), modelFactory: () => model,
+      assessorFactory: () => approvingTestAssessor(), compiledPlan: () => ({ plan: async (task, _signal, emit) => {
         planningCalls += 1;
         await emit?.({ type: "planning.started", data: { maxPlanningTurns: 1 } });
         await emit?.({ type: "planning.turn.started", data: { turn: 1 } });
@@ -365,16 +368,16 @@ test("intent clarification resumes the original Run without changing its frozen 
           { id: "clarify", name: "clarify_goal", arguments: { subject: "result", question: "Which result should I explain?", rationale: "The requested result is unspecified." } }] };
         assert.match(request.runtimeContext?.content ?? "", /2026-11-05T00:00:00/);
         return { content: "", finishReason: "tool_calls" as const, toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
-          mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
+          mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
           taskIntent: { deliverables: [], operation: "answer" },
-          evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
+          evidenceStrategy: "none", userConstraints: [],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         } }] };
       }
       return { content: "Completed answer.", finishReason: "stop" as const, toolCalls: [] };
     } };
-    const runs = new RunService({ database, skills: new SkillService(database), modelFactory: () => model,
-      clock: () => clockValue, timeZone: "UTC", plannerFactory: () => singleStepTestPlanner(), assessorFactory: () => approvingTestAssessor() });
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), modelFactory: () => model,
+      clock: () => clockValue, timeZone: "UTC", compiledPlan: () => singleStepTestPlanner(), assessorFactory: () => approvingTestAssessor() });
     const run = await runs.executeConversation("owner", goal);
     const request = await runs.currentHumanLoop("owner", run.id);
     assert.equal(request?.origin, "planner");
@@ -398,9 +401,9 @@ test("an interrupted claimed planning recovery resumes after reconciliation", as
   let planningCalls = 0;
   const model = { limits: TEST_MODEL_LIMITS, complete: async () => ({ content: "Recovered.", finishReason: "stop" as const, toolCalls: [] }) };
   const base = singleStepTestPlanner();
-  const createService = () => new RunService({ database, workspaceRoot: directory, skills: new SkillService(database),
+  const createService = () => withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, workspaceRoot: directory, skills: new SkillService(database),
     modelFactory: () => model, assessorFactory: () => approvingTestAssessor(),
-    plannerFactory: () => ({ plan: async (task, _signal, emit) => {
+    compiledPlan: () => ({ plan: async (task, _signal, emit) => {
       planningCalls += 1;
       await emit?.({ type: "planning.started", data: { maxPlanningTurns: 1 } });
       await emit?.({ type: "planning.turn.started", data: { turn: 1 } });
@@ -439,8 +442,8 @@ test("cancellation during planning recovery cannot admit a late Plan", async () 
   try {
     const model = { limits: TEST_MODEL_LIMITS, complete: async () => ({ content: "done", finishReason: "stop" as const, toolCalls: [] }) };
     const base = singleStepTestPlanner();
-    const runs = new RunService({ database, skills: new SkillService(database), modelFactory: () => model,
-      plannerFactory: () => ({ plan: async (task, _signal, emit) => {
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), modelFactory: () => model,
+      compiledPlan: () => ({ plan: async (task, _signal, emit) => {
         await emit?.({ type: "planning.started", data: { maxPlanningTurns: 1 } });
         await emit?.({ type: "planning.turn.started", data: { turn: 1 } });
         if (++calls === 1) throw new AppError("PLANNING_ERROR", "plan failed", 422);
@@ -470,7 +473,7 @@ for (const mode of ["unrelated-update", "selected-update", "revoked", "added", "
   const { createHash } = await import("node:crypto");
   const createService = () => {
     const skills = new SkillService(database, { selectVisibleSkills: async ({ skills }) => revoked ? skills.filter(skill => skill.id !== selectedId) : skills });
-    const runs = new RunService({ database, skills, workspaceRoot: directory, maxSteps: 3,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills, workspaceRoot: directory, maxSteps: 3,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         executions++;
         if (!request.messages.some(message => message.role === "tool" && message.name === "load_skill")) return {
@@ -481,7 +484,7 @@ for (const mode of ["unrelated-update", "selected-update", "revoked", "added", "
         if (mode === "selected-update") assert.doesNotMatch(body, /ORIGINAL_SKILL_BODY/);
         return { content: "The supplied answer.", finishReason: "stop", toolCalls: [] };
       } }), assessorFactory: () => approvingTestAssessor(),
-      plannerFactory: () => ({ plan: async (task, _signal, emit) => {
+      compiledPlan: () => ({ plan: async (task, _signal, emit) => {
         calls++;
         await emit?.({ type: "planning.started", data: { maxPlanningTurns: 1 } });
         await emit?.({ type: "planning.turn.started", data: { turn: 1 } });
@@ -547,7 +550,7 @@ test("failed conversation intent resolution preserves its own bounded model-call
       calls += 1;
       return { content: "", finishReason: "stop" as const, toolCalls: [] };
     } };
-    const runs = new RunService({ database, skills: new SkillService(database), modelFactory: () => model });
+    const runs = new RunService({ decisions: testDecisions, database, skills: new SkillService(database), modelFactory: () => model });
     const runId = (await runs.executeConversation("owner", "Prepare a report from the requested data.").catch(error => runs.get("owner", error.details.runId))).id;
     assert.ok(runId);
     const budget = await database.prepare("SELECT max_turns, used_turns FROM run_intent_budgets WHERE run_id = ?")
@@ -560,6 +563,8 @@ test("failed conversation intent resolution preserves its own bounded model-call
       { stage: "intent_resolution", errorCode: "PLANNING_ERROR" });
     assert.equal(events.some((event) => event.type === "canonical_run_state.initialized"), false);
     assert.equal((await runs.get("owner", runId)).status, "failed");
+    assert.match((await runs.get("owner", runId)).output!, /requirements and input scope/);
+    assert.ok(!events.some(event => event.type === "plan.admitted"));
     assert.equal((await runs.currentHumanLoop("owner", runId))?.origin, undefined);
   } finally {
     await database.close();
@@ -572,8 +577,8 @@ test("a truncated initial Plan stops before execution with durable diagnostics a
     const model = { limits: TEST_MODEL_LIMITS, complete: async () => {
       calls++; return { content: "private model response", finishReason: "length" as const, toolCalls: [] };
     } };
-    const runs = new RunService({ database, skills: new SkillService(database), modelFactory: () => model,
-      plannerFactory: () => new ModelPlanner(model, { maxPlanningTurns: 1 }) });
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), modelFactory: () => model,
+      compiledPlan: () => new GraphDecisionRuntime(testPlanner, model, { maxPlanningTurns: 1 }) });
     let runId = "";
     await assert.rejects(runs.execute("owner", "Create a Markdown report."), error => {
       assert.ok(error instanceof AppError);
@@ -591,6 +596,7 @@ test("a truncated initial Plan stops before execution with durable diagnostics a
     assert.equal(failure.data.maxPlanningTurns, 1);
     assert.doesNotMatch(JSON.stringify(failure.data), /private model response/);
     assert.equal((await runs.get("owner", runId)).status, "failed");
+    assert.match((await runs.get("owner", runId)).output!, /No work was executed/);
     assert.equal(await runs.currentHumanLoop("owner", runId), undefined);
     assert.equal(events.some(event => ["tool.dispatched", "plan.admitted", "candidate.approved", "run.completed"].includes(event.type)), false);
     const budget = await database.prepare("SELECT max_turns, used_turns FROM run_planning_budgets WHERE run_id = ?")
@@ -616,8 +622,8 @@ test("a canonical synthesis gap allows a corrected answer from unchanged observa
   const database = new AppDatabase(":memory:");
   let turns = 0;
   try {
-    const runs = new RunService({ database, skills: new SkillService(database), tools: [],
-      plannerFactory: singleStepTestPlanner,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), tools: [],
+      compiledPlan: singleStepTestPlanner,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
         turns += 1;
         if (turns === 2) {
@@ -667,21 +673,11 @@ test("an unjustified extra proof obligation cannot reopen a canonical Gap for a 
   const step = plan.steps[0]!;
   const running = startCanonicalStep(bindCanonicalPlan(state, plan, 2), step.id, 3);
   const evidence = { candidateOutput: "The recorded totals are 80 and 60; the difference is 20.", toolCalls: [], modelSteps: 1 };
-  const assessment = await new ModelStepAssessor({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
-    assert.match(request.runtimeContext!.content, /canonicalIntent/);
-    assert.match(request.systemPrompt, /Verify the central answer against the supplied evidence/);
-    assert.match(request.systemPrompt, /No independent investigation, Skill or workflow audit/);
-    return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "assess", name: "submit_assessment", arguments: {
-      criteria: [{ satisfied: true, rationale: "The result is correct but this proposed additional proof is not requested.",
-        contractCheck: { status: "invalid", rationale: "A separate proof document is an execution method, not a necessary result condition." } }],
-      feedback: "The requested comparison is present; the additional proof is not part of the result.", repairPrerequisite: "existing_evidence",
-    } }] };
-  } }).assess({ runId: state.runId, planId: plan.id, step, canonicalState: running, skills: [], attempt: 1,
-    assessmentProfile: "result_judged", evidence });
+  const assessment = await new AutoApprovedStepAssessor().assess({ runId: state.runId, planId: plan.id, step,
+    canonicalState: running, skills: [], attempt: 1, assessmentProfile: "result_judged", evidence });
   assert.equal(assessment.approved, true);
   assert.equal(assessment.failedBoundary, undefined);
-  assert.equal(assessment.criteria[0]!.blocking, false);
-  assert.match(assessment.criteria[0]!.contractIssue ?? "", /execution method/);
+  assert.match(assessment.criteria[0]!.rationale, /not independently certified/);
   const assessed = recordCanonicalAssessment(running, assessment, evidence, 4);
   assert.equal(assessed.steps[step.id]!.status, "satisfied");
   assert.equal(assessed.gaps.some((gap) => gap.stepId === step.id && gap.status === "open"), false);
@@ -717,7 +713,7 @@ test("an invalid Recovery response commits a stopped Outcome and retains the ope
   const database = new AppDatabase(":memory:");
   let reports = 0;
   try {
-    const runs = new RunService({ database, skills: new SkillService(database), plannerFactory: singleStepTestPlanner, tools: [],
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), compiledPlan: singleStepTestPlanner, tools: [],
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
         if ((request.runtimeContext?.content ?? "").includes("<runtime_failure_report>")) {
           reports += 1;
@@ -746,7 +742,7 @@ test("an invalid Recovery response commits a stopped Outcome and retains the ope
 test("assessment profile schema upgrade preserves complete historical observations and indexes", async () => {
   const database = new AppDatabase(":memory:");
   try {
-    const runs = new RunService({ database, skills: new SkillService(database), tools: [], plannerFactory: singleStepTestPlanner,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), tools: [], compiledPlan: singleStepTestPlanner,
       assessorFactory: approvingTestAssessor,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => ({ content: "Complete comparison", finishReason: "stop", toolCalls: [] }) }),
     });
@@ -810,7 +806,7 @@ for (const dialect of ["postgres", "tidb"] as const) {
   });
 }
 
-test("an accepted file receipt cannot route a requested content property through rule-only assessment", async () => {
+test("a file receipt cannot bypass the application check for required HTML content", async () => {
   const database = new AppDatabase(":memory:");
   const workspaceRoot = await mkdtemp(join(tmpdir(), "goal-content-assessment-"));
   let targetId = "";
@@ -818,8 +814,8 @@ test("an accepted file receipt cannot route a requested content property through
   let writes = 0;
   const base = singleStepTestPlanner();
   try {
-    const runs = new RunService({ database, skills: new SkillService(database), workspaceRoot,
-      plannerFactory: () => ({ plan: async (task) => {
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot,
+      compiledPlan: () => ({ plan: async (task) => {
         assert.equal(task.canonicalState.intent.understanding.evidence.need, "none", "comparing supplied numbers must not create an external-source obligation");
         const proposal = await base.plan(task);
         targetId = task.canonicalState.intent.understanding.artifactTargets![0]!.id;
@@ -829,28 +825,23 @@ test("an accepted file receipt cannot route a requested content property through
           successCriteria: [{ id: "correct-difference", source: "task" as const, description: "The HTML must state the correct difference.", verification: "model_judged" as const }],
         })) };
       } }),
+      assessorFactory: () => ({ assess: async input => {
+        assessments++;
+        const check = await approvingTestAssessor().assess(input);
+        const supported = input.resultContents?.some(file => file.content.includes("20")) === true;
+        if (supported) return check;
+        return { ...check, approved: false, feedback: "The required difference is missing.",
+          criteria: check.criteria.map(c => c.criterionId === "correct-difference"
+            ? { ...c, satisfied: false, rationale: "The delivered HTML lacks the required difference." } : c) };
+      } }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
         if (request.tools[0]?.name === "resolve_conversation_turn") return { content: "", finishReason: "tool_calls", toolCalls: [{
           id: "resolve-report", name: "resolve_conversation_turn", arguments: {
-            mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: "比较 80 与 60，生成一个 HTML 文件，内容写出差值。",
-            taskIntent: { operation: "create_artifact", deliverables: [{ targetId: "report", purpose: "The report must state the difference", kind: "html", format: "html" }] },
-            evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+            mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: "比较 80 与 60，生成一个 HTML 文件，内容写出差值。",
+            taskIntent: { deliverables: [{ targetId: "report", purpose: "The report must state the difference", kind: "html", format: "html" }] },
+            evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
           },
         }] };
-        if (request.phase === "assessment") {
-          assessments += 1;
-          const match = request.runtimeContext!.content.match(/<assessment_context source="server">\n([^\n]+)\n/)!;
-          const context = JSON.parse(match[1]);
-          assert.match(request.runtimeContext!.content, /result_judged/);
-          assert.equal(context.resultContext.schema, "agentloop.assessmentResultContext/v1");
-          assert.equal(context.evidence, undefined, "the result assessor does not receive execution/QA evidence");
-          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "content-assessment", name: "submit_assessment", arguments: {
-            criteria: context.resultContext.semanticRequirements.map(() => ({
-              satisfied: false, rationale: "The delivered result omits the explicitly requested difference.",
-              contractCheck: { status: "valid", rationale: "The user requested the difference in the HTML." } })),
-            feedback: "Preserve the stage file; the requested difference remains missing.", repairPrerequisite: "existing_evidence",
-          } }] };
-        }
         if ((request.runtimeContext?.content ?? "").includes("<runtime_failure_report>")) {
           return { content: "已生成文件，差值内容尚未核验。", finishReason: "stop", toolCalls: [] };
         }
@@ -866,8 +857,8 @@ test("an accepted file receipt cannot route a requested content property through
     assert.ok(reviewEvents.some(event => event.type === "skill.compliance.assessment_reused" && event.data.approved === false),
       "a change to the next-action hint after a rejected assessment is not new evidence");
     const artifact = (await runs.processArtifacts("owner", run.id)).find((artifact) => artifact.path === "report.html")!;
-    assert.equal(artifact.verification?.file, "verified");
-    assert.equal(artifact.verification?.result, "unverified");
+    assert.equal(artifact.registration?.status, "registered");
+    assert.notEqual(artifact.verification?.result, "verified");
     assert.equal(artifact.role, "process");
     assert.ok(artifact.verification?.limitations.some((text) => text.includes("difference")));
   } finally { await database.close(); await rm(workspaceRoot, { recursive: true, force: true }); }
@@ -923,9 +914,9 @@ for (const changedPackage of ["unrelated", "selected"] as const) test(`planning 
     await writeFile(join(catalog, name, "SKILL.md"), body(name, "ORIGINAL_PACKAGE_BODY"));
   }
   let database = new AppDatabase(filename), calls = 0;
-  const createService = () => new RunService({ database, workspaceRoot: join(directory, "workspace"), maxSteps: 3,
+  const createService = () => withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, workspaceRoot: join(directory, "workspace"), maxSteps: 3,
     skills: new SkillService(database, { skillDirectory: catalog, packageStoreRoot: store }),
-    plannerFactory: () => ({ plan: async (task, _signal, emit) => {
+    compiledPlan: () => ({ plan: async (task, _signal, emit) => {
       calls++; await emit?.({ type: "planning.started", data: { maxPlanningTurns: 1 } });
       await emit?.({ type: "planning.turn.started", data: { turn: 1 } });
       if (calls === 1) throw new AppError("PLANNING_ERROR", "Controlled initial draft rejection", 422);

@@ -165,7 +165,7 @@ Configure `promptLayout` on `RunService` (or `AgentLoopOptions` for a direct
 `runAgentLoop` call), uniformly across model profiles. For example:
 
 ```ts
-const runs = new RunService({ ...options, promptLayout: "history-prefix-v1" });
+const runs = new RunService({ ...options, decisions, promptLayout: "history-prefix-v1" });
 ```
 
 The selected Runtime policy overrides legacy model/provider selectors, including
@@ -243,10 +243,30 @@ import { AppDatabase, RunService, SkillService } from "@zhujun/agentloop";
 The Desktop App is an independent local host. Its HTTP server, authentication,
 and web UI are not part of the kernel delivery contract.
 
+## Decision modules
+
+Install matching versions of @zhujun/agentloop, @zhujun/agentloop-resolver-default
+and @zhujun/agentloop-planner-default for the standard host. The kernel requires
+explicit decisions. For a custom host, implement the public module-api/resolver
+or module-api/planner contract and version its descriptor when its behavior changes.
+Use OPEN_WORK_POLICY for ordinary tasks. HOST_WORK_POLICY reserves method choices
+for host-owned workflows. A module with only work_graph in its purposes requests
+the graph path. Both paths use the same Runtime authorization and admission.
+
+Resolver modules use `resolver/v2`. In an uncommitted proposal, specify a file once
+in `taskIntent.deliverables`. Set the member's `action` to `modify` or `transform`
+for an existing original, or omit it for creation. Only independent work categories
+belong in the optional `operation` field. Runtime derives the file operation and
+retains the canonical `agentloop.conversationTaskIntent/v1` record. Old Resolver
+descriptors cannot start new decisions. Upgrade the kernel and host modules together.
+
 ## Usage
 
 ```ts
+import { createDefaultResolver } from "@zhujun/agentloop-resolver-default";
+import { createDefaultPlanner } from "@zhujun/agentloop-planner-default";
 import {
+  OPEN_WORK_POLICY,
   AppDatabase,
   LlmProviderRegistry,
   RunService,
@@ -256,7 +276,13 @@ import {
 const database = new AppDatabase("./data/app.db");
 const skills = new SkillService(database, { skillDirectories: ["./custom-skills"] });
 const providers = await LlmProviderRegistry.fromConfigFile("./llm-providers.json");
+const decisions = {
+  resolver: createDefaultResolver(),
+  planner: createDefaultPlanner(),
+  workPolicy: OPEN_WORK_POLICY,
+};
 const runs = new RunService({
+  decisions,
   database,
   skills,
   modelFactory: (onRetry, modelKey) => providers.create(modelKey, onRetry),

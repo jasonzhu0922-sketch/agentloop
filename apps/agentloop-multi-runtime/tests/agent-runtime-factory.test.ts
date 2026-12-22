@@ -19,10 +19,11 @@ test(`${storage} Host preserves a required user decision and current protocol wh
   const binding = { agentId: "input-agent", releaseId: "r1", runtimeId: "input-host", storageDomainId: "input-domain", protocolVersion: 2 as const };
   let resolverCalls = 0;
   const adapter: ModelAdapter = { limits: model.limits, complete: async input => {
-    if (input.tools.some(tool => tool.name === "resolve_conversation_turn") && ++resolverCalls === 1) return {
-      content: "", finishReason: "tool_calls", toolCalls: [{ id: "question", name: "clarify_goal", arguments: {
+    const intentControl = input.tools.find(tool => tool.name === "submit_first_decision" || tool.name === "resolve_conversation_turn");
+    if (intentControl && ++resolverCalls === 1) return {
+      content: "", finishReason: "tool_calls", toolCalls: [{ id: "question", name: intentControl.name === "submit_first_decision" ? intentControl.name : "clarify_goal", arguments: {
         subject: "确认开始", question: "现在开始问候吗？",
-        rationale: "用户要求先确认再开始。", answer: { acceptLabel: "开始问候", rejectLabel: "取消" },
+        rationale: "用户要求先确认再开始。", responseFormat: { acceptLabel: "开始问候", rejectLabel: "取消" },
       } }],
     };
     return model.complete(input);

@@ -1,7 +1,8 @@
+import { testPlanner } from "./fixtures/in-memory-decisions.ts";
 import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {ModelPlanner, compilePlanDraft} from '../src/planning/planner.ts';
+import {GraphDecisionRuntime, compilePlanDraft} from '../src/planning/planner.ts';
 import {admitPlan} from '../src/planning/admission.ts';
 import {createCanonicalRunState} from '../src/runtime/canonical-run-state.ts';
 import {understandTask} from '../src/runtime/task-intent.ts';
@@ -22,7 +23,7 @@ test('specific source acquisition and computation retain their methods through P
   { capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"), name:'computer_run_command',description:'Workspace command',effect:'write' as const}];
  const task={runId:canonicalState.runId,canonicalState,availableSkills:[],availableTools:tools,
   availableToolNames:tools.map(t=>t.name),availableCapabilities:planningCapabilitiesFromTools(tools)};
- const planner=new ModelPlanner({limits:TEST_MODEL_LIMITS,async complete(){return {content:'',finishReason:'tool_calls',toolCalls:[{
+ const planner=new GraphDecisionRuntime(testPlanner, {limits:TEST_MODEL_LIMITS,async complete(){return {content:'',finishReason:'tool_calls',toolCalls:[{
   id:'plan',name:'submit_outcome_plan',arguments:{schema:'agentloop.planDraft/v2',shape:'pipeline',leaves:[
    {key:'read',objective:'Read the requested source value.',role:'fact_acquisition',targetIds:[],execution:{kind:'capabilities',capabilityIds:['external_api_call']}},
    {key:'compute',objective:'Compute and report the total using the acquired values.',role:'produce',targetIds:['answer'],dependsOn:['read'],execution:{kind:'capabilities',capabilityIds:['custom_tool_call']}},

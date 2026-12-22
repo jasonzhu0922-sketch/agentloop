@@ -9,9 +9,16 @@ import type { RuntimeResultRef } from "../runtime/runtime-result.ts";
 import { selectionSchema } from "./method-selection.ts";
 import { isMethodCapability } from "./capability-catalog.ts";
 
+const conflict = z.strictObject({
+  kind: z.literal("report_semantic_conflict"),
+  userQuote: z.string().trim().min(1).max(500).describe("Exact user clause identifying the requested source."),
+  evidenceQuote: z.string().trim().min(1).max(500).describe("Exact text in a committed source read that contradicts the selected upload."),
+  reason: z.string().trim().min(1).max(500).describe("Explain the contradiction. Do not propose a replacement."),
+});
 export const WORK_TRANSITION_SCHEMA = z.discriminatedUnion("kind", [
   selectionSchema.extend({ kind: z.literal("select_methods") }),
   z.strictObject({ kind: z.literal("replan"), reason: z.string().trim().min(1).max(2000) }),
+  conflict,
 ]);
 export type WorkTransitionRequest = z.infer<typeof WORK_TRANSITION_SCHEMA>;
 export interface WorkTransitionBasis { readonly canonical: CanonicalRunStateRef; readonly planVersion: number; readonly stepId: string }
@@ -22,6 +29,8 @@ export interface WorkTransitionContext {
   readonly messages: readonly ModelMessage[]; readonly toolEvidence: readonly AgentLoopToolEvidence[]; readonly modelSteps: number;
 }
 export interface WorkTransitionControl {
+  readonly reviewUpload?: boolean;
+  readonly allowReplan?: boolean;
   /** Frozen for the model request. No version, authority or target copies are requested from the model. */
   currentBasis(): WorkTransitionBasis;
   apply(context: WorkTransitionContext): Promise<void>;
@@ -30,8 +39,19 @@ export interface WorkTransitionControl {
 export const WORK_TRANSITION_TOOL: ModelToolDefinition = {
   name: "request_work_transition",
   description: "Change the current work boundary. Select the complete next set of optional Skills and business capabilities (include any to keep, mandatory bindings persist), or request planning of real dependencies/handoffs with a concrete reason. Use this control alone. Ordinary tool/parameter/method choices stay in the current work. This request grants no authority. To finish the current Step or advance to already scheduled work, return its result as text or submit_step_candidate; Runtime assesses, publishes and advances the existing graph. Replan only when that graph must change.",
-  inputSchema: z.toJSONSchema(WORK_TRANSITION_SCHEMA, { target: "draft-7" }),
+  inputSchema: z.toJSONSchema(z.union([WORK_TRANSITION_SCHEMA.options[0], WORK_TRANSITION_SCHEMA.options[1]]), { target: "draft-7" }),
 };
+export const METHOD_TRANSITION_TOOL: ModelToolDefinition = {
+  name: WORK_TRANSITION_TOOL.name,
+  description: "Change optional methods within current work. Include all methods to keep. Required bindings persist.",
+  inputSchema: z.toJSONSchema(WORK_TRANSITION_SCHEMA.options[0], { target: "draft-7" }),
+};
+export function transitionTool(control: WorkTransitionControl, calls: readonly AgentLoopToolEvidence[]) {
+  const base = control.allowReplan === false ? METHOD_TRANSITION_TOOL : WORK_TRANSITION_TOOL;
+  if (!control.reviewUpload || !calls.some(c => c.toolName === "read_source" && c.operationStatus === "succeeded" && c.resultRef && !c.isError)) return base;
+  return { ...base, inputSchema: z.toJSONSchema(control.allowReplan === false
+    ? z.union([WORK_TRANSITION_SCHEMA.options[0], conflict]) : WORK_TRANSITION_SCHEMA, { target: "draft-7" }) };
+}
 export function parseWorkTransition(value: unknown): WorkTransitionRequest {
   const parsed = WORK_TRANSITION_SCHEMA.safeParse(value);
   if (!parsed.success) throw new AppError("BAD_REQUEST", parsed.error.issues.map(issue => `${issue.path.join(".")}: ${issue.message}`).join("; "), 422);
@@ -45,7 +65,9 @@ export function methodTransitionProposal(input: { plan: ExecutionPlan; step: Pla
   fixedSkillIds?: readonly string[]; fixedCapabilityIds?: readonly string[];
   availableSkillIds: ReadonlySet<string>; inputResults: readonly RuntimeResultRef[] }): PlanProposal {
   const { plan, step } = input;
-  if (input.skillIds.some(id => !input.availableSkillIds.has(id))) throw new AppError("TOOL_POLICY_DENIED", "Requested Skill is outside the current Run grant or is no longer available", 403);
+  const missingSkillIds = input.skillIds.filter(id => !input.availableSkillIds.has(id));
+  if (missingSkillIds.length) throw new AppError("TOOL_POLICY_DENIED",
+    "Skill IDs unavailable under the current grant: " + missingSkillIds.join(", "), 403, { missingSkillIds });
   const missing = input.capabilityIds.filter(id => !isMethodCapability(id) || !input.availableCapabilityIds.has(id));
   if (missing.length) throw new AppError("TOOL_POLICY_DENIED", "Business capabilities outside the granted source scope: " + missing.join(", "), 403,
     { missingCapabilityIds: missing, stepId: step.id });
@@ -55,8 +77,27 @@ export function methodTransitionProposal(input: { plan: ExecutionPlan; step: Pla
   const same = (before: readonly string[], after: string[]) => before.length === after.length && before.every(id => after.includes(id));
   if (same(step.skillIds, skills) && same(step.requiredCapabilities, capabilities))
     throw new AppError("BAD_REQUEST", "The requested methods are already selected", 422);
+  return replaceCurrentWork({ plan, step, skills, capabilities, inputResults: input.inputResults });
+}
+
+/** A source correction is global to its canonical role. A peer that already
+ * started may have effects or completed facts, so never rewrite it implicitly. */
+export function pendingUploadPeers(plan: ExecutionPlan, step: PlanStep, sourceId: string) {
+  const peers = plan.steps.filter(s => s.retiredAt === undefined && s.id !== step.id
+    && s.executionBinding.requiredUploadedSourceIds?.includes(sourceId));
+  return peers.every(s => s.status === "pending" && s.startedAt === undefined) ? peers : undefined;
+}
+
+export function replaceCurrentWork(input: { plan: ExecutionPlan; step: PlanStep; skills: readonly string[];
+  capabilities: readonly string[]; inputResults: readonly RuntimeResultRef[]; upload?: { from: string; to: string } }): PlanProposal {
+  const { plan, step, skills, capabilities, upload } = input;
   // Only unfinished dependants need new identities; completed facts are retained by reference.
   const replaced = new Map<string, string>([[step.id, `work-${randomUUID()}`]]);
+  if (upload) {
+    const peers = pendingUploadPeers(plan, step, upload.from);
+    if (!peers) throw new AppError("CONFLICT", "A consumer already started with the disputed source", 409);
+    for (const peer of peers) replaced.set(peer.id, `work-${randomUUID()}`);
+  }
   let changed = true;
   while (changed) {
     changed = false;
@@ -72,9 +113,16 @@ export function methodTransitionProposal(input: { plan: ExecutionPlan; step: Pla
     ...(item.parentId ? { parentId: replaced.get(item.parentId) ?? item.parentId } : {}),
     dependencies: item.dependencies.map(id => replaced.get(id) ?? id),
     skillIds: item.id === step.id ? skills : item.skillIds,
-    requiredCapabilities: item.id === step.id ? capabilities : item.requiredCapabilities, sourceConstraint: item.sourceConstraint,
+    requiredCapabilities: item.id === step.id ? capabilities : item.requiredCapabilities, sourceConstraint: {
+      ...(item.executionBinding.requiredToolSourceIds && { requiredToolSourceIds: item.executionBinding.requiredToolSourceIds }),
+      ...(item.executionBinding.requiredVisibleDirectoryIds && { requiredVisibleDirectoryIds: item.executionBinding.requiredVisibleDirectoryIds }),
+      ...(item.executionBinding.requiredUploadedSourceIds && {
+        requiredUploadedSourceIds: item.executionBinding.requiredUploadedSourceIds.map(id => upload && id === upload.from ? upload.to : id),
+      }),
+    },
     targetIds: item.executionBinding.targetIds, evidenceContract: item.evidenceContract, successCriteria: item.successCriteria.filter(criterion => !criterion.id.startsWith("delivery_target:") && !["round_completion", "round_progress"].includes(criterion.id)),
     executionContexts: item.executionBinding.executionContexts,
+    fileInputIds: item.executionBinding.fileInputIds,
     inputResultRefs: item.id === step.id ? [...new Map([...(item.executionBinding.inputResultRefs ?? []), ...input.inputResults].map(ref => [ref.resultId, ref])).values()]
       : item.executionBinding.inputResultRefs,
   }));

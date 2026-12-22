@@ -219,7 +219,7 @@ test("close refuses active work, remains usable after refusal, and is idempotent
   const entering = new Promise<void>(resolve => { entered = resolve; });
   const base = greetingModel();
   const models = modelPort({ ...base, async complete(input, signal) {
-    if (input.tools.some(tool => tool.name === "resolve_conversation_turn")) { entered(); await blocked; }
+    if (input.tools.some(tool => tool.name === "submit_first_decision" || tool.name === "resolve_conversation_turn")) { entered(); await blocked; }
     return await base.complete(input, signal);
   } });
   const { runtime } = await fixture(t, models);

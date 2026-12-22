@@ -7,7 +7,7 @@ import { createCanonicalRunState, type CanonicalGoalGap } from "../src/runtime/c
 import { understandTask } from "../src/runtime/task-intent.ts";
 import { deriveRuntimeStepEvidenceState, runtimeStepToolProgressPolicy } from "../src/runtime/tool-progress-policy.ts";
 import type { AgentLoopToolEvidence } from "../src/runtime/contracts.ts";
-import type { RuntimeResultBinding } from "../src/runtime/runtime-result.ts";
+import { runtimeResultBindingsForStep, type RuntimeResultBinding } from "../src/runtime/runtime-result.ts";
 
 test("bound Result consumption drives the same current decision before and after rejection or recovery", () => {
   const data = input();
@@ -22,7 +22,7 @@ test("bound Result consumption drives the same current decision before and after
     const resultBindings = [{ ...binding, relation }];
     if (relation !== "dependency") {
       data.context.canonicalState.intent = { ...data.context.canonicalState.intent,
-        turnResolution: { mode: "reply", targetResult: binding.result } };
+        turnResolution: { mode: "reply", inputs: [{ kind: "result" as const, result: binding.result }] } };
     }
     for (const toolEvidence of [[], [observe(other)], [observe(binding.result, true)]]) {
       const view = deriveCurrentDecisionView({ ...data, resultBindings, toolEvidence });
@@ -45,8 +45,11 @@ test("available prior Plan Results do not manufacture a dependency for an indepe
   const data = input();
   const resultBindings: readonly RuntimeResultBinding[] = [{ schema: "agentloop.resultBinding/v1", relation: "continue_prior",
     result: { schema: "agentloop.resultRef/v1", resultId: "rr_11111111-1111-4111-8111-111111111111" } }];
-  const view = deriveCurrentDecisionView({ ...data, resultBindings });
-  assert.deepEqual(view.contract.resultBindings, resultBindings);
+  data.context.canonicalState.intent = { ...data.context.canonicalState.intent,
+    turnResolution: { mode: "reply", inputs: [{ kind: "result" as const, result: resultBindings[0].result }] } };
+  const current = runtimeResultBindingsForStep({ resultBindings, steps: [] }, { dependencies: [] });
+  const view = deriveCurrentDecisionView({ ...data, resultBindings: current });
+  assert.deepEqual(view.contract.resultBindings, []);
   assert.deepEqual(view.currentGap.unreadResultRefs, []);
   assert.equal(view.currentGap.assessmentGaps.length, 0);
 });
@@ -95,6 +98,24 @@ function input(revision = 1): any {
     },
   };
 }
+
+test("file work respects the admitted surface and current authorization without dropping obligations", () => {
+  const data = input();
+  const state = data.context.canonicalState;
+  const file = { targetId: "report", kind: "document", purpose: "Findings", surface: "workspace_artifact" };
+  const chat = { targetId: "summary", kind: "none", purpose: "Brief conclusion", surface: "conversation" };
+  state.targets = { summary: chat, report: file };
+  state.steps = { build: { targetIds: ["summary", "report"] } };
+  const view = (available: boolean) => projectCurrentDecisionView(deriveCurrentDecisionView({
+    ...data, artifactRegistrationAvailable: available,
+  }));
+  assert.deepEqual(view(true).workProducts.deliveryTargets.map(t => t.targetId), ["report"]);
+  data.workProducts.admittedDeliveryTargets = [file];
+  assert.deepEqual(view(true).currentGap.fileWork, [{ targetId: "report", action: "locate_or_produce_file" }]);
+  assert.equal(view(false).currentGap.fileWork, undefined);
+  assert.deepEqual(view(false).currentGap.unboundDeliveryTargetIds, ["report"]);
+  assert.equal(view(false).candidateReadiness.readyForAssessment, false);
+});
 
 test("only the current bound version exposes its registration for completion", () => {
   const data = input();

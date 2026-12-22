@@ -1,3 +1,4 @@
+import { testPlanner } from "./fixtures/in-memory-decisions.ts";
 import { registeredTestTools } from "./registered-runtime-tools.ts";
 import { planningCapabilitiesFromTools } from "../src/planning/step-execution-binding.ts";
 import assert from "node:assert/strict";
@@ -7,7 +8,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { AppDatabase } from "../src/storage/database.ts";
 import { PlanRepository } from "../src/planning/plan-repository.ts";
-import { compilePlanDraft, ModelPlanner } from "../src/planning/planner.ts";
+import { compilePlanDraft, GraphDecisionRuntime } from "../src/planning/planner.ts";
 import type { PlanDraftV2Input as PlanDraft } from "../src/planning/plan-draft.ts";
 import { admitPlan } from "../src/planning/admission.ts";
 import { planningCapabilitiesFromSkills, } from "../src/planning/step-execution-binding.ts";
@@ -45,7 +46,7 @@ function admit(input: TaskSpec, proposal: ReturnType<typeof compilePlanDraft>) {
 
 test("selected upload supplies source evidence alongside additional artifact receipts and pass first-turn Admission", async () => {
   const input = task(); let calls = 0;
-  const proposal = await new ModelPlanner({ limits: { contextWindowTokens: 128000, maxOutputTokens: 8192 },
+  const proposal = await new GraphDecisionRuntime(testPlanner, { limits: { contextWindowTokens: 128000, maxOutputTokens: 8192 },
     complete: async () => { calls++; return { content: "", finishReason: "tool_calls", toolCalls: [
       { id: "draft", name: "submit_outcome_plan", arguments: draft() },
     ] }; } }, { maxPlanningTurns: 1 }).plan(input);
@@ -124,7 +125,7 @@ for (const Model of [OpenAICompatibleModel, ResponsesModel]) test(
           { id: "draft", type: "function", function: { name: tool, arguments: args } },
         ] } }] }), { headers: { "content-type": "application/json" } });
     });
-    const planner = new ModelPlanner(model, { maxPlanningTurns: 1 });
+    const planner = new GraphDecisionRuntime(testPlanner, model, { maxPlanningTurns: 1 });
     const proposal = await planner.plan(input);
     const plan = admitPlan({ runId: input.runId, proposal, canonicalState: input.canonicalState, availableSkills: [skill],
       availableCapabilities, availableToolNames: new Set(availableToolNames), availableTools: registeredTestTools(new Set(availableToolNames)), availableUploadedSourceIds: [source.id] });

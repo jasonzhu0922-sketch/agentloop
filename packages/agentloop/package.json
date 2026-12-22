@@ -12,6 +12,18 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./module-api/resolver": {
+      "types": "./dist/module-api/resolver.d.ts",
+      "default": "./dist/module-api/resolver.js"
+    },
+    "./module-api/planner": {
+      "types": "./dist/module-api/planner.d.ts",
+      "default": "./dist/module-api/planner.js"
+    },
+    "./module-api/shared": {
+      "types": "./dist/module-api/shared.d.ts",
+      "default": "./dist/module-api/shared.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [

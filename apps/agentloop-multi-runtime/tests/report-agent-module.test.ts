@@ -1,3 +1,4 @@
+import { createDefaultPlanner } from "@zhujun/agentloop-planner-default";
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -5,16 +6,16 @@ import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { AppDatabase, assertModelPromptSections } from '@zhujun/agentloop';
+import { AppDatabase, RunService, SkillService, HOST_WORK_POLICY } from '@zhujun/agentloop';
 import { packageReportAgent, reportAgentSourceRoot } from '../scripts/package-report-agent.ts';
 import { verifyExternalModule } from '../src/platform/module-package.ts';
 import { sandboxCommand } from '../../../packages/agentloop/dist/computer/command-sandbox.js';
 import { OpenAICompatibleModel, ResponsesModel } from '../../../packages/agentloop/dist/runtime/models.js';
-import { renderPromptBlocks } from '../../../packages/agentloop/dist/runtime/prompt-sections.js';
 import { createAgentRuntime } from '../src/platform/runtime-factory.ts';
-import { agentKnowledgeInvocation, withAgentPlanningKnowledge } from '../src/platform/module-contributions.ts';
+import { createDefaultResolver } from "@zhujun/agentloop-resolver-default";
+import { resolverKnowledge } from '../src/platform/module-contributions.ts';
 import { bundledSkillDirectories } from '@zhujun/agentloop-skills';
-import { buildReportPlanSeed, preservePlanningCandidateScope, reportPlanningExtensionContext, REPORT_RESOLVER_PLANNING_GUIDANCE } from '../agents/report-agent/src/report-planning-context.ts';
+import { preservePlanningCandidateScope, reportPlanningExtensionContext, REPORT_RESOLVER_PLANNING_GUIDANCE } from '../agents/report-agent/src/report-planning-context.ts';
 const exec = promisify(execFile);
 const source = reportAgentSourceRoot;
 const knowledge = { name: 'report-agent', forSkills: reportPlanningExtensionContext, resolverGuidance: REPORT_RESOLVER_PLANNING_GUIDANCE };
@@ -26,7 +27,7 @@ test('Report planning selects Skills without copying their internal acquisition 
       agentLoop: { roles: ['primary_builder'], sourceKinds: ['api'], artifactKinds: ['document'] } },
   ] as any);
   assert.equal(context.content.directorySkillIds, undefined);
-  assert.equal(context.content.workflows[0].planningContract, undefined);
+  assert.equal(context.content.workflows, undefined);
   assert.ok(!JSON.stringify(context).includes('INTERNAL-WORKFLOW-ONLY'));
   assert.ok(context.content.sharedRules.some((rule: string) => rule.includes('workflow at execution time')));
   assert.ok(context.content.sharedRules.every((rule: string) => !rule.includes('skillIds')));
@@ -39,14 +40,8 @@ test('Report planning selects Skills without copying their internal acquisition 
   assert.deepEqual(preservePlanningCandidateScope(current, selected).map(skill => skill.name), ['prepay-overdue-report']);
   assert.throws(() => preservePlanningCandidateScope(current.slice(1), selected), /report_planning_skill_scope_changed/u);
 
-  const seed: any = buildReportPlanSeed({ runId: 'report-plan-test', canonicalState: {
-    stateId: 'state-test', revision: 1, targets: {},
-    intent: { id: 'intent-test', userInput: '宝钢股份 9 月预付账款报告', understanding: {
-      operation: 'create_artifact', constraints: [], evidence: { need: 'source_grounded' }, deliverables: [],
-    } },
-  } } as any);
-  assert.equal(seed.workflow.prerequisite, 'skill_owned_execution_workflow');
-  assert.ok(seed.workflow.requiredBoundary.some((rule: string) => rule.includes('internal acquisition workflow')));
+  assert.doesNotMatch(REPORT_RESOLVER_PLANNING_GUIDANCE, /ArtifactCount|recommendedFormat|docx|html|single_leaf/i);
+  assert.doesNotMatch(JSON.stringify(context), /planSeed|Build prepay reports|single_leaf|PlanDraft/);
 });
 
 test('finance report Skill declarations use MCP for unresolved company identity', async () => {
@@ -100,16 +95,8 @@ test('real Report domain package uses platform Runtime, current grants and paire
   assert.ok(inventory.files.every((f: any) => /^(skills\/|python\/|src\/(report-planning-context.ts|skill-catalog.ts|report-system-prompt.mjs|report-continuation.mjs)$|module.mjs$|requirements.txt$)/.test(f.path)));
   assert.equal(inventory.files.some((f: any) => /auth.ts|server.ts|agent.ts|node_modules|\.env/.test(f.path)), false);
   const module = await import(pathToFileURL(entry).href);
-  const invocation: any = { phase: 'planning', systemPrompt: 'fixed', systemPromptSections: {
-    schema: 'agentloop.runtimePromptSections/v1', legacyContentSha256: (await import('node:crypto')).createHash('sha256').update('fixed').digest('hex'),
-    sections: [{ key: 'system.fixed', stability: 'stable', content: 'fixed' }] } };
-  const next = agentKnowledgeInvocation(invocation, knowledge); assertModelPromptSections(next);
-  assert.equal(next.systemPromptSections!.sections[0].content, 'fixed');
-  assert.equal(next.systemPromptSections!.sections.at(-1)!.key, 'report-agent.planning-guidance');
-  assert.equal(agentKnowledgeInvocation({ ...invocation, plannerRequest: true }, knowledge).systemPrompt, 'fixed');
-  const calls: any[] = []; const wrapped = withAgentPlanningKnowledge({ complete: async (i: any) => { calls.push(i); return {}; }, estimateInputTokens: (i: any) => { calls.push(i); return 1; } } as any, knowledge);
-  wrapped.estimateInputTokens!(invocation); await wrapped.complete(invocation); assert.deepEqual(calls[0], calls[1]);
-  assert.equal(agentKnowledgeInvocation({ ...invocation, phase: 'execution' }, knowledge).systemPrompt, 'fixed');
+  assert.deepEqual(resolverKnowledge(knowledge), { source: knowledge.name, content: knowledge.resolverGuidance });
+  assert.equal(resolverKnowledge({ ...knowledge, resolverGuidance: undefined }), undefined);
   const python = process.env.REPORT_MODULE_PYTHON ?? resolve(reportAgentSourceRoot, '../../data/report-runtime-python/bin/python');
   const db = new AppDatabase(':memory:');
   let runtime: Awaited<ReturnType<typeof createAgentRuntime>> | undefined;
@@ -135,7 +122,7 @@ test('real Report domain package uses platform Runtime, current grants and paire
   skillNames = ['prepay-overdue-report', 'docx'];
   assert.deepEqual((await runtime.skills.resolveForConversation(actor)).map(skill => skill.name).sort(), ['docx', 'prepay-overdue-report']);
   const planningContext: any = domain.planningKnowledge.forSkills(visible);
-  assert.deepEqual(planningContext.content.workflows.map((workflow: any) => workflow.skillId), visible.map(skill => skill.id));
+  assert.deepEqual(planningContext.content.sourceProviderSkillIds, []);
   skillNames = [];
   assert.deepEqual(await runtime.skills.resolveForConversation(actor), []);
   const mockConfig = join(root, 'mock.json'); await (await import('node:fs/promises')).writeFile(mockConfig, JSON.stringify({ mode: 'mock' }));
@@ -158,40 +145,41 @@ test('real Report domain package uses platform Runtime, current grants and paire
   const receipt = JSON.parse(result.stdout); assert.equal(receipt.status, 'success'); assert.equal(receipt.dataMode, 'mock');
 });
 
-// Exercise the module wrapper at the actual SDK send boundary, using local synthetic responses only.
-test('Host knowledge injection preserves provider prefix and native authority for both protocols', async t => {
-  await mkdir(resolve('.private-agent-modules'), { recursive: true });
-  const root = await mkdtemp(resolve('.private-agent-modules/report-wire-test-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const pkg = await packageReportAgent(join(root, 'package'));
-  const module = await import(pathToFileURL(pkg.entryPath).href);
+// Exercise the actual Resolver request through the host-selected adapter.
+test('Host knowledge stays in Resolver facts on both protocols', async t => {
   for (const Model of [OpenAICompatibleModel, ResponsesModel]) {
     const sent: any[] = [];
     const responses = Model === ResponsesModel;
     const mock = t.mock.method(globalThis, 'fetch', async (_url: unknown, init: RequestInit) => {
       sent.push(JSON.parse(String(init.body)));
-      return new Response(JSON.stringify(responses ? { status: 'completed', output_text: 'OK' } : { choices: [{ finish_reason: 'stop', message: { content: 'OK' } }] }), { headers: { 'content-type': 'application/json' } });
+      const name = 'clarify_goal', args = JSON.stringify({ subject: 'scope', question: 'Which scope?', rationale: 'Scope is ambiguous.' });
+      return Response.json(responses ? { id: 'r', status: 'completed', output: [{ type: 'function_call', call_id: 'q', name, arguments: args }] }
+        : { choices: [{ finish_reason: 'tool_calls', message: { role: 'assistant', content: '', tool_calls: [
+          { id: 'q', type: 'function', function: { name, arguments: args } }] } }] });
     });
+    const db = new AppDatabase(':memory:');
+    const adapter = new Model({ baseUrl: 'https://fixture.example/v1', apiKey: 'fixture-key', model: 'custom-model',
+      contextWindowTokens: 128000, maxOutputTokens: 4096, promptLayout: 'history-prefix-v1', maxAttempts: 1 });
+    const service = new RunService({ database: db, skills: new SkillService(db), promptLayout: 'history-prefix-v1',
+      decisions: { workPolicy: HOST_WORK_POLICY, planner: createDefaultPlanner(), resolver: createDefaultResolver(), resolverKnowledge: resolverKnowledge(knowledge) },
+      modelFactory: () => adapter });
     try {
-      const adapter = withAgentPlanningKnowledge(new Model({ baseUrl: 'https://fixture.example/v1', apiKey: 'fixture-key', model: 'custom-model', contextWindowTokens: 128000, maxOutputTokens: 4096, promptLayout: 'history-prefix-v1', maxAttempts: 1 }), knowledge);
-      const system = renderPromptBlocks([{ key: 'system.fixed', content: 'Fixed platform report rules', stability: 'stable' }]);
-      for (const revision of [1, 2]) await adapter.complete({ runId: 'report-wire', phase: 'planning', systemPrompt: system.content, systemPromptSections: system.promptSections,
-        messages: [{ role: 'user', content: 'Describe supported reports' }], tools: [], runtimeContext: { id: 'report:' + revision, phase: 'planning',
-          ...renderPromptBlocks([{ key: 'runtime.base', content: 'current revision=' + revision }, { key: 'runtime.skills', stability: 'stable', content: 'EXACT report Skill body' }]) } });
-      await adapter.complete({ runId: 'report-wire-planner', phase: 'planning', plannerRequest: true,
-        systemPrompt: system.content, systemPromptSections: system.promptSections,
-        messages: [{ role: 'user', content: 'Generate a prepay report' }], tools: [],
-        runtimeContext: { id: 'report:planner', phase: 'planning', ...renderPromptBlocks([{ key: 'runtime.base', content: 'candidateSkills=prepay,ledger' }]) } });
+      for (const revision of [1, 2]) {
+        const run = await service.executeConversation('owner', 'Describe scope ' + revision);
+        assert.equal((await service.currentHumanLoop('owner', run.id))?.status, 'open');
+      }
       const prefix = (body: any) => responses ? body.instructions : body.messages[0].content;
+      assert.equal(sent.length, 2);
       assert.equal(prefix(sent[0]), prefix(sent[1]));
-      assert.match(String(prefix(sent[0])), /EXACT report Skill body/);
-      const tail: any = responses ? sent[1].input.at(-1) : sent[1].messages.at(-1);
+      assert.ok(prefix(sent[0]).length > 8000);
+      assert.equal(prefix(sent[0]).includes(REPORT_RESOLVER_PLANNING_GUIDANCE), false);
+      const tail = (sent[1].input ?? sent[1].messages).at(-1);
       assert.ok(['system', 'developer'].includes(tail.role));
-      assert.match(JSON.stringify(tail), /report_agent_resolver_contract/);
-      assert.match(JSON.stringify(tail), /current revision=2/);
-      const plannerPrefix = String(prefix(sent[2]));
-      assert.doesNotMatch(plannerPrefix, /report_agent_resolver_contract/u);
-      assert.match(plannerPrefix, /Fixed platform report rules/u);
-    } finally { mock.mock.restore(); }
+      assert.ok(JSON.stringify(tail).includes(REPORT_RESOLVER_PLANNING_GUIDANCE));
+      assert.doesNotMatch(JSON.stringify(tail), /expectedArtifactCount=3|recommendedFormat=docx|planSeed/);
+      await adapter.complete({ runId: 'planner', phase: 'planning', plannerRequest: true, systemPrompt: 'Fixed',
+        messages: [{ role: 'user', content: 'Choose methods' }], tools: [] });
+      assert.equal(JSON.stringify(sent[2]).includes(REPORT_RESOLVER_PLANNING_GUIDANCE), false);
+    } finally { mock.mock.restore(); await service.closeRunEvents(); await db.close(); }
   }
 });

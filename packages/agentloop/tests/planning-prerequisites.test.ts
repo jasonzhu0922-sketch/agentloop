@@ -1,3 +1,6 @@
+import { testPlanner } from "./fixtures/in-memory-decisions.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import { registeredTestTools } from "./registered-runtime-tools.ts";
 import { planningCapabilitiesFromTools } from "../src/planning/step-execution-binding.ts";
 import assert from "node:assert/strict";
@@ -12,7 +15,7 @@ import { runtimePersistence } from "../src/storage/runtime-records.ts";
 import { registeredArtifactRef } from "../src/runtime/artifact-reference.ts";
 import { RunService } from "../src/runtime/run-service.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
-import { ModelPlanner, compilePlanDraft } from "../src/planning/planner.ts";
+import { GraphDecisionRuntime, compilePlanDraft } from "../src/planning/planner.ts";
 import { admitPlan } from "../src/planning/admission.ts";
 import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
 import { understandTask } from "../src/runtime/task-intent.ts";
@@ -30,6 +33,44 @@ let callId = 0;
 const call = (name: string, args: unknown): ModelResponse => ({ content: "", finishReason: "tool_calls",
   toolCalls: [{ id: `call-${++callId}`, name, arguments: args }] });
 
+for (const valueType of ["date", "date_range"]) test("required time uses a durable HIL form before work: " + valueType, async t => {
+  const database = new AppDatabase(":memory:");
+  let calls = 0;
+  const runs = new RunService({ decisions: testDecisions, database, skills: new SkillService(database), assessmentMode: "auto_approve",
+    timeZone: "Asia/Shanghai", modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+      if (++calls === 1) return call("submit_first_decision", { subject: "出行时间", question: "请确认行程日期。",
+        rationale: "行程按指定日期安排。", responseFormat: { valueType } });
+      assert.ok(!request.tools.some(tool => tool.name === "resolve_temporal_scope"));
+      if (calls === 2) {
+        assert.match(request.runtimeContext!.content, /2027-01-15/);
+        if (valueType === "date_range") assert.match(request.runtimeContext!.content, /2027-01-16/);
+        return call("resolve_conversation_turn", { mode: "reply", effectiveGoal: "写出行程日期", taskIntent: { deliverables: [] },
+          userConstraints: ["使用用户已确认的行程日期"] });
+      }
+      return { content: valueType === "date" ? "2027-01-15" : "2027-01-15 至 2027-01-16", finishReason: "stop", toolCalls: [] };
+    } }) });
+  t.after(async () => { await runs.closeRunEvents(); await database.close(); });
+  const run = await runs.executeConversation("owner", "先问我出行时间，确认后再写出行程日期");
+  const question = await runs.currentHumanLoop("owner", run.id);
+  assert.ok(question?.responseSchema.type === "form");
+  assert.deepEqual(question.responseSchema.fields.map(f => f.valueType), valueType === "date" ? ["date"] : ["date", "date"]);
+  assert.equal(calls, 1);
+  assert.equal(question.planId, undefined);
+  const events = await runs.events("owner", run.id);
+  assert.ok(events.some(e => e.type === "run.waiting_user" && e.data.phase === "intent" && e.data.request));
+  assert.ok(!events.some(e => e.type === "tool.completed" || e.type === "conversation.turn.resolved"));
+  const answer = (date: string) => runs.respondHumanLoop("owner", run.id, question.id,
+    valueType === "date" ? { answer: date } : { startDate: "2027-01-15", endDate: date }, question.revision);
+  await assert.rejects(answer("2027-02-29"), /有效日期/);
+  if (valueType === "date_range") await assert.rejects(answer("2027-01-01"), /结束日期/);
+  await answer(valueType === "date" ? "2027-01-15" : "2027-01-16");
+  await runs.whenRunIdle(run.id);
+  const done = await runs.get("owner", run.id);
+  assert.equal(done.status, "completed");
+  assert.match(done.output!, /2027-01-15/);
+  assert.equal(await runs.currentHumanLoop("owner", run.id), undefined);
+});
+
 test("accepted HIL literals ground resumed intent without promoting file references or question premises", async t => {
   const database = new AppDatabase(':memory:');
   const answer: RuntimeHumanLoopAnswer = { responseId: 'answer', requestId: 'question', requestRevision: 1, createdAt: 1,
@@ -40,20 +81,23 @@ test("accepted HIL literals ground resumed intent without promoting file referen
       ] }, value: { scope: '2026年11月', files: ['2031'] } };
   assert.deepEqual(acceptedHumanLoopUserTexts([answer]), ['2026年11月']);
   let resolverCalls = 0;
-  const runs = new RunService({ database, skills: new SkillService(database), assessorFactory: approvingTestAssessor, modelFactory: () => ({ limits: TEST_MODEL_LIMITS,
+  const runs = new RunService({ decisions: testDecisions, database, skills: new SkillService(database), assessorFactory: approvingTestAssessor, modelFactory: () => ({ limits: TEST_MODEL_LIMITS,
     complete: async request => {
-      if (request.tools.some(tool => tool.name === 'resolve_conversation_turn')) {
+      if (request.tools.some(tool => tool.name === 'submit_first_decision' || tool.name === 'resolve_conversation_turn')) {
         if (++resolverCalls === 1) {
           const tools = request.tools.map(tool => tool.name);
           assert.ok(!tools.includes("request_planning_input"));
-          const control = request.tools.find(tool => tool.name === "clarify_goal")!;
-          assert.deepEqual(Object.keys(control.inputSchema.properties as object), ["subject", "question", "rationale", "answer"]);
-          return call("clarify_goal", { subject: "时间范围", question: "请指定本次说明适用的时间范围。", rationale: "用户尚未确定这项范围。" });
+          const first = request.tools.find(tool => tool.name === "submit_first_decision");
+          const schema = first ? (first.inputSchema as any).oneOf.find((branch: any) => branch.title === "clarification")
+            : request.tools.find(tool => tool.name === "clarify_goal")!.inputSchema;
+          assert.deepEqual(Object.keys(schema.properties as object), ["additionalMaterialQuote", "subject", "question", "rationale", "responseFormat"]);
+          assert.ok(!schema.required.includes("additionalMaterialQuote"));
+          return call(first?.name ?? "clarify_goal", { subject: "时间范围", question: "请指定本次说明适用的时间范围。", rationale: "用户尚未确定这项范围。" });
         }
         assert.ok(request.runtimeContext!.content.includes('2026年11月'));
-        return call('resolve_conversation_turn', { mode: 'reply', relation: 'new_goal', inputMode: 'none',
+        return call('resolve_conversation_turn', { mode: 'reply', relation: 'new_goal', inputs: [],
           effectiveGoal: '按2026年11月的范围说明概念，保留用户指定范围。', evidenceStrategy: 'none',
-          sourceBinding: { mode: 'none', visibleDirectoryIds: [] }, userConstraints: ['范围是2026年11月'],
+          userConstraints: ['范围是2026年11月'],
           memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
           taskIntent: { deliverables: [], operation: 'answer' } });
       }
@@ -76,7 +120,7 @@ test(`a ${reason} is a planning control outcome, not an invalid Plan or executio
   const task: TaskSpec = { runId: reason, availableSkills: [], availableToolNames: [], availableTools: registeredTestTools([]),
     canonicalState: createCanonicalRunState({ runId: reason, userInput: goal, understanding: understandTask({ objective: goal }) }) };
   const events: string[] = [];
-  await assert.rejects(new ModelPlanner({ limits: TEST_MODEL_LIMITS, complete: async () => call("request_planning_input", {
+  await assert.rejects(new GraphDecisionRuntime(testPlanner, { limits: TEST_MODEL_LIMITS, complete: async () => call("request_planning_input", {
     reason, kind: "selection", title: "Choose the scope", prompt: "Which of the requested scopes should be used?",
     rationale: "The user must determine this scope before the operation can be selected.", evidenceRefs: [],
     responseSchema: { type: "select", minSelections: 1, maxSelections: 1, options: [{ id: "limited", label: "The limited scope" }] },
@@ -127,7 +171,7 @@ test(`v2 planning control choices survive the ${Model.name}/${layout} HTTP bound
     const task: TaskSpec = { runId: `input-${revision}`, availableSkills: [], availableToolNames: ["computer_read_file"], availableTools: registeredTestTools(["computer_read_file"]),
       canonicalState: createCanonicalRunState({ runId: `input-${revision}`, userInput: goal,
         understanding: understandTask({ objective: goal, evidenceDemand: "source_grounded" }) }) };
-    await assert.rejects(new ModelPlanner(model, { maxPlanningTurns: 1 }).plan(task),
+    await assert.rejects(new GraphDecisionRuntime(testPlanner, model, { maxPlanningTurns: 1 }).plan(task),
       (error: any) => error.code === "HUMAN_LOOP_REQUIRED" && error.details.planningInput === true);
   }
   assert.equal(bodies.length, 2);
@@ -162,7 +206,7 @@ for (const route of [
     objective: "Acquire relevant factual material with provenance and use it to produce the document.",
     execution: { kind: "capabilities", capabilityIds: [route.id, "workspace_artifact_write"] } }] };
   let calls = 0;
-  const proposal = await new ModelPlanner({ limits: TEST_MODEL_LIMITS, complete: async () => { calls++; return call("submit_outcome_plan", draft); } },
+  const proposal = await new GraphDecisionRuntime(testPlanner, { limits: TEST_MODEL_LIMITS, complete: async () => { calls++; return call("submit_outcome_plan", draft); } },
     { maxPlanningTurns: 1 }).plan(task);
   const admit = (candidate: PlanDraftV2) => admitPlan({ runId: task.runId, canonicalState: task.canonicalState,
     proposal: compilePlanDraft(candidate, task), availableSkills: [], availableToolNames: new Set(availableToolNames), availableTools: registeredTestTools(new Set(availableToolNames)), availableCapabilities });
@@ -191,7 +235,7 @@ for (const phase of ["intent", "plan"] as const) test(`required user objects dis
     if (request.tools.some(tool => tool.name === "resolve_conversation_turn")) {
       if (phase === "intent" && !sourceIds.length) return call("clarify_goal", {
         subject: "Input documents", question: "Upload both source documents to continue.",
-        rationale: "The operation requires those specific objects.", answer: { originalFiles: 2 },
+        rationale: "The operation requires those specific objects.", responseFormat: { originalFiles: 2 },
       });
       if (phase === "intent") {
         const context = request.runtimeContext!.content;
@@ -204,10 +248,9 @@ for (const phase of ["intent", "plan"] as const) test(`required user objects dis
         if (resumedInvalidResolutions++ < 1) return { content: "", finishReason: "stop", toolCalls: [] };
       }
       return call("resolve_conversation_turn", {
-      mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: "Combine the two specified documents into one text file.",
-      taskIntent: { operation: "transform_artifact", deliverables: [{ targetId: "combined", purpose: "Combined contents of both input documents", kind: "document", format: "txt" }] },
-      evidenceStrategy: "source_grounded", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-      userConstraints: [], requiredCapabilityReferences: [], memoryAction: "none", memoryIntents: [],
+      mode: "execute", relation: "new_goal", inputs: sourceIds.map(id => ({ id, editTargets: ["combined"] })), effectiveGoal: "Combine the two specified documents into one text file.",
+      taskIntent: { deliverables: [{ targetId: "combined", purpose: "Combine the two input documents into one text file", action: "transform", kind: "document", format: null }] },
+      evidenceStrategy: "source_grounded", userConstraints: [], requiredCapabilityReferences: [], memoryAction: "none", memoryIntents: [],
     });
     }
     if (request.tools.some(tool => tool.name === "request_planning_input")) {
@@ -243,9 +286,9 @@ for (const phase of ["intent", "plan"] as const) test(`required user objects dis
     return call("submit_step_candidate", { output: "Both documents were combined into combined.txt.",
       deliveries: [{ targetId: "combined", artifactRefs: [artifactRef] }] });
   } };
-  const create = () => new RunService({ database, skills: new SkillService(catalogue), workspaceRoot: root,
-    artifactArchiveStore: new FileRuntimeArchiveStore(join(root, "archives")), assessmentMode: "model", stepCandidateControl: true,
-    modelFactory: () => model, plannerFactory: model => new ModelPlanner(model), assessorFactory: approvingTestAssessor, });
+  const create = () => new RunService({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY, planner: { ...testPlanner, descriptor: { ...testPlanner.descriptor, purposes: ["work_graph"] } } }, database, skills: new SkillService(catalogue), workspaceRoot: root,
+    artifactArchiveStore: new FileRuntimeArchiveStore(join(root, "archives")), assessmentMode: "advisory", stepCandidateControl: true,
+    modelFactory: () => model,  assessorFactory: approvingTestAssessor, });
   let runs = create();
   const run = await runs.executeConversation("owner", "Combine the two input documents into one text file.", { allowDangerousTools: true });
   const request = await runs.currentHumanLoop("owner", run.id);

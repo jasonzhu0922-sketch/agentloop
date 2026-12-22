@@ -1,3 +1,7 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testPlanner } from "./fixtures/in-memory-decisions.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import { registeredTestTools } from "./registered-runtime-tools.ts";
 import { planningCapabilitiesFromTools } from "../src/planning/step-execution-binding.ts";
 import assert from 'node:assert/strict';
@@ -6,7 +10,7 @@ import { AppDatabase } from '../src/storage/database.ts';
 import { PlanRepository } from '../src/planning/plan-repository.ts';
 import { RunService } from '../src/runtime/run-service.ts';
 import { SkillService } from '../src/skills/skill-service.ts';
-import { ModelPlanner } from '../src/planning/planner.ts';
+import { GraphDecisionRuntime } from '../src/planning/planner.ts';
 import { admitPlan } from '../src/planning/admission.ts';
 import { createCanonicalRunState } from '../src/runtime/canonical-run-state.ts';
 import { understandTask } from '../src/runtime/task-intent.ts';
@@ -48,11 +52,11 @@ test('an explicit prerequisite Round can advance one final target without owning
   ]) assert.throws(() => admitPlan({ runId: canonicalState.runId, canonicalState, proposal: invalid, availableSkills: [], availableToolNames: new Set(toolNames), availableTools: registeredTestTools(new Set(toolNames)), availableCapabilities: capabilities }));
 });
 
-test('ModelPlanner can submit a research-only Round and its scope survives Plan persistence', async () => {
+test('GraphDecisionRuntime can submit a research-only Round and its scope survives Plan persistence', async () => {
   const canonicalState = state();
   const database = new AppDatabase(':memory:');
   try {
-    const planner = new ModelPlanner({ limits: TEST_MODEL_LIMITS, complete: async () => ({ content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'research-plan', name: 'submit_outcome_plan', arguments: {
+    const planner = new GraphDecisionRuntime(testPlanner, { limits: TEST_MODEL_LIMITS, complete: async () => ({ content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'research-plan', name: 'submit_outcome_plan', arguments: {
       schema: 'agentloop.planDraft/v2', roundScope: scope,
       leaves: [{ key: 'research', objective: scope.purpose, role: 'fact_acquisition', targetIds: [],
         execution: { kind: 'capabilities', capabilityIds: ['web_research'] }, receipts: ['source_summary'] } ],
@@ -66,19 +70,19 @@ test('ModelPlanner can submit a research-only Round and its scope survives Plan 
   } finally { await database.close(); }
 });
 
-test('ModelPlanner admits Steer planning when the existing Plan and conversation bind the same prior Result', async () => {
+test('GraphDecisionRuntime admits Steer planning when the existing Plan and conversation bind the same prior Result', async () => {
   const original = state();
   const result = { schema: 'agentloop.resultRef/v1' as const, resultId: 'rr_2a24dead-6f66-49be-bc38-c29cc65d488c' };
   const canonicalState = { ...original, intent: { ...original.intent, turnResolution: {
-    schema: 'agentloop.conversationTurnResolution/v1' as const, mode: 'execute' as const, relation: 'refine_prior' as const,
-    inputMode: 'prior_result' as const, targetResult: result, effectiveGoal: goal,
+    schema: 'agentloop.conversationTurnResolution/v3' as const, mode: 'execute' as const, relation: 'refine_prior' as const,
+    inputs: [{ kind: "result" as const, result: result }], effectiveGoal: goal,
     taskIntent: { schema: 'agentloop.conversationTaskIntent/v1', operation: 'analysis', requiresExecution: true,
       deliverables: [{ targetId: 'answer', purpose: goal, expectedArtifactCount: 1, action: 'none', kind: 'none', surface: 'conversation' }] } as const,
     evidenceStrategy: 'source_grounded' as const, evidenceDemand: 'source_grounded' as const,
-    sourceBinding: { mode: 'none' as const, visibleDirectoryIds: [] }, userConstraints: [], memoryAction: 'none' as const, memoryIntents: [], source: 'model' as const,
+    userConstraints: [], memoryAction: 'none' as const, memoryIntents: [], source: 'model' as const,
   } } };
   let calls = 0;
-  const planner = new ModelPlanner({ limits: TEST_MODEL_LIMITS, complete: async () => {
+  const planner = new GraphDecisionRuntime(testPlanner, { limits: TEST_MODEL_LIMITS, complete: async () => {
     calls++;
     return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'research-plan', name: 'submit_outcome_plan', arguments: {
       schema: 'agentloop.planDraft/v2', roundScope: scope,
@@ -97,12 +101,12 @@ test('a single-target Run researches in Round one and reads its committed result
   let planningCalls = 0, reads = 0, readPrior = false;
   let priorId = '';
   try {
-    const runs = new RunService({ database, skills: new SkillService(database), assessorFactory: () => approvingTestAssessor(),
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), assessorFactory: () => approvingTestAssessor(),
       tools: [{ name: 'read_records', description: 'Read input records', inputSchema: { type: 'object' }, executionMode: 'parallel', replaySafe: true,
         capabilities: [{ id: 'records.lookup', category: 'source_acquisition', sourceKinds: ['api'], producesEvidenceKinds: ['source_summary'] }], source: { id: 'records', transport: 'api',  },
         parse: value => value, execute: async () => { reads++; return { value: { problem: 'Duplicate processing', total: 42 }, evidenceReceipt: {
           schema: 'agentloop.toolEvidenceReceipt/v1', sourceType: 'api', evidenceKinds: { satisfied: ['source_summary'], caveated: [], failed: [] } } }; } }],
-      plannerFactory: () => ({ plan: async task => {
+      compiledPlan: () => ({ plan: async task => {
         planningCalls++;
         if (planningCalls === 1) return { ...proposal(), steps: proposal().steps.map(step => ({ ...step, requiredCapabilities: ['records.lookup'] })) };
         assert.equal(task.priorRoundResult?.roundNumber, 1);
@@ -113,9 +117,9 @@ test('a single-target Run researches in Round one and reads its committed result
       } }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith('conversation-turn:')) return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'intent', name: 'resolve_conversation_turn', arguments: {
-          mode: 'execute', relation: 'new_goal', inputMode: 'none', effectiveGoal: goal,
+          mode: 'execute', relation: 'new_goal', inputs: [], effectiveGoal: goal,
           taskIntent: { deliverables: [], operation: 'analysis' },
-          evidenceStrategy: 'none', sourceBinding: { mode: 'none', visibleDirectoryIds: [] }, userConstraints: [], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
+          evidenceStrategy: 'none', userConstraints: [], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
         } }] };
         if (planningCalls === 1 && reads === 0) return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'source', name: 'read_records', arguments: {} }] };
         if (planningCalls === 2 && !readPrior) { readPrior = true; return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'prior', name: 'read_result', arguments: { resultId: priorId } }] }; }

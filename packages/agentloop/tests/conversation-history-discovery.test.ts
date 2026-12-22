@@ -1,3 +1,5 @@
+import { resultCatalogVersion } from "../src/runtime/conversation-goals.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ConversationHistoryDiscovery, conversationGoalRunIds } from '../src/runtime/conversation-history-discovery.ts';
@@ -19,7 +21,12 @@ function fixture(ids: string[], records: ReturnType<typeof result>[], initial = 
   let persisted = initial;
   const discovery = new ConversationHistoryDiscovery({ runId: 'consumer', conversationId: 'chat', runIds: ids, workset: initial,
     assertScope: async () => { if (!allowed) throw new Error('revoked'); },
-    load: async selected => workset(selected.filter(id => !unavailable.includes(id)), records.filter(r => selected.includes(r.producer.runId) && !unavailable.includes(r.producer.runId)).map(card)),
+    load: async selected => {
+      const page = workset(selected.filter(id => !unavailable.includes(id)),
+        records.filter(r => selected.includes(r.producer.runId) && !unavailable.includes(r.producer.runId)).map(card));
+      return { ...page, priorRuns: page.priorRuns!.map(run => ({ ...run,
+        resultCatalogVersion: resultCatalogVersion(page.resultCards!.filter(c => c.producer.runId === run.runId)) })) };
+    },
     read: async id => allowed ? store.get(id) : undefined, updated: async value => { persisted = value; },
   });
   return { discovery, store, revoke: () => { allowed = false; }, unavailable: (ids: string[]) => { unavailable = ids; }, persisted: () => persisted };
@@ -138,4 +145,50 @@ test('an exhausted goal catalog drops only the runs selector', async () => {
   assert.equal(f.discovery.tool(), undefined);
   f.revoke();
   await assert.rejects(f.discovery.revalidateReads(), /revoked/);
+});
+
+for (const change of ["scope", "version"]) test("history changes during resolution invalidate the pending response: " + change, async () => {
+  const { decideConversationWork } = await import("../src/runtime/conversation-resolution.ts");
+  const source = result("prior");
+  const initial = workset(["prior"], [card(source)]);
+  const f = fixture(["prior"], [source], initial);
+  let requests = 0;
+  const events: string[] = [];
+  const decide = () => decideConversationWork(testDecisions, { completeWithRequestTelemetry: async request => {
+    requests++;
+    if (requests === 1) return { content: "", finishReason: "tool_calls", toolCalls: [{
+      id: "read", name: "read_conversation_history", arguments: { view: "result", resultCandidateId: "result_candidate_1" },
+    }] };
+    assert.ok(request.messages.some(m => m.role === "tool" && m.content.includes("exact value")));
+    if (change === "scope") f.revoke();
+    else f.store.set(source.ref.resultId, result("prior", "replacement"));
+    return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "submit", name: "resolve_conversation_turn",
+      arguments: { mode: "reply", relation: "refine_prior", inputs: [{ id: "result_candidate_1" }],
+        effectiveGoal: "Explain the earlier reply", taskIntent: { deliverables: [] }, evidenceStrategy: "none",
+        requiredCapabilityReferences: [], userConstraints: [],
+        memoryAction: "none", memoryIntents: [] } }] };
+  } }, async e => { events.push(e.type); }, "Explain the earlier reply", [], {
+    historyDiscovery: f.discovery, conversationWorkingSet: initial, submissionRunIds: {}, sources: [], visibleDirectories: [],
+  });
+  await assert.rejects(decide(), change === "scope" ? /revoked/ : (error: any) => {
+    assert.equal(error.details?.reason, "historical_source_unavailable");
+    assert.equal(error.details?.initialPlanningTechnicalFailure, true);
+    return true;
+  });
+  assert.equal(requests, 2);
+  assert.ok(!events.includes("conversation.turn.resolution_rejected"));
+});
+
+test("a complete initial or reopened catalog omits listing but keeps separately authorized exact reads", async () => {
+  const r = result("prior"), c = card(r);
+  const initial = workset(["prior"], [c]);
+  const known = { ...initial, priorRuns: initial.priorRuns!.map(row => ({ ...row, resultCatalogVersion: resultCatalogVersion([c]) })) };
+  for (const view of [known, JSON.parse(JSON.stringify(known))]) {
+    const f = fixture(["prior"], [r], view);
+    assert.equal(f.discovery.status().resultCatalogCoverage, "complete");
+    assert.deepEqual((f.discovery.tool()!.inputSchema.oneOf as any[]).map(item => item.properties.view.const), ["result"]);
+    assert.equal((await f.discovery.read({ view: "results", goalCandidateId: "goal_candidate_1" })).data.alreadyCovered, true);
+    f.revoke();
+    await assert.rejects(f.discovery.read({ view: "result", resultCandidateId: "result_candidate_1" }), /revoked/);
+  }
 });

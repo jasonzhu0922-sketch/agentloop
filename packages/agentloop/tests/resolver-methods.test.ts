@@ -1,4 +1,8 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import assert from "node:assert/strict";
+import { conversationDecisionToolName } from "./runtime-test-helpers.ts";
 import test from "node:test";
 import { AppDatabase } from "../src/storage/database.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
@@ -15,20 +19,56 @@ const file = { deliverables: [{ purpose: "分析报告", kind: "document", forma
 const source = { kind: "tool_source", reference: "docx" } as const;
 const selection = { mode: "execute", effectiveGoal: goal, evidenceStrategy: "source_grounded", taskIntent: file };
 
+for (const explicit of [false, true]) test("8ffeda78: a catalog method and its optional outputs share no user authority, explicit files survive (" + explicit + ")", async t => {
+  const database = new AppDatabase(":memory:");
+  t.after(() => database.close());
+  const skills = new SkillService(database);
+  await skills.create("owner", { name: "itinerary", description: "行程规划，可提供手册和矢量图", instructions: "规划行程" });
+  const input = "我想从上海去甘肃兰州自驾，你帮我规划路线" + (explicit ? "，另交付 PDF 路书" : "");
+  const requests: ModelInvocation[] = [];
+  const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills,
+    modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+      requests.push(request);
+      const args = requests.length === 1 ? { ...selection, effectiveGoal: input + "，生成手册和矢量图",
+        requiredCapabilityReferences: [{ kind: "skill", reference: "itinerary" }],
+        taskIntent: { operation: "composite", deliverables: [
+          { purpose: "行程手册", format: "markdown" }, { purpose: "矢量图", format: "svg" },
+          ...(explicit ? [{ purpose: "路书", format: "pdf" }] : [])] } }
+        : requests.length === 2 ? { edits: [{ pointer: "/requiredCapabilityReferences/0", remove: true }] }
+        : { edits: [{ pointer: "/effectiveGoal", value: input }, ...[0, 1].map(i => ({ pointer: "/taskIntent/deliverables/" + i, remove: true }))] };
+      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: String(requests.length), name: request.tools[0].name, arguments: args }] };
+    } }),
+    compiledPlan: () => ({ plan: async task => {
+      assert.equal(task.canonicalState.intent.turnResolution?.effectiveGoal, input);
+      assert.deepEqual(Object.values(task.canonicalState.targets).map(t => t.format ?? t.surface), explicit ? ["pdf"] : ["conversation"]);
+      throw new AppError("PLANNING_ERROR", "verified inventory", 422);
+    } }),
+  });
+  t.after(() => service.closeRunEvents());
+  await assert.rejects(service.executeConversation("owner", input), /verified inventory/);
+  assert.equal(requests.length, 3, "removing only the method must not commit disputed files");
+  for (const repair of requests.slice(1)) {
+    assert.doesNotMatch(repair.runtimeContext!.content, /"availableSkills"|"availableTools"/);
+    const schema = JSON.stringify(repair.tools[0].inputSchema);
+    assert.match(schema, /\/taskIntent\/deliverables\/0/);
+    assert.doesNotMatch(schema, /\/taskIntent\/deliverables\/2/);
+  }
+});
+
 test("24493dde: repair only the mistaken provider before canonical state, leaving format and Skill choice to Plan", async t => {
   const database = new AppDatabase(":memory:");
   t.after(() => database.close());
   const skills = new SkillService(database);
   const candidate = await skills.create("owner", { name: "docx", description: "文档生成", instructions: "制作文档" });
   const requests: ModelInvocation[] = [];
-  const service = new RunService({ database, skills,
+  const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills,
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       requests.push(request);
-      const args = requests.length === 1 ? { ...selection, requiredCapabilityReferences: [{ ...source, instructionQuote: goal }] }
+      const args = requests.length === 1 ? { ...selection, requiredCapabilityReferences: [source] }
         : { edits: [{ pointer: "/requiredCapabilityReferences/0", remove: true }] };
       return { content: "", finishReason: "tool_calls", toolCalls: [{ id: String(requests.length), name: request.tools[0].name, arguments: args }] };
     } }),
-    plannerFactory: () => ({ plan: async task => {
+    compiledPlan: () => ({ plan: async task => {
       const { intent } = task.canonicalState;
       assert.deepEqual(intent.requiredToolSourceIds, []);
       assert.deepEqual(intent.turnResolution?.requiredCapabilityReferences, []);
@@ -62,7 +102,7 @@ test("24493dde: repair only the mistaken provider before canonical state, leavin
     assert.equal(repair.properties.replacement, undefined);
     const [replace, remove] = repair.properties.edits.items.anyOf;
     assert.deepEqual(replace.properties.value, METHOD_CONFIRMATION_SCHEMA);
-    assert.equal("instructionQuote" in initial.properties.requiredCapabilityReferences.items.properties, false);
+    assert.equal("instructionQuote" in initial.properties.requiredCapabilityReferences.items.properties, true);
     assert.deepEqual(remove.properties.pointer.enum, ["/requiredCapabilityReferences/0"]);
     assert.deepEqual(remove.properties.remove.enum, [true]);
   }
@@ -73,14 +113,14 @@ test("normalized duplicate deliveries and the mistaken method are corrected toge
   t.after(() => database.close());
   let calls = 0;
   const taskIntent = { deliverables: [{ purpose: "分析报告", format: "docx" }, ...file.deliverables] };
-  const service = new RunService({ database, skills: new SkillService(database),
+  const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database),
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       calls++;
       const args = calls === 1 ? { ...selection, taskIntent, requiredCapabilityReferences: [source] }
         : { edits: ["/taskIntent/deliverables/1", "/requiredCapabilityReferences/0"].map(pointer => ({ pointer, remove: true })) };
       return { content: "", finishReason: "tool_calls", toolCalls: [{ id: String(calls), name: request.tools[0].name, arguments: args }] };
     } }),
-    plannerFactory: () => ({ plan: async task => {
+    compiledPlan: () => ({ plan: async task => {
       assert.equal(Object.keys(task.canonicalState.targets).length, 1);
       assert.deepEqual(task.canonicalState.intent.requiredToolSourceIds, []);
       throw new AppError("PLANNING_ERROR", "verified single report", 422);
@@ -103,9 +143,9 @@ test("a user-mandated unavailable source remains mandatory even when a namesake 
   const instructionQuote = "必须通过 docx 服务";
   const input = instructionQuote + "生成 docx 文件";
   let calls = 0;
-  const service = new RunService({ database, skills, modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => ({
+  const service = new RunService({ decisions: testDecisions, database, skills, modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => ({
     content: "", finishReason: "tool_calls", toolCalls: [++calls === 1
-      ? { id: "1", name: "resolve_conversation_turn", arguments: { ...selection, effectiveGoal: input, requiredCapabilityReferences: [{ ...source, kind: "skill" }] } }
+      ? { id: "1", name: conversationDecisionToolName(request), arguments: { ...selection, effectiveGoal: input, requiredCapabilityReferences: [{ ...source, kind: "skill" }] } }
       : { id: "2", name: "submit_conversation_turn_correction", arguments: {
           edits: [{ pointer: "/requiredCapabilityReferences/0", value: { ...source, instructionQuote } }],
         } }],
@@ -123,7 +163,7 @@ test("a confirmed method survives a later repair of the file entry", async t => 
   const instructionQuote = "使用 docx 服务";
   const input = instructionQuote + "创建 docx 文件";
   let calls = 0;
-  const service = new RunService({ database, skills: new SkillService(database),
+  const service = new RunService({ decisions: testDecisions, database, skills: new SkillService(database),
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       calls++;
       const args = calls === 1 ? { ...selection, effectiveGoal: input, requiredCapabilityReferences: [source],
@@ -137,6 +177,33 @@ test("a confirmed method survives a later repair of the file entry", async t => 
   assert.equal(calls, 3);
   const events = await service.events("owner", run.id);
   assert.deepEqual(events.find(e => e.type === "planning.capability.unavailable")?.data.missingCapabilities, [source]);
+});
+
+test("92b4f475: repeating the only format mention cannot establish a separate workflow instruction", () => {
+  const intent = resolveTaskIntent(file, "execute", goal).intent!;
+  const ref = { kind: "skill", reference: "docx" } as const;
+  for (const instructionQuote of ["docx 格式", goal, "文件，docx"]) {
+    assert.ok(methodGroundingDiagnostics([ref], intent, [goal], [], [{ ...ref, instructionQuote }])
+      .some(d => d.code === "METHOD_ROLE_CONFLICT"));
+  }
+  const instructionQuote = "必须使用 docx Skill";
+  assert.deepEqual(methodGroundingDiagnostics([ref], intent, [instructionQuote + " 生成 docx 格式"], [], [{ ...ref, instructionQuote }]), []);
+});
+
+test("one occurrence cannot authorize two decisions, regardless of name, language or role words", () => {
+  for (const [format, instructionQuote] of [["docx", "必须使用 docx Skill"], ["svg", "Employer svg"], ["md", "Use the md service"]]) {
+    const ref = { kind: "skill", reference: format } as const;
+    const proposal = { deliverables: [{ purpose: "report", format }] };
+    const intent = resolveTaskIntent(proposal, "execute", instructionQuote).intent!;
+    const confirmation = [{ ...ref, instructionQuote }];
+    const issues = methodGroundingDiagnostics([ref], intent, [instructionQuote], [], confirmation, proposal);
+    assert.deepEqual(issues.map(d => d.pointer), ["/taskIntent/deliverables/0", "/requiredCapabilityReferences/0"]);
+    const open = { deliverables: [{ purpose: "report", kind: intent.deliverables[0].kind, format: null }] };
+    const revised = resolveTaskIntent(open, "execute", instructionQuote).intent!;
+    assert.ok(revised);
+    assert.deepEqual(methodGroundingDiagnostics([ref], revised, [instructionQuote], [], confirmation, open), []);
+    assert.deepEqual(methodGroundingDiagnostics([ref], intent, [instructionQuote + " / " + format], [], confirmation, proposal), []);
+  }
 });
 
 test("an encoding proposed only as a method can be moved back to the file in one edit", () => {
@@ -179,3 +246,33 @@ test("grounding uses canonical format families, the selected goal and exact acce
     }
   }
 });
+
+for (const [subject, repair] of [["季度检测报告", false], ["月度设备报告", true]] as const) {
+  test("An open-format family is one user obligation, independent of workflow members: " + subject, async t => {
+    const database = new AppDatabase(":memory:");
+    t.after(() => database.close());
+    const input = "生成甲机构的" + subject;
+    const goal = input + "（汇总）";
+    const file = { purpose: subject, kind: "document", format: null };
+    let calls = 0;
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database),
+      modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+        calls++;
+        if (calls === 2) assert.doesNotMatch(JSON.stringify(request.tools), /\/effectiveGoal/);
+        const args = calls === 1 ? { mode: "execute", effectiveGoal: goal, taskIntent: { deliverables: [
+          repair ? { ...file, format: "docx", expectedArtifactCount: 3, purpose: subject + "和两个附表" } : file] } }
+          : { edits: [{ pointer: "/taskIntent/deliverables/0", value: file }] };
+        return { content: "", finishReason: "tool_calls", toolCalls: [{ id: String(calls), name: request.tools[0].name, arguments: args }] };
+      } }),
+      compiledPlan: () => ({ plan: async task => {
+        const targets = Object.values(task.canonicalState.targets);
+        assert.deepEqual(targets.map(t => [t.expectedCount, t.format]), [[1, undefined]]);
+        assert.equal(task.canonicalState.intent.turnResolution?.effectiveGoal, goal);
+        throw new AppError("PLANNING_ERROR", "verified family", 422);
+      } }),
+    });
+    t.after(() => service.closeRunEvents());
+    await assert.rejects(service.executeConversation("owner", input), /verified family/);
+    assert.equal(calls, repair ? 2 : 1);
+  });
+}

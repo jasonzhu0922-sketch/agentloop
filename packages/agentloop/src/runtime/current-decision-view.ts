@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { currentCanonicalGapsForStep } from "./current-canonical-context.ts";
 import { projectEvidenceDecisionForPrompt } from "./evidence-decision-projection.ts";
+import { remainingFileWork } from "./candidate-deliveries.ts";
 import { observationFact } from "./observation-identity.ts";
 import { canonicalGapRepairAttempts, canonicalRunStateRef, type CanonicalRunState, type CanonicalRunStateRef, type CanonicalGoalGap } from "./canonical-run-state.ts";
 import type { ContentReference } from "./content-reference.ts";
@@ -11,7 +12,7 @@ import type { WorkProductObservationState } from "./work-product-observations.ts
 import type { WorkProductSemantics } from "./work-product-semantics.ts";
 import type { WorkProductDeliveryTarget } from "./work-product-semantics.ts";
 import { parseJsonRecord } from "./tool-result-evidence.ts";
-import { selectedTurnResults, unreadRuntimeResultRefs, type RuntimeResultBinding, type RuntimeResultRef } from "./runtime-result.ts";
+import { unreadRuntimeResultRefs, type RuntimeResultBinding, type RuntimeResultRef } from "./runtime-result.ts";
 
 /**
  * A snapshot of the authoritative Run at a decision boundary. The caller
@@ -129,6 +130,8 @@ export interface CurrentDecisionView {
   readonly currentGap: {
     readonly unreadResultRefs: readonly RuntimeResultRef[];
     readonly unboundDeliveryTargetIds: readonly string[];
+    /** Derived per instance. This does not grant tools or change assessment eligibility. */
+    readonly fileWork?: readonly Pick<ReturnType<typeof remainingFileWork>[number], "targetId" | "action">[];
     /** Open assessed gaps owned by this Step or its canonical repair scope. */
     readonly assessmentGaps: readonly CanonicalGoalGap[];
     /** These gaps already have an admitted replacement scope executing this Step. */
@@ -231,6 +234,11 @@ export function deriveCurrentDecisionView(input: {
   const unboundDeliveryTargetIds = (input.workProducts?.admittedDeliveryTargets ?? [])
     .filter((target) => !deliveryTargets.some((binding) => binding.targetId === target.targetId && binding.versionId.length > 0))
     .map((target) => target.targetId).sort();
+  const fileWork = input.workProducts && input.artifactRegistrationAvailable
+    ? remainingFileWork(input.workProducts.admittedDeliveryTargets ?? [],
+      input.workProducts.semantics.deliveryTargets ?? [], input.workProducts.observations)
+      .map(({ targetId, action }) => ({ targetId, action }))
+    : [];
   const productWriters = new Set([
     ...(input.toolEvidence ?? []).filter(item => ["computer_write_file", "computer_patch_file", "register_artifacts"].includes(item.toolName)
       && !item.isError && item.operationStatus === "succeeded").map(item => item.toolCallId),
@@ -276,10 +284,8 @@ export function deriveCurrentDecisionView(input: {
     && (gap.repairScopeStepIds ?? [gap.stepId]).includes(basis.stepId)
     && (stepStatus === "pending" || stepStatus === "running")).map((gap) => gap.id);
   const awaitingDecision = assessmentGaps.filter((gap) => !repairInProgressGapIds.includes(gap.id));
-  const turn = state?.intent.turnResolution;
   const prepared = currentBoundResults(input.runId, input.context, contract.resultBindings);
-  const unreadResultRefs = unreadRuntimeResultRefs(contract.resultBindings, input.toolEvidence ?? [],
-    turn?.mode === "reply" ? selectedTurnResults(turn) : [])
+  const unreadResultRefs = unreadRuntimeResultRefs(contract.resultBindings, input.toolEvidence ?? [])
     .filter(ref => !prepared || !prepared.entries.some(entry => entry.result.resultId === ref.resultId && entry.integrity === "verified"));
   const blockedBy: CandidateReadiness["blockedBy"][number][] = [];
   const receiptBlockers = evidence?.evidenceDecision?.assessmentBlockers;
@@ -309,6 +315,7 @@ export function deriveCurrentDecisionView(input: {
     currentGap: {
       unreadResultRefs,
       unboundDeliveryTargetIds,
+      ...(fileWork.length ? { fileWork } : {}),
       assessmentGaps,
       repairInProgressGapIds,
       receipts: {
@@ -321,7 +328,7 @@ export function deriveCurrentDecisionView(input: {
   };
 }
 
-export const CURRENT_DECISION_VIEW_INSTRUCTION = "Compare currentGap and actual receipts with the user requirements. Read unreadResultRefs with read_result(resultId) before synthesis; metadata and drafts are not Result content. Receipts establish operations, not answer coverage. Only Assessment closes assessmentGaps. For repairInProgressGapIds, execute the current admitted completionBoundary rather than repeating plan revision or doing downstream work. Reuse sufficient evidence; acquire only missing facts. Reuse matching registration receipts. For unregistered files select the intended versions with register_artifacts. Registration does not establish business correctness. When submit_step_candidate supports deliveries, select only admitted file targets with artifactRefs copied from registration receipts. Conversation targets require the requested result in output, not a file-target mapping or registration summary. Repair missing associations in that candidate, reusing the files. Legacy target selection remains compatible. File presence alone is not delivery intent. Tools remain within the Run grant. Historical/unbound diagnostics are audit evidence, not current blockers or proof that a current file is faulty.";
+export const CURRENT_DECISION_VIEW_INSTRUCTION = "Compare currentGap and actual receipts with the user requirements. Read unreadResultRefs with read_result(resultId) before synthesis; metadata and drafts are not Result content. Receipts establish operations, not answer coverage. Only Assessment closes assessmentGaps. For repairInProgressGapIds, execute the current admitted completionBoundary rather than repeating plan revision or doing downstream work. Reuse sufficient evidence; acquire only missing facts. Reuse matching registration receipts. For unregistered files select the intended versions with register_artifacts. Registration does not establish business correctness. When submit_step_candidate supports deliveries, select only admitted file targets with artifactRefs copied from registration receipts. Conversation targets require the requested result in output, not a file-target mapping or registration summary. Use fileWork to address missing files, registrations or selections within current permissions. File presence alone is not delivery intent. Tools remain within the Run grant. Historical/unbound diagnostics are audit evidence, not current blockers or proof that a current file is faulty.";
 
 export function projectCurrentDecisionView(view: CurrentDecisionView): CurrentDecisionViewProjection {
   const boundPaths = new Set(view.workProducts.deliveryTargets.map(binding => binding.path));
@@ -406,7 +413,7 @@ export function deliveryTargetView(
   const admitted = facts.admittedDeliveryTargets ?? (stepId === undefined ? [] : (canonicalState?.steps[stepId]?.targetIds ?? [])
     .flatMap((targetId) => {
       const target = canonicalState?.targets[targetId];
-      return target === undefined ? [] : [{
+      return target?.surface !== "workspace_artifact" ? [] : [{
         targetId: target.targetId,
         deliveryTargetId: target.targetId,
         purpose: target.purpose,

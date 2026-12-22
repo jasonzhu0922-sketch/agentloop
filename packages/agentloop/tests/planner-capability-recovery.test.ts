@@ -1,8 +1,9 @@
+import { testPlanner } from "./fixtures/in-memory-decisions.ts";
 import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
 import { registeredTestTools } from "./registered-runtime-tools.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { compilePlanDraft, ModelPlanner } from "../src/planning/planner.ts";
+import { compilePlanDraft, GraphDecisionRuntime } from "../src/planning/planner.ts";
 import { contextSourcesForSections } from "../src/runtime/context-presentation.ts";
 import type { ConversationTurnResolution, PlanProposal, PlanningCapability, PlanningToolSummary, TaskSpec } from "../src/planning/contracts.ts";
 import type { ModelAdapter, ModelInvocation, ModelResponse } from "../src/runtime/contracts.ts";
@@ -28,7 +29,7 @@ const tools: readonly PlanningToolSummary[] = [
       }], source: {
       id: "data-asset",
       transport: "mcp",
-      
+
     },
   },
   { capabilities: builtinToolCapabilities("runtime_result_json_materialization"),  name: "materialize_result_json", description: "Materialize an authorized JSON Result." },
@@ -71,7 +72,7 @@ test("Planner selects source and materialization once without requiring aggregat
     understanding: understandTask({ objective: goal, toolNames: tools.map(tool => tool.name) }) }), availableSkills: [],
     availableToolNames: tools.map(tool => tool.name), availableTools: tools,
     availableCapabilities: [sourceCapability, materializationCapability, coverageCapability] };
-  const proposal = await new ModelPlanner({ limits: { contextWindowTokens: 40000, maxOutputTokens: 4096 }, complete: async request => {
+  const proposal = await new GraphDecisionRuntime(testPlanner, { limits: { contextWindowTokens: 40000, maxOutputTokens: 4096 }, complete: async request => {
     calls++;
     assert.ok(contextSourcesForSections(request.runtimeContext?.promptSections?.sections).length > 0);
     return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "distribution", name: "submit_outcome_plan", arguments: {
@@ -117,7 +118,7 @@ test("Planner rejects the removed derived aggregation evidence kind", async () =
   };
 
   await assert.rejects(
-    new ModelPlanner(model, { maxPlanningTurns: 1 }).plan(task),
+    new GraphDecisionRuntime(testPlanner, model, { maxPlanningTurns: 1 }).plan(task),
     /receipt|derived_aggregation/,
   );
 });
@@ -175,7 +176,7 @@ test("Planner repairs an uploaded table capability mistakenly bound as a Skill a
     availableTools: toolsForRun, availableCapabilities, sources: [source] };
   const events: { type: string; data: Readonly<Record<string, unknown>> }[] = [];
   let proposal: PlanProposal;
-  try { proposal = await new ModelPlanner(model, { maxPlanningTurns: 3 }).plan(task, undefined, event => { events.push(event); }); }
+  try { proposal = await new GraphDecisionRuntime(testPlanner, model, { maxPlanningTurns: 3 }).plan(task, undefined, event => { events.push(event); }); }
   catch (error) { assert.fail(`${(error as Error).message}\n${JSON.stringify(events.filter(event => ["planning.draft.rejected", "planning.repair.decided", "planning.outcome_plan.submitted", "planning.contract_failed"].includes(event.type)).map(event => ({ type: event.type, data: { ...event.data, privatePlanDraft: undefined } })))}`); }
   assert.equal(invocations.length, 2);
   assert.equal(proposal.steps[0]!.requiredCapabilities.includes("uploaded_table_extraction"), true);
@@ -198,7 +199,7 @@ test("v2 source-grounding repair targets the execution method alone and uses an 
   const sourceTool: PlanningToolSummary = { name: "mcp_baowu_learning_query", description: "Query the current user's learning records.", capabilities: [{ id: "learning.query", category: "learning_query", label: "Query learning records",
       producesEvidenceKinds: ["source_summary"], sourceKinds: ["database"] }], source: {
     id: "baowu-learning-query", displayName: "宝武学习问数", transport: "mcp",
-    
+
   } };
   const availableTools = [sourceTool];
   const availableCapabilities = planningCapabilitiesFromTools(availableTools);
@@ -225,7 +226,7 @@ test("v2 source-grounding repair targets the execution method alone and uses an 
   } };
   const task: TaskSpec = { runId, canonicalState, availableSkills: [], availableToolNames: availableTools.map(tool => tool.name), availableTools, availableCapabilities };
   const events: { type: string; data: Readonly<Record<string, unknown>> }[] = [];
-  const proposal = await new ModelPlanner(model, { maxPlanningTurns: 3 }).plan(task, undefined, event => { events.push(event); });
+  const proposal = await new GraphDecisionRuntime(testPlanner, model, { maxPlanningTurns: 3 }).plan(task, undefined, event => { events.push(event); });
   assert.equal(invocations.length, 2);
   assert.deepEqual(proposal.steps[0]!.requiredCapabilities, [capabilityId]);
   const plan = admitPlan({ runId, canonicalState, proposal, availableSkills: [], availableToolNames: new Set(task.availableToolNames), availableTools, availableCapabilities });
@@ -242,7 +243,7 @@ test("v2 source repair compiles minimum provenance when an explicitly required M
   const canonicalState = createCanonicalRunState({ runId, userInput: goal,
     understanding: understandTask({ objective: goal, evidenceDemand: "lookup_lite", resolvedTaskIntent: intent }), requiredToolSourceIds: [sourceId] });
   const sourceTool: PlanningToolSummary = { name: "mcp_baowu_ask_nl2sql_ask", description: "Ask the authorized Baowu question service.", capabilities: [], source: {
-    id: sourceId, displayName: "宝武问数", transport: "mcp", 
+    id: sourceId, displayName: "宝武问数", transport: "mcp",
   } };
   const availableTools = [sourceTool];
   const availableCapabilities = planningCapabilitiesFromTools(availableTools);
@@ -262,7 +263,7 @@ test("v2 source repair compiles minimum provenance when an explicitly required M
     } }] };
   } };
   const task: TaskSpec = { runId, canonicalState, availableSkills: [], availableToolNames: availableTools.map(tool => tool.name), availableTools, availableCapabilities };
-  const proposal = await new ModelPlanner(model, { maxPlanningTurns: 3 }).plan(task);
+  const proposal = await new GraphDecisionRuntime(testPlanner, model, { maxPlanningTurns: 3 }).plan(task);
   assert.equal(invocations.length, 2);
   const plan = admitPlan({ runId, canonicalState, proposal, availableSkills: [], availableToolNames: new Set(task.availableToolNames), availableTools, availableCapabilities });
   assert.deepEqual(plan.steps[0]!.executionBinding.requiredToolSourceIds, [sourceId]);
@@ -311,9 +312,9 @@ test("a declared analysis workflow owns its source acquisition and passes first-
   assert.ok(analysis.agentLoop?.roles.includes("source_provider"));
   const goal = "用 data-analysis 分析 demo 场景下的2026 年 6 月份各区域的销售额分布";
   const turnResolution: ConversationTurnResolution = {
-    schema: "agentloop.conversationTurnResolution/v1", source: "model", mode: "execute", relation: "new_goal",
-    inputMode: "none", effectiveGoal: goal, evidenceDemand: "lookup_lite", memoryAction: "none", userConstraints: [],
-    evidenceStrategy: "lookup_lite", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, memoryIntents: [],
+    schema: "agentloop.conversationTurnResolution/v3", source: "model", mode: "execute", relation: "new_goal",
+     effectiveGoal: goal, evidenceDemand: "lookup_lite", memoryAction: "none", userConstraints: [],
+    evidenceStrategy: "lookup_lite", inputs: [], memoryIntents: [],
     requiredCapabilityReferences: [{ kind: "skill", reference: analysis.name }],
     taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "analysis", requiresExecution: true,
       deliverables: [{ targetId: "answer", purpose: goal, expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] },
@@ -330,7 +331,7 @@ test("a declared analysis workflow owns its source acquisition and passes first-
   const runId = "regional-sales-own-source";
   const canonicalState = createCanonicalRunState({ runId, userInput: goal, understanding, turnResolution, now: 1 });
   let calls = 0;
-  const proposal = await new ModelPlanner({
+  const proposal = await new GraphDecisionRuntime(testPlanner, {
     limits: { contextWindowTokens: 40000, maxOutputTokens: 4096 },
     async complete(request) {
       calls += 1;

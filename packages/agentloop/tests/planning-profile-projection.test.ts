@@ -1,7 +1,8 @@
+import { testPlanner } from "./fixtures/in-memory-decisions.ts";
 import { registeredTestTools } from "./registered-runtime-tools.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ModelPlanner } from "../src/planning/planner.ts";
+import { GraphDecisionRuntime } from "../src/planning/planner.ts";
 import { admitPlan } from "../src/planning/admission.ts";
 import type { TaskSpec } from "../src/planning/contracts.ts";
 import type { ModelInvocation, ModelResponse } from "../src/runtime/contracts.ts";
@@ -51,7 +52,7 @@ for (const ids of [[], ["data_analysis"], ["data_analysis", "source_acquisition"
       const before = JSON.stringify(task);
       let calls = 0;
       let eventProfile: unknown;
-      const proposal = await new ModelPlanner({ limits: { contextWindowTokens: 40_000, maxOutputTokens: 4096 },
+      const proposal = await new GraphDecisionRuntime(testPlanner, { limits: { contextWindowTokens: 40_000, maxOutputTokens: 4096 },
         async complete(request) {
           calls++;
           const c = context(request);
@@ -86,14 +87,12 @@ for (const ids of [[], ["data_analysis"], ["data_analysis", "source_acquisition"
   }
 }
 
-test("planning contract retry and restored input preserve authority, exact history and the same profile", async () => {
+test("planning retries and restored input keep current authority and profile without replaying unbound answers", async () => {
   const original = fixture(["data_analysis", "source_acquisition"], true);
   const amendment = "Only cover the accepted scope; do not publish.";
   const canonicalState = amendCanonicalIntent(original.canonicalState, { messageId: "steer", seq: 1, text: amendment,
     explanation: "The user narrows the scope.", understanding: original.canonicalState.intent.understanding }, 2);
   const task: TaskSpec = { ...original, canonicalState,
-    conversationHistory: [{ role: "user", content: "Historical request with exact wording." },
-      { role: "assistant", content: "Unverified historical hypothesis." }],
     userAuthority: buildUserAuthorityContext({ userInput: canonicalState.intent.userInput, intent: canonicalState.intent,
       humanLoopAnswers: [{ responseId: "response", requestId: "question", requestRevision: 1, createdAt: 2, eventSeq: 1,
         question: { kind: "input", title: "Scope", prompt: "Which scope?", responseType: "form",
@@ -104,7 +103,7 @@ test("planning contract retry and restored input preserve authority, exact histo
   let referenceProfile: unknown;
   for (const input of [task, JSON.parse(before) as TaskSpec]) {
     let calls = 0;
-    const proposal = await new ModelPlanner({ limits: { contextWindowTokens: 40_000, maxOutputTokens: 4096 },
+    const proposal = await new GraphDecisionRuntime(testPlanner, { limits: { contextWindowTokens: 40_000, maxOutputTokens: 4096 },
       async complete(request) {
         calls++;
         const c = context(request);
@@ -114,8 +113,7 @@ test("planning contract retry and restored input preserve authority, exact histo
         assert.equal(c.canonicalRunState.intent.id, task.canonicalState.intent.id);
         assert.equal(c.canonicalRunState.intent.revision, task.canonicalState.intent.revision);
         assert.deepEqual(c.canonicalRunState.intent.turnResolution, task.canonicalState.intent.turnResolution);
-        assert.deepEqual(request.messages.slice(0, 2), task.conversationHistory);
-        assert.equal(request.messages[2]!.content, canonicalState.intent.userInput);
+        assert.deepEqual(request.messages, [{ role: "user", content: canonicalState.intent.userInput }]);
         assert.doesNotMatch(request.runtimeContext!.content, /<dynamic_prompt_context/);
         assert.equal(Object.hasOwn(c, "operationProfiles"), false);
         if (referenceProfile === undefined) referenceProfile = c.taskProfile;

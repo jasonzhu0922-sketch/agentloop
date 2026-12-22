@@ -1,3 +1,6 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -125,8 +128,8 @@ test("complete Run, Action results, events, Plan and terminal answer restore wit
   const directory = await mkdtemp(join(tmpdir(), "runtime-state-run-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   let modelCalls = 0;
-  const runs = new RunService({ database, skills: new SkillService(database), workspaceRoot: directory,
-    plannerFactory: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: directory,
+    compiledPlan: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => { modelCalls++; return { content: "Confirmed answer.", finishReason: "stop", toolCalls: [] }; } }),
   });
   const run = await runs.start("owner", "Answer the question");
@@ -137,7 +140,7 @@ test("complete Run, Action results, events, Plan and terminal answer restore wit
   assert.ok(events.some(event => event.type === "run.completed"));
   const recoveredConnection = await RuntimeStateConnection.open(store);
   const recovered = await AppDatabase.open({ connection: recoveredConnection });
-  const restored = new RunService({ database: recovered, skills: new SkillService(recovered), workspaceRoot: directory });
+  const restored = new RunService({ decisions: testDecisions, database: recovered, skills: new SkillService(recovered), workspaceRoot: directory });
   assert.equal((await restored.get("owner", run.id)).status, "completed");
   assert.deepEqual(await restored.eventsAfter("owner", run.id, 0), events);
   assert.equal((await recovered.prepare("SELECT status FROM run_outcomes WHERE run_id=?").get(run.id) as any).status, "completed");

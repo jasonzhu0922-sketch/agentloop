@@ -1,6 +1,6 @@
 import { validResultAssessment, type ResultAssessmentDefinition } from "./result-assessment.ts";
 import { createHash, randomUUID } from "node:crypto";
-import type { ExecutionPlan, PlanStep } from "../planning/contracts.ts";
+import type { ExecutionPlan, PlanStep, TurnInput } from "../planning/contracts.ts";
 import type { AgentLoopToolEvidence } from "./contracts.ts";
 import { parseEffectiveTemporalContext, type EffectiveTemporalContext } from "./runtime-clock.ts";
 
@@ -8,6 +8,7 @@ export type RuntimeResultKind = "tool" | "step" | "run";
 
 export type RuntimeResultBindingRelation =
   | "dependency"
+  | "new_goal"
   | "continue_prior"
   | "refine_prior"
   | "correct_prior"
@@ -18,7 +19,8 @@ export interface RuntimeResultRef {
   readonly resultId: string;
 }
 
-export const RUNTIME_RESULT_ID_PATTERN = "^rr_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
+import { RUNTIME_RESULT_ID_PATTERN } from "./result-id.ts";
+export { RUNTIME_RESULT_ID_PATTERN } from "./result-id.ts";
 const RUNTIME_RESULT_ID_REGEX = new RegExp(RUNTIME_RESULT_ID_PATTERN, "u");
 
 export function isRuntimeResultId(value: unknown): value is string {
@@ -30,6 +32,7 @@ export interface RuntimeResultBinding {
   readonly schema: "agentloop.resultBinding/v1";
   readonly result: RuntimeResultRef;
   readonly relation: RuntimeResultBindingRelation;
+  readonly payloadSha256?: string;
 }
 
 /** The same admitted inputs are used by Context, execution and Result publication. */
@@ -37,26 +40,27 @@ export function runtimeResultBindingsForStep(
   plan: Pick<ExecutionPlan, "resultBindings" | "steps">,
   step: Pick<PlanStep, "dependencies"> & Partial<Pick<PlanStep, "executionBinding">>,
 ): readonly RuntimeResultBinding[] {
-  const bindings: RuntimeResultBinding[] = [...(plan.resultBindings ?? []),
-    ...(step.executionBinding?.inputResultRefs ?? []).map(result => ({ schema: "agentloop.resultBinding/v1" as const, result, relation: "dependency" as const })),
-    ...step.dependencies.flatMap(id => {
-    const result = plan.steps.find(candidate => candidate.id === id)?.evidence?.publishedResult;
-    return result === undefined ? [] : [{ schema: "agentloop.resultBinding/v1" as const, result: result.ref, relation: "dependency" as const }];
-  })];
-  const seen = new Set<string>();
-  return bindings.filter(binding => {
-    const identity = `${binding.relation}:${binding.result.resultId}`;
-    if (seen.has(identity)) return false;
-    seen.add(identity);
-    return true;
-  });
+  // Only admitted consumption edges introduce inputs. Plan membership supplies
+  // provenance for a selected ref, never an edge to every leaf.
+  const origins = new Map((plan.resultBindings ?? []).map(binding => [binding.result.resultId, binding]));
+  const consumed = new Map<string, RuntimeResultBinding>();
+  const add = (ref: RuntimeResultRef) => {
+    if (consumed.has(ref.resultId)) return;
+    consumed.set(ref.resultId, origins.get(ref.resultId) ??
+      { schema: "agentloop.resultBinding/v1", result: ref, relation: "dependency" });
+  };
+  for (const ref of step.executionBinding?.inputResultRefs ?? []) add(ref);
+  for (const id of step.dependencies) {
+    const result = plan.steps.find(s => s.id === id && s.retiredAt === undefined && s.status === "completed")?.evidence?.publishedResult;
+    if (result?.publication.status === "published") add(result.ref);
+  }
+  return [...consumed.values()];
 }
 
-/** Step dependencies and explicitly selected inputs must be observed. Other Plan bindings remain available context. */
+/** All entries in the Step projection are mandatory, regardless of the originating turn relation. */
 export function unreadRuntimeResultRefs(
   bindings: readonly RuntimeResultBinding[],
   evidence: readonly AgentLoopToolEvidence[],
-  selectedInputs: readonly RuntimeResultRef[] = [],
 ): readonly RuntimeResultRef[] {
   const coverage = new Map<string, { total: number; windows: { start: number; end: number }[] }>();
   for (const call of evidence) {
@@ -84,7 +88,7 @@ export function unreadRuntimeResultRefs(
     }
     return end === entry.total;
   }).map(([id]) => id));
-  const required = [...selectedInputs, ...bindings.filter(binding => binding.relation === "dependency").map(binding => binding.result)];
+  const required = bindings.map(binding => binding.result);
   return [...new Map(required.filter(ref => !consumed.has(ref.resultId)).map(ref => [ref.resultId, ref])).values()];
 }
 
@@ -97,7 +101,9 @@ export function parseRuntimeResultBinding(value: unknown): RuntimeResultBinding 
     || result === undefined
     || !isRuntimeResultBindingRelation(record.relation)
   ) return undefined;
-  return { schema: "agentloop.resultBinding/v1", result, relation: record.relation };
+  const hash = record.payloadSha256;
+  if (hash !== undefined && (typeof hash !== "string" || !/^[a-f0-9]{64}$/.test(hash))) return;
+  return { schema: "agentloop.resultBinding/v1", result, relation: record.relation, ...(hash && { payloadSha256: hash }) };
 }
 
 /** Merge independently derived inputs without adding the same binding twice.
@@ -174,44 +180,19 @@ export interface RuntimeResultCard {
 }
 
 /** Preserve peer inputs without giving the first entry special authority. */
-export function selectedTurnResults(turn?: { readonly targetResult?: RuntimeResultRef; readonly comparisonResults?: readonly RuntimeResultRef[] }): readonly RuntimeResultRef[] {
-  return turn?.comparisonResults ?? (turn?.targetResult ? [turn.targetResult] : []);
+export function selectedTurnResults(turn?: { readonly inputs: readonly TurnInput[] }): readonly RuntimeResultRef[] {
+  return turn?.inputs.flatMap(item => item.kind === "result" ? [item.result] : []) ?? [];
 }
 
-/** A failed Run may still supply several published Step Results for a pure continuation. */
+/** Requirements can continue without consuming any content. An independent task may consume a prior result. */
 export function runtimeResultBindingsForConversationTurn(input: {
-  readonly resolution?: {
-    readonly relation: RuntimeResultBindingRelation | "new_goal";
-    readonly inputMode: string;
-    readonly targetRunId?: string;
-    readonly targetResult?: RuntimeResultRef;
-    readonly comparisonResults?: readonly RuntimeResultRef[];
-  };
-  readonly resultCards?: readonly RuntimeResultCard[];
+  readonly resolution?: { readonly relation: RuntimeResultBindingRelation; readonly inputs: readonly TurnInput[] };
 }): readonly RuntimeResultBinding[] {
   const resolution = input.resolution;
-  if (resolution === undefined || resolution.relation === "new_goal") return [];
-  const selected = selectedTurnResults(resolution);
-  const relation = resolution.relation;
-  if (selected.length) return selected.map(result => ({ schema: "agentloop.resultBinding/v1", result, relation }));
-  if (
-    resolution.relation !== "continue_prior"
-    || resolution.inputMode === "refresh_sources"
-    || resolution.targetRunId === undefined
-  ) return [];
-  const seen = new Set<string>();
-  return (input.resultCards ?? [])
-    .filter((card) => card.producer.runId === resolution.targetRunId)
-    .filter((card) => {
-      if (seen.has(card.result.resultId)) return false;
-      seen.add(card.result.resultId);
-      return true;
-    })
-    .map((card) => ({
-      schema: "agentloop.resultBinding/v1" as const,
-      result: card.result,
-      relation: "continue_prior" as const,
-    }));
+  return resolution?.inputs.flatMap(item => item.kind === "result" ? [{
+    schema: "agentloop.resultBinding/v1" as const, result: item.result, relation: resolution.relation,
+    ...(item.payloadSha256 && { payloadSha256: item.payloadSha256 }),
+  }] : []) ?? [];
 }
 
 /** A compact execution-context entry that preserves the same Result identity. */
@@ -429,6 +410,7 @@ function optionalStrings(record: Record<string, unknown>, keys: readonly string[
 
 function isRuntimeResultBindingRelation(value: unknown): value is RuntimeResultBindingRelation {
   return value === "dependency"
+    || value === "new_goal"
     || value === "continue_prior"
     || value === "refine_prior"
     || value === "correct_prior"

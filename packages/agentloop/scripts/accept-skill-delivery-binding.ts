@@ -1,3 +1,6 @@
+import { OPEN_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { createDefaultPlanner } from "@zhujun/agentloop-planner-default";
+import { createDefaultResolver } from "@zhujun/agentloop-resolver-default";
 /** Isolated real-model + live Report Skill acceptance. Never modifies the host application's installation or DB.
  * node packages/agentloop/scripts/accept-skill-delivery-binding.ts <report-agent-root> <output-directory> [model-key ...]
  */
@@ -41,8 +44,8 @@ for (const [index, modelKey] of (keys.length ? keys : ["model-286c245e", "model-
       return (realModel[method] as Function).call(realModel, request, ...args);
     };
   }
-  const runs = new RunService({ database, skills, workspaceRoot: join(directory, "workspace"),
-    planningDraftProtocol: "v2", modelFactory: () => model, defaultModelKey: modelKey, maxSteps: 12, maxRounds: 2,
+  const runs = new RunService({ decisions: { resolver: createDefaultResolver(), planner: createDefaultPlanner(), workPolicy: OPEN_WORK_POLICY }, database, skills, workspaceRoot: join(directory, "workspace"),
+    modelFactory: () => model, defaultModelKey: modelKey, maxSteps: 12, maxRounds: 2,
     timeZone: "Asia/Shanghai", computerExecutableAliases: { python3: join(root, ".venv/bin/python") },
     computerCommandEnvironment: { PYTHONDONTWRITEBYTECODE: "1", PYTHONPATH: join(root, "python"), REPORT_AGENT_CONNECTOR_CONFIG: join(root, "config/connectors.json") },
     systemPrompt: "你是报告助手。按用户给出的账套与期间调用所选 Skill 的固定动作取数并交付 DOCX。先 load_skill，使用声明的动作工具，不重建命令。正式输出按 action 的 deliveryOutputs 契约，用 deliveryBindings 选择当前准入 targetId 和 outputId；Runtime 在成功执行后绑定真实版本，无需 work_product_progress。生成成功后不要重复生成。独立验收后给出简短真实结论，保留视觉渲染不可用等真实限制。只有 dataMode=mock 时才称模拟数据。",

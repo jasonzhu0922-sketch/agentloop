@@ -25,6 +25,7 @@ export async function revalidateDelegatedSkillAction(context: ToolExecutionConte
 }
 
 export interface ToolExecutionContext {
+  readonly readOriginalText?: (offset: number, limit: number, id: string) => Promise<{ path: string; sha256: string; content: string }>;
   /** Current kernel-owned snapshot at dispatch; never decoded from tool arguments. */
   readonly temporalContext?: import("../runtime/runtime-clock.ts").EffectiveTemporalContext;
   /** Host guard at the trusted adapter's captured input boundary. No effect or replay permission. */
@@ -109,6 +110,9 @@ export interface RuntimeTool<TInput = unknown> extends Pick<ModelToolDefinition,
   /** Can construct a new artifact from supplied content without an existing file. */
   readonly createsArtifactsFromContent?: boolean;
   /** Result content for semantic assessment. Preparation/context never becomes delivered data. */
+  /** Authoritative calendar lookup. Its successful JSON Result supplies
+   * definition: { expression, startInclusive, endExclusive, timeZone? } for the requested period. */
+  readonly providesTemporalDefinition?: true;
   readonly assessmentResult?: import("../runtime/result-assessment.ts").ToolResultAssessment;
   /** Host registration only; never supplied in model arguments. */
   readonly observation?: ToolObservationAdapter<TInput>;

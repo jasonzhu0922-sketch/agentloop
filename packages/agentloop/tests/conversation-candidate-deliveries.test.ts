@@ -1,3 +1,5 @@
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { conversationDecisionToolName } from "./runtime-test-helpers.ts";
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -21,8 +23,8 @@ for (const repair of [false, true]) test(`conversation result reaches assessment
   const database = new AppDatabase(join(root, 'runtime.sqlite'));
   let turns = 0, assessments = 0;
   try {
-    const runs = new RunService({ database, workspaceRoot: root, skills: new SkillService(database),
-      stepCandidateControl: true, assessmentMode: 'model', maxSteps: 6,
+    const runs = new RunService({ decisions: testDecisions, database, workspaceRoot: root, skills: new SkillService(database),
+      stepCandidateControl: true, assessmentMode: 'advisory', maxSteps: 6,
       assessorFactory: () => ({ assess: async input => {
         assessments++;
         assert.deepEqual(JSON.parse(input.evidence.candidateOutput), result);
@@ -32,9 +34,9 @@ for (const repair of [false, true]) test(`conversation result reaches assessment
         return approvingTestAssessor().assess(input);
       } }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
-        if (request.runId.startsWith('conversation-turn:')) return call('resolve_conversation_turn', {
-          mode: 'execute', relation: 'new_goal', inputMode: 'none', effectiveGoal: goal, evidenceStrategy: 'none',
-          sourceBinding: { mode: 'none', visibleDirectoryIds: [] }, userConstraints: [], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: ['computer_write_file', 'register_artifacts'].map(reference => ({ kind: 'tool', reference })),
+        if (request.runId.startsWith('conversation-turn:')) return call(conversationDecisionToolName(request), {
+          mode: 'execute', relation: 'new_goal', inputs: [], effectiveGoal: goal, evidenceStrategy: 'none',
+          userConstraints: [], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: ['computer_write_file', 'register_artifacts'].map(reference => ({ kind: 'tool', reference })),
           taskIntent: { deliverables: [], operation: 'answer' },
         });
         if (++turns === 1) return call('computer_write_file', { path: 'result.json', content: JSON.stringify(result) });

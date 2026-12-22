@@ -1,17 +1,20 @@
+import { testPlanner } from "./fixtures/in-memory-decisions.ts";
 import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ModelPlanner } from "../src/planning/planner.ts";
+import { GraphDecisionRuntime } from "../src/planning/planner.ts";
 import type { ModelAdapter, ModelResponse } from "../src/runtime/contracts.ts";
 import { beginCanonicalRound, bindCanonicalPlan, createCanonicalRunState, startCanonicalStep } from "../src/runtime/canonical-run-state.ts";
 import { understandTask } from "../src/runtime/task-intent.ts";
 import { compileGoalEvaluationContract, evaluateArtifactRequirement } from "../src/planning/evaluation-contract.ts";
 import { admitPlan } from "../src/planning/admission.ts";
 import { PlanRepository } from "../src/planning/plan-repository.ts";
-import { assessmentView, ModelStepAssessor } from "../src/planning/assessor.ts";
+import { assessmentView, ModelResultReviewer } from "../src/planning/assessor.ts";
 import { AppDatabase } from "../src/storage/database.ts";
 import { buildStepRuntimeContextSnapshot } from "../src/runtime/execution-context-policy.ts";
 import { buildTaskProfile } from "../src/runtime/dynamic-prompt.ts";
+
+const reviewRequest = { goal: "fixture", candidate: "answer", basis: "observation", attempt: 1 };
 
 function lookupFixture() {
   const runId = "run-fact-contract-repair";
@@ -42,12 +45,12 @@ function lookupFixture() {
 
 test("next Round binds result criterion provenance to the existing canonical intent without asking the model to copy its ID", async () => {
   const fixture = lookupFixture();
-  const firstProposal = await new ModelPlanner({ limits: { contextWindowTokens: 40_000, maxOutputTokens: 2_048 },
+  const firstProposal = await new GraphDecisionRuntime(testPlanner, { limits: { contextWindowTokens: 40_000, maxOutputTokens: 2_048 },
     complete: async () => fixture.response(fixture.fact) }).plan(fixture.task);
   const firstPlan = admitPlan({ ...fixture.task, proposal: firstProposal, availableToolNames: new Set(fixture.task.availableToolNames) });
   const canonicalState = beginCanonicalRound(bindCanonicalPlan(fixture.task.canonicalState, firstPlan, 2), 3);
   let calls = 0;
-  const planned = await new ModelPlanner({
+  const planned = await new GraphDecisionRuntime(testPlanner, {
     limits: { contextWindowTokens: 40_000, maxOutputTokens: 2_048 },
     async complete(request) {
       calls++;
@@ -78,7 +81,7 @@ test("an artifact edit with no factual lookup keeps its exact output requirement
         action: "modify", kind: "spreadsheet", format: "xlsx", surface: "workspace_artifact" }],
     } }),
   });
-  const proposal = await new ModelPlanner({
+  const proposal = await new GraphDecisionRuntime(testPlanner, {
     limits: { contextWindowTokens: 40_000, maxOutputTokens: 2_048 },
     async complete(request) {
       assert.doesNotMatch(request.systemPrompt, /requiredFacts/);
@@ -131,7 +134,7 @@ test("Planner does not turn an enumeration method into a blocking result criteri
     },
   };
 
-  const proposal = await new ModelPlanner(model).plan({
+  const proposal = await new GraphDecisionRuntime(testPlanner, model).plan({
     runId,
     canonicalState: createCanonicalRunState({
       runId,
@@ -154,7 +157,7 @@ test("a narrowed Plan objective cannot replace the original requested facts in c
   const runId = "run-original-goal-preservation";
   const objective = "示例公司的董事长是谁，总裁是谁？";
   const tools = [{ capabilities: builtinToolCapabilities("web_research"),  name: "webfetch", description: "Read a current public source" }];
-  const proposal = await new ModelPlanner({
+  const proposal = await new GraphDecisionRuntime(testPlanner, {
     limits: { contextWindowTokens: 40_000, maxOutputTokens: 2_048 },
     complete: async () => ({ content: "", finishReason: "tool_calls", toolCalls: [{
       id: "narrowed-source-plan", name: "submit_outcome_plan", arguments: {
@@ -197,7 +200,7 @@ test("requested facts survive model planning, persisted admission, execution and
     kind: "user_requirement" as const, targetIds: ["answer"],
     rationale: "The user explicitly requests the current holder of this role.",
   } }));
-  const proposal = await new ModelPlanner({
+  const proposal = await new GraphDecisionRuntime(testPlanner, {
     limits: { contextWindowTokens: 40_000, maxOutputTokens: 2_048 },
     complete: async (request) => {
       const schema = JSON.stringify(request.tools[0]?.inputSchema);
@@ -234,21 +237,18 @@ test("requested facts survive model planning, persisted admission, execution and
     let assessed = false;
     const assessmentInput = { runId, planId: plan.id, canonicalState: startCanonicalStep(bindCanonicalPlan(canonicalState, plan, 2), step.id, 3), step, skills: [], attempt: 1,
       evidence: { candidateOutput: "董事长张甲；登记总经理李乙，总裁尚未核实。", modelSteps: 1, toolCalls: [] } };
-    const assessment = await new ModelStepAssessor({
+    const assessment = await new ModelResultReviewer({
       limits: { contextWindowTokens: 40_000, maxOutputTokens: 2_048 },
       complete: async (request) => {
         for (const fact of facts) assert.ok(request.runtimeContext?.content.includes(fact.description));
         assessed = true;
-        return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "assess", name: "submit_assessment", arguments: {
-          criteria: (assessmentView(assessmentInput) as any).resultContext.semanticRequirements.map((criterion: { description: string }) => ({
-            satisfied: !criterion.description.includes("现任总裁的姓名"), rationale: "登记总经理不能证明现任总裁",
-            contractCheck: { status: "valid", rationale: "用户要求区分董事长与现任总裁。" } })),
-          feedback: "补查总裁的现任任免信息，保留已有董事长证据。", repairPrerequisite: "new_observation",
+        return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "assess", name: "submit_review", arguments: {
+          findings: [{ location: "总裁", observation: "登记总经理不能证明现任总裁", evidence: "登记信息", suggestion: "补查任免信息" }],
         } }] };
       },
-    }).assess(assessmentInput);
+    }).review(assessmentInput, reviewRequest);
     assert.equal(assessed, true);
-    assert.equal(assessment.approved, false);
+    assert.equal(assessment?.[0]?.location, "总裁");
   } finally {
     await database.close();
   }
@@ -257,7 +257,7 @@ test("requested facts survive model planning, persisted admission, execution and
 test("conversation criteria keep their semantic obligation without inventing a missing file verifier", async () => {
   const { task, response, fact } = lookupFixture();
   const checks = ["核对来源", "披露覆盖范围"];
-  const proposal = await new ModelPlanner({ limits: { contextWindowTokens: 40_000, maxOutputTokens: 2048 },
+  const proposal = await new GraphDecisionRuntime(testPlanner, { limits: { contextWindowTokens: 40_000, maxOutputTokens: 2048 },
     complete: async () => response({ ...fact, checks }) }).plan(task);
   const plan = admitPlan({ ...task, proposal, availableToolNames: new Set(task.availableToolNames) });
   const step = plan.steps[0]!;

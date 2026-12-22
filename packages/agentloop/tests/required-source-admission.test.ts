@@ -1,7 +1,8 @@
+import { testPlanner } from "./fixtures/in-memory-decisions.ts";
 import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ModelPlanner, compilePlanDraft } from "../src/planning/planner.ts";
+import { GraphDecisionRuntime, compilePlanDraft } from "../src/planning/planner.ts";
 import { admitPlan } from "../src/planning/admission.ts";
 import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
 import { understandTask } from "../src/runtime/task-intent.ts";
@@ -23,7 +24,7 @@ test("original generic API first draft admits once and binds only the canonical 
   const canonicalState = state(); let calls = 0;
   const task = { runId: canonicalState.runId, canonicalState, availableSkills: [], availableTools: tools,
     availableToolNames: tools.map(tool => tool.name), availableCapabilities: planningCapabilitiesFromTools(tools) };
-  const planner = new ModelPlanner({ limits: TEST_MODEL_LIMITS, async complete() {
+  const planner = new GraphDecisionRuntime(testPlanner, { limits: TEST_MODEL_LIMITS, async complete() {
     calls++;
     return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "first", name: "submit_outcome_plan", arguments: {
       schema: "agentloop.planDraft/v2", shape: "single_leaf", leaves: [{ key: "lookup", objective: goal,

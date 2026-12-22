@@ -1,3 +1,6 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import { registeredTestTools } from "./registered-runtime-tools.ts";
 import { readLoopStepFrame } from "./fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
@@ -122,8 +125,8 @@ for (const { repair, sequential } of [
     const writtenSteps = new Set<string>();
     let acceptedBefore: CanonicalDeliveryTarget | undefined;
     try {
-      const runs = new RunService({ database, workspaceRoot: root, skills: new SkillService(database), maxSteps: 5,
-        plannerFactory: () => ({ plan: async () => ({ goal, selectedSkillIds: [], steps: sequential ? [
+      const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, workspaceRoot: root, skills: new SkillService(database), maxSteps: 5,
+        compiledPlan: () => ({ plan: async () => ({ goal, selectedSkillIds: [], steps: sequential ? [
           { id: "figure-producer", objective: "Produce the HTML figure.", dependencies: [], skillIds: [],
             requiredCapabilities: fileCapabilities, targetIds: ["figure"],
             successCriteria: [{ id: "figure", description: "Deliver the requested figure.", source: "task" }] },
@@ -169,9 +172,8 @@ for (const { repair, sequential } of [
         } }),
         modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
           if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{
-            id: "resolve", name: "resolve_conversation_turn", arguments: { mode: "execute", relation: "new_goal", inputMode: "none",
-              effectiveGoal: goal, evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-              userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [], taskIntent: {
+            id: "resolve", name: "resolve_conversation_turn", arguments: { mode: "execute", relation: "new_goal", inputs: [],
+              effectiveGoal: goal, evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [], taskIntent: {
                 deliverables: [{ targetId: "figure", purpose: deliverables[0].purpose, kind: "html", format: "html" }], conversationOutputs: [deliverables[1].purpose],
               } },
           }] };
@@ -188,6 +190,9 @@ for (const { repair, sequential } of [
             writes += 1;
             return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `write-${stepId}`, name: "computer_write_file",
               arguments: { path: `${stepId}.html`, content: html, deliveryTargetId: "figure" } }] };
+          }
+          if (needsFile && !request.messages.some(message => message.role === "tool" && message.name === "register_artifacts" && message.content.includes(`${stepId}.html`))) {
+            return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `register-${stepId}`, name: "register_artifacts", arguments: { files: [{ path: `${stepId}.html` }] } }] };
           }
           return { content: stepId === "mixed" ? originalAnswer : repair === "figure" ? "The corrected figure is ready." : "The difference is 2; both observations are supplied by the user.",
             finishReason: "stop", toolCalls: [] };
@@ -248,8 +253,8 @@ test("Plan with one logical report delivers its execution-selected main file and
   const files = ["main.html", "attachment-one.html", "attachment-two.html"];
   let writes = 0, selected = false;
   try {
-    const runs = new RunService({ database, workspaceRoot: root, skills: new SkillService(database), maxSteps: 8,
-      plannerFactory: () => ({ plan: async () => ({ goal: "Deliver report with attachments", selectedSkillIds: [], steps: [{
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, workspaceRoot: root, skills: new SkillService(database), maxSteps: 8,
+      compiledPlan: () => ({ plan: async () => ({ goal: "Deliver report with attachments", selectedSkillIds: [], steps: [{
         id: "produce", objective: "Create the complete report with attachments", dependencies: [], skillIds: [],
         targetIds: ["report"], requiredCapabilities: fileCapabilities,
         successCriteria: [{ id: "content", description: "Report and attachments fulfill the request", source: "task" }],
@@ -261,9 +266,8 @@ test("Plan with one logical report delivers its execution-selected main file and
       } }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.tools[0]?.name === "resolve_conversation_turn") return { content: "", finishReason: "tool_calls", toolCalls: [{
-          id: "resolve-bundle", name: "resolve_conversation_turn", arguments: { mode: "execute", relation: "new_goal", inputMode: "none",
-            effectiveGoal: "Deliver the report and its complete supporting attachments", evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-            userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [], taskIntent: { operation: "create_artifact", deliverables: [{ targetId: "report", purpose: "Complete report", kind: "html", format: "html" }] } },
+          id: "resolve-bundle", name: "resolve_conversation_turn", arguments: { mode: "execute", relation: "new_goal", inputs: [],
+            effectiveGoal: "Deliver the report and its complete supporting attachments", evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [], taskIntent: { deliverables: [{ targetId: "report", purpose: "Complete report", kind: "html", format: "html" }] } },
         }] };
         if (writes < files.length) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `write-${writes}`, name: "computer_write_file",
           arguments: { path: files[writes++], content: html } }] };
@@ -273,6 +277,9 @@ test("Plan with one logical report delivers its execution-selected main file and
           const artifacts = files.map(path => ({ path, versionId: view.workProducts.currentObjects.find((object: any) => object.path === path).currentVersionId }));
           return { content: `<work_product_progress>${JSON.stringify({ updates: [{ kind: "delivery_target", targetId: "report", ...artifacts[0], artifacts }] })}</work_product_progress>`,
             finishReason: "tool_calls", toolCalls: [{ id: "verify-main", name: "verify_artifact_acceptance", arguments: { artifactPath: files[0] } }] };
+        }
+        if (!request.messages.some(message => message.role === "tool" && message.name === "register_artifacts")) {
+          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "register-bundle", name: "register_artifacts", arguments: { files: files.map(path => ({ path })) } }] };
         }
         return { content: "The report and its two attachments are ready.", finishReason: "stop", toolCalls: [] };
       } }),
@@ -287,6 +294,8 @@ test("Plan with one logical report delivers its execution-selected main file and
     const projected = await runs.processArtifacts("owner", run.id);
     assert.deepEqual(projected.filter(artifact => artifact.role === "final").map(artifact => artifact.path).sort(), [...files].sort());
     const events = await runs.events("owner", run.id);
-    assert.equal(events.filter(event => event.type === "tool.completed" && event.data.toolName === "verify_artifact_acceptance").length, 3);
+    assert.equal(events.filter(event => event.type === "tool.completed" && event.data.toolName === "verify_artifact_acceptance").length, 1);
+    const registration = events.find(event => event.type === "tool.completed" && event.data.toolName === "register_artifacts")!;
+    assert.equal(JSON.parse(String(registration.data.result)).artifacts.length, 3);
   } finally { database.close(); await rm(root, { recursive: true, force: true }); }
 });

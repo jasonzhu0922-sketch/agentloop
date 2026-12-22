@@ -1,3 +1,6 @@
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { fixturePlanner } from "../scripts/fixture-planner.ts";
+import { createDefaultResolver } from "@zhujun/agentloop-resolver-default";
 /** Real-model acceptance with isolated storage and explicit fault injection.
  * node packages/agentloop/scripts/accept-recovery-revision.ts <model-account> <output-directory>
  * Reads existing model configuration/secrets without modifying the source account.
@@ -13,7 +16,7 @@ import { modelProviderDefinition, modelServicePreset } from "../src/runtime/mode
 import { RunService } from "../src/runtime/run-service.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
 import { AppDatabase } from "../src/storage/database.ts";
-import { ModelStepAssessor } from "../src/planning/assessor.ts";
+import { AutoApprovedStepAssessor } from "../src/planning/assessor.ts";
 import { CanonicalRunStateRepository } from "../src/runtime/canonical-run-state-repository.ts";
 import type { ModelAdapter } from "../src/runtime/contracts.ts";
 
@@ -80,7 +83,7 @@ const report: Record<string, unknown> = { startedAt: new Date().toISOString(), m
   scope: "isolated Runtime with real recovery planning, independent revision assessment and repaired execution",
   faultInjection: ["Initial tool observation succeeds but initial candidate publishes only a status notice", "First real revision references an unavailable capability"],
   output, status: "running" };
-const runs = new RunService({ database, workspaceRoot: join(output, "workspace"), skills: new SkillService(database),
+const runs = new RunService({ decisions: { resolver: createDefaultResolver(), planner: fixturePlanner(["sample.read"]), workPolicy: HOST_WORK_POLICY }, database, workspaceRoot: join(output, "workspace"), skills: new SkillService(database),
   maxSteps: 12, modelFactory: () => model,
   tools: [{ name: "read_sample", description: "Read the single sample of units, unitPrice and receipt exactly once.",
     source: { id: "acceptance-sample", transport: "api", capabilities: [{ id: "sample.read", category: "source_acquisition",
@@ -92,13 +95,8 @@ const runs = new RunService({ database, workspaceRoot: join(output, "workspace")
       return { ...sample, evidenceReceipt: { schema: "agentloop.toolEvidenceReceipt/v1",
         evidenceKinds: { satisfied: ["source_summary"], caveated: [], failed: [] } } };
     } }],
-  plannerFactory: () => ({ plan: async task => ({ goal, selectedSkillIds: [], schema: "agentloop.outcomePlan/v2", shape: "single_leaf",
-    steps: [{ id: "seed", role: "deliver", objective: goal, dependencies: [], skillIds: [],
-      requiredCapabilities: ["sample.read", "conversation_delivery"],
-      targetIds: Object.keys(task.canonicalState.targets),
-      successCriteria: [{ id: "answer", description: "Give the units, unit price, calculated total and exact original receipt.", source: "task" }] }] }) }),
-  assessorFactory: adapter => ({ assess: async input => {
-    if (input.step.id !== "seed") return new ModelStepAssessor(adapter).assess(input);
+  assessorFactory: () => ({ assess: async input => {
+    if (input.step.id !== "seed") return new AutoApprovedStepAssessor().assess(input);
     return { id: randomUUID(), planId: input.planId, stepId: input.step.id, attempt: input.attempt,
       approved: false, criteria: input.step.successCriteria.map(criterion => ({ criterionId: criterion.id,
         satisfied: false, rationale: "The candidate says only 处理中 and publishes none of the observed values.", evidenceRefs: ["candidateOutput", "fixture-query"] })),

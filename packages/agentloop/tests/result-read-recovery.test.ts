@@ -1,3 +1,6 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
@@ -327,8 +330,8 @@ test("RunService routes stalled reads into existing review/recovery with exact d
   const root = await fs.mkdtemp(join(tmpdir(), "result-read-service-"));
   let ref: any, calls = 0, recoveries = 0;
   try {
-    const runs = new RunService({ database, workspaceRoot: root, skills: new SkillService(database), maxSteps: 15,
-      assessmentMode: "model", plannerFactory: singleStepTestPlanner,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, workspaceRoot: root, skills: new SkillService(database), maxSteps: 15,
+      assessmentMode: "advisory", compiledPlan: singleStepTestPlanner,
       tools: [{ name: "produce_saved", description: "Produce saved neutral receipt", inputSchema: { type: "object" }, effect: "read", executionMode: "serial", replaySafe: true,
         parse: x => x, execute: async () => ({ content: [{ marker: "short", body: "long exact content".repeat(2000) }] }) }],
       assessorFactory: () => ({ assess: async input => {

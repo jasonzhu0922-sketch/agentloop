@@ -1,3 +1,6 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import { readActiveSkillBodies } from "./fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
@@ -501,11 +504,11 @@ test("the admitted step receives the unchanged package Skill and persists packag
       installed.package!.root,
       installed.package!.packageHash,
     );
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills,
       modelFactory: () => model,
-      plannerFactory: () => singleStepTestPlanner(),
+      compiledPlan: () => singleStepTestPlanner(),
       assessorFactory: () => approvingAssessor(),
       workspaceRoot: workspace,
     });

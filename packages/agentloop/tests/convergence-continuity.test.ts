@@ -1,9 +1,13 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testPlanner } from "./fixtures/in-memory-decisions.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import { registeredTestTools } from "./registered-runtime-tools.ts";
 import { ModelRecoveryPlanner } from "../src/runtime/recovery-planning.ts";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { ModelPlanner } from '../src/planning/planner.ts';
+import { GraphDecisionRuntime } from '../src/planning/planner.ts';
 import { expandPlanDraft } from '../src/planning/plan-draft.ts';
 import { readPlanDiagnostics } from '../src/planning/plan-diagnostics.ts';
 import { createCanonicalRunState } from '../src/runtime/canonical-run-state.ts';
@@ -38,7 +42,7 @@ test('invalid replacement input retains latest candidate, revision and exact all
       deliverables: [{ targetId: 'answer', purpose: userInput, expectedArtifactCount: 1, action: 'none', kind: 'none', surface: 'conversation' }] } }) });
   const draft = { schema: 'agentloop.planDraft/v2', leaves: [{ key: 'answer', objective: userInput, targetIds: ['answer'], execution: { kind: 'conversation' }, inputs: [{ kind: 'result', id: 'future' }] }] };
   let turns = 0;
-  const plan = await new ModelPlanner({ limits, complete: async request => {
+  const plan = await new GraphDecisionRuntime(testPlanner, { limits, complete: async request => {
     turns++;
     if (turns === 1) return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'draft', name: 'submit_outcome_plan', arguments: draft }] };
     const correction = JSON.parse(request.runtimeContext!.promptSections!.sections.find(s => s.key === 'runtime.correction')!.content);
@@ -178,7 +182,7 @@ test('a replacement continuation stream failure preserves the new Plan and pause
   const { singleStepTestPlanner, approvingTestAssessor } = await import('./runtime-test-helpers.ts');
   const database = new AppDatabase(':memory:'); let streams=0;
   try {
-    const runs = new RunService({ database, skills: new SkillService(database), maxSteps: 3, assessmentMode: 'model', plannerFactory: singleStepTestPlanner,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), maxSteps: 3, assessmentMode: 'advisory', compiledPlan: singleStepTestPlanner,
       assessorFactory: () => ({ assess: async input => {
         const result=await approvingTestAssessor().assess(input);
         return {...result,approved:false,criteria:result.criteria.map(c=>({...c,satisfied:false})),feedback:'Explain the missing distinction.',
@@ -234,18 +238,18 @@ test('replan feedback remains historical while the current graph explicitly reta
   assert.equal(corrected.planRevision!.steps[0]!.objective, 'Read the retained value and explain the distinction.');
 });
 
-test('Run-pinned draft protocol survives a new ModelPlanner configuration and persistence projection', async () => {
+test('Run-pinned draft protocol survives a new GraphDecisionRuntime configuration and persistence projection', async () => {
   const goal='Explain supplied value 42.';
   const state=createCanonicalRunState({runId:'run',userInput:goal,executionProtocol:{planningDraft:'v2',stepCandidateControl:true},understanding:understandTask({objective:goal,resolvedTaskIntent:{schema:'agentloop.conversationTaskIntent/v1',operation:'analysis',requiresExecution:true,
     deliverables:[{targetId:'answer',purpose:goal,expectedArtifactCount:1,action:'none',kind:'none',surface:'conversation'}]}})});
   const reopened=JSON.parse(JSON.stringify(state));
-  const planner=new ModelPlanner({limits,complete:async request=>{
+  const planner=new GraphDecisionRuntime(testPlanner, {limits,complete:async request=>{
     assert.match(JSON.stringify(request.tools[0]!.inputSchema),/agentloop.planDraft\/v2/);
     return {content:'',finishReason:'tool_calls',toolCalls:[{id:'draft',name:'submit_outcome_plan',arguments:{schema:'agentloop.planDraft/v2',leaves:[{key:'answer',objective:goal,targetIds:['answer'],execution:{kind:'conversation'}}]}}]};
   }},{draftProtocol:'v1'});
   const result=await planner.plan({runId:'run',canonicalState:reopened,availableSkills:[],availableToolNames:[], availableTools: registeredTestTools([])});
   assert.equal(result.steps[0]!.objective,goal);
-  assert.deepEqual(reopened.executionProtocol,{planningDraft:'v2',stepCandidateControl:true});
+  assert.deepEqual(reopened.executionProtocol,{planningDraft:'v2',stepCandidateControl:true,assessment:'execution-led-v1'});
 });
 
 test('persisted canonical protocol cannot be changed or silently adopted by an existing Run', async () => {

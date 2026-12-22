@@ -39,10 +39,10 @@ test("current corrected intent and chronological user evidence have distinct use
   const understanding = understandTask({ objective: original, resolvedTaskIntent: taskIntent });
   const state = createCanonicalRunState({ runId: "correction", userInput: original, understanding });
   const corrected = amendCanonicalIntent(state, { messageId: "m1", seq: 1, text, explanation: "Replace the selected destination",
-    understanding, turnResolution: { schema: "agentloop.conversationTurnResolution/v1", mode: "execute", relation: "correct_prior",
-      taskIntent, inputMode: "refresh_sources", effectiveGoal: "Use the south destination and preserve the selected sources.",
+    understanding, turnResolution: { schema: "agentloop.conversationTurnResolution/v3", mode: "execute", relation: "correct_prior",
+      taskIntent,  effectiveGoal: "Use the south destination and preserve the selected sources.",
       userConstraints: ["Preserve the selected sources"], scopeChanges: [{ dimension: "subject", sourceQuote: text }],
-      evidenceStrategy: "none", evidenceDemand: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
+      evidenceStrategy: "none", evidenceDemand: "none", inputs: [],
       memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [], source: "model" } }, 2);
   const authority = buildUserAuthorityContext({ userInput: corrected.intent.userInput, intent: corrected.intent });
   const view = projectUserAuthorityForPrompt(authority);

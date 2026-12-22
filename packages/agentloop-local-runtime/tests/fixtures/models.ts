@@ -8,23 +8,17 @@ export function greetingModel(onInvocation: (input: ModelInvocation) => void = (
     limits: { contextWindowTokens: 128_000, maxOutputTokens: 8192 },
     async complete(input) {
       onInvocation(input);
-      if (input.tools.some(tool => tool.name === "resolve_conversation_turn")) return {
-        content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
-          mode: "reply", relation: "new_goal", inputMode: "none", effectiveGoal: "Greet the user.",
+      const intentControl = input.tools.find(tool => tool.name === "submit_first_decision" || tool.name === "resolve_conversation_turn");
+      if (intentControl) return {
+        content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: intentControl.name, arguments: {
+          mode: "reply", relation: "new_goal", inputs: [], effectiveGoal: "Greet the user.",
           taskIntent: { deliverables: [], operation: "answer" },
-          evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
+          evidenceStrategy: "none", userConstraints: [],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         } }],
       };
-      const assessment = input.tools.find(tool => tool.name === "submit_assessment");
-      if (assessment) {
-        const schema = assessment.inputSchema as { properties: { criteria: { minItems: number } } };
-        return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "assessment", name: "submit_assessment", arguments: {
-          criteria: Array.from({ length: schema.properties.criteria.minItems }, () => ({
-            satisfied: true, rationale: "The greeting is present.",
-            contractCheck: { status: "valid", rationale: "A conversation greeting needs no artifact." },
-          })), feedback: "", repairPrerequisite: "existing_evidence",
-        } }] };
+      if (input.tools.some(tool => tool.name === "submit_review")) {
+        return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "review", name: "submit_review", arguments: { findings: [] } }] };
       }
       return { content: "你好，本机 Runtime 已完成这次回复。", finishReason: "stop", toolCalls: [] };
     },

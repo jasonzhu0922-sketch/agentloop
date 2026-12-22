@@ -1,3 +1,4 @@
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DefaultStepExecutionStrategy } from '../src/runtime/step-execution-strategy.ts';
@@ -192,7 +193,7 @@ test('committed Result survives history sink failure without a second model turn
     assert.equal(effects, 1, 'resume consumes the old Result instead of dispatching again');
     const workspaceRoot = await mkdtemp(join(tmpdir(), 'tool-handoff-service-'));
     try {
-      const service = new RunService({ database, workspaceRoot, skills: new SkillService(database) });
+      const service = new RunService({ decisions: testDecisions, database, workspaceRoot, skills: new SkillService(database) });
       const host = service as any;
       await host.appendRunEvent(grant.runId, { type: 'plan.step.started', data: { planId: 'plan', stepId: 'step' } });
       for (const event of events) await host.appendRunEvent(grant.runId, event);

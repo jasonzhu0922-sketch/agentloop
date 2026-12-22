@@ -1,3 +1,6 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -43,8 +46,8 @@ test("63afd348: a returned MCP parameter error permits a corrected call and inde
   t.after(() => rm(root, { recursive: true, force: true }));
   const database = new AppDatabase(":memory:"); t.after(() => database.close());
   const calls: any[] = []; let assessments = 0;
-  const runs = new RunService({ database, workspaceRoot: root, skills: new SkillService(database), maxSteps: 10,
-    plannerFactory: singleStepTestPlanner,
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, workspaceRoot: root, skills: new SkillService(database), maxSteps: 10,
+    compiledPlan: singleStepTestPlanner,
     tools: [{ name: "query_directory", description: "Read the approved directory", effect: "read", replaySafe: false,
       executionMode: "exclusive", inputSchema: { type: "object" }, parse: value => value,
       execute: async (_context, args: any) => {

@@ -1,5 +1,6 @@
 import { runtimePersistence, type RuntimePersistence, type RuntimePersistenceInput } from "../storage/runtime-records.ts";
 import { AppError, notFound } from "../shared/errors.ts";
+import { committedFileProjection } from "./committed-files.ts";
 import type { CanonicalRunState } from "./canonical-run-state.ts";
 import { assertRunPlanningState } from "../planning/progressive-plan.ts";
 
@@ -84,6 +85,21 @@ export class CanonicalRunStateRepository {
           expectedRevision: input.expectedRevision,
         });
       }
+      // Update the existing registration descriptor in the terminal transaction.
+      // Its normal outbox identity then supersedes the initial process row.
+      if (input.state.terminal?.status === "completed") {
+        const project = committedFileProjection(input.state);
+        for (const row of await this.connection.records.find("registered_artifacts", { run_id: input.state.runId })) {
+          const descriptor = JSON.parse(row.descriptor_json);
+          if (descriptor.sourceTool !== "register_artifacts" || descriptor.id !== row.artifact_id) continue;
+          const published = project(descriptor);
+          if (published.role !== "final" || published === descriptor) continue;
+          const updated = await this.connection.records.update("registered_artifacts",
+            { run_id: row.run_id, artifact_id: row.artifact_id, owner_user_id: row.owner_user_id },
+            () => ({ descriptor_json: JSON.stringify(published) }));
+          if (updated !== 1) throw new AppError("CONFLICT", "Registered delivery changed during publication", 409);
+        }
+      }
       await this.insertRevision(input.state, input.reason);
     });
     return input.state;
@@ -101,7 +117,7 @@ function parseState(row: CanonicalRunStateRow): CanonicalRunState {
   if (
     parsed.schema !== "agentloop.canonicalRunState/v1"
     || (parsed.evaluationContractVersion !== undefined && parsed.evaluationContractVersion !== "agentloop.goalEvaluationContract/v1")
-    || (parsed.assessmentMode !== undefined && parsed.assessmentMode !== "auto_approve" && parsed.assessmentMode !== "model")
+    || (parsed.assessmentMode !== undefined && parsed.assessmentMode !== "auto_approve" && parsed.assessmentMode !== "advisory" && String(parsed.assessmentMode) !== "model")
     || (parsed.executionProtocol !== undefined && (!parsed.executionProtocol
       || (parsed.executionProtocol.orchestration !== undefined && parsed.executionProtocol.orchestration !== "goal-execution-v1")
       || (parsed.executionProtocol.workTransitions !== undefined && (parsed.executionProtocol.workTransitions !== "v1"
@@ -109,7 +125,7 @@ function parseState(row: CanonicalRunStateRow): CanonicalRunState {
       || !["v1", "v2"].includes(parsed.executionProtocol.planningDraft)
       || typeof parsed.executionProtocol.stepCandidateControl !== "boolean"
       || (parsed.executionProtocol.candidateDeliveries !== undefined && parsed.executionProtocol.candidateDeliveries !== "artifact-ref-v1")
-      || (parsed.executionProtocol.assessment !== undefined && parsed.executionProtocol.assessment !== "result-context-v1")
+      || (parsed.executionProtocol.assessment !== undefined && parsed.executionProtocol.assessment !== "result-context-v1" && parsed.executionProtocol.assessment !== "execution-led-v1")
       || (parsed.executionProtocol.localDecisions !== undefined && parsed.executionProtocol.localDecisions !== "deferred-v1")
       || (parsed.executionProtocol.domainContext !== undefined && (!parsed.executionProtocol.domainContext
         || parsed.executionProtocol.domainContext.mode !== "focused-v1"

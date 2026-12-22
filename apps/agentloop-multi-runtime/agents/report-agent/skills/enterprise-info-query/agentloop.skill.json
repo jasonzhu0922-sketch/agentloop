@@ -2,7 +2,7 @@
   "schema": "agentloop.skillDeclaration/v1",
   "identity": {
     "name": "enterprise-info-query",
-    "description": "查询企业统一服务平台的工商、信用、上游股东、对外投资及公开财务信息，默认交付自包含 HTML 报告，并生成结构化 JSON 作为报告处理与核验的辅助结果；信用来源无记录时仍生成带未披露说明的报告。除模糊搜索外必须使用完整企业名称；股权穿透只表示上游股东穿透。"
+    "description": "查询企业工商、信用、上游股东、对外投资及公开财务信息，支持企业信息报告。"
   },
   "activation": {
     "semanticTags": [

@@ -1,3 +1,4 @@
+import { createDefaultResolver } from "@zhujun/agentloop-resolver-default";
 /** Isolated HTTP Host probe. --live uses the configured default provider after deterministic bootstrap.
  * No production Router registration, historical DB access, recovery or external task data.
  * Run after npm run build:kernel. Outputs are retained in a new temporary directory for audit.
@@ -8,8 +9,8 @@ import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { AppDatabase, LlmProviderRegistry, RunService, SkillService } from "@zhujun/agentloop";
-import type { ModelAdapter, ModelInvocation, ModelResponse, Planner } from "@zhujun/agentloop";
+import { AppDatabase, LlmProviderRegistry, RunService, SkillService, HOST_WORK_POLICY } from "@zhujun/agentloop";
+import type { ModelAdapter, ModelInvocation, ModelResponse, PlannerModule } from "@zhujun/agentloop";
 import { RuntimeHostService } from "../src/runtime-host/service/runtime-host-service.ts";
 import { createRuntimeHostHttpServer } from "../src/runtime-host/api/runtime-host-api.ts";
 
@@ -69,16 +70,17 @@ const modelFactory = (): ModelAdapter => {
     },
   };
 };
-const planner: Planner = { plan: async (task) => ({
-  schema: "agentloop.outcomePlan/v2", shape: "single_leaf", goal: task.input, selectedSkillIds: [], selectedSkillRoles: [],
-  steps: [{ id: "deliver", role: "deliver", objective: task.input, dependencies: [], skillIds: [],
-    requiredCapabilities: currentCase === "answer-control" ? ["conversation_delivery"] : ["workspace_artifact_write", "workspace_file_read", "artifact_acceptance"],
-    evidenceContract: { requiredKinds: currentCase === "answer-control" ? ["delivery_receipt"] : ["artifact_path", "artifact_non_empty", "artifact_acceptance", "delivery_receipt"], caveatPolicy: "none" },
-    successCriteria: [{ id: "goal", description: task.input, source: "task" }],
-  }],
-}) };
-const runs = new RunService({ database, skills: new SkillService(database), workspaceRoot: workspace, modelFactory,
-  plannerFactory: () => planner, maxSteps: 12 });
+const planner: PlannerModule = {
+  descriptor: { id: "probe.work-product", version: "1", kind: "deterministic", purposes: ["work_graph"], contract: "methods/v1+planDraft/v2" },
+  prepare({ goal, targetIds }) {
+    return { kind: "proposal", proposal: { schema: "agentloop.planDraft/v2", leaves: [{
+      key: "deliver", objective: goal, targetIds: [...targetIds], execution: currentCase === "answer-control"
+        ? { kind: "conversation" } : { kind: "capabilities", capabilityIds: ["workspace_artifact_write", "workspace_file_read", "artifact_acceptance"] },
+    }] } };
+  },
+};
+const runs = new RunService({ decisions: { resolver: createDefaultResolver(), planner, workPolicy: HOST_WORK_POLICY },
+  database, skills: new SkillService(database), workspaceRoot: workspace, modelFactory, maxSteps: 12 });
 const host = new RuntimeHostService(runs, { importForRun: async () => [] });
 const token = randomUUID();
 const server = createRuntimeHostHttpServer(host, { dispatchToken: token });

@@ -1,0 +1,4 @@
+candidate/
+live-*/
+*.log
+typecheck-*.json

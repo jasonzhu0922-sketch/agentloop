@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { RuntimePromptSections } from "./contracts.ts";
-import { assertPromptLayout } from "./prompt-configuration.ts";
+import { assertPromptLayout } from "./prompt-layout.ts";
 import { bindContextNeeds, bindContextSources } from "./context-presentation.ts";
 import type { ContextProjectionNeed } from "./context-projection.ts";
 

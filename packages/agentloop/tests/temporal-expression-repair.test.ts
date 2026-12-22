@@ -1,3 +1,6 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import { parseResolverTimeRequirements } from "../src/runtime/resolver-time-requirements.ts";
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -74,9 +77,9 @@ for (const inject of [false, true]) test('RunService reaches Planner with one fi
   const db = new AppDatabase(':memory:'), root = await mkdtemp(join(tmpdir(), 'time-quote-'));
   t.after(async () => { await db.close(); await rm(root, { recursive: true, force: true }); });
   let calls = 0, planned = 0;
-  const runs = new RunService({
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
     database: db, skills: new SkillService(db), workspaceRoot: root, timeZone: clock.timeZone, clock: () => Date.parse(clock.anchorDateTimeIso),
-    plannerFactory: () => ({ plan: async task => {
+    compiledPlan: () => ({ plan: async task => {
       planned++;
       assert.equal(task.canonicalState.intent.userInput, input);
       assert.equal(task.canonicalState.intent.turnResolution?.temporalScope?.endExclusive, '2026-12-14T16:00:00.000Z');
@@ -86,9 +89,9 @@ for (const inject of [false, true]) test('RunService reaches Planner with one fi
       if (!request.runId.startsWith('conversation-turn:')) return { content: 'Synthetic fixture result.', finishReason: 'stop', toolCalls: [] };
       calls++;
       if (calls === 1) return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'intent', name: 'resolve_conversation_turn', arguments: {
-        mode: 'execute', relation: 'new_goal', inputMode: 'none', effectiveGoal: input,
+        mode: 'execute', relation: 'new_goal', inputs: [], effectiveGoal: input,
         taskIntent: { deliverables: [], operation: 'analysis' },
-        evidenceStrategy: 'none', sourceBinding: { mode: 'none', visibleDirectoryIds: [] }, userConstraints: [], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
+        evidenceStrategy: 'none', userConstraints: [], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
         timeRequirements: [{ kind: inject ? 'invalid' : 'interval', ...scope }],
       } }] };
       assert.equal(calls, 2);
@@ -103,5 +106,5 @@ for (const inject of [false, true]) test('RunService reaches Planner with one fi
   await assert.rejects(runs.executeConversation('owner', input));
   assert.equal(planned, 1);
   assert.equal(calls, inject ? 2 : 1);
-  
+
 });

@@ -1,3 +1,6 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ModelAdapter, ModelInvocation, ModelResponse } from "../src/runtime/contracts.ts";
@@ -15,11 +18,11 @@ test("RunService cancels an active async model turn", async () => {
     const skills = new SkillService(database);
     const owner = testOwner();
     const model = new AbortAwareBlockingModel();
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills,
       modelFactory: () => model,
-      plannerFactory: () => singleStepTestPlanner(),
+      compiledPlan: () => singleStepTestPlanner(),
       assessorFactory: () => approvingTestAssessor(),
     });
 
@@ -58,8 +61,8 @@ for (const source of ["button", "steer", "failed commit"] as const) test(`HIL co
   let calls = 0, abortObserved = false;
   const owner = testOwner();
   try {
-    const runs = new RunService({ database, skills: new SkillService(database),
-      plannerFactory: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database),
+      compiledPlan: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (invocation, signal) => {
         if (invocation.tools.some(tool => tool.name === "submit_run_input_decision")) {
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "stop", name: "submit_run_input_decision",
@@ -135,8 +138,8 @@ for (const resumed of [false, true]) test(`Steer during a tool batch preserves t
   let executions = 0, turns = 0;
   const observed: string[] = [];
   try {
-    const runs: RunService = new RunService({
-      database, skills: new SkillService(database), plannerFactory: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
+    const runs: RunService = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+      database, skills: new SkillService(database), compiledPlan: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
       planningExtensions: [{ name: "observer", beforePlanning: async () => ({ kind: "none" }),
         afterOutcome: async outcome => { observed.push(outcome.status); } }],
       tools: [{ name: "lookup", description: "Look up one record", inputSchema: { type: "object" },

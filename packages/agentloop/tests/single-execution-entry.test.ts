@@ -1,3 +1,5 @@
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { conversationDecisionToolName } from "./runtime-test-helpers.ts";
 import { registeredTestTools } from "./registered-runtime-tools.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -20,7 +22,7 @@ for (const repair of [false, "resume", "replace", "redirect"]) test(`single defa
   const database = new AppDatabase(":memory:");
   let reads = 0, replans = 0, initialPlannerCalls = 0, sourceResultId = "";
   try {
-    const runs = new RunService({ database, skills: new SkillService(database), workspaceRoot: root, assessmentMode: "model",
+    const runs = new RunService({ decisions: testDecisions, database, skills: new SkillService(database), workspaceRoot: root, assessmentMode: "advisory",
       executionLimits: { maxRounds: 4, maxPlanningCalls: 6, maxStepExecutions: 8 },
       tools: [{ name: "finance_read", description: "Read the requested finance amount", effect: "read", replaySafe: true,
         inputSchema: { type: "object", properties: {}, additionalProperties: false }, parse: value => value,
@@ -35,10 +37,10 @@ for (const repair of [false, "resume", "replace", "redirect"]) test(`single defa
             suggestedRepairShape: "revise_plan", missingEvidenceKinds: [], violatedSkillRequirements: [], reusableEvidenceRefs: [sourceResultId] } };
       } }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
-        if (request.runId.startsWith("conversation-turn:")) return call("resolve_conversation_turn", {
-          mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: "Read the finance amount and answer.",
+        if (request.runId.startsWith("conversation-turn:")) return call(conversationDecisionToolName(request), {
+          mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: "Read the finance amount and answer.",
           taskIntent: { deliverables: [], operation: "lookup" },
-          evidenceStrategy: "lookup_lite", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
+          evidenceStrategy: "lookup_lite", userConstraints: [],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [{ kind: "tool_source", reference: "finance" }],
         });
         assert.ok(!request.tools.some(tool => tool.name === "submit_plan_revision_assessment"), "Admission must not schedule model plan QA");
@@ -86,7 +88,7 @@ test("removed orchestration selectors and model draft protocols fail explicitly"
   const database = new AppDatabase(":memory:");
   try {
     for (const key of ["goalExecution", "progressivePlanning", "planningDraftProtocol", "assessmentProtocol", "planRevisionAssessorFactory"]) {
-      assert.throws(() => new RunService({ database, skills: new SkillService(database),
+      assert.throws(() => new RunService({ decisions: testDecisions, database, skills: new SkillService(database),
         modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => { throw Error("unused"); } }), [key]: {} } as any), /Removed execution option/);
     }
     const canonicalState = createCanonicalRunState({ runId: "draft", userInput: "Answer", understanding: understandTask({ objective: "Answer" }) });
@@ -106,7 +108,7 @@ test("retired development Runs remain inspectable and cannot enter recovery", as
     const state={...createCanonicalRunState({runId:'retired',userInput:'old request',understanding:understandTask({objective:'old request'})}),
       executionProtocol:{planningDraft:'v1',stepCandidateControl:false}} as any;
     const repository=new CanonicalRunStateRepository(database);await repository.create(state);
-    const runs=new RunService({database,skills:new SkillService(database),modelFactory:()=>({limits:TEST_MODEL_LIMITS,complete:async()=>{modelCalls++;throw Error('retired protocol must never reach a model');}})});
+    const runs=new RunService({ decisions: testDecisions,database,skills:new SkillService(database),modelFactory:()=>({limits:TEST_MODEL_LIMITS,complete:async()=>{modelCalls++;throw Error('retired protocol must never reach a model');}})});
     assert.equal((await runs.get('owner','retired')).output,'preserved history');
     assert.deepEqual(await runs.events('owner','retired'),[]);
     await assert.rejects(runs.advanceRecovery('owner','retired'),(error:any)=>error.details?.reason==='retired_execution_protocol');

@@ -1,3 +1,7 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testPlanner } from "./fixtures/in-memory-decisions.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
 import { registeredTestTools } from "./registered-runtime-tools.ts";
 import assert from "node:assert/strict";
@@ -7,7 +11,7 @@ import { join } from "node:path";
 import test from "node:test";
 import type { RequiredCapabilityReference } from "../src/planning/contracts.ts";
 import { parseRequiredCapabilityReferences, resolveCapabilityRequirements } from "../src/planning/capability-requirements.ts";
-import { planningCapabilitiesFromSkills, planningCapabilitiesFromTools, requiredToolSourceIdsForConversationTurn } from "../src/planning/step-execution-binding.ts";
+import { planningCapabilitiesFromSkills, planningCapabilitiesFromTools, resolveTurnCapabilities } from "../src/planning/step-execution-binding.ts";
 import { RunService } from "../src/runtime/run-service.ts";
 import { runAgentLoop } from "../src/runtime/agent-loop.ts";
 import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
@@ -21,7 +25,7 @@ import { approvingTestAssessor, singleStepTestPlanner, TEST_MODEL_LIMITS } from 
 import { admitPlan } from "../src/planning/admission.ts";
 import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
 import { understandTask } from "../src/runtime/task-intent.ts";
-import { ModelPlanner } from "../src/planning/planner.ts";
+import { GraphDecisionRuntime } from "../src/planning/planner.ts";
 import type { PrivateSkill } from "../src/skills/skill-service.ts";
 
 test("required resources remain independent of catalog availability and cannot be invented by the resolver", () => {
@@ -31,10 +35,10 @@ test("required resources remain independent of catalog availability and cannot b
   assert.deepEqual(parseRequiredCapabilityReferences(requirements, "Use table-analysis and asset-service."), requirements);
   assert.equal(parseRequiredCapabilityReferences(requirements, "Explain database modeling."), undefined);
   assert.deepEqual(resolveCapabilityRequirements(requirements, [], []).missing, requirements);
-  assert.deepEqual(requiredToolSourceIdsForConversationTurn({
-    input: "Use table-analysis and asset-service.", effectiveGoal: "Query records.", allowedTools: [],
-    resolution: { requiredCapabilityReferences: requirements } as any, workset: undefined,
-  }), ["asset-service"]);
+  assert.deepEqual(resolveTurnCapabilities({
+    input: "Use table-analysis and asset-service.", allowedTools: [],
+    resolution: { inputs: [], requiredCapabilityReferences: requirements } as any,
+  }).requiredToolSourceIds, ["asset-service"]);
 });
 
 test("only the authorized catalog resolves required Skill names, source aliases and tool names", () => {
@@ -56,18 +60,18 @@ test("a classified business subject is not a mandatory provider merely because i
     capabilities: [], source: { id: "baowu-main-data-mcp", displayName: "宝武帐套查询", aliases: ["帐套", "公司帐套", "帐套查询"],
       toolName: "baowu_search_company_accounts",  } }];
   const input = "生成5600帐套9月份的预付账款超期提示报告";
-  const base = { input, effectiveGoal: input, allowedTools: tools, workset: undefined };
-  assert.deepEqual(requiredToolSourceIdsForConversationTurn({ ...base,
-    resolution: { requiredCapabilityReferences: [] } as any,
-  }), [], "cff96264: the resolver's explicit empty selection must survive Canonical initialization");
-  assert.deepEqual(requiredToolSourceIdsForConversationTurn({ ...base, resolution: undefined }), ["baowu-main-data-mcp"],
+  const base = { input, allowedTools: tools };
+  assert.deepEqual(resolveTurnCapabilities({ ...base,
+    resolution: { inputs: [], requiredCapabilityReferences: [] } as any,
+  }).requiredToolSourceIds, [], "cff96264: the resolver's explicit empty selection must survive Canonical initialization");
+  assert.deepEqual(resolveTurnCapabilities({ ...base, resolution: undefined }).requiredToolSourceIds, ["baowu-main-data-mcp"],
     "legacy direct callers retain their lexical source-selection contract");
-  assert.deepEqual(requiredToolSourceIdsForConversationTurn({ ...base, resolution: {} as any }), ["baowu-main-data-mcp"],
-    "old persisted resolutions without the optional field retain their behavior");
+  assert.deepEqual(resolveTurnCapabilities({ ...base, resolution: { inputs: [] } as any }).requiredToolSourceIds, [],
+    "a conversation cannot acquire a new obligation from a matching alias");
   for (const reference of ["宝武帐套查询", "帐套查询", "baowu-main-data-mcp"]) {
-    assert.deepEqual(requiredToolSourceIdsForConversationTurn({ ...base, input: `使用${reference}查询账套`,
-      resolution: { requiredCapabilityReferences: [{ kind: "tool_source", reference }] } as any,
-    }), ["baowu-main-data-mcp"], "an explicitly requested source remains mandatory");
+    assert.deepEqual(resolveTurnCapabilities({ ...base, input: `使用${reference}查询账套`,
+      resolution: { inputs: [], requiredCapabilityReferences: [{ kind: "tool_source", reference }] } as any,
+    }).requiredToolSourceIds, ["baowu-main-data-mcp"], "an explicitly requested source remains mandatory");
   }
 });
 
@@ -90,22 +94,22 @@ test(`report first draft reaches admission once without inventing a directory pr
   ];
   const deliverable = { targetId, purpose: "5600账套9月份的预付账款超期提示报告", expectedArtifactCount: 1,
     action: "create", kind: "document", surface: "workspace_artifact" } as const;
-  const resolution = { schema: "agentloop.conversationTurnResolution/v1", mode: "execute", relation: "new_goal", inputMode: "none",
+  const resolution = { schema: "agentloop.conversationTurnResolution/v3", mode: "execute", relation: "new_goal",
     effectiveGoal: "生成5600账套9月份的预付账款超期提示报告", requirements: [],
     taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "create_artifact", requiresExecution: true, deliverables: [deliverable] },
     evidenceStrategy: evidenceDemand === "lookup_lite" ? "lookup_lite" : evidenceDemand,
-    sourceBinding: { mode: "none", visibleDirectoryIds: [] }, evidenceDemand,
+    inputs: [], evidenceDemand,
     userConstraints: ["账套代码为5600", "业务期间为9月份"], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [], source: "model",
   } as const;
   const canonicalState = createCanonicalRunState({ runId: "cff96264-fixture", userInput: input, turnResolution: resolution,
     understanding: understandTask({ objective: input, resolvedTaskIntent: resolution.taskIntent, evidenceDemand }),
-    requiredToolSourceIds: requiredToolSourceIdsForConversationTurn({ input, effectiveGoal: resolution.effectiveGoal,
-      allowedTools: tools, resolution, workset: undefined }), now: 1 });
+    requiredToolSourceIds: resolveTurnCapabilities({ input,
+      allowedTools: tools, resolution }).requiredToolSourceIds, now: 1 });
   let calls = 0;
   const events: RuntimeEvent[] = [];
   const task = { runId: canonicalState.runId, canonicalState, availableSkills: [skill], availableTools: tools,
     availableToolNames: tools.map(tool => tool.name) };
-  const planner = new ModelPlanner({ limits: TEST_MODEL_LIMITS, async complete() {
+  const planner = new GraphDecisionRuntime(testPlanner, { limits: TEST_MODEL_LIMITS, async complete() {
     calls++;
     // First submitted draft at seq 46; preserve the period expression exactly.
     return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "first-draft", name: "submit_outcome_plan", arguments: {
@@ -156,7 +160,7 @@ test("RunService preserves the resolver's empty resource requirements through fi
   let planned = 0, toolCalls = 0, resolverCalls = 0;
   const goal = "生成5600帐套9月份的预付账款超期提示报告";
   try {
-    const runs = new RunService({ database, skills: new SkillService(database),
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database),
       tools: [{ name: "mcp_baowu_search_company_accounts", description: "Search company accounts.",
         capabilities: [], source: { id: "baowu-main-data-mcp", aliases: ["帐套", "公司帐套", "帐套查询"], transport: "mcp",  },
         inputSchema: { type: "object", properties: {} }, parse: value => value,
@@ -165,13 +169,13 @@ test("RunService preserves the resolver's empty resource requirements through fi
         resolverCalls++;
         assert.equal(request.tools[0]?.name, "resolve_conversation_turn");
         return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
-          mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
-          taskIntent: { operation: "create_artifact", deliverables: [{ targetId: "report", purpose: goal, format: null, kind: "document" }] },
-          evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: ["账套代码为5600", "业务期间为9月份"],
+          mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
+          taskIntent: { deliverables: [{ targetId: "report", purpose: goal, format: null, kind: "document" }] },
+          evidenceStrategy: "none", userConstraints: ["账套代码为5600", "业务期间为9月份"],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         } }] };
       } }),
-      plannerFactory: () => ({ plan: async task => {
+      compiledPlan: () => ({ plan: async task => {
         planned++;
         assert.deepEqual(task.canonicalState.intent.requiredToolSourceIds, []);
         assert.deepEqual(task.canonicalState.intent.turnResolution?.requiredCapabilityReferences, []);
@@ -214,14 +218,13 @@ test("an explicitly required Skill without optional role metadata reaches planni
     let reached = false;
     const model: ModelAdapter = { limits: TEST_MODEL_LIMITS, async complete() {
       return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
-        mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
+        mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
         taskIntent: { deliverables: [], operation: "analysis" },
-        evidenceStrategy: "source_grounded", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-        userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [{ kind: "skill", reference: "data-analysis" }],
+        evidenceStrategy: "source_grounded", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [{ kind: "skill", reference: "data-analysis" }],
       } }] };
     } };
-    const runs = new RunService({ database, skills, workspaceRoot: workspace, modelFactory: () => model,
-      plannerFactory: () => ({ plan: async (task) => {
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills, workspaceRoot: workspace, modelFactory: () => model,
+      compiledPlan: () => ({ plan: async (task) => {
         reached = true;
         assert.ok(task.availableSkills.some((skill) => skill.id === requested.id));
         assert.deepEqual(task.explicitlyRequiredSkillIds, [requested.id]);
@@ -246,18 +249,17 @@ test("a named metadata-free Skill is bound and actually loaded by the execution 
     let executionCalls = 0;
     const model: ModelAdapter = { limits: TEST_MODEL_LIMITS, async complete(invocation) {
       if (invocation.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
-        mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
+        mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
         taskIntent: { deliverables: [], operation: "analysis" },
-        evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-        userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [{ kind: "skill", reference: "data-analysis" }],
+        evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [{ kind: "skill", reference: "data-analysis" }],
       } }] };
       executionCalls++;
       if (executionCalls === 1) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "load", name: "load_skill", arguments: { name: "data-analysis" } }] };
       assert.ok(invocation.messages.some((message) => message.role === "tool" && message.name === "load_skill"));
       return { content: "已加载指定的分析技能。", finishReason: "stop", toolCalls: [] };
     } };
-    const runs = new RunService({ database, skills, workspaceRoot: workspace, modelFactory: () => model,
-      plannerFactory: () => singleStepTestPlanner(), assessorFactory: () => approvingTestAssessor() });
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills, workspaceRoot: workspace, modelFactory: () => model,
+      compiledPlan: () => singleStepTestPlanner(), assessorFactory: () => approvingTestAssessor() });
     const run = await runs.executeConversation("owner", goal);
     const plan = (await runs.plan("owner", run.id)).plan;
     assert.ok(plan.selectedSkillIds.includes(skill.id));
@@ -281,7 +283,7 @@ test("whole-goal admission rejects a plan that substitutes another Skill for a u
   } as const;
   const understanding = understandTask({ objective: goal, resolvedTaskIntent: taskIntent });
   const canonicalState = createCanonicalRunState({ runId, userInput: goal, understanding, now: 1,
-    turnResolution: { taskIntent, requiredCapabilityReferences: [{ kind: "skill", reference: "data-analysis" }] } as any });
+    turnResolution: { inputs: [], taskIntent, requiredCapabilityReferences: [{ kind: "skill", reference: "data-analysis" }] } as any });
   const proposal = { goal, selectedSkillIds: [other.id], steps: [{ id: "answer", objective: "分析销售额", dependencies: [], role: "deliver" as const,
     skillIds: [other.id], targetIds: ["answer"], requiredCapabilities: ["conversation_delivery"],
     successCriteria: [{ id: "answer", description: "完成分析", source: "planner" as const }] }] };
@@ -302,7 +304,7 @@ test("an end-to-end primary analysis Skill can bind its own verified API source 
     deliverables: [{ targetId: "answer", purpose: "分析销售额", expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] } as const;
   const understanding = understandTask({ objective: goal, evidenceDemand: "source_grounded", resolvedTaskIntent: taskIntent });
   const canonicalState = createCanonicalRunState({ runId, userInput: goal, understanding, now: 1,
-    turnResolution: { taskIntent, requiredCapabilityReferences: [{ kind: "skill", reference: "data-analysis" }] } as any });
+    turnResolution: { inputs: [], taskIntent, requiredCapabilityReferences: [{ kind: "skill", reference: "data-analysis" }] } as any });
   const tools = [{ capabilities: builtinToolCapabilities("skill_instruction_load"),  name: "load_skill", description: "Load Skill" }, { capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"),  name: "computer_run_command", description: "Run Skill script" }];
   const capability = `skill_source_provider.api.${skill.id}`;
   const plan = admitPlan({ runId, canonicalState, availableSkills: [skill], availableTools: tools,
@@ -342,18 +344,18 @@ test("source-native tool references require an unambiguous authorized identity a
   assert.deepEqual(resolveCapabilityRequirements([
     required, { kind: "tool_source", reference: "primary" },
   ], [], [{ ...tools[0]!, capabilities: [], source: { id: "primary", toolName: "other_query",  } }, tools[1]!]).missing, [required]);
-  assert.deepEqual(requiredToolSourceIdsForConversationTurn({
-    input: "Use query_records.", effectiveGoal: "Query records.", allowedTools: tools.slice(0, 1),
-    resolution: { requiredCapabilityReferences: [required] } as any, workset: undefined,
-  }), ["primary"]);
-  assert.deepEqual(requiredToolSourceIdsForConversationTurn({
-    input: "Find the requested record.", effectiveGoal: "Use primary-service to query records.",
-    allowedTools: tools.slice(0, 1), resolution: undefined, workset: undefined,
-  }), [], "model-authored effectiveGoal text cannot turn a provider into a user requirement");
-  assert.deepEqual(requiredToolSourceIdsForConversationTurn({
-    input: "Use query_records.", effectiveGoal: "Query records.", allowedTools: [],
-    resolution: { requiredCapabilityReferences: [required] } as any, workset: undefined,
-  }), []);
+  assert.deepEqual(resolveTurnCapabilities({
+    input: "Use query_records.", allowedTools: tools.slice(0, 1),
+    resolution: { inputs: [], requiredCapabilityReferences: [required] } as any,
+  }).requiredToolSourceIds, ["primary"]);
+  assert.deepEqual(resolveTurnCapabilities({
+    input: "Find the requested record.",
+    allowedTools: tools.slice(0, 1), resolution: undefined,
+  }).requiredToolSourceIds, [], "model-authored effectiveGoal text cannot turn a provider into a user requirement");
+  assert.deepEqual(resolveTurnCapabilities({
+    input: "Use query_records.", allowedTools: [],
+    resolution: { inputs: [], requiredCapabilityReferences: [required] } as any,
+  }).requiredToolSourceIds, []);
 });
 
 test("MCP discovery preserves native tool identity through RunService availability checks into planning", async () => {
@@ -379,15 +381,15 @@ test("MCP discovery preserves native tool identity through RunService availabili
     assert.equal(integration.tools.length, 1);
     const model: ModelAdapter = { limits: TEST_MODEL_LIMITS, async complete() {
       return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
-        mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
+        mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
         taskIntent: { deliverables: [], operation: "lookup" },
-        evidenceStrategy: "source_grounded", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [],
+        evidenceStrategy: "source_grounded", userConstraints: [], memoryAction: "none", memoryIntents: [],
         requiredCapabilityReferences: [{ kind: "tool_source", reference: "asset-service" }, { kind: "tool", reference: "query_records" }],
       } }] };
     } };
-    const runs = new RunService({ database, skills: new SkillService(database), workspaceRoot: workspace,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: workspace,
       modelFactory: () => model, tools: integration.tools,
-      plannerFactory: () => ({ plan: async (task) => {
+      compiledPlan: () => ({ plan: async (task) => {
         planned = true;
         assert.deepEqual(task.canonicalState.intent.requiredToolSourceIds, ["asset-service"]);
         const tool = task.availableTools?.find((tool) => tool.name === "mcp_asset_service_query_records");
@@ -421,18 +423,16 @@ test("missing mandatory capabilities persist a readable terminal outcome before 
       modelCalls += 1;
       const continuation = invocation.messages.at(-1)?.content === "继续";
       assert.equal(invocation.tools[0]?.name, "resolve_conversation_turn");
-      assert.ok((invocation.tools[0]!.inputSchema.required as string[]).includes("requiredCapabilityReferences"));
+      assert.ok(invocation.tools[0]!.inputSchema.properties.requiredCapabilityReferences);
       return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
-        mode: "execute", relation: continuation ? "continue_prior" : "new_goal", inputMode: "none", effectiveGoal: continuation ? "继续此前任务" : goal,
-        ...(continuation ? { targetGoalCandidateId: "goal_candidate_1" } : {}),
+        mode: "execute", relation: continuation ? "continue_prior" : "new_goal", inputs: [], effectiveGoal: continuation ? "继续此前任务" : goal,
         taskIntent: { deliverables: [], operation: "lookup" },
-        evidenceStrategy: "source_grounded", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-        userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: continuation ? [] : requirements,
+        evidenceStrategy: "source_grounded", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: continuation ? [] : requirements,
       } }] };
     } };
-    const runs = new RunService({ database, skills: new SkillService(database), workspaceRoot: workspace,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: workspace,
       modelFactory: () => model,
-      plannerFactory: () => ({ plan: async () => { planned = true; throw new Error("Planner must not run"); } }),
+      compiledPlan: () => ({ plan: async () => { planned = true; throw new Error("Planner must not run"); } }),
     });
     const run = await runs.executeConversation("owner", goal);
     assert.equal(run.status, "failed");
@@ -479,23 +479,23 @@ test("available providers and reuse of a bound Result reach planning; refreshing
       }
       const goal = invocation.messages.at(-1)!.content;
       const reuse = goal.startsWith("Reuse");
+      const provenanceOnly = goal.includes("without refreshing data");
       const source = goal.includes("available-service") ? "available-service" : "missing-service";
       return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
-        mode: "execute", relation: reuse ? "refine_prior" : "new_goal", inputMode: reuse ? { resultCandidateId: "result_candidate_1" } : "none",
-        ...(reuse ? { targetGoalCandidateId: "goal_candidate_1" } : {}),
+        mode: "execute", relation: reuse ? "refine_prior" : "new_goal", inputs: reuse ? [{ id: "result_candidate_1" }] : [],
         effectiveGoal: goal,
         taskIntent: { deliverables: [], operation: "answer" },
-        evidenceStrategy: reuse ? "none" : "source_grounded", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-        userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [{ kind: "tool_source", reference: source }],
+        evidenceStrategy: reuse ? "none" : "source_grounded", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: provenanceOnly
+          ? [] : [{ kind: "tool_source", reference: source }],
       } }] };
     } };
-    const runs = new RunService({ database, skills: new SkillService(database), workspaceRoot: workspace,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: workspace,
       modelFactory: () => model, assessorFactory: () => approvingTestAssessor(),
       tools: [{ name: "available_query", description: "Query records.",
         capabilities: [], source: { id: "available-source", aliases: ["available-service"],  },
         inputSchema: { type: "object" }, executionMode: "parallel", replaySafe: true,
         parse: (input) => input, execute: async () => { throw new Error("No tool should execute in this test"); } }],
-      plannerFactory: () => ({ plan: async (task) => {
+      compiledPlan: () => ({ plan: async (task) => {
         const goal = task.canonicalState.intent.userInput;
         if (goal === "seed") return singleStepTestPlanner().plan(task);
         plannedGoals.push(goal);
@@ -508,6 +508,9 @@ test("available providers and reuse of a bound Result reach planning; refreshing
     assert.equal(seed.status, "completed");
     const reuseGoal = "Reuse the prior Result from missing-service without refreshing data.";
     await assert.rejects(runs.executeConversation("owner", reuseGoal, { conversationId: seed.conversationId }), /Reached planning/);
+    const mandated = await runs.executeConversation("owner", "Reuse the prior Result and verify it using missing-service.",
+      { conversationId: seed.conversationId });
+    assert.equal(mandated.errorCode, "CAPABILITY_UNAVAILABLE", "a selected Result cannot waive a new method requirement");
     const availableGoal = "Use available-service to query records.";
     await assert.rejects(runs.executeConversation("owner", availableGoal), /Reached planning/);
     const missing = await runs.executeConversation("owner", "Use missing-service to refresh records.");

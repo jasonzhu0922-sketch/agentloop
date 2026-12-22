@@ -615,6 +615,7 @@ test("execution context binds dependency evidence before downstream reacquisitio
 
 test("execution context dynamically requires Markdown materialization for bound Outcome conversions", () => {
   const conversionStep = planStep({
+    inputResultRefs: [{ schema: "agentloop.resultRef/v1", resultId: "rr_00000000-0000-4000-8000-000000000010" }],
     id: "convert-prior-result",
     kind: "leaf",
     position: 0,
@@ -1228,8 +1229,9 @@ test("dependency evidence binding keeps missing source summary explicit", () => 
   assert.equal(binding?.completionCaveat?.reason, "repair_limit");
 });
 
-test("execution context exposes prior conversation artifacts as reusable context", () => {
+test("execution context projects only the admitted result and omits unrelated discovery evidence", () => {
   const baseStep = planStep({
+    inputResultRefs: [{ schema: "agentloop.resultRef/v1", resultId: "rr_bound" }],
     id: "continue",
     kind: "leaf",
     position: 0,
@@ -1309,29 +1311,20 @@ test("execution context exposes prior conversation artifacts as reusable context
     taskProfile: buildTaskProfile({ phase: "execution", intent: "continue" }),
     operationProfile: { id: "produce" },
     requiresFileOutput: true,
-    conversationWorkingSet: workset,
+    conversationWorkingSet: { ...workset, runCount: 23, priorRuns: [] }, runDepth: 0,
   });
   assert.deepEqual(snapshot.resultBindings?.map(binding => binding.result.resultId), ["rr_bound"]);
   const payload = executionContextPayload(snapshot.content);
+  assert.deepEqual(payload.conversationHistoryScope, { priorTopLevelRuns: 23, currentTopLevelRunOrdinal: 24, includesCurrentRun: false, priorRunIndexCoverage: "partial" });
   const reuseContext = payload.conversationReuseContext as {
     readonly schema: string;
     readonly resultCards?: readonly Array<{ readonly result: { readonly resultId: string } }>;
-    readonly historicalResultCandidates?: readonly Array<{ readonly candidateId: string; readonly summary: string; readonly status: string; readonly result?: unknown }>;
     readonly readableResultIds: readonly string[];
-    readonly instruction: string;
-    readonly reusableArtifacts: readonly Array<{ readonly path: string }>;
-    readonly sourceSummaries: readonly Array<{ readonly facts: readonly Array<{ readonly claim: string }> }>;
   };
-
-  assert.equal(reuseContext.schema, "agentloop.conversationReuseContext/v2");
+  assert.equal(reuseContext.schema, "agentloop.conversationReuseContext/v3");
   assert.deepEqual(reuseContext.resultCards?.map(card => card.result.resultId), ["rr_bound"]);
   assert.deepEqual(reuseContext.readableResultIds, ["rr_bound"]);
-  assert.equal(reuseContext.historicalResultCandidates?.[0]?.summary, "Unbound candidate summary");
-  assert.equal(reuseContext.historicalResultCandidates?.[0]?.status, "candidate_only");
-  assert.equal("result" in (reuseContext.historicalResultCandidates?.[0] ?? {}), false);
-  assert.match(reuseContext.instruction, /not current evidence, bindings, read coverage, or reader authorization/);
-  assert.equal(reuseContext.reusableArtifacts[0]?.path, "summary_data.json");
-  assert.equal(reuseContext.sourceSummaries[0]?.facts[0]?.claim.includes("18 staff"), true);
+  assert.doesNotMatch(snapshot.content, /Unbound candidate summary|rr_unbound|historicalResultCandidates|summary_data.json|18 staff/);
 });
 
 function planStep(

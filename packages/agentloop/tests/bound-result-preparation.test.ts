@@ -1,3 +1,6 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -13,7 +16,6 @@ import { AppDatabase } from "../src/storage/database.ts";
 import { RunService } from "../src/runtime/run-service.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
 import { PlanRepository } from "../src/planning/plan-repository.ts";
-import { ModelStepAssessor } from "../src/planning/assessor.ts";
 import { approvingTestAssessor, singleStepTestPlanner, TEST_MODEL_LIMITS, replanTestRecovery } from "./runtime-test-helpers.ts";
 
 const record = (value: unknown) => createRuntimeResult({ kind: "tool", producer: { runId: "r", planId: "p", stepId: "source", toolCallId: "source" }, value, publication: { status: "committed" } });
@@ -93,8 +95,8 @@ test(`production-shaped repair publishes bounded authorized evidence (contradict
   const database = new AppDatabase(":memory:");
   let repairTurns = 0, assessmentCalls = 0, sourceCalls = 0;
   const base = singleStepTestPlanner();
-  const runs = new RunService({ database, skills: new SkillService(database), maxSteps: 8,
-    plannerFactory: () => base,
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), maxSteps: 8,
+    compiledPlan: () => base,
     tools: [{ name: "source_probe", capabilities: builtinToolCapabilities("custom_tool_call"), description: "read neutral facts", effect: "read", assessmentResult: { kind: "result", selections: [{ role: "value", pointer: "" }] }, inputSchema: { type: "object" }, replaySafe: true, executionMode: "parallel", parse: v => v,
       execute: async () => ++sourceCalls === 1 ? "actual-source=42" : JSON.stringify({ value: 42, version: "current", retainedHistory: "x".repeat(90_000), scope: "confirmed" }) },
     { name: "inspect_probe", capabilities: builtinToolCapabilities("custom_tool_call"), description: "Inspect current object without rewriting", inputSchema: { type: "object" }, replaySafe: true, executionMode: "parallel", parse: v => v, execute: async () => ({ present: true }) }],
@@ -104,7 +106,7 @@ test(`production-shaped repair publishes bounded authorized evidence (contradict
         role: "produce", targetIds: Object.values(input.canonicalState.targets).filter(target => target.status !== "accepted").map(target => target.targetId),
         execution: { kind: "capabilities", capabilityIds: ["custom_tool_call"] }, inputs: selected.map(id => ({ kind: "result", id })) }] }, selected);
     } }),
-    assessorFactory: model => ({ assess: async (input, signal, emit) => {
+    assessorFactory: () => ({ assess: async (input, signal, emit) => {
       const approved = await approvingTestAssessor().assess(input);
       if (input.step.id !== "test-step") {
         assessmentCalls++;
@@ -115,36 +117,25 @@ test(`production-shaped repair publishes bounded authorized evidence (contradict
         assert.ok(evidence.entries.some(e => !e.complete), "large payload should remain explicitly partial within the context budget");
         assert.match(JSON.stringify(evidence), /actual-source=42/);
         assert.equal(input.evidence.toolCalls.some(c => c.toolName === "read_result"), false);
-        return new ModelStepAssessor(model).assess(input, signal, emit);
+        const entries = input.resultSet!.entries;
+        assert.equal(entries.filter(entry => entry.source?.toolName === "source_probe").length, 2);
+        if (assessmentReadsTail) {
+          const source = entries.find(entry => entry.availability === "read_required")!;
+          const result = await input.contextReads!.execute({ id: "check-tail", name: "read_result", arguments: {
+            resultId: source.result.resultId, characterOffset: source.values[0]!.characters - 80, characterLimit: 80,
+          } }, signal);
+          assert.match(JSON.parse(result).content, /"scope":"confirmed"/);
+        }
+        if (input.evidence.candidateOutput.startsWith("grounded=42")) return approved;
+        return { ...approved, approved: false, criteria: approved.criteria.map(c => ({ ...c, satisfied: false })),
+          feedback: "Application check failed: candidate contradicts source=42." };
       }
       return { ...approved, approved: false, criteria: approved.criteria.map(c => ({ ...c, satisfied: false })), feedback: "Candidate must match source=42",
         failedBoundary: { stepId: input.step.id, suggestedRepairShape: "repair_leaf", missingEvidenceKinds: [], violatedSkillRequirements: [], reusableEvidenceRefs: [] } };
     } }),
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       const context = request.runtimeContext?.content ?? "";
-      if (request.phase === "assessment") {
-        const view = JSON.parse(/<assessment_context source="server">\n([^\n]+)\n/.exec(context)![1]);
-        const current = view.resultContext;
-        const entries = current.observations.resultSet.entries;
-        assert.equal(entries.filter((entry: any) => entry.source?.toolName === "source_probe").length, 2);
-        assert.match(JSON.stringify(entries), /actual-source=42/);
-        if (assessmentReadsTail) {
-          const source = entries.find((entry: any) => entry.source?.toolName === "source_probe" && entry.availability === "read_required");
-          assert.ok(source);
-          const read = request.messages.find(message => message.role === "tool" && message.name === "read_result");
-          if (!read) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "assessment-tail", name: "read_result", arguments: {
-            resultId: source.result.resultId, characterOffset: source.values[0].characters - 80, characterLimit: 80,
-          } }] };
-          assert.equal(read.isError, false, read.content);
-          assert.match(JSON.parse(read.content).content, /"scope":"confirmed"/);
-        }
-        const grounded = current.result.output === (assessmentReadsTail ? "grounded=42;scope=confirmed" : "grounded=42");
-        return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `assess-${assessmentCalls}`, name: "submit_assessment", arguments: {
-          criteria: current.semanticRequirements.map(() => ({ satisfied: grounded, rationale: "Compare selected source=42 to the candidate.",
-            contractCheck: { status: "valid", rationale: "Compare the result with the current user request." } })),
-          feedback: grounded ? "Supported" : "Candidate contradicts source=42", repairPrerequisite: "existing_evidence",
-        } }] };
-      }
+      assert.notEqual(request.phase, "assessment");
       const prepared = /<bound_result_inputs source="runtime">\n([^\n]+)\n/.exec(context);
       if (prepared) {
         repairTurns++;
@@ -171,7 +162,7 @@ test(`production-shaped repair publishes bounded authorized evidence (contradict
     assert.ok(assessment.boundResultAssessment!.evidence.entries.some(entry => !entry.complete && entry.truncated));
     assert.equal((await new PlanRepository(database).assessments(repaired.evidence!.boundResultEvidence!.scope.planId)).filter(a => a.stepId === repaired.id && !a.approved).length, contradictoryCandidate ? 1 : 0);
     assert.equal(events.some(e => e.type === "tool.completed" && e.data.toolName === "read_result"), false);
-    assert.equal(events.filter(e => e.type === "context.history.read" && e.data.origin === "assessment_model_read").length, assessmentReadsTail ? 1 : 0);
+    assert.equal(events.filter(e => e.type === "context.history.read" && e.data.origin === "assessment_model_read").length, 0, "application evidence reads are not reviewer model calls");
     assert.equal(events.some(e => e.type === "context.history.read" && e.data.origin === "execution_model_read"), false);
     assert.equal(events.some(e => e.type === "candidate.dependency_results_unread"), false);
     assert.ok(events.some(e => e.type === "terminal.delivery_committed"));

@@ -265,6 +265,9 @@ export class ProviderTransport {
         headersToFirstRawChunkMs: d.responseHeadersReceivedMono === undefined || d.firstRawChunkReceivedMono === undefined
           ? undefined : Math.max(0, d.firstRawChunkReceivedMono - d.responseHeadersReceivedMono),
       }),
+      ...(d.firstReasoningDeltaReceivedMono === undefined || d.transportRequestStartedMono === undefined ? {} : {
+        requestToFirstReasoningDeltaMs: Math.max(0, d.firstReasoningDeltaReceivedMono - d.transportRequestStartedMono),
+      }),
       ...(d.streamEndedAt === undefined ? {} : {
         streamEndedAt: d.streamEndedAt,
         firstRawChunkToStreamEndMs: d.firstRawChunkReceivedMono === undefined || d.streamEndedMono === undefined
@@ -289,12 +292,22 @@ export class ProviderTransport {
         this.terminal = payload.response;
       }
       if (type === "response.output_text.delta") d.observedDeltaFields.add("content");
-      if (type === "response.reasoning_summary_text.delta") d.observedDeltaFields.add("reasoning_content");
+      // Bailian also streams raw reasoning text. Observe its timing without
+      // converting it to an OpenAI reasoning summary or projecting its text.
+      const reasoningTextDelta = type === "response.reasoning_text.delta" && typeof payload.delta === "string";
+      const reasoningTextDone = type === "response.reasoning_text.done" && typeof payload.text === "string";
+      if (type === "response.reasoning_summary_text.delta" || reasoningTextDelta) {
+        d.observedDeltaFields.add("reasoning_content");
+        if (typeof payload.delta === "string" && payload.delta.length > 0) d.firstReasoningDeltaReceivedMono ??= performance.now();
+      }
       if (type === "response.function_call_arguments.delta") d.observedDeltaFields.add("tool_calls");
-      if (!RESPONSE_EVENTS.has(type)) d.unrecognizedJsonEventCount += 1;
+      if (!RESPONSE_EVENTS.has(type) && !reasoningTextDelta && !reasoningTextDone) d.unrecognizedJsonEventCount += 1;
     } else {
       const choice = payload.choices?.[0];
       for (const field of Object.keys(choice?.delta ?? {})) d.observedDeltaFields.add(field);
+      if (typeof choice?.delta?.reasoning_content === "string" && choice.delta.reasoning_content.length > 0) {
+        d.firstReasoningDeltaReceivedMono ??= performance.now();
+      }
       if (choice?.finish_reason != null) d.finishReasonObserved = true;
       if (!choice?.finish_reason && !payload.usage && !Object.values(choice?.delta ?? {}).some(Boolean)) d.unrecognizedJsonEventCount += 1;
     }

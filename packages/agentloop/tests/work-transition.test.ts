@@ -1,7 +1,10 @@
+import { testPlanner } from "./fixtures/in-memory-decisions.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
+import { conversationDecisionToolName } from './runtime-test-helpers.ts';
 import test from 'node:test';
 import { AppDatabase } from '../src/storage/database.ts';
 import { RunService } from '../src/runtime/run-service.ts';
@@ -10,11 +13,11 @@ import { PlanRepository } from '../src/planning/plan-repository.ts';
 import { RuntimeActionRepository } from '../src/runtime/runtime-action-repository.ts';
 import { RuntimeResultRepository } from '../src/runtime/runtime-result-repository.ts';
 import { CanonicalRunStateRepository } from '../src/runtime/canonical-run-state-repository.ts';
-import { ModelPlanner } from '../src/planning/planner.ts';
+import { GraphDecisionRuntime } from '../src/planning/planner.ts';
 import { createCanonicalRunState } from '../src/runtime/canonical-run-state.ts';
 import { createRunPlanningState } from '../src/planning/progressive-plan.ts';
 import { understandTask } from '../src/runtime/task-intent.ts';
-import { parseWorkTransition, methodTransitionProposal, WORK_TRANSITION_TOOL } from '../src/planning/work-transition.ts';
+import { parseWorkTransition, methodTransitionProposal, replaceCurrentWork, WORK_TRANSITION_TOOL } from '../src/planning/work-transition.ts';
 import { createCapabilityGrant } from '../src/runtime/capability-grant.ts';
 import { ToolRegistry } from '../src/tools/tool-registry.ts';
 import { runAgentLoop } from '../src/runtime/agent-loop.ts';
@@ -26,10 +29,10 @@ import type { ModelResponse } from '../src/runtime/contracts.ts';
 const goal = 'Use finance to report the amount for the current scope.';
 const options = { maxRounds: 4, maxPlanningCalls: 8, maxStepExecutions: 8 };
 const call = (id: string, name: string, args: unknown): ModelResponse => ({ content: '', finishReason: 'tool_calls', toolCalls: [{ id, name, arguments: args }] });
-function resolver() { return call('resolve', 'resolve_conversation_turn', {
-  mode: 'execute', relation: 'new_goal', inputMode: 'none', effectiveGoal: goal,
+function resolver(controlName: string) { return call('resolve', controlName, {
+  mode: 'execute', relation: 'new_goal', inputs: [], effectiveGoal: goal,
   taskIntent: { deliverables: [], operation: 'analysis' },
-  evidenceStrategy: 'source_grounded', sourceBinding: { mode: 'none', visibleDirectoryIds: [] }, userConstraints: [],
+  evidenceStrategy: 'source_grounded', userConstraints: [],
   memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [{ kind: 'tool_source', reference: 'finance' }],
 }); }
 function finance(read: () => void): RuntimeTool {
@@ -90,7 +93,7 @@ for (const mode of ['skill', 'skill_twice', 'skill_pair', 'graph', 'graph_siblin
       };
       (db as any).__restore = () => { CanonicalRunStateRepository.prototype.commit = original; };
     }
-    const runs = new RunService({ database: db, skills, executionLimits: options, assessmentMode: 'model', assessorFactory: () => approvingTestAssessor(),
+    const runs = new RunService({ decisions: testDecisions, database: db, skills, executionLimits: options, assessmentMode: 'advisory', assessorFactory: () => approvingTestAssessor(),
       tools: [finance(() => reads++), ...(mode === 'graph' ? [{
         ...finance(() => assert.fail('Unselected business tool executed')), name: 'inventory_query',
         source: { id: 'inventory', transport: 'mcp' as const },
@@ -103,7 +106,7 @@ for (const mode of ['skill', 'skill_twice', 'skill_pair', 'graph', 'graph_siblin
         return { decision: 'allow' };
       } }],
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
-        if (request.runId.startsWith('conversation-turn:')) return resolver();
+        if (request.runId.startsWith('conversation-turn:')) return resolver(conversationDecisionToolName(request));
         if (request.tools.some(tool => tool.name === 'select_methods')) {
           // Start with the requested finance source alone. The later transition
           // deliberately adopts a workflow only after observing the Result.
@@ -226,7 +229,7 @@ test('Skill scope replacement retains completed facts and rewires unfinished des
   const done: any = { id: 'done', status: 'completed', skillIds: ['old'], dependencies: [] };
   const active: any = { id: 'active', kind: 'task', status: 'running', role: 'deliver', objective: 'deliver', dependencies: ['done'], skillIds: [],
     requiredCapabilities: [], sourceConstraint: { requiredToolSourceIds: ['finance'] },
-    executionBinding: { targetIds: ['answer'], inputResultRefs: [], executionContexts: [{ namespace: 'app', key: 'rules', revision: 'r1' }] },
+    executionBinding: { requiredToolSourceIds: ['finance'], targetIds: ['answer'], inputResultRefs: [], executionContexts: [{ namespace: 'app', key: 'rules', revision: 'r1' }] },
     successCriteria: [{ id: 'delivery_target:answer', targetId: 'answer' }, { id: 'application-requirement', targetId: 'answer', description: 'Keep the original period', blocking: true }] };
   const child: any = { ...active, id: 'child', status: 'pending', parentId: 'active', dependencies: ['active'] };
   const plan: any = { goal, version: 1, selectedSkillIds: ['old'], steps: [done, active, child] };
@@ -278,7 +281,7 @@ test('on-demand planning previews the current provisional Round without asking t
       deliverables: [{ targetId: 'answer', purpose: goal, expectedArtifactCount: 1, action: 'none', kind: 'none', surface: 'conversation' }],
     } }) });
   let calls = 0;
-  const proposal = await new ModelPlanner({ limits: TEST_MODEL_LIMITS, complete: async () => {
+  const proposal = await new GraphDecisionRuntime(testPlanner, { limits: TEST_MODEL_LIMITS, complete: async () => {
     calls++; return call('local-graph', 'submit_outcome_plan', { schema: 'agentloop.planDraft/v2', shape: 'single_leaf', leaves: [{
       key: 'observe', objective: 'Read one bounded finance observation', role: 'fact_acquisition', targetIds: [],
       execution: { kind: 'capabilities', capabilityIds: ['finance.read'] }, receipts: ['source_summary'],
@@ -289,4 +292,86 @@ test('on-demand planning previews the current provisional Round without asking t
       purpose: 'Observe before selecting a final analysis', completionBoundary: 'A usable finance observation', continuation: 'Interpret and deliver', stopCondition: 'One observation is sufficient' } });
   assert.equal(calls, 1); assert.deepEqual(proposal.steps[0]!.targetIds ?? [], []);
   assert.equal(state.targets.answer!.status, 'open');
+});
+
+for (const change of [true, false]) test("an observed input conflict returns once to the original Resolver, change=" + change, async t => {
+  const database = new AppDatabase(":memory:");
+  const text = "Read all text of the final survey and state its total.";
+  let before = "", after = "", reviews = 0, step = 0;
+  const service = new RunService({ database, skills: new SkillService(database), decisions: testDecisions,
+    assessmentMode: "auto_approve", maxSteps: 9,
+    modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async req => {
+      const has = (name: string) => req.tools.some(t => t.name === name);
+      if (has("resolve_conversation_turn")) return call("r", "resolve_conversation_turn", { mode: "execute", effectiveGoal: text,
+        inputs: [{ id: before, scopes: [{ kind: "all_text", quote: "all text" }] }], taskIntent: { deliverables: [] } });
+      if (has("resolve_input_conflict")) {
+        reviews++;
+        assert.ok(req.runtimeContext!.content.includes("draft survey"));
+        assert.equal(req.tools.length, 1);
+        assert.doesNotMatch(JSON.stringify(req.tools), /taskIntent|effectiveGoal/);
+        return call("review", "resolve_input_conflict", { id: change ? after : before });
+      }
+      if (has("select_methods")) return call("m", "select_methods", {});
+      const report = (quote: string) => call("conflict-" + step, "request_work_transition", {
+        kind: "report_semantic_conflict", userQuote: "final survey", evidenceQuote: quote, reason: "The observed survey is marked draft." });
+      if (++step === 1) {
+        assert.doesNotMatch(JSON.stringify(req.tools), /report_semantic_conflict/);
+        return call("inspect", "read_source", { chunkIndex: 0 });
+      }
+      if (step === 2) {
+        assert.match(JSON.stringify(req.tools), /report_semantic_conflict/);
+        return report("fabricated");
+      }
+      if (step === 3) return report("draft survey");
+      if (!change) assert.doesNotMatch(JSON.stringify(req.tools), /report_semantic_conflict/);
+      if (step === 4 && !change) return report("draft survey");
+      if (step === 4) return call("new-read", "read_source", { chunkIndex: 0 });
+      return { content: change ? "The final survey total is 42." : "The selected draft survey has a total of 11. The final value is unconfirmed.",
+        finishReason: "stop", toolCalls: [] };
+    } }) });
+  t.after(async () => { await service.closeRunEvents(); await database.close(); });
+  before = (await service.uploadSource("owner", { originalName: "first.txt", content: Buffer.from("draft survey total 11") })).id;
+  after = (await service.uploadSource("owner", { originalName: "second.txt", content: Buffer.from("final survey total 42") })).id;
+  const run = await service.executeConversation("owner", text, { sourceIds: [before, after] });
+  const events = await service.events("owner", run.id);
+  const failures = events.filter(e => e.type.endsWith(".rejected")).map(e => e.data.reason);
+  assert.equal(reviews, 1, JSON.stringify(failures));
+  assert.equal(events.filter(e => e.type === "work.transition.applied").length, Number(change), JSON.stringify(failures));
+  const state = await new CanonicalRunStateRepository(database).get(run.id);
+  assert.deepEqual(state.intent.turnResolution.inputs.flatMap(i => i.kind === "upload" ? [i.id] : []), [change ? after : before]);
+  assert.equal(state.intent.turnResolution?.inputs.find(i => i.kind === "upload" && i.scopes?.length)?.id, change ? after : before);
+  assert.equal(state.intent.userInput, text);
+  assert.equal(state.intent.amendments?.length ?? 0, 0);
+  assert.equal(events.filter(e => e.type === "conversation.turn.attempt_started").length, 2);
+  if (change) {
+    assert.equal(run.status, "completed");
+    const carry = events.find(e => e.type === "recovery.work_products_carried");
+    assert.deepEqual(carry?.data.events, []);
+    assert.deepEqual(carry?.data.toolEvidence, []);
+  }
+});
+
+test("one input correction rebinds pending peers and their dependants, never started peers", () => {
+  const leaf = (id: string, sources: string[], dependencies: string[] = []) => ({
+    id, objective: id, status: "pending", dependencies, skillIds: [], requiredCapabilities: [],
+    executionBinding: { requiredUploadedSourceIds: sources, targetIds: [id] }, successCriteria: [],
+  });
+  const current = { ...leaf("current", ["old"]), status: "running" };
+  const peer = leaf("peer", ["other", "old"]);
+  const done = { ...leaf("done", ["other"]), status: "completed" };
+  const consumer = leaf("consumer", [], ["peer", "done"]);
+  const pending = leaf("independent", ["other"]);
+  const propose = (sibling: any) => replaceCurrentWork({
+    plan: { goal, version: 1, steps: [done, current, sibling, consumer, pending] } as any,
+    step: current as any, skills: [], capabilities: [], inputResults: [], upload: { from: "old", to: "new" },
+  });
+  const revised = propose(peer);
+  assert.deepEqual(revised.retainedStepIds, ["done", "independent"]);
+  const [a, b, c] = revised.steps;
+  assert.deepEqual(a.sourceConstraint?.requiredUploadedSourceIds, ["new"]);
+  assert.deepEqual(b.sourceConstraint?.requiredUploadedSourceIds, ["other", "new"]);
+  assert.deepEqual(c.dependencies, [b.id, "done"]);
+  assert.deepEqual(peer.executionBinding.requiredUploadedSourceIds, ["other", "old"]);
+  for (const status of ["completed", "running", "failed"]) assert.throws(() => propose({ ...peer, status }), /already started/);
+  assert.throws(() => propose({ ...peer, startedAt: 1 }), /already started/);
 });

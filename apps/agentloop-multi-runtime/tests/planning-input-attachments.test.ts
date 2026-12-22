@@ -1,3 +1,6 @@
+import { createDefaultPlanner } from "@zhujun/agentloop-planner-default";
+import { OPEN_WORK_POLICY as defaultPolicy } from "@zhujun/agentloop";
+import { createDefaultResolver } from "@zhujun/agentloop-resolver-default";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { once } from "node:events";
@@ -24,7 +27,7 @@ for (const origin of ["planner", "tool", "recovery"] as const) test(`authenticat
   const store = new ControlPlaneStore(db); await store.ready();
   const identity = new IdentityService(accountDb), session = await identity.register("planning-input@example.test", "long-test-password-123");
   const principal = session.principal, conversationId = "planning-conversation";
-  const sourceRuns = new RunService({ database: runtimeDb, skills: new SkillService(runtimeDb), workspaceRoot: root,
+  const sourceRuns = new RunService({ decisions: { resolver: createDefaultResolver(), planner: createDefaultPlanner(), workPolicy: defaultPolicy }, database: runtimeDb, skills: new SkillService(runtimeDb), workspaceRoot: root,
     modelFactory: () => { throw new Error("The source store must not invoke a model"); } });
   let importer: HttpResourceImporter, accepted: Record<string, unknown> | undefined, imports = 0, open = true;
   const request: RuntimeHumanLoopRequest = { schema: "agentloop.humanLoopRequest/v1", id: "question", runId: "kernel-run", origin,

@@ -461,7 +461,7 @@ test("observe mode can run alongside direct use routing", async () => {
     });
     const matches = await store.matchesByRun("run-observe-direct-use");
 
-    assert.equal(decision.kind, "plan_proposal");
+    assert.equal(decision.kind, "planner_context");
     assert.equal(matches.length, 2);
     assert.equal(matches[0].decision, "observed");
     assert.equal(matches[1].decision, "direct_use");
@@ -536,7 +536,7 @@ test("observeEnabled can run alongside direct use routing", async () => {
     });
     const matches = await store.matchesByRun("run-observe-direct-use");
 
-    assert.equal(decision.kind, "plan_proposal");
+    assert.equal(decision.kind, "planner_context");
     assert.equal(matches.length, 2);
     assert.equal(matches[0].decision, "observed");
     assert.equal(matches[1].decision, "direct_use");
@@ -621,12 +621,17 @@ test("direct-use templates rebind leaf objectives to the current task input", as
       sources: [],
     });
 
-    assert.equal(decision.kind, "plan_proposal");
-    if (decision.kind !== "plan_proposal") return;
-    assert.equal(decision.proposal.goal, "查询宝武集团数据中台客商画像API 的参数信息");
-    assert.equal(decision.proposal.steps[0].objective, "完成当前任务：查询宝武集团数据中台客商画像API 的参数信息");
-    assert.match(decision.proposal.steps[0].objective, /客商画像API/);
-    assert.doesNotMatch(decision.proposal.steps[0].objective, /合同备案/);
+    assert.equal(decision.kind, "planner_context");
+    if (decision.kind !== "planner_context") return;
+    const { createTemplatePlanner } = await import("../src/index.ts");
+    const prepared = createTemplatePlanner().prepare({ purpose: "work_graph", scope: "initial", userText: "", goal: "",
+      targetIds: [], skills: [], facts: { planningExtensionContexts: [decision.context] } });
+    assert.equal(prepared.kind, "proposal");
+    assert.ok("leaves" in prepared.proposal);
+    assert.equal(prepared.proposal.schema, "agentloop.planDraft/v2");
+    assert.equal(prepared.proposal.leaves[0].objective, "完成当前任务：查询宝武集团数据中台客商画像API 的参数信息");
+    assert.match(prepared.proposal.leaves[0].objective, /客商画像API/);
+    assert.doesNotMatch(prepared.proposal.leaves[0].objective, /合同备案/);
   } finally {
     await plugin.close();
     await fs.rm(directory, { recursive: true, force: true });

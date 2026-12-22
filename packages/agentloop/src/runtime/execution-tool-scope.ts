@@ -30,7 +30,7 @@ export function executionToolScope(input: {
     // ToolRegistry has already checked grant, activation, direct invocation and
     // exact input availability. Nothing here infers progress from a receipt.
     if (isBaseOperation(tool)) {
-      if (baseOperationAvailable(tool, readOnly)) return true;
+      if (baseOperationAvailable(tool, readOnly, binding)) return true;
       excluded.push({ name: tool.name, reason: "read_only_reply" });
       return false;
     }

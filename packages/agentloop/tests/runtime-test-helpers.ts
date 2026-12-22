@@ -1,12 +1,19 @@
 import { planningCapabilitiesFromTools } from "../src/planning/step-execution-binding.ts";
 import { createRuntimeObservation, type ObservationDependency } from "../src/runtime/observation-identity.ts";
 import { randomUUID } from "node:crypto";
-import type { ArtifactTarget, Planner, StepAssessor, StepAssessmentInput } from "../src/planning/contracts.ts";
+import type { ArtifactTarget, PlanningDriver, StepAssessor, StepAssessmentInput } from "../src/planning/contracts.ts";
 import { bindCanonicalPlan, startCanonicalStep } from "../src/runtime/canonical-run-state.ts";
-import type { ModelMessage, RuntimeEvent } from "../src/runtime/contracts.ts";
+import type { ModelInvocation, ModelMessage, RuntimeEvent } from "../src/runtime/contracts.ts";
 import { runtimeStepToolProgressPolicy } from "../src/runtime/tool-progress-policy.ts";
 import { ModelRecoveryPlanner, type RecoveryPlannerInput } from "../src/runtime/recovery-planning.ts";
 import type { PlanDraftV2Input } from "../src/planning/plan-draft.ts";
+
+/** Model fixtures submit the control of the current phase. Both first
+ * decision and independent turn resolution remain current contracts. */
+export function conversationDecisionToolName(request: Pick<ModelInvocation, "tools">): string {
+  return request.tools.some(tool => tool.name === "submit_first_decision")
+    ? "submit_first_decision" : "resolve_conversation_turn";
+}
 
 /** Exercise the same model replan parser/compiler boundary as production. */
 export async function replanTestRecovery(input: RecoveryPlannerInput, plan: PlanDraftV2Input, evidenceRefs: string[] = []) {
@@ -73,7 +80,7 @@ export function testOwner(): { user: { id: string } } {
   return { user: { id: randomUUID() } };
 }
 
-export function singleStepTestPlanner(): Planner {
+export function singleStepTestPlanner(): PlanningDriver {
   return {
     plan: async (task) => ({
       goal: task.canonicalState.intent.userInput,

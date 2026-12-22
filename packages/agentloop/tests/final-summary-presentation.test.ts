@@ -1,3 +1,6 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -63,10 +66,10 @@ for (const scenario of [
     const database = new AppDatabase(":memory:");
     const owner = testOwner().user.id;
     try {
-      const runs = new RunService({
+      const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
         database,
         skills: new SkillService(database),
-        plannerFactory: singleStepTestPlanner,
+        compiledPlan: singleStepTestPlanner,
         assessorFactory: approvingTestAssessor,
         modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
           assert.match(request.systemPrompt, /Internal traceability does not require displaying/);
@@ -92,21 +95,20 @@ test("resolver-added disclosure wording stays subordinate to the original user r
   const output = "1月2日的采购价格为2240元/吨。";
   let executionObserved = false;
   try {
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills: new SkillService(database),
-      plannerFactory: singleStepTestPlanner,
+      compiledPlan: singleStepTestPlanner,
       assessorFactory: approvingTestAssessor,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
         assert.ok(request.systemPrompt.includes(USER_DELIVERY_SCOPE_INSTRUCTION));
         if (request.runId.startsWith("conversation-turn:")) {
           return { content: "", finishReason: "tool_calls", toolCalls: [{
             id: "resolve", name: "resolve_conversation_turn", arguments: {
-              mode: "reply", relation: "new_goal", inputMode: "none",
+              mode: "reply", relation: "new_goal", inputs: [],
               effectiveGoal: "给出当日采购价格，并注明计价口径、来源数据口径及查询证据链。",
               taskIntent: { deliverables: [], operation: "answer" },
-              evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-              userConstraints: ["需给出价格数值并注明计价口径与来源证据链"],
+              evidenceStrategy: "none", userConstraints: ["需给出价格数值并注明计价口径与来源证据链"],
               memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
             },
           }] };
@@ -114,7 +116,8 @@ test("resolver-added disclosure wording stays subordinate to the original user r
         const context = request.runtimeContext?.content ?? "";
         assert.ok(context.includes(input), "execution must retain the original request alongside expanded Plan text");
         assert.match(context, /userAuthority/);
-        assert.match(request.systemPrompt, /does not make inferred presentation requirements into user requests/);
+        assert.match(request.systemPrompt, /executionBinding.targetIds assign delivery responsibility/);
+        assert.doesNotMatch(request.systemPrompt, /Use userAuthority.originalUserInput.*determine the final answer/);
         executionObserved = true;
         return { content: output, finishReason: "stop", toolCalls: [] };
       } }),
@@ -134,10 +137,10 @@ test("final delivery considers rich expression and terminal commit preserves the
   const prompts: string[] = [];
   const owner = testOwner().user.id;
   try {
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills: new SkillService(database),
-      plannerFactory: singleStepTestPlanner,
+      compiledPlan: singleStepTestPlanner,
       assessorFactory: approvingTestAssessor,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
         prompts.push(request.systemPrompt);
@@ -166,7 +169,7 @@ test("final delivery commits an inline chart with more than six series without a
   const invalid = '结论。\n\n```chart\n{"type":"line","labels":["一月"],"series":[{"name":"1","values":[1]},{"name":"2","values":[2]},{"name":"3","values":[3]},{"name":"4","values":[4]},{"name":"5","values":[5]},{"name":"6","values":[6]},{"name":"7","values":[7]}]}\n```';
   let calls = 0;
   try {
-    const runs = new RunService({ database, skills: new SkillService(database), workspaceRoot, plannerFactory: singleStepTestPlanner,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot, compiledPlan: singleStepTestPlanner,
       assessorFactory: approvingTestAssessor,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => {
         calls += 1;

@@ -1,3 +1,6 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import { registeredTestTools } from "./registered-runtime-tools.ts";
 import { ModelRecoveryPlanner } from "../src/runtime/recovery-planning.ts";
 import { readLoopStepFrame } from "./fixtures/prompt-context.ts";
@@ -81,8 +84,8 @@ for (const outputs of [["结果 A", "结果 B"], ["相同结果", "相同结果"
     const executionCalls: string[] = [];
     const goal = "分别给出每个独立目标的结果。";
     try {
-      const runs = new RunService({ database, workspaceRoot: root, skills: new SkillService(database),
-        plannerFactory: () => ({ plan: async () => ({ goal, selectedSkillIds: [], steps: stepIds.map((id, index) => ({
+      const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, workspaceRoot: root, skills: new SkillService(database),
+        compiledPlan: () => ({ plan: async () => ({ goal, selectedSkillIds: [], steps: stepIds.map((id, index) => ({
           id, objective: deliverables[index].purpose, dependencies: [], skillIds: [],
           requiredCapabilities: ["conversation_delivery"], targetIds: [deliverables[index].targetId],
           successCriteria: [{ id: "answer", description: "交付独立结果。", source: "task" }],
@@ -91,9 +94,8 @@ for (const outputs of [["结果 A", "结果 B"], ["相同结果", "相同结果"
         modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
           if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{
             id: "resolve", name: "resolve_conversation_turn", arguments: {
-              mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
-              evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-              userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+              mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
+              evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
               taskIntent: { operation: "analysis", deliverables: [], conversationOutputs: deliverables.map(d => d.purpose) },
             },
           }] };
@@ -140,8 +142,8 @@ for (const recovery of [false, true]) {
         dependencies: [], skillIds: [], requiredCapabilities: ["workspace_artifact_write", "artifact_acceptance", "conversation_delivery"],
         targetIds: [id, `answer-${index}`], successCriteria: [{ id: "delivery", description: "交付文件和说明。", source: "task" as const }],
       }));
-      const runs = new RunService({ database, workspaceRoot: root, skills: new SkillService(database), maxSteps: 6,
-        plannerFactory: () => ({ plan: async () => ({ goal, selectedSkillIds: [], steps: recovery ? [{
+      const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, workspaceRoot: root, skills: new SkillService(database), maxSteps: 6,
+        compiledPlan: () => ({ plan: async () => ({ goal, selectedSkillIds: [], steps: recovery ? [{
           ...steps[0], id: "mixed", objective: goal, targetIds: deliverables.map(target => target.targetId),
         }] : steps }) }),
         assessorFactory: () => ({ assess: async input => {
@@ -168,9 +170,8 @@ for (const recovery of [false, true]) {
         modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
           if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{
             id: "resolve", name: "resolve_conversation_turn", arguments: {
-              mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
-              evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-              userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+              mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
+              evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
               taskIntent: { deliverables: artifacts.map(({ targetId, purpose, kind }) => ({ targetId, purpose, kind, format: "html" })),
                 conversationOutputs: conversationDeliverables(2).map(d => d.purpose) },
             },
@@ -213,7 +214,7 @@ for (const recovery of [false, true]) {
         assert.equal(realization.path, binding.path);
         assert.equal(realization.versionId, binding.versionId);
         assert.equal(realization.sha256, binding.sha256);
-        assert.ok(realization.acceptanceToolCallId);
+        assert.ok(realization.registrationToolCallId);
         assert.equal(run.output!.split(`](${targetId}.html)`).length - 1, 1);
       }
       const plan = await new PlanRepository(database).getByRun(run.id);

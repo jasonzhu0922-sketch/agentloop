@@ -68,9 +68,10 @@ const integrations = new IntegrationSettingsService(database, registry,
   await modelCatalogEncryptionKey(resolve(appRoot, process.env.PLATFORM_INTEGRATION_KEY_PATH ?? "./data/private/integrations.key"), !!await registry.get("platform-integrations", "current")));
 await integrations.adminSnapshot(); // Validate the persisted key before accepting traffic.
 const runSettings = new RunSettingsService(database, registry, {
-  assessmentMode: (process.env.AGENTLOOP_STEP_ASSESSMENT_MODE || "model") as "auto_approve" | "model",
+  assessmentMode: (process.env.AGENTLOOP_STEP_ASSESSMENT_MODE || "advisory") as "auto_approve" | "advisory",
   promptLayout: (process.env.AGENTLOOP_PROMPT_LAYOUT || "legacy") as "legacy" | "stable-prefix-v1" | "history-prefix-v1" | "history-prefix-v2",
 });
+await runSettings.migrateReviewMode();
 const artifactsCatalog = new SharedWorkspaceArtifactCatalog(database, sharedWorkspaceRoot);
 await artifactsCatalog.ready();
 await store.seedRuntimes(config.runtimes.map((runtime) => ({ ...toRuntimeInstance(runtime), endpoint: runtime.endpoint })));

@@ -2,7 +2,6 @@ import type {
   ArtifactTarget,
   CapabilitySideEffect,
   ConversationTurnResolution,
-  ConversationWorkingSet,
   EvidenceContract,
   EvidenceKind,
   PlanStep,
@@ -14,7 +13,6 @@ import type {
   RuntimeStepExecutionBinding,
 } from "./contracts.ts";
 import { CAPABILITY_DEFINITIONS, isMethodCapability } from "./capability-catalog.ts";
-import { selectedTurnResults } from "../runtime/runtime-result.ts";
 import type { UploadedSourceSummary } from "../runtime/contracts.ts";
 import type { PrivateSkill } from "../skills/skill-service.ts";
 import { hasSkillSourceContract } from "../skills/agentloop-metadata.ts";
@@ -99,6 +97,7 @@ export function createStepExecutionBinding(input: {
   return {
     schema: "agentloop.stepExecutionBinding/v1",
     ...(input.step.executionContexts?.length ? { executionContexts: input.step.executionContexts } : {}),
+    ...(input.step.fileInputIds && { fileInputIds: input.step.fileInputIds }),
     ...((input.step.inputResultRefs?.length ?? 0) === 0 ? {} : { inputResultRefs: input.step.inputResultRefs }),
     requiredCapabilities,
     resolvedToolNames: uniqueStrings([...resolvedToolNames, ...named, ...evidenceProducers.flatMap(producer => producer.resolvedToolNames)]),
@@ -331,65 +330,22 @@ export function requiredToolSourceIdsFromInput(input: string, tools: readonly Pl
     .map((source) => source.id);
 }
 
-/**
- * Returns ToolSources already represented by accepted Step Results from the
- * exact failed Run being continued. This is provenance-preserving reuse, not
- * a projection from prior prose or an artifact path.
- */
-export function reusableToolSourceIdsForContinuation(input: {
-  readonly resolution: ConversationTurnResolution | undefined;
-  readonly workset: ConversationWorkingSet | undefined;
-}): string[] {
-  const { resolution, workset } = input;
-  if (
-    resolution?.relation !== "continue_prior"
-    || resolution.inputMode === "refresh_sources"
-    || resolution.targetRunId === undefined
-  ) return [];
-  const publishedStepIds = new Set((workset?.resultCards ?? [])
-    .filter((card) => card.kind === "step" && card.producer.runId === resolution.targetRunId)
-    .flatMap((card) => card.producer.stepId === undefined ? [] : [card.producer.stepId]));
-  if (publishedStepIds.size === 0) return [];
-  const cursor = workset?.planCursors.find((item) => item.runId === resolution.targetRunId);
-  if (cursor === undefined) return [];
-  return uniqueStrings(cursor.steps.flatMap((step) =>
-    step.status === "completed" && publishedStepIds.has(step.id)
-      ? step.executionBinding.requiredToolSourceIds ?? []
-      : []
-  ));
-}
-
-export function requiredToolSourceIdsForConversationTurn(input: {
+/** Source requirements and availability share one catalog resolution.
+ * A prior Step's source contract proves neither execution nor a waiver. */
+export function resolveTurnCapabilities(input: {
   readonly input: string;
-  readonly effectiveGoal: string;
   readonly allowedTools: readonly PlanningToolSummary[];
   readonly resolution: ConversationTurnResolution | undefined;
-  readonly workset: ConversationWorkingSet | undefined;
-}): string[] {
-  const reusesBoundPriorResult = input.resolution?.inputMode === "prior_result"
-    && selectedTurnResults(input.resolution).length > 0
-    && input.resolution.evidenceDemand === "none";
-  if (reusesBoundPriorResult) return [];
-  // The resolver distinguishes an explicitly requested resource from a subject
-  // that happens to contain one of its aliases. An explicit [] is a completed
-  // classification, not missing metadata: merging substring matches back in
-  // would turn catalog vocabulary into user authority. Keep the lexical path
-  // only for direct/legacy callers without this optional field. Never match
-  // model-authored effectiveGoal text as if it were the user's words.
-  const required = input.resolution?.requiredCapabilityReferences === undefined
-    ? requiredToolSourceIdsFromInput(input.input, input.allowedTools)
-    : [];
-  const explicitSources = (input.resolution?.requiredCapabilityReferences ?? []).filter((item) => item.kind !== "skill");
-  const resolvedSources = resolveCapabilityRequirements(explicitSources, [], input.allowedTools);
-  const reusable = new Set(reusableToolSourceIdsForContinuation({
-    resolution: input.resolution,
-    workset: input.workset,
-  }));
-  return uniqueStrings([
-    ...required,
-    ...resolvedSources.toolSourceIds,
-    ...resolvedSources.missing.filter((item) => item.kind === "tool_source").map((item) => item.reference),
-  ]).filter((sourceId) => !reusable.has(sourceId));
+  readonly skills?: readonly PrivateSkill[];
+}) {
+  const availability = resolveCapabilityRequirements(input.resolution?.requiredCapabilityReferences ?? [],
+    input.skills ?? [], input.allowedTools);
+  // Direct execute() has no Resolver. Its registered source aliases remain
+  // a caller contract and never supplement a resolved conversation.
+  const requiredToolSourceIds = !input.resolution ? requiredToolSourceIdsFromInput(input.input, input.allowedTools)
+    : uniqueStrings([...availability.toolSourceIds,
+      ...availability.missing.filter(item => item.kind === "tool_source").map(item => item.reference)]);
+  return { ...availability, requiredToolSourceIds };
 }
 
 export function unknownToolSourceIds(
@@ -436,6 +392,13 @@ export function unknownPlanningCapabilities(
     ...availableTools.flatMap(tool => (tool.capabilities ?? []).map(item => item.id)),
     ...declaredCapabilities.map(item => item.id)]);
   return uniqueStrings(capabilities).filter(capability => !known.has(capability));
+}
+
+/** Script execution is a method dependency, independent of the delivery surface. */
+export function skillToolRequirements(skill: PrivateSkill): string[] {
+  const capabilities = new Set(skill.agentLoop?.requiredToolCapabilities ?? []);
+  if (skill.agentLoop?.executionProfiles?.includes("local_script")) capabilities.add("skill_local_script_execution");
+  return [...capabilities];
 }
 
 export function unsatisfiedToolCapabilities(

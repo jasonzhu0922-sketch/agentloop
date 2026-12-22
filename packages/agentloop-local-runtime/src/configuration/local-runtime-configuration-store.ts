@@ -302,6 +302,7 @@ export class LocalRuntimeConfigurationStore {
   private readonly customSkillDirectories: readonly string[];
   private readonly uploadedPackageRoot?: string;
   private readonly modelConfigurations?: LocalModelConfigurationStore;
+  private readonly sharedMcpCatalog: boolean;
   private readonly webSearchSecrets: LocalRuntimeSecretStore;
   private readonly additionalSecretReferences: () => Promise<readonly string[]>;
 
@@ -312,7 +313,7 @@ export class LocalRuntimeConfigurationStore {
     uploadedPackageRoot?: string,
     modelConfigurations?: LocalModelConfigurationStore,
     additionalSecretReferences: () => Promise<readonly string[]> = async () => [],
-    private readonly sharedMcpCatalog = false,
+    sharedMcpCatalog = false,
     webSearchSecrets: LocalRuntimeSecretStore = EMPTY_SECRET_STORE,
   ) {
     this.database = database;
@@ -321,6 +322,7 @@ export class LocalRuntimeConfigurationStore {
     this.uploadedPackageRoot = uploadedPackageRoot;
     this.modelConfigurations = modelConfigurations;
     this.additionalSecretReferences = additionalSecretReferences;
+    this.sharedMcpCatalog = sharedMcpCatalog;
     this.webSearchSecrets = webSearchSecrets;
   }
 

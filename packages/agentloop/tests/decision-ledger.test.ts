@@ -8,13 +8,15 @@ import {
   assessDecisionBindings,
   decisionSatisfied,
 } from "../src/runtime/decision-ledger.ts";
-import { ModelStepAssessor } from "../src/planning/assessor.ts";
+import { ModelResultReviewer } from "../src/planning/assessor.ts";
 import type { ModelAdapter } from "../src/runtime/contracts.ts";
 import { completionCaveatReasonCode } from "../src/runtime/run-service.ts";
 import { isCaveatedStepResult } from "../src/runtime/step-result-committer.ts";
 import type { StepAssessmentInput } from "../src/planning/contracts.ts";
 import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
 import { understandTask } from "../src/runtime/task-intent.ts";
+
+const reviewRequest = { goal: "fixture", candidate: "answer", basis: "observation", attempt: 1 };
 
 const commit = createDecisionCommit({
   requestId: "request-1",
@@ -166,11 +168,9 @@ test("a non-blocking model-judged criterion is retained as unverified without re
         finishReason: "tool_calls" as const,
         toolCalls: [{
           id: "assessment-call",
-          name: "submit_assessment",
+          name: "submit_review",
           arguments: {
-            criteria: [{ satisfied: false, rationale: "Cannot objectively verify aesthetic quality.",
-              contractCheck: { status: "valid", rationale: "Visual quality is a requested result property." } }],
-            feedback: "Visual quality should be reviewed by the user.", repairPrerequisite: "existing_evidence",
+            findings: [{ location: "PNG", observation: "Cannot objectively verify aesthetic quality.", evidence: "", suggestion: "Inspect the image." }],
           },
         }],
       };
@@ -199,9 +199,8 @@ test("a non-blocking model-judged criterion is retained as unverified without re
     },
     skills: [], evidence: { candidateOutput: "A PNG was delivered.", toolCalls: [], modelSteps: 1 },
   } as unknown as StepAssessmentInput;
-  const assessment = await new ModelStepAssessor(model).assess(activeTestAssessmentInput(input));
-  assert.equal(assessment.approved, true);
-  assert.deepEqual(assessment.criteria.map((criterion) => ({ status: criterion.status, blocking: criterion.blocking })), [
-    { status: "unverified", blocking: false },
-  ]);
+  const findings = await new ModelResultReviewer(model).review(activeTestAssessmentInput(input), reviewRequest);
+  assert.equal(findings?.length, 1);
+  assert.match(findings![0].observation, /aesthetic/);
+  assert.equal(Object.hasOwn(findings!, "approved"), false);
 });

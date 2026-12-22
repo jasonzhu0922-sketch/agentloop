@@ -1,7 +1,8 @@
 import type { RuntimeResultBinding, RuntimeResultRef } from "./runtime-result.ts";
 import type { FailedBoundary } from "../planning/contracts.ts";
 
-export type JsonSchema = Readonly<Record<string, unknown>>;
+import type { ModelToolDefinition } from "../shared/model-tool-definition.ts";
+export type { ModelToolDefinition, JsonSchema } from "../shared/model-tool-definition.ts";
 
 /**
  * Server-authored state that is relevant to the next model turn but is not a
@@ -135,15 +136,11 @@ export type ModelMessage =
       readonly executionOutcome?: Pick<AgentLoopToolEvidence, "invocationStatus" | "operationStatus" | "failurePhase" | "exitCode">;
     };
 
-export interface ModelToolDefinition {
-  readonly name: string;
-  readonly description: string;
-  readonly inputSchema: JsonSchema;
-  /** Ask Providers with Structured Outputs support to enforce inputSchema while generating arguments. */
-  readonly strict?: boolean;
-  /** Trusted kernel routing for decision context. MCP tools use Runtime context
-   * and must keep their remote business schema byte-for-byte intact. */
-  readonly decisionContextTransport?: "argument" | "runtime";
+export interface ReviewFinding {
+  readonly location: string;
+  readonly observation: string;
+  readonly evidence: string;
+  readonly suggestion: string;
 }
 
 /**
@@ -154,6 +151,8 @@ export interface ModelToolDefinition {
  * adapters decide how to encode that state for their supported wire protocol.
  */
 export interface ModelInvocation {
+  /** Internal Action binding. Removed before invoking any provider or proxy. */
+  readonly reviewRequest?: { readonly goal: string; readonly attempt: number; readonly candidate: string; readonly basis: string };
   /** Trusted Runtime policy, shared across model profiles; never a vendor parameter. */
   readonly promptLayout?: PromptLayout;
   readonly runId: string;
@@ -381,6 +380,8 @@ export interface ModelAdapter {
 }
 
 export interface CapabilityGrant {
+  /** Current Step input constraint. Never confers read access or authorizes conversion. */
+  readonly selectedFiles?: readonly { readonly id: string; readonly path: string; readonly sha256: string; readonly continueText?: true }[];
   /** Admitted host context available to domain tools; it confers no additional capability. */
   readonly executionContexts?: readonly import("../planning/execution-context.ts").HostExecutionContext[];
   readonly evaluationContract?: import("../planning/evaluation-contract.ts").GoalEvaluationContract;
@@ -501,6 +502,8 @@ export interface AgentLoopToolEvidence {
 }
 
 export interface CandidateCompletionContext {
+  readonly canConsiderAdvice?: boolean;
+  readonly requestFollowupReview?: boolean;
   readonly reviewSnapshot?: import("./step-lifecycle.ts").StepReviewSnapshot;
   readonly output: string;
   readonly deliveryCandidate?: RuntimeDeliveryCandidate;
@@ -526,10 +529,12 @@ export interface CandidateCompletionContext {
 }
 
 export interface CandidateCompletionEvaluation {
+  /** No acceptance decision has been committed while Execution considers these observations. */
+  readonly advice?: { readonly findings: readonly ReviewFinding[]; readonly attempt: number };
   readonly approved: boolean;
   readonly feedback: string;
   /** Approval permits workflow progression; only the declared method describes the checks. */
-  readonly approvalPolicy?: "auto_approve" | "assessed";
+  readonly approvalPolicy?: "auto_approve" | "execution" | "assessed";
   readonly assessmentMethod?: "rule" | "model";
   readonly skillQaPerformed?: boolean;
   /** A holistic assessor rejected the candidate for a substantive gap. */

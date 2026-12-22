@@ -17,7 +17,8 @@ export class PlanningBudgetRepository {
       const changes = run?.status !== "running" ? 0 : await this.database.records.update(
         phase === "intent" ? "run_intent_budgets" : "run_planning_budgets", { run_id: runId }, row =>
           row.used_turns < row.max_turns ? { used_turns: row.used_turns + 1, updated_at: now } : undefined);
-      if (changes !== 1) throw new AppError("PLANNING_ERROR", "Planning budget exhausted or Run is no longer active", 422);
+      if (changes !== 1) throw new AppError("PLANNING_ERROR", "Planning budget exhausted or Run is no longer active", 422,
+        { planningCorrectionExhausted: true, planningCorrectionReason: "turn_budget_exhausted", phase });
     });
   }
 

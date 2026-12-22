@@ -422,12 +422,12 @@ test("computer discovery tools normalize empty root paths to workspace root", as
       arguments: { path: "", query: "hello" },
     });
 
-    const emptyResult = await listEmpty.tool.execute({ grant: grant(["computer_list_directory"]) }, listEmpty.input) as Array<{ name: string }>;
-    const slashResult = await listSlash.tool.execute({ grant: grant(["computer_list_directory"]) }, listSlash.input) as Array<{ name: string }>;
+    const emptyResult = await listEmpty.tool.execute({ grant: grant(["computer_list_directory"]) }, listEmpty.input) as { entries: Array<{ name: string }> };
+    const slashResult = await listSlash.tool.execute({ grant: grant(["computer_list_directory"]) }, listSlash.input) as { entries: Array<{ name: string }> };
     const searchResult = await searchEmpty.tool.execute({ grant: grant(["computer_search_text"]) }, searchEmpty.input) as Array<{ path: string; text: string }>;
 
-    assert.deepEqual(emptyResult.map((entry) => entry.name), ["note.txt"]);
-    assert.deepEqual(slashResult.map((entry) => entry.name), ["note.txt"]);
+    assert.deepEqual(emptyResult.entries.map((entry) => entry.name), ["note.txt"]);
+    assert.deepEqual(slashResult.entries.map((entry) => entry.name), ["note.txt"]);
     assert.deepEqual(searchResult, [{ path: "note.txt", line: 1, text: "hello root" }]);
   } finally {
     await fs.rm(root, { recursive: true, force: true });
@@ -495,6 +495,24 @@ test("computer_write_file rejects read-only artifact evidence projections as exe
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }
+});
+
+test("conversion uses the Step-bound original, rejects revocation and never substitutes a newer same-path file", async t => {
+  const root = await fs.mkdtemp(join(tmpdir(), "pinned-convert-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const executor = new ComputerExecutor(root);
+  await fs.writeFile(join(root, "source.md"), "# Original");
+  const original = await executor.inspectFile("source.md");
+  const selected = createCapabilityGrant({ actorUserId: "user", runId: "run", depth: 0,
+    allowedToolNames: ["convert_artifact"], selectedFiles: [{ ...original, id: "original_1" }], allowedSkillIds: [] });
+  const registry = new ToolRegistry(createCoreTools({ executor }));
+  const call = { id: "conversion", name: "convert_artifact", arguments: { outputPath: "output.html", targetFormat: "html" } };
+  const prepared = registry.materialize(selected).prepare(call);
+  assert.equal((prepared.input as any).inputPath, original.path);
+  await assert.rejects(async () => prepared.tool.execute(grantContext(["convert_artifact"]), prepared.input), /binding has changed/);
+  await fs.writeFile(join(root, "source.md"), "# Replacement");
+  await assert.rejects(async () => prepared.tool.execute({ grant: selected }, prepared.input), /original is no longer available/);
+  await assert.rejects(fs.stat(join(root, "output.html")), { code: "ENOENT" });
 });
 
 test("convert_artifact converts an existing workspace artifact and returns a standard artifact receipt", async () => {
@@ -2611,8 +2629,8 @@ test("computer read tools share authorized Skill root path semantics with comman
     const listResult = await list.tool.execute(
       { grant: skillRootGrant(tools, skillRoot) },
       list.input,
-    ) as Array<{ name: string; type: string }>;
-    assert.deepEqual(listResult, [{ name: "outline_schema.md", type: "file" }]);
+    ) as { entries: Array<{ name: string; type: string }> };
+    assert.deepEqual(listResult.entries, [{ name: "outline_schema.md", type: "file" }]);
 
     const find = allowed.prepare({
       id: "find-skill-reference",
@@ -4208,4 +4226,19 @@ test("patch model schema and Runtime agree on exactly one locator through both S
     const model = new Model({ baseUrl: "https://patch-schema.example.test/v1", apiKey: "synthetic", model: "schema-probe", contextWindowTokens: 32000, maxOutputTokens: 1024, maxAttempts: 1 });
     await model.complete({ runId: "patch-wire-contract", phase: "execution", systemPrompt: "Use the exact patch contract.", messages: [{ role: "user", content: "Patch the selected line." }], tools: [{ name: tool.name, description: tool.description, inputSchema: tool.inputSchema }] });
   }
+});
+
+test("a pinned file without a text continuation still protects the file version", async t => {
+  const root = await fs.mkdtemp(join(tmpdir(), "no-continuation-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const executor = new ComputerExecutor(root);
+  await fs.writeFile(join(root, "source.bin"), Buffer.from([255, 0, 1]));
+  const original = await executor.inspectFile("source.bin");
+  const selected = createCapabilityGrant({ actorUserId: "user", runId: "run", depth: 0,
+    allowedToolNames: ["computer_read_file"], selectedFiles: [{ ...original, id: "original_1" }], allowedSkillIds: [] });
+  const tools = new ToolRegistry(createCoreTools({ executor })).materialize(selected);
+  assert.doesNotMatch(JSON.stringify(tools.definitions), /originalTextOffset/);
+  const read = (args: object) => tools.prepare({ id: "read", name: "computer_read_file", arguments: args });
+  assert.throws(() => read({ originalTextOffset: 0 }), /continuation/);
+  assert.throws(() => read({ path: original.path, expectedSha256: "0".repeat(64) }), /Conflicting file version/);
 });

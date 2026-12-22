@@ -1,3 +1,5 @@
+import { elapsedScopeOffsetLimit, temporalWindowUnitLimits, TEMPORAL_WINDOW_SCHEMA } from "../shared/temporal-window.ts";
+export { TEMPORAL_WINDOW_SCHEMA } from "../shared/temporal-window.ts";
 import { appendDynamicPromptSection } from "./prompt-sections.ts";
 import type { ModelInvocation } from "./contracts.ts";
 import { planDiagnostic, planDiagnosticAt, readPlanDiagnostics, type PlanDiagnostic } from "../planning/plan-diagnostics.ts";
@@ -66,7 +68,7 @@ export function withRuntimeClock(invocation: ModelInvocation, clock: RuntimeCloc
     ...(!roles?.length ? [] : ['<time_conditions source="interpretation">', JSON.stringify(roles),
       "Apply each condition to its own role. Check actual fields, filters and returned coverage independently.", "</time_conditions>"]),
     ...(!pending?.length ? [] : ['<pending_temporal_requirements source="interpretation">', JSON.stringify(pending),
-      "These are unadopted time interpretations. Determine whether the current action or delivery actually depends on resolving them. Dates supplied as values for extraction, formatting or explanation need no global interval or external definition. A query or coverage claim that depends on an unresolved interval must establish that interval before its affected action, using the authorized workflow. Preserve independent time roles and user restrictions. Assessment checks the actual request and evidence; a pending interpretation alone does not reject a candidate.", '</pending_temporal_requirements>']),
+      "Obtain the named calendar definition before dependent queries. If unavailable, stop at the missing period so Runtime can request the dates from the user. Never choose a default period.", '</pending_temporal_requirements>']),
     ...(!obligations?.length ? [] : ['<unresolved_decision_obligations source="runtime">', JSON.stringify(obligations),
       "These are unresolved local decisions. Their proposals and diagnostics are evidence of an open issue, not adopted values or permission. Continue only with work that does not depend on them; obtain evidence and resolve the issue before any affected external effect. Preserve the source and diagnostic when handing the issue to an application tool.", '</unresolved_decision_obligations>']),
     ...(temporalScope === undefined ? [] : ['<resolved_temporal_scope source="server" semantics="derived-not-user-quote">', JSON.stringify({ ...temporalScope, ...(localCalendarDate === undefined ? {} : { localCalendarDate }), ...(localCalendarRange === undefined ? {} : { localCalendarRange }) }), "Apply the adopted interpretation to the affected roles and targets. Check actual query filters and returned coverage against the half-open bounds. Report any conflict with user authority or business definitions before relying on those results.", "</resolved_temporal_scope>"]),
@@ -332,7 +334,6 @@ function fixedCivilPeriod(quote: string, zone: string) {
 
 const relativeOffsetFields = ["startPeriodOffset", "endPeriodOffset", "startMonthOffset", "endMonthOffset", "startDayOffset", "endDayOffset", "startSecondOffset", "endSecondOffset", "endAtReferenceInstant"] as const;
 
-const elapsedScopeOffsetLimit = 31_622_400_000;
 const calendarScopeFamilies = [
   { alignments: ["calendar_day"], start: "startDayOffset", end: "endDayOffset", limit: 366000 },
   { alignments: ["calendar_month"], start: "startMonthOffset", end: "endMonthOffset", limit: 12000 },
@@ -364,7 +365,6 @@ function validateOffsetPair(spec: Record<string, unknown>, startKey: string, end
   if (diagnostics.length) throw new TemporalScopeFieldError("Supply the diagnosed calendar or elapsed offsets together.", diagnostics);
 }
 
-const temporalWindowUnitLimits = { second: elapsedScopeOffsetLimit, minute: elapsedScopeOffsetLimit / 60, hour: elapsedScopeOffsetLimit / 3600, day: 366000, week: 52000, month: 12000, quarter: 4000, year: 1000 } as const;
 type TemporalWindow = { kind: "rolling" | "calendar"; unit: keyof typeof temporalWindowUnitLimits; count: number; end: "instant" | "day_start" | "period_end"; offset?: number };
 
 export function readTemporalWindow(value: unknown): TemporalWindow {
@@ -654,26 +654,6 @@ export function reviseTemporalScope(previous: ResolvedTemporalScope | undefined,
     corrections: [...(previous.corrections ?? []), { previous: snapshot, reason: revision.reason,
       evidenceRefs: [...revision.evidenceRefs], rangeChanged: next.startInclusive !== previous.startInclusive || next.endExclusive !== previous.endExclusive || next.timeZone !== previous.timeZone }] };
 }
-
-const temporalWindowFields = {
-  kind: { enum: ["rolling", "calendar"], description: "rolling counts backward from the selected end; calendar selects whole named calendar periods." },
-  unit: { enum: Object.keys(temporalWindowUnitLimits) },
-  count: { type: "integer", minimum: 1, maximum: elapsedScopeOffsetLimit, description: "Number of selected units; Runtime performs calendar arithmetic and validates range limits." },
-  end: { enum: ["instant", "day_start", "period_end"], description: "instant includes the partial current day; day_start excludes it; period_end ends the selected calendar period." },
-  offset: { type: "integer", minimum: -1000, maximum: 1000, description: "Calendar only: offset selects the last included period (0=current, -1=previous, +1=next); count extends backward from it. The next three full days after today use unit=day, offset=3, count=3, end=period_end. Omit offset for rolling." },
-} as const;
-export const TEMPORAL_WINDOW_SCHEMA = {
-  type: "object", additionalProperties: false, required: ["kind", "unit", "count", "end"],
-  properties: temporalWindowFields,
-  oneOf: [
-    { type: "object", additionalProperties: false, required: ["kind", "unit", "count", "end"],
-      properties: { kind: { const: "rolling" }, unit: {}, count: {}, end: { enum: ["instant", "day_start"] } } },
-    { type: "object", additionalProperties: false, required: ["kind", "unit", "count", "end", "offset"],
-      properties: { kind: { const: "calendar" }, unit: { enum: ["day", "month", "quarter", "year"] }, count: {}, offset: {}, end: { const: "period_end" } } },
-    { type: "object", additionalProperties: false, required: ["kind", "unit", "count", "end", "offset"],
-      properties: { kind: { const: "calendar" }, unit: { enum: ["day", "month", "quarter", "year"] }, count: {}, offset: { const: 0 }, end: { const: "instant" } } },
-  ],
-} as const;
 
 /** Shared resolver/recovery contract: models select a unit, Runtime computes bounds. */
 const temporalScopeFields = {

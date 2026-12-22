@@ -42,6 +42,10 @@ export function createModelsController({api,perform,notify,openForm,confirm}){
    for(const field of ['contextWindowTokens','maxOutputTokens','reasoning','reasoningVisibility','temperature']){
     const raw=$(field).value,previous=String(prior[field]??defaults[field]??'');
     if(id&&raw===previous)continue;
+    if(field==='reasoning'){
+     // A selected standard level replaces inherited and model-local legacy controls.
+     for(const key of ['reasoningEffort','thinkingMode','thinkingEffort','enableThinking','planningThinkingMode']){delete model[key];delete nextProvider[key];}
+    }
     if(raw===''){delete model[field];delete nextProvider[field];}
     else model[field]=['temperature','contextWindowTokens','maxOutputTokens'].includes(field)?Number(raw):raw;
    }

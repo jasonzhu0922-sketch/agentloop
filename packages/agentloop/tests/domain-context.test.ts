@@ -1,3 +1,4 @@
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
 import { createRunPlanningState } from "../src/planning/progressive-plan.ts";
 import { executionPlanningOptions } from "../src/planning/goal-execution.ts";
 import assert from "node:assert/strict";
@@ -23,7 +24,7 @@ test("focused Run accepts owner-scoped bounded domain update references idempote
     executionProtocol: { planningDraft: "v2", stepCandidateControl: false, orchestration: "goal-execution-v1", workTransitions: "v1", planAdmission: "progressive-v1",
       domainContext: { mode: "focused-v1", extensionId: "data-agent" } },
     understanding: understandTask({ objective: "query data" }) }));
-  const service = new RunService({ database, executionLimits, skills: new SkillService(database), domainContextMode: "focused",
+  const service = new RunService({ decisions: testDecisions, database, executionLimits, skills: new SkillService(database), domainContextMode: "focused",
     domainContextProvider: { extensionId: "data-agent", project: async () => undefined },
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => ({ content: "", toolCalls: [], finishReason: "stop" }) }) });
   const update = { schema: "agentloop.domainContextUpdate/v1" as const, extensionId: "data-agent", runId,

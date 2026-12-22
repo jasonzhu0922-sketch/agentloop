@@ -1,6 +1,6 @@
 ---
 name: prepay-overdue-report
-description: 按账套和月份生成预付账款超期提示报告，每个账套一份 DOCX，完整核对为零行时只用文字说明，不生成报告。
+description: 按账套和月份生成预付账款超期提示报告及统计洞察。
 ---
 ## Runtime MCP 取数与结果承接
 

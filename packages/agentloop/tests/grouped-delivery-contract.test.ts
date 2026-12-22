@@ -1,3 +1,6 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -105,27 +108,26 @@ test("legacy declarations and the binding Tool resolve the same complete logical
   assert.equal(deriveWorkProductSemantics({ facts, goalId: "goal", deliveryTargets: targets, declarations: [partial] }).rejected[0].reason, "incomplete_delivery_target_set");
 });
 
-for (const assessmentMode of ["auto_approve", "model"] as const) for (const explicit of [false, true, "individual", "missing", "partial", "automatic"] as const) test(`real RunService completes a three-file target in its first round (${assessmentMode}, ${explicit === "automatic" ? "registered handles" : explicit === "partial" ? "partial selection" : explicit === "missing" ? "create only missing member" : explicit === "individual" ? "individual registration" : explicit ? "logical command binding" : "registration"})`, async () => {
+for (const assessmentMode of ["auto_approve", "advisory"] as const) for (const explicit of [false, true, "individual", "missing", "partial", "automatic"] as const) test(`real RunService completes a three-file target in its first round (${assessmentMode}, ${explicit === "automatic" ? "registered handles" : explicit === "partial" ? "partial selection" : explicit === "missing" ? "create only missing member" : explicit === "individual" ? "individual registration" : explicit ? "logical command binding" : "registration"})`, async () => {
   const root = await mkdtemp(join(tmpdir(), "grouped-delivery-"));
   const database = new AppDatabase(":memory:");
   let turns = 0, plans = 0;
   const goal = "Create three plain text parts";
   const paths = ["one.txt", "two.txt", "three.txt"];
   try {
-    const runs = new RunService({ database, workspaceRoot: root, skills: new SkillService(database), allowDirectWorkspaceCommands: true, assessmentMode, stepCandidateControl: explicit === "automatic" || explicit === "partial",
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, workspaceRoot: root, skills: new SkillService(database), allowDirectWorkspaceCommands: true, assessmentMode, stepCandidateControl: explicit === "automatic" || explicit === "partial",
       assessorFactory: () => ({ assess: async input => {
         assert.equal(input.evidence.deliveryCandidate!.deliveryClaims[0].artifacts!.length, 3);
         return approvingTestAssessor().assess(input);
       } }),
-      maxSteps: 10, plannerFactory: () => ({ plan: async () => {
+      maxSteps: 10, compiledPlan: () => ({ plan: async () => {
         assert.equal(++plans, 1, "a completed file set must not start another planning round");
         return { goal, selectedSkillIds: [], steps: [{ id: "produce", objective: goal, dependencies: [], skillIds: [], targetIds: ["parts"],
           requiredCapabilities: ["workspace_artifact_write"], successCriteria: [{ id: "parts", description: goal, source: "task" }] }] };
       } }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
-          mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal, evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-          userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+          mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal, evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
           taskIntent: { deliverables: [{ targetId: "parts", purpose: goal, expectedArtifactCount: 3, kind: "document", format: "txt" }] },
         } }] };
         if (++turns === 1) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "write", name: "computer_run_command", arguments: {
@@ -137,7 +139,7 @@ for (const assessmentMode of ["auto_approve", "model"] as const) for (const expl
         } }] };
         const offset = explicit === "missing" ? 1 : 0;
         const registerTurn = 2 + offset;
-        if (explicit !== "automatic" && turns >= registerTurn && turns < registerTurn + (explicit === "individual" ? 3 : 1)) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `register-${turns}`, name: "register_artifacts", arguments: { files: (explicit === "individual" ? [paths[turns - registerTurn]] : paths).map(path => ({ path })) } }] };
+        if (explicit !== "automatic" && explicit !== true && turns >= registerTurn && turns < registerTurn + (explicit === "individual" ? 3 : 1)) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `register-${turns}`, name: "register_artifacts", arguments: { files: (explicit === "individual" ? [paths[turns - registerTurn]] : paths).map(path => ({ path })) } }] };
         if (explicit === "automatic" || explicit === "partial") {
           const receipt = request.messages.find(item => item.role === "tool" && item.name === "register_artifacts");
           assert.ok(receipt);
@@ -155,8 +157,8 @@ for (const assessmentMode of ["auto_approve", "model"] as const) for (const expl
     assert.equal(plans, 1);
     const registrations = events.filter(e => e.type === "tool.planned" && e.data.toolName === "register_artifacts");
     assert.equal(registrations.length, explicit === "individual" ? 3 : 1);
-    assert.equal(!!registrations[0]!.data.runtimeOwned, explicit === "automatic");
-    assert.equal(turns, explicit === "automatic" ? 2 : 3 + (explicit === "individual" ? 2 : explicit === "missing" ? 1 : 0));
+    assert.equal(!!registrations[0]!.data.runtimeOwned, explicit === "automatic" || explicit === true);
+    assert.equal(turns, explicit === "automatic" || explicit === true ? 2 : 3 + (explicit === "individual" ? 2 : explicit === "missing" ? 1 : 0));
     assert.equal(events.some(e => e.type === "round.next.started"), false);
     assert.equal(events.some(e => e.type === "artifact.delivery_binding.unbound"), explicit === "partial");
     if (explicit === "missing") {

@@ -1,0 +1,1 @@
+import{context}from'./mcp-context.mts';let c;try{c=await context();console.log(JSON.stringify(c.config.mcpServers?.map(s=>({key:s.key,displayName:s.displayName,protocolVersion:s.protocolVersion,headerBindings:c.config.mcpRequestHeaders?.[s.key]?.map(h=>({source:h.source,attribute:h.attribute}))}))));}finally{await c?.db.close();}

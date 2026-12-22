@@ -1,3 +1,6 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import { createRunPlanningState } from "../src/planning/progressive-plan.ts";
 import { executionPlanningOptions } from "../src/planning/goal-execution.ts";
 import { promisify } from "node:util";
@@ -97,8 +100,8 @@ for (const backend of ["sqlite", "redis"] as const) {
     const catalogue = new AppDatabase(join(directory, `${id}-catalogue.sqlite`));
     await mkdir(join(directory, id));
     let effects = 0, turns = 0, batchComplete = false;
-    const service = new RunService({ database: db, skills: new SkillService(catalogue), workspaceRoot: join(directory, id),
-      plannerFactory: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database: db, skills: new SkillService(catalogue), workspaceRoot: join(directory, id),
+      compiledPlan: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
       tools: [{ name: "echo", description: "Read a fixture value", inputSchema: { type: "object" }, executionMode: "parallel", replaySafe: true,
         parse: value => value, execute: async () => { assert.equal(batchComplete, true); effects++; return { value: 42 }; } }],
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS,
@@ -147,8 +150,8 @@ for (const backend of ["sqlite", "redis"] as const) {
     const id = randomUUID(), db = await open(backend, id);
     const catalogue = new AppDatabase(join(directory, `${id}-catalogue.sqlite`));
     await mkdir(join(directory, id));
-    const service = new RunService({ database: db, skills: new SkillService(catalogue), workspaceRoot: join(directory, id),
-      plannerFactory: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database: db, skills: new SkillService(catalogue), workspaceRoot: join(directory, id),
+      compiledPlan: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS,
         complete: async () => ({ content: "Streamed answer.", finishReason: "stop", toolCalls: [] }),
         streamComplete: async (_request, emit) => {
@@ -186,7 +189,7 @@ for (const backend of ["sqlite", "redis"] as const) {
   });
   test(`${backend}: deleting a terminal conversation never reconciles another executor's live Run`, async () => {
     const db = await open(backend), catalogue = new AppDatabase(join(directory, `${randomUUID()}-control.sqlite`));
-    const service = new RunService({ database: db, executionRuntimeId: "host-b", skills: new SkillService(catalogue),
+    const service = new RunService({ decisions: testDecisions, database: db, executionRuntimeId: "host-b", skills: new SkillService(catalogue),
       workspaceRoot: directory, modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => ({ content: "ok", finishReason: "stop", toolCalls: [] }) }) });
     try {
       const repository = new RunRepository(db);
@@ -213,8 +216,8 @@ for (const backend of ["sqlite", "redis"] as const) {
   test(`${backend}: full HIL Run pauses, reopens, resumes and finishes without replaying old tool effects`, async () => {
     const id = randomUUID(); let db = await open(backend, id); let calls = 0;
     const catalogue = new AppDatabase(join(directory, `${id}-catalogue.sqlite`)); await mkdir(join(directory, id));
-    const create = () => new RunService({ database: db, skills: new SkillService(catalogue), workspaceRoot: join(directory, id),
-      plannerFactory: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
+    const create = () => withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database: db, skills: new SkillService(catalogue), workspaceRoot: join(directory, id),
+      compiledPlan: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => ++calls === 1 ?
         { content: "", finishReason: "tool_calls", toolCalls: [{ id: "choose", name: HUMAN_LOOP_TOOL_NAME, arguments: {
           kind: "selection", title: "Choose", prompt: "Choose source", rationale: "User scope", evidenceRefs: [],
@@ -255,8 +258,8 @@ for (const backend of ["sqlite", "redis"] as const) {
     await mkdir(join(directory, id));
     const catalogue = new AppDatabase(join(directory, `${id}-catalogue.sqlite`));
     try {
-      const service = new RunService({ database: db, skills: new SkillService(catalogue), workspaceRoot: join(directory, id),
-        plannerFactory: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
+      const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database: db, skills: new SkillService(catalogue), workspaceRoot: join(directory, id),
+        compiledPlan: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
         modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => ({ content: "The verified answer.", finishReason: "stop", toolCalls: [] }) }) });
       const run = await service.execute("owner", "Explain this statement.");
       assert.equal(run.status, "completed", JSON.stringify(await service.events("owner", run.id)));
@@ -295,8 +298,8 @@ for (const backend of ["sqlite", "redis"] as const) {
     const catalogue = new AppDatabase(join(directory, `${id}-catalogue.sqlite`));
     await mkdir(join(directory, id));
     try {
-      const services = [db, other].map(state => new RunService({ database: state, skills: new SkillService(catalogue), workspaceRoot: join(directory, id),
-        plannerFactory: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
+      const services = [db, other].map(state => withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database: state, skills: new SkillService(catalogue), workspaceRoot: join(directory, id),
+        compiledPlan: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
         modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => ({ content: "Concurrent answer.", finishReason: "stop", toolCalls: [] }) }) }));
       const results = await Promise.all(Array.from({ length: 4 }, (_, index) => services[index % 2].execute("owner", `Explain statement ${index}.`)));
       for (const run of results) {
@@ -313,7 +316,7 @@ for (const backend of ["sqlite", "redis"] as const) {
     const id = randomUUID(); const writer = await open(backend, id), reader = backend === "redis" ? await open(backend, id) : writer;
     const catalogue = new AppDatabase(join(directory, `${id}-catalogue.sqlite`));
     await mkdir(join(directory, id));
-    const service = new RunService({ database: reader, skills: new SkillService(catalogue), workspaceRoot: join(directory, id), modelFactory: () => { throw new Error("read only"); } });
+    const service = new RunService({ decisions: testDecisions, database: reader, skills: new SkillService(catalogue), workspaceRoot: join(directory, id), modelFactory: () => { throw new Error("read only"); } });
     try {
       await run(writer);
       const runs = new RunRepository(writer);
@@ -736,7 +739,7 @@ test("Redis: offline import blocks startup until verification and preserves lega
 test("Redis: HTTP reconnect on another service instance fills Last-Event-ID without duplicate or regressing terminal state", async () => {
   const id = randomUUID(), writer = await open("redis", id), reader = await open("redis", id);
   const catalogue = new AppDatabase(join(directory, `${id}-catalogue.sqlite`));
-  const services = [writer, reader].map(database => new RunService({ database, skills: new SkillService(catalogue), workspaceRoot: directory, modelFactory: () => { throw new Error("read only"); } }));
+  const services = [writer, reader].map(database => new RunService({ decisions: testDecisions, database, skills: new SkillService(catalogue), workspaceRoot: directory, modelFactory: () => { throw new Error("read only"); } }));
   const servers = services.map(service => createHttpServer((request, response) => {
     void streamRuntimeRun({ runs: service, actorUserId: "owner", runId: "run", after: Number(request.headers["last-event-id"] ?? 0), request, response, project: event => event })
       .catch(() => { response.destroy(); });

@@ -30,7 +30,7 @@ async function fixture(t: test.TestContext, contributions: AgentContributions, a
 }
 
 test("JS modules cannot override Host model, Planner, providers or Skill persistence", async t => {
-  for (const key of ["modelFactory", "plannerFactory", "planningExtensions", "tools", "toolExecutionPlugins", "runToolProvider", "runtimeCapabilitySnapshotProvider"]) {
+  for (const key of ["modelFactory", "workPolicy", "plannerFactory", "planningExtensions", "tools", "toolExecutionPlugins", "runToolProvider", "runtimeCapabilitySnapshotProvider"]) {
     const f = await fixture(t, { runOptions: { [key]: () => {} } } as never);
     await assert.rejects(createAgentRuntime(f.options), /unsupported_agent_contribution/, key);
   }
@@ -77,10 +77,10 @@ for (const agentId of ["general-agent", "report-agent", "third-agent"]) test(`${
   const goal = "Create result.txt containing sandbox hello.";
   let turns = 0, commandHookCalls = 0;
   const adapter: ModelAdapter = { limits: model.limits, complete: async request => {
-    if (request.tools.some(tool => tool.name === "resolve_conversation_turn")) return call("resolve_conversation_turn", {
-      mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
-      taskIntent: { operation: "create_artifact", deliverables: [{ targetId: "result", purpose: goal, kind: "document", format: "txt" }] },
-      evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+    if (request.tools.some(tool => tool.name === "submit_first_decision")) return call("submit_first_decision", {
+      mode: "execute",
+      taskIntent: { deliverables: [{ targetId: "result", purpose: goal, kind: "document", format: "txt" }] },
+      evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
     });
     if (request.tools.some(tool => tool.name === "submit_outcome_plan")) return call("submit_outcome_plan", {
       schema: "agentloop.planDraft/v2",

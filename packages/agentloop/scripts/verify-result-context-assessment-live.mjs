@@ -1,3 +1,6 @@
+import { OPEN_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { createDefaultPlanner } from "@zhujun/agentloop-planner-default";
+import { createDefaultResolver } from "@zhujun/agentloop-resolver-default";
 // Isolated real-model verification. Never restarts an application or rewrites historical Runs.
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
@@ -18,8 +21,8 @@ const selected = config.models[key]; if (!selected) throw Error('Selected model 
 config.providers[selected.providerKey] = { ...config.providers[selected.providerKey], timeoutMs: 60000, maxAttempts: 1 };
 const registry = LlmProviderRegistry.fromConfigObject(config, env);
 const database = new AppDatabase(join(output, 'runtime.sqlite'));
-const runs = new RunService({ database, workspaceRoot: output, skills: new SkillService(database), assessmentMode: 'model',
-  assessmentProtocol: 'result-context-v1', modelFactory: () => registry.create(key), planningDraftProtocol: 'v2', stepCandidateControl: true,
+const runs = new RunService({ decisions: { resolver: createDefaultResolver(), planner: createDefaultPlanner(), workPolicy: OPEN_WORK_POLICY }, database, workspaceRoot: output, skills: new SkillService(database), assessmentMode: 'advisory',
+  modelFactory: () => registry.create(key), stepCandidateControl: true,
   promptLayout: 'history-prefix-v1', maxSteps: 12 });
 const goal = '请直接生成并交付一个 result.json 文件。文件内容为 {"billId":"195241","serialNo":"L2026121300000000004","zero":0,"flag":false,"empty":null}，字段和值必须原样保留，不查询外部系统，不添加其他文件。';
 const report = { boundary: 'Current source, isolated SQLite; real resolver/PlanDraft-v2/execution/model Assessment/terminal publication. Synthetic data only; no deployment or historical Run mutation.', modelKey: key, startedAt: new Date().toISOString() };
@@ -42,7 +45,7 @@ try {
     targets: Object.values(state.targets).map(target => ({ targetId: target.targetId, status: target.status })) } : undefined;
   report.failures = events.filter(event => event.type === 'model.request.failed' || event.type === 'run.failed')
     .map(event => ({ type: event.type, code: event.data.code, message: event.data.message }));
-  report.assessments = events.filter(event => event.type === 'skill.compliance.assessed').map(event => ({ approved: event.data.approved,
+  report.assessments = events.filter(event => event.type === 'delivery.checked').map(event => ({ approved: event.data.approved,
     publicationIdentityDigest: event.data.publicationIdentityDigest, method: event.data.assessmentMethod }));
   report.rejections = events.filter(event => /assessment.validation.rejected|candidate.control_rejected|candidate.rejected/.test(event.type))
     .map(event => ({ type: event.type, reason: event.data.reason ?? event.data.validationError ?? event.data.feedback }));

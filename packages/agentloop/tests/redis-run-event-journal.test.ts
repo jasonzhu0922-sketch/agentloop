@@ -1,3 +1,6 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -88,8 +91,8 @@ test("a complete Run advances through model, Action result and terminal events w
   const database = new AppDatabase(":memory:");
   const directory = await mkdtemp(join(tmpdir(), "async-event-run-")), outbox = new MemoryOutbox();
   let calls = 0;
-  const runs = new RunService({ database, skills: new SkillService(database), workspaceRoot: directory,
-    plannerFactory: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: directory,
+    compiledPlan: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
     eventBatching: { outbox, maxEvents: 1, maxDelayMs: 1 },
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => { calls++; return { content: "Confirmed answer.", finishReason: "stop", toolCalls: [] }; } }),
   });

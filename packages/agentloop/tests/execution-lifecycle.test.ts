@@ -1,3 +1,6 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import { registeredTestTools } from "./registered-runtime-tools.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -105,15 +108,15 @@ for (const outcome of ["approve", "reject", "mutate", "unavailable"] as const) t
   t.after(async () => { if (!closed) await db.close(); await rm(root, { recursive: true, force: true }); });
   let turns = 0, reviews = 0, recoveries = 0;
   const goal = "Create an HTML report preserving the supplied amount 42.";
-  const runs = new RunService({ database: db, skills: new SkillService(db), workspaceRoot: root, maxSteps: 12,
-    plannerFactory: () => ({ plan: async () => ({ goal, selectedSkillIds: [], steps: [{ id: "report", objective: goal,
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database: db, skills: new SkillService(db), workspaceRoot: root, maxSteps: 12,
+    compiledPlan: () => ({ plan: async () => ({ goal, selectedSkillIds: [], steps: [{ id: "report", objective: goal,
       dependencies: [], skillIds: [], requiredCapabilities: ["workspace_artifact_write", "artifact_acceptance"],
       targetIds: ["report"], successCriteria: [{ id: "content", description: goal, source: "task", verification: "model_judged" }] }] }) }),
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
-        mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal, evidenceStrategy: "none",
-        sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-        taskIntent: { operation: "create_artifact", deliverables: [{ targetId: "report", purpose: goal, kind: "html", format: "html" }] },
+        mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal, evidenceStrategy: "none",
+        userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+        taskIntent: { deliverables: [{ targetId: "report", purpose: goal, kind: "html", format: "html" }] },
       } }] };
       if ((request.runtimeContext?.content ?? "").includes("<runtime_failure_report>")) return { content: "The requested content could not be accepted.", finishReason: "stop", toolCalls: [] };
       turns++;
@@ -157,12 +160,17 @@ for (const outcome of ["approve", "reject", "mutate", "unavailable"] as const) t
     run = (await runs.list("owner"))[0]!;
   }
   const events = await runs.events("owner", run.id);
-  assert.equal(run.status, approve ? "completed" : "failed", JSON.stringify(events.filter(e => /failed|rejected/.test(e.type))));
+  const delivered = approve || outcome === "mutate";
+  assert.equal(run.status, delivered ? "completed" : "failed", JSON.stringify(events.filter(e => /failed|rejected/.test(e.type))));
+  if (outcome === "mutate") {
+    const artifact = (await runs.processArtifacts("owner", run.id)).find(a => a.registration)!;
+    assert.match((await runs.readProcessArtifact("owner", run.id, artifact.id)).content.toString(), /Amount 42/);
+  }
   assert.equal(reviews, outcome === "unavailable" ? 0 : 1);
   if (outcome === "approve" || outcome === "reject") assert.equal(recoveries, approve ? 0 : 1);
   assert.ok(turns <= 5);
   assert.equal(events.filter(e => e.type === "runtime.review_snapshot.created").length, 1);
-  assert.equal(events.filter(e => e.type === "terminal.delivery_committed").length, approve ? 1 : 0);
+  assert.equal(events.filter(e => e.type === "terminal.delivery_committed").length, delivered ? 1 : 0);
   if (approve) {
     await runs.whenRunIdle(run.id);
     await db.close();
@@ -195,10 +203,10 @@ test("an execution stall creates a diagnostic Gap without manufacturing an Asses
   const db = new AppDatabase(":memory:");
   t.after(async () => { await db.close(); await rm(root, { recursive: true, force: true }); });
   let calls = 0, assessments = 0, recoveries = 0;
-  const runs = new RunService({ database: db, skills: new SkillService(db), workspaceRoot: root, maxSteps: 2,
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database: db, skills: new SkillService(db), workspaceRoot: root, maxSteps: 2,
     tools: [{ name: "observe", effect: "read", description: "Observe current state", executionMode: "parallel", replaySafe: true,
       inputSchema: { type: "object" }, parse: v => v, execute: async () => ({ value: 42 }) }],
-    plannerFactory: () => ({ plan: async task => ({ goal: task.canonicalState.intent.userInput, selectedSkillIds: [], steps: [{
+    compiledPlan: () => ({ plan: async task => ({ goal: task.canonicalState.intent.userInput, selectedSkillIds: [], steps: [{
       id: "answer", objective: "Answer with the observed number", dependencies: [], skillIds: [], requiredCapabilities: ["authorized_tool_use"],
       successCriteria: [{ id: "answer", source: "task", description: "Present the number" }] }] }) }),
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
@@ -228,17 +236,17 @@ test("a repair changes construction capabilities and consumes the original commi
   t.after(async () => { await db.close(); await rm(root, { recursive: true, force: true }); });
   let sourceId = "", reads = 0, initialTurns = 0, repairTurns = 0, recoveries = 0, assessments = 0;
   const goal = "Create an HTML report from the uploaded amount, preserving the source facts.";
-  const runs = new RunService({ database: db, skills: new SkillService(db), workspaceRoot: root,
-    plannerFactory: () => ({ plan: async () => ({ goal, selectedSkillIds: [], steps: [{ id: "report", objective: goal,
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database: db, skills: new SkillService(db), workspaceRoot: root,
+    compiledPlan: () => ({ plan: async () => ({ goal, selectedSkillIds: [], steps: [{ id: "report", objective: goal,
       role: "produce", dependencies: [], skillIds: [], requiredCapabilities: ["uploaded_source_read", "workspace_artifact_write", "artifact_acceptance"],
       sourceConstraint: { requiredUploadedSourceIds: [sourceId] }, targetIds: ["report"],
       evidenceContract: { requiredKinds: ["source_summary", "artifact_path", "artifact_non_empty"], caveatPolicy: "mark_unverified_facts" },
       successCriteria: [{ id: "content", description: goal, source: "task", verification: "model_judged" }] }] }) }),
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
-        mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal, evidenceStrategy: "source_grounded",
-        sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-        taskIntent: { operation: "create_artifact", deliverables: [{ targetId: "report", purpose: goal, kind: "html", format: "html" }] },
+        mode: "execute", relation: "new_goal", inputs: [{ id: sourceId }], effectiveGoal: goal, evidenceStrategy: "source_grounded",
+        userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+        taskIntent: { deliverables: [{ targetId: "report", purpose: goal, kind: "html", format: "html" }] },
       } }] };
       if (recoveries === 0) {
         initialTurns++;

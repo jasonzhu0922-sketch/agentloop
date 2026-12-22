@@ -1,13 +1,14 @@
+import { createDefaultPlanner } from "@zhujun/agentloop-planner-default";
 import { readFile } from 'node:fs/promises';
 import { parseEnv } from 'node:util';
 import { resolve } from 'node:path';
 import { inspectSkillPackage } from '../../../packages/agentloop/src/skills/skill-package.ts';
 import { selectPlanningSkills, selectPlanningSkillRoles } from '../../../packages/agentloop/src/runtime/run-service.ts';
 import { discoverReportSkillNames } from '../agents/report-agent/src/skill-catalog.ts';
-import { buildReportPlanSeed, reportPlanningExtensionContext } from '../agents/report-agent/src/report-planning-context.ts';
+import { reportPlanningExtensionContext } from '../agents/report-agent/src/report-planning-context.ts';
 import { PgConnection } from '../../../packages/agentloop/src/storage/pg-connection.ts';
 import { LlmProviderRegistry } from '../../../packages/agentloop/src/runtime/provider-registry.ts';
-import { ModelPlanner } from '../../../packages/agentloop/src/planning/planner.ts';
+import { GraphDecisionRuntime } from '../../../packages/agentloop/src/planning/planner.ts';
 import { admitPlan } from '../../../packages/agentloop/src/planning/admission.ts';
 import { createCanonicalRunState } from '../../../packages/agentloop/src/runtime/canonical-run-state.ts';
 import { understandTask } from '../../../packages/agentloop/src/runtime/task-intent.ts';
@@ -30,8 +31,8 @@ const runId = 'b5870e68-planning-replay';
 const targetId = 'prepay-overdue-report-sep-2026';
 const deliverables = [{ targetId, purpose: goal, expectedArtifactCount: 1, action: 'create', kind: 'document', surface: 'workspace_artifact' }] as const;
 const taskIntent = { schema: 'agentloop.conversationTaskIntent/v1', operation: 'create_artifact', requiresExecution: true, deliverables } as const;
-const resolution = { schema: 'agentloop.conversationTurnResolution/v1', mode: 'execute', relation: 'new_goal', inputMode: 'none', effectiveGoal: goal,
-  taskIntent, evidenceStrategy: 'source_grounded', evidenceDemand: 'source_grounded', sourceBinding: { mode: 'none', visibleDirectoryIds: [] },
+const resolution = { schema: 'agentloop.conversationTurnResolution/v3', mode: 'execute', relation: 'new_goal',  effectiveGoal: goal,
+  taskIntent, evidenceStrategy: 'source_grounded', evidenceDemand: 'source_grounded', inputs: [],
   userConstraints: ['公司：宝钢股份', '业务期间：2026年9月（YYYYMM=202609）', '报告类型：预付账款超期提示报告'],
   memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [], source: 'model' } as const;
 const understanding = understandTask({ objective: goal, resolvedTaskIntent: taskIntent, userConstraints: resolution.userConstraints, evidenceDemand: 'source_grounded' });
@@ -54,10 +55,10 @@ const task = { runId, canonicalState, availableSkills, selectedSkillRoles: selec
       content: { inventories: [{ sources: [{ label: '宝武帐套查询', transport: 'mcp', state: 'selected_for_run', capabilities: [],
         operations: [{ label: 'baowu_search_company_accounts', description }] }] }], instruction: 'Descriptive availability only; execution requires current Run authorization.' } },
   ] };
-task.planningExtensionContexts.push(reportPlanningExtensionContext(task.availableSkills, buildReportPlanSeed(task)) as any);
+task.planningExtensionContexts.push(reportPlanningExtensionContext(task.availableSkills) as any);
 try {
   const events: any[] = [];
-  const result = await new ModelPlanner(model, { maxPlanningTurns: 1 }).plan(task as any, undefined, event => { events.push(event); });
+  const result = await new GraphDecisionRuntime(createDefaultPlanner(), model, { maxPlanningTurns: 1 }).plan(task as any, undefined, event => { events.push(event); });
   const admitted = admitPlan({ ...task, proposal: result, availableToolNames: new Set(task.availableToolNames) } as any);
   console.log(JSON.stringify({ status: 'plan', draft: events.find(e => e.type === 'planning.draft.received')?.data?.privatePlanDraft,
     steps: admitted.steps.map(s => ({ objective: s.objective, dependencies: s.dependencies, skillIds: s.skillIds,

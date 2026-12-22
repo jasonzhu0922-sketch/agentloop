@@ -1,3 +1,7 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { conversationDecisionToolName } from "./runtime-test-helpers.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -18,7 +22,7 @@ import { approvingTestAssessor, TEST_MODEL_LIMITS } from "./runtime-test-helpers
 
 const goal = "把所选期间的 189 条记录全部导出到一个工作簿";
 const spreadsheet = { purpose: goal, kind: "spreadsheet", format: "xlsx", expectedArtifactCount: 1 };
-const file = { operation: "create_artifact", deliverables: [spreadsheet] };
+const file = { deliverables: [spreadsheet] };
 const schema = z.fromJSONSchema(RESOLVER_TASK_INTENT_SCHEMA as any);
 
 for (const operation of ["answer", "lookup", "analysis"]) test(operation + " derives conversational delivery without file metadata", () => {
@@ -62,10 +66,9 @@ test("independent file families preserve target-specific identities, conversion,
 });
 
 for (const [problem, proposal, code, pointer] of [
-  ["absent", { operation: "create_artifact" }, "MISSING_OUTPUT_FIELD", ""],
+  ["absent", {}, "MISSING_OUTPUT_FIELD", ""],
   ["null", { ...file, deliverables: null }, "INVALID_OUTPUT_TYPE", ""],
   ["object", { ...file, deliverables: spreadsheet }, "INVALID_OUTPUT_TYPE", ""],
-  ["empty", { ...file, deliverables: [] }, "OUTPUT_CONFLICT", ""],
   ["oversized", { ...file, deliverables: Array(9).fill(spreadsheet) }, "OUTPUT_COUNT_OUT_OF_RANGE", ""],
   ["count is rows", { ...file, deliverables: [{ ...spreadsheet, expectedArtifactCount: 189 }] }, "OUTPUT_COUNT_OUT_OF_RANGE", "/0/expectedArtifactCount"],
   ["missing purpose", { ...file, deliverables: [{ kind: "spreadsheet", format: null }] }, "MISSING_OUTPUT_FIELD", "/0/purpose"],
@@ -126,16 +129,16 @@ test("a missing inventory keeps the candidate and exposes the same contract on C
   const database = new AppDatabase(":memory:");
   t.after(() => database.close());
   const requests: ModelInvocation[] = [];
-  const turns = new RunService({ database, skills: new SkillService(database),
+  const turns = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database),
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async view => {
       requests.push(view);
       const args = requests.length === 1
         ? { mode: "execute", effectiveGoal: goal, evidenceStrategy: "source_grounded",
-            userConstraints: ["全量"], requiredCapabilityReferences: [], taskIntent: { operation: "create_artifact" } }
+            userConstraints: ["全量"], requiredCapabilityReferences: [], taskIntent: {} }
         : { edits: [{ pointer: "/taskIntent/deliverables", value: file.deliverables }] };
       return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "id-" + requests.length, name: view.tools[0].name, arguments: args }] };
     } }),
-    plannerFactory: () => ({ plan: async task => {
+    compiledPlan: () => ({ plan: async task => {
       const intent = task.canonicalState.intent.turnResolution!;
       assert.equal(intent.relation, "new_goal");
       assert.deepEqual(intent.userConstraints, ["全量"]);
@@ -182,12 +185,12 @@ test("a repeated missing inventory is a model contract failure and never request
   const database = new AppDatabase(":memory:");
   t.after(() => database.close());
   let calls = 0;
-  const turns = new RunService({ database, skills: new SkillService(database),
-    modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => ({
+  const turns = new RunService({ decisions: testDecisions, database, skills: new SkillService(database),
+    modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => ({
       content: "", finishReason: "tool_calls", toolCalls: [{
-        id: "different-" + (++calls), name: "resolve_conversation_turn",
+        id: "different-" + (++calls), name: conversationDecisionToolName(request),
         arguments: { relation: "new_goal", mode: "execute", effectiveGoal: goal, evidenceStrategy: "source_grounded",
-          taskIntent: { operation: "create_artifact" }, requiredCapabilityReferences: [] },
+          taskIntent: {}, requiredCapabilityReferences: [] },
       }],
     }) }),
   });
@@ -256,24 +259,24 @@ test("a failed prior request stays historical; a workbook analysis reads its sub
   const current = "分析附件中的绩效评分，直接回复。";
   let resolverCalls = 0;
   let analysisLookedUp = false;
-  const runs = new RunService({ database: db, workspaceRoot: root, skills: new SkillService(db),
+  const runs = new RunService({ decisions: testDecisions, database: db, workspaceRoot: root, skills: new SkillService(db),
     assessorFactory: approvingTestAssessor,
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       const call = (name: string, args: unknown) => ({ content: "", finishReason: "tool_calls" as const,
         toolCalls: [{ id: name, name, arguments: args }] });
       if (request.runId.startsWith("conversation-turn:")) {
         const latest = request.messages.findLast(m => m.role === "user")!.content;
-        if (latest === old) return call("resolve_conversation_turn", { mode: "execute", effectiveGoal: old,
-          evidenceStrategy: "source_grounded", requiredCapabilityReferences: [], taskIntent: { operation: "create_artifact" } });
+        if (latest === old) return call(conversationDecisionToolName(request), { mode: "execute", effectiveGoal: old,
+          evidenceStrategy: "source_grounded", requiredCapabilityReferences: [], taskIntent: {} });
         if (request.tools[0].name === "submit_conversation_turn_correction" && latest.includes(old)) {
-          return call("resolve_conversation_turn", { mode: "execute", effectiveGoal: old,
-            evidenceStrategy: "source_grounded", requiredCapabilityReferences: [], taskIntent: { operation: "create_artifact" } });
+          return call(conversationDecisionToolName(request), { mode: "execute", effectiveGoal: old,
+            evidenceStrategy: "source_grounded", requiredCapabilityReferences: [], taskIntent: {} });
         }
         resolverCalls += 1;
         const history = request.messages.find(m => m.content.includes(old));
         assert.match(history?.content ?? "", /Historical request, Run status: failed/);
         assert.match(latest, /绩效评分/);
-        return call("resolve_conversation_turn", { mode: "reply", relation: "new_goal", effectiveGoal: current,
+        return call(conversationDecisionToolName(request), { mode: "reply", relation: "new_goal", inputs: [{ id: upload.id }], effectiveGoal: current,
           evidenceStrategy: "source_grounded", requiredCapabilityReferences: [], taskIntent: { deliverables: [], operation: "analysis" } });
       }
       if (request.tools.some(tool => tool.name === "read_source") && !analysisLookedUp) {
@@ -297,4 +300,38 @@ test("a failed prior request stays historical; a workbook analysis reads its sub
   assert.equal(resolution?.effectiveGoal, current);
   assert.equal((resolution?.taskIntent as { deliverables: { surface: string }[] }).deliverables[0].surface, "conversation");
   assert.equal(events.some(e => e.type === "conversation.turn.resolution_rejected"), false);
+});
+
+test("file actions derive the operation while preserving explicit files and inline outputs", () => {
+  for (const action of ["create", "transform"] as const) {
+    const item = { action, format: "json", purpose: "交付要求的数据文件" };
+    const { intent } = resolveTaskIntent({ deliverables: [item] }, "execute", item.purpose);
+    assert.equal(intent?.operation, action + "_artifact");
+    assert.equal(intent?.deliverables[0].surface, "workspace_artifact");
+    assert.equal(intent?.deliverables[0].action, action);
+    assert.equal(resolveTaskIntent({ deliverables: [item] }, "reply", item.purpose).intent, undefined);
+    const inline = { operation: action + "_artifact", deliverables: [], conversationOutputs: ["列出摘要"] };
+    const { diagnostics } = resolveTaskIntent(inline, "reply", "列出摘要");
+    assert.deepEqual(diagnostics.map(d => d.pointer), ["/taskIntent/operation"]);
+    const corrected = applyResolverFieldEdits({ revision: 1, basis: "current", candidate: { taskIntent: inline }, diagnostics },
+      { edits: [{ pointer: "/taskIntent/operation", remove: true }] }) as { taskIntent: unknown };
+    assert.equal(resolveTaskIntent(corrected.taskIntent, "reply", "列出摘要").intent?.operation, "answer");
+  }
+});
+
+test("Resolver declares file actions only once; persisted file operations stay readable", () => {
+  for (const [action, operation] of [["create", "create_artifact"], ["transform", "transform_artifact"], ["modify", "transform_artifact"]]) {
+    const task = { deliverables: [{ ...spreadsheet, action }], conversationOutputs: [] };
+    assert.ok(schema.safeParse(task).success);
+    assert.equal(schema.safeParse({ ...task, operation }).success, false);
+    const { intent, diagnostics } = resolveTaskIntent(task, "execute", goal);
+    assert.deepEqual(diagnostics, []);
+    assert.equal(intent?.operation, operation);
+    assert.deepEqual(parseConversationTaskIntent(intent), intent);
+    assert.equal(intent?.deliverables.length, 1);
+    assert.equal(intent?.deliverables[0].action, action);
+    assert.equal(resolveTaskIntent({ ...task, operation }, "execute", goal).intent, undefined);
+  }
+  assert.equal(resolveTaskIntent({ deliverables: [], conversationOutputs: [] }, "reply", goal)
+    .intent?.deliverables[0].surface, "conversation");
 });

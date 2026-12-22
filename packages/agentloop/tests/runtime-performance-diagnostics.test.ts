@@ -1,3 +1,4 @@
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -150,7 +151,7 @@ test("event callback diagnostics attribute durable delivery and log waits after 
     limits: { contextWindowTokens: 16_384, maxOutputTokens: 1_024 },
     complete: async () => ({ content: "done", toolCalls: [], finishReason: "stop" as const }),
   };
-  const runs = new RunService({
+  const runs = new RunService({ decisions: testDecisions,
     database, skills: new SkillService(database), modelFactory: () => model, performanceDiagnostics: diagnostics,
     runEventLogSink: () => busyWait(6),
   });

@@ -1,7 +1,8 @@
+import { testPlanner } from "./fixtures/in-memory-decisions.ts";
 import { registeredTestTools } from "./registered-runtime-tools.ts";
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ModelPlanner } from '../src/planning/planner.ts';
+import { GraphDecisionRuntime } from '../src/planning/planner.ts';
 import { OpenAICompatibleModel, ResponsesModel } from '../src/runtime/models.ts';
 import { createCanonicalRunState } from '../src/runtime/canonical-run-state.ts';
 import { understandTask } from '../src/runtime/task-intent.ts';
@@ -26,17 +27,20 @@ test(`${Model.name}/${layout}: on-demand v2 planning keeps current facts outside
   const complete = underlying.complete.bind(underlying);
   t.mock.method(underlying, 'complete', async (invocation, signal) => {
     assertModelPromptSections(invocation);
-    assert.match(invocation.systemPrompt!, /on-demand work-graph Planner/);
+    assert.match(invocation.systemPrompt!, /Test planner for work_graph/);
     assert.doesNotMatch(invocation.systemPrompt!, /Plan-first/);
     return complete(invocation, signal);
   });
-  const planner = new ModelPlanner(withPromptLayout(underlying, layout));
+  const planner = new GraphDecisionRuntime(testPlanner, withPromptLayout(underlying, layout));
   for (const revision of [1, 2]) {
     currentGoal = `Reply with exactly CURRENT_VALUE_${revision}.`;
-    const state = createCanonicalRunState({ runId: 'dynamic-planner-run', userInput: currentGoal,
-      understanding: understandTask({ objective: currentGoal, evidenceDemand: 'none', resolvedTaskIntent: { schema: 'agentloop.conversationTaskIntent/v1',
-        operation: 'answer', requiresExecution: true, deliverables: [{ targetId: 'answer', purpose: currentGoal,
-          surface: 'conversation', kind: 'none', action: 'none', expectedArtifactCount: 1 }] } }) });
+    const taskIntent = { schema: 'agentloop.conversationTaskIntent/v1', operation: 'answer', requiresExecution: true,
+      deliverables: [{ targetId: 'answer', purpose: currentGoal, surface: 'conversation', kind: 'none', action: 'none', expectedArtifactCount: 1 }] } as const;
+    const state = createCanonicalRunState({ runId: 'dynamic-planner-run', userInput: 'Apply the latest correction.',
+      turnResolution: { schema: 'agentloop.conversationTurnResolution/v3', mode: 'execute', relation: 'refine_prior',
+         effectiveGoal: currentGoal, taskIntent, userConstraints: [], memoryIntents: [], memoryAction: 'none',
+        evidenceDemand: 'none', inputs: [], evidenceStrategy: 'none', source: 'model' },
+      understanding: understandTask({ objective: currentGoal, evidenceDemand: 'none', resolvedTaskIntent: taskIntent }) });
     const proposal = await planner.plan({ runId: state.runId, canonicalState: { ...state, revision }, availableSkills: [], availableToolNames: [], availableTools: registeredTestTools([]) });
     assert.equal(proposal.goal, currentGoal);
   }
@@ -47,6 +51,8 @@ test(`${Model.name}/${layout}: on-demand v2 planning keeps current facts outside
   assert.doesNotMatch(fixed(bodies[1]), /CURRENT_VALUE_|dynamic-planner-run/);
   assert.deepEqual(bodies[0].tools, bodies[1].tools, 'same authorized planning schema keeps its wire catalog');
   assert.match(JSON.stringify(bodies[1]), /CURRENT_VALUE_2/);
+  assert.match(JSON.stringify(bodies[1]), /Apply the latest correction/);
+  assert.match(JSON.stringify(bodies[1].tools), /Local business purpose/);
   assert.doesNotMatch(JSON.stringify(bodies[1]), /CURRENT_VALUE_1/);
   assert.equal(bodies[1].promptLayout, undefined);
   assert.doesNotMatch(JSON.stringify(bodies[1].tools), /planDraft\/v1|submit_plan_revision_assessment/);

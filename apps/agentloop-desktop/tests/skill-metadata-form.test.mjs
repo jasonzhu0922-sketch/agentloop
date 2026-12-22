@@ -20,7 +20,7 @@ async function fixture(editable = true, semanticTagOptions = ['data-analysis', '
   const declaration = {
     schema: 'agentloop.skillDeclaration/v1', identity: { name: 'sample', description: 'Sample' },
     activation: { semanticTags: ['data-analysis'], intentExamples: ['分析每月销售趋势'] },
-    workflow: { roles: ['source_provider'], artifactKinds: ['none'], sourceKinds: ['database'], qaKinds: [], requiredSkills: ['missing-provider'] },
+    workflow: { roles: ['source_provider'], artifactKinds: ['none'], sourceKinds: ['database'], qaKinds: [], requiredSkills: ['missing-provider'], requiredToolCapabilities: ['provider.lookup'], optionalToolCapabilities: ['provider.export'] },
     execution: { manifest: 'agentloop.executors.json' }, compatibility: { executionProfiles: ['local_script'], producesEvidenceKinds: ['source_summary'] },
     requirements: { python: { version: '>=3.10', packages: ['pandas>=2'], files: [] }, commands: [], environment: [], mcpServers: [] },
   };

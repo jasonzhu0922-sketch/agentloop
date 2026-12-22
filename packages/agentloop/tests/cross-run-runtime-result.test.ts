@@ -4,7 +4,6 @@ import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
 import { RuntimeResultRepository } from "../src/runtime/runtime-result-repository.ts";
 import {
   createRuntimeResult,
-  createRuntimeResultCard,
   mergeRuntimeResultBindings,
   runtimeResultBindingsForConversationTurn,
 } from "../src/runtime/runtime-result.ts";
@@ -23,7 +22,7 @@ test("merging independently derived Result bindings preserves identity, relation
   assert.deepEqual(mergeRuntimeResultBindings([first], [first, first]), [first, first]);
 });
 
-test("a pure continuation binds every published Step Result from its failed target Run", () => {
+test("a continuation binds only its explicitly selected Step Results, including their versions", () => {
   const source = createRuntimeResult({
     kind: "step",
     producer: { runId: "failed-run", planId: "failed-plan", stepId: "source-step" },
@@ -38,41 +37,23 @@ test("a pure continuation binds every published Step Result from its failed targ
     publication: { status: "published", assessmentRef: "report-assessment", decision: "approved" },
     createdAt: 2,
   });
-  const unrelated = createRuntimeResult({
-    kind: "step",
-    producer: { runId: "other-run", planId: "other-plan", stepId: "other-step" },
-    value: "unrelated result",
-    publication: { status: "published", assessmentRef: "other-assessment", decision: "approved" },
-    createdAt: 3,
-  });
-  const resultCards = [source, report, unrelated].map((result) => createRuntimeResultCard({
-    result,
-    goal: result.producer.stepId ?? "result",
-    summary: result.payload.content,
-    summaryTruncated: false,
-  }));
-
   const bindings = runtimeResultBindingsForConversationTurn({
     resolution: {
       relation: "continue_prior",
-      inputMode: "none",
-      targetRunId: "failed-run",
+      inputs: [source, report].map(item => ({ kind: "result" as const, result: item.ref, payloadSha256: item.payload.sha256 })),
     },
-    resultCards,
   });
 
   assert.deepEqual(
     bindings.map((binding) => binding.result.resultId),
     [source.ref.resultId, report.ref.resultId],
   );
+  assert.deepEqual(bindings.map(binding => binding.payloadSha256), [source.payload.sha256, report.payload.sha256]);
   assert.deepEqual(bindings.map((binding) => binding.relation), ["continue_prior", "continue_prior"]);
   assert.deepEqual(runtimeResultBindingsForConversationTurn({
     resolution: {
-      relation: "continue_prior",
-      inputMode: "refresh_sources",
-      targetRunId: "failed-run",
+      relation: "continue_prior", inputs: [],
     },
-    resultCards,
   }), []);
 });
 
@@ -216,8 +197,19 @@ test("read_result reads only an explicitly bound completed Outcome in the same c
       result: publishedStep.ref,
       relation: "continue_prior",
     }]), "current-plan");
+    // A Plan binding cannot authorize a Step until the Step is assigned the Result.
+    await assert.rejects(() => tool.execute({ grant }, tool.parse({ resultId: publishedStep.ref.resultId })),
+      (error: unknown) => error instanceof AppError && error.code === "NOT_FOUND");
+    await database.prepare("UPDATE plan_steps SET execution_binding_json = json_set(execution_binding_json, '$.inputResultRefs', json(?)) WHERE plan_id = ?")
+      .run(JSON.stringify([publishedStep.ref]), "current-plan");
     const resumedStep = await tool.execute({ grant }, tool.parse({ resultId: publishedStep.ref.resultId })) as { content: string };
     assert.equal(resumedStep.content, "accepted step result from a failed run");
+    await database.prepare("UPDATE plans SET input_bindings_json = json_set(input_bindings_json, '$[0].payloadSha256', ?) WHERE id = ?")
+      .run("0".repeat(64), "current-plan");
+    await assert.rejects(() => tool.execute({ grant }, tool.parse({ resultId: publishedStep.ref.resultId })),
+      (error: unknown) => error instanceof AppError && error.code === "NOT_FOUND");
+    await database.prepare("UPDATE plans SET input_bindings_json = json_set(input_bindings_json, '$[0].payloadSha256', ?) WHERE id = ?")
+      .run(publishedStep.payload.sha256, "current-plan");
 
     const unboundPublishedStep = createRuntimeResult({
       kind: "step",
@@ -429,6 +421,7 @@ async function insertCurrentPlan(database: AppDatabase, input: {
     ) VALUES (?, ?, 'leaf', 0, 'consume prior', '[]', 'not_refinable', '[]', '[]', '[]', '[]', ?, '[]', 'running')
   `).run(input.planId, input.stepId, JSON.stringify({
     schema: "agentloop.stepExecutionBinding/v1",
+    inputResultRefs: [{ schema: "agentloop.resultRef/v1", resultId: input.resultId }],
     requiredCapabilities: [],
     resolvedToolNames: ["read_result"],
     evidenceProducers: [],

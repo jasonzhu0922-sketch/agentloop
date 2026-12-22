@@ -312,7 +312,7 @@ export { RunService } from "./runtime/run-service.ts";
 // Hosts with their own cached transcript must apply the same delivery boundary
 // as Runtime event replay, including to pre-upgrade records.
 export { publicDeliveryText as publicRuntimeDeliveryText } from "./runtime/internal-runtime-markup.ts";
-export type { RunToolProvider, RuntimeCapabilitySnapshotProvider, RunStartPersistence } from "./runtime/run-service.ts";
+export type { DecisionHost, RunToolProvider, RuntimeCapabilitySnapshotProvider, RunStartPersistence } from "./runtime/run-service.ts";
 export { assertUploadedSourceContent } from "./runtime/source-intake-service.ts";
 export { RunCheckpointRepository } from "./runtime/run-checkpoint-repository.ts";
 export type { RunCheckpointRecord } from "./runtime/run-checkpoint-repository.ts";
@@ -321,7 +321,7 @@ export type {
   CommandOutputContent,
   HostRunProjection,
   ModelFactory,
-  PlannerFactory,
+  RunDecisions,
   RecoveryDetail,
   RecoveryPlannerFactory,
   RunRecord,
@@ -410,9 +410,9 @@ export { SkillRepository } from "./storage/repositories/skill-repository.ts";
 export { sourceSummary, SourceRepository } from "./storage/repositories/source-repository.ts";
 export type { SourceChunkRow, SourceRow } from "./storage/repositories/source-repository.ts";
 export { admitPlan } from "./planning/admission.ts";
-export { DEFAULT_MAX_PLANNING_TURNS, MAX_SUPPORTED_PLANNING_TURNS, ModelPlanner } from "./planning/planner.ts";
-export type { ModelPlannerOptions } from "./planning/planner.ts";
-export { compilePlanDraft } from "./planning/planner.ts";
+export { DEFAULT_MAX_PLANNING_TURNS, MAX_SUPPORTED_PLANNING_TURNS } from "./planning/planner.ts";
+export type { PlannerModule, PlannerDescriptor, PlannerView, PlannerPreparation } from "./module-api/planner.ts";
+export { compilePlanDraft } from "./planning/plan-compiler.ts";
 export { PLAN_DRAFT_V2_SCHEMA, PLAN_DRAFT_V2_TOOL } from "./planning/plan-draft.ts";
 export type { PlanDraftV2, PlanDraftV2Input } from "./planning/plan-draft.ts";
 export type { PlanningCheckpoint } from "./planning/planning-checkpoint.ts";
@@ -421,7 +421,7 @@ export type { InitialPlanningFailure } from "./planning/initial-planning.ts";
 export type { HostExecutionContext } from "./planning/execution-context.ts";
 export { parseHostExecutionContexts } from "./planning/execution-context.ts";
 export { buildRecoveryRevision } from "./planning/recovery-revision.ts";
-export { AutoApprovedStepAssessor, ModelStepAssessor, ProfiledRuleStepAssessor, RuleBasedStepAssessor } from "./planning/assessor.ts";
+export { AutoApprovedStepAssessor, ModelResultReviewer, ProfiledRuleStepAssessor, RuleBasedStepAssessor } from "./planning/assessor.ts";
 export type { AssessmentReadSource, AssessmentEvidenceReferenceAudit } from "./planning/assessment-evidence-references.ts";
 export { DependencyScheduler } from "./planning/scheduler.ts";
 export { PlanRepository } from "./planning/plan-repository.ts";
@@ -511,10 +511,13 @@ export type { ToolInvocationDiagnostic } from "./tools/tool-invocation-diagnosti
 
 export { RuntimeHistorySearch } from "./runtime/runtime-history-search.ts";
 
-export { GoalExecutionPlanner, type ExecutionLimits } from "./planning/goal-execution.ts";
+export { OPEN_WORK_POLICY, HOST_WORK_POLICY, type WorkPolicy } from "./runtime/work-policy.ts";
+export { type ExecutionLimits } from "./planning/goal-execution.ts";
 
 export type { WorkTransitionRequest } from "./planning/work-transition.ts";
 
 export type { ToolResultAssessment, ResultAssessmentDefinition, AssessmentResultSet } from "./runtime/result-assessment.ts";
 
 export { migrateOperationCapabilities } from "./mcp/operation-capability-migration.ts";
+
+export type { ResolverModule, ResolverDescriptor, ResolverView, ResolverPreparation } from "./module-api/resolver.ts";

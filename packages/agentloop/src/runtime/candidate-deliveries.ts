@@ -1,4 +1,6 @@
 import { AppError } from "../shared/errors.ts";
+import type { RuntimeDeliveryCandidate } from "./contracts.ts";
+import { observationHash } from "./observation-identity.ts";
 import { artifactMatchesExpectedTarget } from "./tool-progress-policy.ts";
 import { deliveryTargetSelectionIds, resolveDeliveryTargetFileSet } from "./delivery-target-selection.ts";
 import type { WorkProductObservationState } from "./work-product-observations.ts";
@@ -68,7 +70,64 @@ export function resolveCandidateDeliveries(facts: WorkProductObservationState, t
   return bindings;
 }
 
-/** Completeness is a candidate repair, never evidence that files need recreating. */
-export function missingCandidateDeliveryTargets(targets: readonly WorkProductDeliveryTarget[], bindings: readonly WorkProductDeliveryBinding[]): string[] {
-  return targets.filter(target => !bindings.some(binding => binding.targetId === target.targetId)).map(target => target.targetId);
+const version = (file: { path: string; sha256?: string; bytes?: number }) => JSON.stringify([file.path, file.sha256, file.bytes]);
+
+const deliveryActions = {
+  register_selected_versions: "File delivery requires immutable registration. Register the selected versions with register_artifacts.",
+  select_registered_versions: "Select the intended registered artifactRefs in deliveries. If these do not cover the requested files, register only the missing versions.",
+  check_and_register_existing_file: "Check the existing files and register the intended version with register_artifacts.",
+  locate_or_produce_file: "No unused compatible registration is available. Locate or produce the missing file and register it before submitting.",
+} as const;
+
+/** One classification for the next execution decision and candidate repair.
+ * A matching path is an option, never a binding or a completed claim. */
+export function remainingFileWork(pending: readonly WorkProductDeliveryTarget[],
+  bindings: readonly WorkProductDeliveryBinding[], facts: WorkProductObservationState) {
+  if (!pending.length) return [];
+  const registered = new Map(facts.observations.filter(o => o.source.toolName === "register_artifacts"
+    && o.operationStatus === "succeeded" && o.artifactRef && o.sha256 && o.bytes && o.bytes > 0).map(o => [version(o), o]));
+  const used = new Set(bindings.map(version));
+  const available = [...registered].filter(([key]) => !used.has(key));
+  const current = facts.objects.flatMap(object => {
+    const v = object.versions.find(v => v.id === object.currentVersionId);
+    if (object.presence !== "present" || !v?.sha256 || !v.bytes) return [];
+    const key = version({ path: object.path, sha256: v.sha256, bytes: v.bytes });
+    return !registered.has(key) && !used.has(key) ? [{ key, path: object.path }] : [];
+  });
+  return pending.flatMap(target => {
+    const selected = bindings.filter(binding => binding.targetId === target.targetId);
+    const unregistered = selected.filter(binding => !registered.has(version(binding)));
+    if (selected.length && !unregistered.length) return [];
+    const matches = (file: { path: string }) => artifactMatchesExpectedTarget(file, target.kind, target.format);
+    const choices = available.filter(([, file]) => matches(file)).map(([key]) => key).sort();
+    const files = current.filter(matches).map(file => file.key).sort();
+    const action: keyof typeof deliveryActions = unregistered.length ? "register_selected_versions"
+      : choices.length ? "select_registered_versions"
+      : files.length ? "check_and_register_existing_file" : "locate_or_produce_file";
+    return [{ targetId: target.targetId, kind: target.kind, format: target.format, action, choices, files,
+      unregistered: unregistered.map(version).sort() }];
+  });
+}
+
+/** Only a complete claim proves coverage. Compatible files below are choices
+ * for repair, never evidence of intent or authority to publish a version. */
+export function candidateDeliveryGap(targets: readonly WorkProductDeliveryTarget[], candidate: RuntimeDeliveryCandidate,
+  bindings: readonly WorkProductDeliveryBinding[], facts: WorkProductObservationState, requireSelection: boolean) {
+  const complete = new Set(candidate.deliveryClaims.flatMap(claim => {
+    const members = claim.artifacts ?? (claim.artifact ? [claim.artifact] : []);
+    return members.length && members.every(member => member.registrationToolCallId) ? [claim.targetId] : [];
+  }));
+  const pending = targets.filter(t => !complete.has(t.deliveryTargetId ?? t.targetId));
+  if (!pending.length) return;
+
+  const gaps = remainingFileWork(pending, bindings, facts);
+  const basis = observationHash({ pending: pending.map(t => t.targetId),
+    gaps: gaps.map(({ action, ...facts }) => facts), selections: bindings.map(b => JSON.stringify([b.targetId, version(b)])).sort() });
+  const feedback = [
+    "Incomplete file delivery.",
+    gaps.length ? JSON.stringify(gaps.map(({ targetId, kind, format, action }) => ({ targetId, kind, format, action: deliveryActions[action] })))
+      : "Check the selected versions against the committed registration receipts for " + pending.map(t => t.targetId).join(", "),
+    ...(requireSelection ? ["A conversational answer cannot replace a required file. Submit the complete selection for all targets together. Reuse successful registrations."] : []),
+  ].join("\n");
+  return { basis, feedback };
 }

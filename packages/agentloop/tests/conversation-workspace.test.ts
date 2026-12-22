@@ -1,9 +1,13 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { conversationDecisionToolName } from "./runtime-test-helpers.ts";
 import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import type { PlanProposal, Planner, TaskSpec } from "../src/planning/contracts.ts";
+import type { PlanProposal, PlanningDriver, TaskSpec } from "../src/planning/contracts.ts";
 import type { ModelAdapter, ModelInvocation, ModelResponse } from "../src/runtime/contracts.ts";
 import { RunService } from "../src/runtime/run-service.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
@@ -18,16 +22,17 @@ test("stable general knowledge can be answered without invoking available reader
   const question = "浙江省会是哪里？";
   const planner = new RecordingVisibleDirectoryPlanner();
   try {
-    const runs = new RunService({ database, skills: new SkillService(database),
-      plannerFactory: () => planner, assessorFactory: () => approvingTestAssessor(),
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database),
+      compiledPlan: () => planner, assessorFactory: () => approvingTestAssessor(),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, async complete(request) {
         if (request.runId.startsWith("conversation-turn:")) {
-          assert.match(request.systemPrompt, /stable general knowledge/i);
-          assert.match(request.systemPrompt, /explicit requests for sources, verification, or current information/i);
-          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
-            mode: "reply", relation: "new_goal", inputMode: "none", effectiveGoal: question,
+          const resolver = request.tools.find(tool => (tool.name === "submit_first_decision" || tool.name === "resolve_conversation_turn"))!;
+          assert.match((resolver.inputSchema as any).properties.mode.description, /Defaults to reply/i);
+          assert.match(request.systemPrompt, /Test resolver for conversation/);
+          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: conversationDecisionToolName(request), arguments: {
+            mode: "reply", relation: "new_goal", inputs: [], effectiveGoal: question,
             taskIntent: { deliverables: [], operation: "answer" },
-            evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
+            evidenceStrategy: "none", userConstraints: [],
             memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
           } }] };
         }
@@ -53,18 +58,18 @@ test("content-relative before/after wording does not create a temporal scope", a
   const planner = new RecordingVisibleDirectoryPlanner();
   let resolverCalls = 0;
   try {
-    const runs = new RunService({ database, skills: new SkillService(database),
-      plannerFactory: () => planner, assessorFactory: () => approvingTestAssessor(),
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database),
+      compiledPlan: () => planner, assessorFactory: () => approvingTestAssessor(),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, async complete(request) {
         if (request.runId.startsWith("conversation-turn:")) {
           resolverCalls++;
           const schema = request.tools[0].inputSchema as any;
           assert.ok(schema.properties.timeRequirements);
           assert.equal(schema.properties.temporalScope, undefined);
-          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
-            mode: "reply", relation: "new_goal", inputMode: "none", effectiveGoal: question,
+          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: conversationDecisionToolName(request), arguments: {
+            mode: "reply", relation: "new_goal", inputs: [], effectiveGoal: question,
             taskIntent: { deliverables: [], operation: "answer" },
-            evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
+            evidenceStrategy: "none", userConstraints: [],
             memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
           } }] };
         }
@@ -89,12 +94,12 @@ test("Computer Tool writes are isolated by conversation and reused by follow-up 
 
     const skills = new SkillService(database);
     const owner = testOwner();
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills,
       workspaceRoot: workspace,
       modelFactory: () => new ConversationWriteModel(),
-      plannerFactory: () => singleStepTestPlanner(),
+      compiledPlan: () => singleStepTestPlanner(),
       assessorFactory: () => approvingTestAssessor(),
     });
 
@@ -127,7 +132,7 @@ test("uploaded source storage can be Runtime-owned while the work workspace stay
   const database = new AppDatabase(":memory:");
   try {
     const owner = testOwner();
-    const runs = new RunService({
+    const runs = new RunService({ decisions: testDecisions,
       database,
       skills: new SkillService(database),
       workspaceRoot: workspace,
@@ -156,14 +161,14 @@ test("owner-scoped Runtime storage isolates workspaces and uploaded sources", as
   const sourceStorage = await fs.mkdtemp(join(tmpdir(), "agentloop-owner-sources-"));
   const database = new AppDatabase(":memory:");
   try {
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills: new SkillService(database),
       workspaceRoot: workspace,
       sourceStorageRoot: sourceStorage,
       ownerScopedWorkspace: true,
       modelFactory: () => new ConversationWriteModel(),
-      plannerFactory: () => singleStepTestPlanner(),
+      compiledPlan: () => singleStepTestPlanner(),
       assessorFactory: () => approvingTestAssessor(),
     });
     const firstOwner = "owner/a";
@@ -198,12 +203,12 @@ test("Run visible directories are exposed as read-only planning and execution ca
     const skills = new SkillService(database);
     const owner = testOwner();
     const planner = new VisibleDirectoryPlanner();
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills,
       workspaceRoot: workspace,
       modelFactory: () => new VisibleDirectoryReadModel(),
-      plannerFactory: () => planner,
+      compiledPlan: () => planner,
       assessorFactory: () => approvingTestAssessor(),
     });
 
@@ -234,12 +239,12 @@ test("Conversation visible directories persist across follow-up runs until expli
     const skills = new SkillService(database);
     const owner = testOwner();
     const planner = new RecordingVisibleDirectoryPlanner();
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills,
       workspaceRoot: workspace,
       modelFactory: () => new NoToolCompletionModel(),
-      plannerFactory: () => planner,
+      compiledPlan: () => planner,
       assessorFactory: () => approvingTestAssessor(),
     });
 
@@ -284,12 +289,12 @@ test("Conversation entry classifies with Runtime-owned external context handles"
     const owner = testOwner();
     const planner = new RecordingVisibleDirectoryPlanner();
     const model = new ContextAwareConversationIntentModel();
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills,
       workspaceRoot: workspace,
       modelFactory: () => model,
-      plannerFactory: () => planner,
+      compiledPlan: () => planner,
       assessorFactory: () => approvingTestAssessor(),
     });
 
@@ -306,8 +311,10 @@ test("Conversation entry classifies with Runtime-owned external context handles"
     assert.equal(replyRun.status, "completed");
     assert.equal(model.intentCalls, 2);
     assert.match(model.intentContexts[0] ?? "", /agentloop\.conversationTurnContext\/v1/);
-    assert.match(model.intentContexts[0] ?? "", /"visibleDirectories":\[/);
-    assert.deepEqual(planner.visibleDirectoryCounts, [1, 1]);
+    assert.match(model.intentContexts[0] ?? "", /"kind":"visible_directory"/);
+    // The directory grant remains available, but only the first task selected it.
+    assert.deepEqual(planner.visibleDirectoryCounts, [1, 0]);
+    assert.deepEqual(planner.workspaceDirectoryCounts, [1, 0]);
     assert.deepEqual(planner.structuredRequirements[0], [{ id: "group-score-difference", kind: "acceptance",
       statement: "分析时突出各组打分差异", basis: "explicit" }]);
     assert.deepEqual(planner.responseOnlyFlags, [false, true]);
@@ -330,11 +337,11 @@ test("a question about a prior artifact remains a direct reply despite an over-e
     const owner = testOwner();
     const planner = new RecordingVisibleDirectoryPlanner();
     const model = new OverEagerPriorArtifactResolverModel();
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills: new SkillService(database),
       modelFactory: () => model,
-      plannerFactory: () => planner,
+      compiledPlan: () => planner,
       assessorFactory: () => approvingTestAssessor(),
     });
 
@@ -351,9 +358,9 @@ test("a question about a prior artifact remains a direct reply despite an over-e
     assert.deepEqual(planner.responseOnlyFlags, [false, true]);
     const resolved = (await runs.events(owner.user.id, reply.id)).find((event) => event.type === "conversation.turn.resolved");
     assert.equal(resolved?.data.mode, "reply");
-    assert.equal(resolved?.data.inputMode, "none");
-    assert.equal(resolved?.data.targetArtifact, undefined);
-    assert.equal(resolved?.data.targetResult, undefined);
+    assert.equal(resolved?.data.inputs.filter(i => i.kind === "prior_artifact" || i.kind === "workspace_file").length, 0);
+    assert.equal(resolved?.data.inputs.filter(i => i.kind === "prior_artifact" || i.kind === "workspace_file")?.[0], undefined);
+    assert.equal(resolved?.data.inputs.flatMap(i => i.kind === "result" ? [i.result] : [])?.[0], undefined);
 
     const implementationQuestion = await runs.executeConversation(owner.user.id, "那所有的 pptx 制作都是使用你这个 Python 脚本来生成吗？", {
       allowDangerousTools: true,
@@ -365,9 +372,9 @@ test("a question about a prior artifact remains a direct reply despite an over-e
     const implementationResolution = (await runs.events(owner.user.id, implementationQuestion.id))
       .find((event) => event.type === "conversation.turn.resolved");
     assert.equal(implementationResolution?.data.mode, "reply");
-    assert.equal(implementationResolution?.data.inputMode, "none");
-    assert.equal(implementationResolution?.data.targetArtifact, undefined);
-    assert.equal(implementationResolution?.data.targetResult, undefined);
+    assert.equal(implementationResolution?.data.inputs.filter(i => i.kind === "prior_artifact" || i.kind === "workspace_file").length, 0);
+    assert.equal(implementationResolution?.data.inputs.filter(i => i.kind === "prior_artifact" || i.kind === "workspace_file")?.[0], undefined);
+    assert.equal(implementationResolution?.data.inputs.flatMap(i => i.kind === "result" ? [i.result] : [])?.[0], undefined);
 
     const mutation = await runs.executeConversation(owner.user.id, "请把上一轮的 PPT 改得更专业一些。", {
       allowDangerousTools: true,
@@ -385,7 +392,7 @@ test("a question about a prior artifact remains a direct reply despite an over-e
   }
 });
 
-test("a structured prior-artifact transform overrides an erroneous source-research strategy", async () => {
+test("an explicit additional observation remains independent of a prior-artifact transform", async () => {
   const workspace = await fs.mkdtemp(join(tmpdir(), "agentloop-prior-artifact-transform-"));
   const database = new AppDatabase(":memory:");
   try {
@@ -393,12 +400,12 @@ test("a structured prior-artifact transform overrides an erroneous source-resear
     const model = new ErroneousSourceStrategyArtifactTransformModel();
     const initialPlanner = singleStepTestPlanner();
     let capturedTask: TaskSpec | undefined;
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills: new SkillService(database),
       workspaceRoot: workspace,
       modelFactory: () => model,
-      plannerFactory: () => ({
+      compiledPlan: () => ({
         plan: async (task) => {
           if (task.canonicalState.intent.userInput === "write prior.html as initial") return await initialPlanner.plan(task);
           capturedTask = task;
@@ -415,8 +422,8 @@ test("a structured prior-artifact transform overrides an erroneous source-resear
       allowDangerousTools: true,
       conversationId: prior.conversationId,
     }));
-    assert.equal(capturedTask?.canonicalState.intent.turnResolution?.evidenceDemand, "none");
-    assert.equal(capturedTask?.canonicalState.intent.understanding.evidence.need, "none");
+    assert.equal(capturedTask?.canonicalState.intent.turnResolution?.evidenceDemand, "source_grounded");
+    assert.equal(capturedTask?.canonicalState.intent.understanding.evidence.need, "source_grounded");
   } finally {
     await database.close();
     await fs.rm(workspace, { recursive: true, force: true });
@@ -431,19 +438,19 @@ test("6d150825: RunService retains the PPTX output when resolving an existing HT
   const initialPlanner = singleStepTestPlanner();
   const writer = new ConversationWriteModel();
   try {
-    const runs = new RunService({ database, skills: new SkillService(database), workspaceRoot: workspace,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: workspace,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (!request.runId.startsWith("conversation-turn:")) return writer.complete(request);
-        return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve-conversion", name: "resolve_conversation_turn",
+        return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve-conversion", name: conversationDecisionToolName(request),
           arguments: { mode: "execute", relation: "refine_prior",
-            targetGoalCandidateId: "goal_candidate_1", inputMode: { path: "prior.html" },
+            inputs: [{ id: "artifact_candidate_1" }],
             effectiveGoal: "把已有 HTML 幻灯片转换为 PPTX，内容与页序保持一致。",
-            taskIntent: { operation: "transform_artifact", deliverables: [{ targetId: "deck", purpose: "与已有网页内容和页序一致的 PPTX", action: "create", kind: "presentation", format: "pptx" }] },
-            evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
+            taskIntent: { deliverables: [{ targetId: "deck", purpose: "与已有网页内容和页序一致的 PPTX", action: "transform", kind: "presentation", format: "pptx" }] },
+            evidenceStrategy: "none", userConstraints: [],
             memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
           } }] };
       } }),
-      plannerFactory: () => ({ plan: async task => {
+      compiledPlan: () => ({ plan: async task => {
         if (task.canonicalState.intent.userInput !== latest) return initialPlanner.plan(task);
         captured = task;
         throw new AppError("PLANNING_ERROR", "conversion input/output boundary captured", 422);
@@ -454,9 +461,10 @@ test("6d150825: RunService retains the PPTX output when resolving an existing HT
     await assert.rejects(runs.executeConversation("owner", latest, { conversationId: prior.conversationId,
       allowDangerousTools: true }), /conversion input\/output boundary captured/);
     assert.ok(captured);
-    assert.deepEqual(captured.canonicalState.intent.turnResolution?.targetArtifact, { runId: prior.id, path: "prior.html" });
+    assert.match(captured.canonicalState.intent.turnResolution?.inputs.filter(i => i.kind === "prior_artifact" || i.kind === "workspace_file")?.[0]?.sha256 ?? "", /^[a-f0-9]{64}$/);
+    assert.deepEqual(captured.canonicalState.intent.turnResolution?.inputs.filter(i => i.kind === "prior_artifact" || i.kind === "workspace_file")?.[0], { kind: "prior_artifact", sha256: captured.canonicalState.intent.turnResolution?.inputs.filter(i => i.kind === "prior_artifact" || i.kind === "workspace_file")?.[0]?.sha256, runId: prior.id, path: "prior.html", editTargets: ["deck"] });
     assert.equal(captured.canonicalState.intent.understanding.intent.artifactKind, "presentation");
-    assert.equal(captured.canonicalState.intent.understanding.deliverable.action, "create");
+    assert.equal(captured.canonicalState.intent.understanding.deliverable.action, "transform");
     assert.equal(captured.canonicalState.intent.understanding.format, "pptx");
     assert.equal(captured.canonicalState.targets.deck.kind, "presentation");
     assert.equal(captured.canonicalState.targets.deck.format, "pptx");
@@ -474,12 +482,12 @@ test("a prior-artifact transform keeps implementation artifacts out of canonical
     const model = new ProcessArtifactPollutingResolverModel();
     const initialPlanner = singleStepTestPlanner();
     let capturedTask: TaskSpec | undefined;
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills: new SkillService(database),
       workspaceRoot: workspace,
       modelFactory: () => model,
-      plannerFactory: () => ({
+      compiledPlan: () => ({
         plan: async (task) => {
           if (task.canonicalState.intent.userInput === "write merged_output.pdf as initial") return await initialPlanner.plan(task);
           capturedTask = task;
@@ -518,7 +526,7 @@ test("a prior-artifact transform keeps implementation artifacts out of canonical
   }
 });
 
-test("a uniquely named reusable artifact repairs resolver lineage instead of falling back to a new goal", async () => {
+test("an independent goal selects an exact prior artifact without inheriting its producer goal", async () => {
   const workspace = await fs.mkdtemp(join(tmpdir(), "agentloop-prior-artifact-lineage-"));
   const database = new AppDatabase(":memory:");
   try {
@@ -526,12 +534,12 @@ test("a uniquely named reusable artifact repairs resolver lineage instead of fal
     const model = new PriorArtifactLineageDriftModel();
     const initialPlanner = singleStepTestPlanner();
     let capturedTask: TaskSpec | undefined;
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills: new SkillService(database),
       workspaceRoot: workspace,
       modelFactory: () => model,
-      plannerFactory: () => ({
+      compiledPlan: () => ({
         plan: async (task) => {
           if (task.canonicalState.intent.userInput === "write merged_output.pdf as initial") return await initialPlanner.plan(task);
           capturedTask = task;
@@ -548,10 +556,11 @@ test("a uniquely named reusable artifact repairs resolver lineage instead of fal
     }), /Run failed/);
 
     const resolution = capturedTask?.canonicalState.intent.turnResolution;
-    assert.equal(resolution?.relation, "refine_prior");
-    assert.equal(resolution?.inputMode, "prior_artifact");
-    assert.equal(resolution?.targetRunId, prior.id);
-    assert.equal(resolution?.targetArtifact?.path, "merged_output.pdf");
+    assert.equal(resolution?.relation, "new_goal");
+    assert.equal(resolution?.inputs.filter(i => i.kind === "prior_artifact" || i.kind === "workspace_file")?.[0]?.kind, "prior_artifact");
+    assert.equal(resolution?.targetRunId, undefined);
+    assert.equal(resolution?.inputs.filter(i => i.kind === "prior_artifact" || i.kind === "workspace_file")?.[0]?.runId, prior.id);
+    assert.equal(resolution?.inputs.filter(i => i.kind === "prior_artifact" || i.kind === "workspace_file")?.[0]?.path, "merged_output.pdf");
     assert.equal(resolution?.source, "model_guarded");
   } finally {
     await database.close();
@@ -575,20 +584,19 @@ test("an artifact edit can continue a failed goal while retaining the earlier ar
         if (!request.runId.startsWith("conversation-turn:")) return await initialModel.complete(request);
         resolverCalls += 1;
         return { content: "", finishReason: "tool_calls", toolCalls: [{
-          id: `edit-resolution-${resolverCalls}`, name: "resolve_conversation_turn", arguments: {
-            mode: "execute", relation: "continue_prior",
-            targetGoalCandidateId: resolverCalls === 1 ? "goal_candidate_1" : "goal_candidate_2",
-            inputMode: { path: selectedArtifactPath }, effectiveGoal: objective,
-            taskIntent: { operation: "transform_artifact", deliverables: [{ targetId: "updated-workbook", purpose: objective, action: "modify", kind: "spreadsheet", format: "xlsx" }] },
-            evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-            userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+          id: `edit-resolution-${resolverCalls}`, name: conversationDecisionToolName(request), arguments: {
+            mode: "execute", relation: "refine_prior",
+            ...(resolverCalls > 1 && { targetGoalCandidateId: "goal_candidate_2" }),
+            inputs: [{ id: selectedArtifactPath === "workbook.xlsx" ? "artifact_candidate_1" : "unissued" }], effectiveGoal: objective,
+            taskIntent: { deliverables: [{ targetId: "updated-workbook", purpose: objective, action: "modify", kind: "spreadsheet", format: "xlsx" }] },
+            evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
           },
         }] };
       },
     };
-    const runs = new RunService({ database, skills: new SkillService(database), workspaceRoot: workspace,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: workspace,
       modelFactory: () => model,
-      plannerFactory: () => ({ async plan(task) {
+      compiledPlan: () => ({ async plan(task) {
         if (task.canonicalState.intent.userInput.startsWith("write ")) return await singleStepTestPlanner().plan(task);
         capturedTasks.push(task);
         throw new AppError("PLANNING_ERROR", "stop after captured artifact binding", 422);
@@ -613,12 +621,14 @@ test("an artifact edit can continue a failed goal while retaining the earlier ar
       const resolution = task.canonicalState.intent.turnResolution!;
       assert.equal(resolution.relation, "refine_prior");
       assert.equal(resolution.targetRunId, index === 0 ? producer.id : failedRunIds[0]);
-      assert.deepEqual(resolution.targetArtifact, { runId: producer.id, path: "workbook.xlsx" });
+      assert.match(resolution.inputs.filter(i => i.kind === "prior_artifact" || i.kind === "workspace_file")?.[0]?.sha256 ?? "", /^[a-f0-9]{64}$/);
+    assert.deepEqual(resolution.inputs.filter(i => i.kind === "prior_artifact" || i.kind === "workspace_file")?.[0], { kind: "prior_artifact", sha256: resolution.inputs.filter(i => i.kind === "prior_artifact" || i.kind === "workspace_file")?.[0]?.sha256, runId: producer.id, path: "workbook.xlsx", editTargets: ["updated-workbook"] });
       assert.equal(resolution.effectiveGoal, objective);
     }
     const persisted = capturedTasks[2]!.conversationWorkingSet?.resolvedIntents?.find((item) => item.runId === failedRunIds[1]);
     assert.equal(persisted?.resolution.targetRunId, failedRunIds[0]);
-    assert.deepEqual(persisted?.resolution.targetArtifact, { runId: producer.id, path: "workbook.xlsx" });
+    assert.match(persisted?.resolution.inputs.filter(i => i.kind === "prior_artifact" || i.kind === "workspace_file")?.[0]?.sha256 ?? "", /^[a-f0-9]{64}$/);
+    assert.deepEqual(persisted?.resolution.inputs.filter(i => i.kind === "prior_artifact" || i.kind === "workspace_file")?.[0], { kind: "prior_artifact", sha256: persisted?.resolution.inputs.filter(i => i.kind === "prior_artifact" || i.kind === "workspace_file")?.[0]?.sha256, runId: producer.id, path: "workbook.xlsx", editTargets: ["updated-workbook"] });
     selectedArtifactPath = "unissued-workbook.xlsx";
     await assert.rejects(() => runs.executeConversation(owner.user.id, objective, {
       allowDangerousTools: true, conversationId: producer.conversationId,
@@ -638,12 +648,12 @@ test("identical malformed candidates stop despite new call IDs without requestin
     const owner = testOwner();
     const model = new AlwaysMalformedPriorArtifactResolverModel();
     let plannerCalls = 0;
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills: new SkillService(database),
       workspaceRoot: workspace,
       modelFactory: () => model,
-      plannerFactory: () => ({
+      compiledPlan: () => ({
         plan: async (task) => {
           plannerCalls += 1;
           return await singleStepTestPlanner().plan(task);
@@ -676,11 +686,11 @@ test("conversation resolver gives field-specific repair feedback for an invalid 
   try {
     const owner = testOwner();
     const model = new InvalidExpectedArtifactCountResolverModel();
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills: new SkillService(database),
       modelFactory: () => model,
-      plannerFactory: () => ({
+      compiledPlan: () => ({
         plan: async () => { throw new AppError("PLANNING_ERROR", "stop after repaired resolver", 422); },
       }),
     });
@@ -712,29 +722,29 @@ test("conversation resolver reports independent malformed fields in the same rep
   try {
     const owner = testOwner();
     const model = new InvalidExpectedArtifactCountResolverModel();
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database, skills: new SkillService(database),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
         const properties = request.tools[0]!.inputSchema.properties as Record<string, any>;
         if (model.resolverAttempts === 0) {
-          assert.deepEqual(properties.sourceBinding.properties.mode.enum, ["none"]);
-          assert.match(properties.sourceBinding.description, /never an MCP provider/);
+          assert.equal(properties.sourceBinding, undefined);
+          assert.equal(properties.inputs.maxItems, 0);
         }
         const response = await model.complete(request);
         const args = response.toolCalls[0]!.arguments as Record<string, unknown>;
         if (model.resolverAttempts === 1) {
-          args.sourceBinding = { mode: "tool_source", visibleDirectoryIds: [] };
+          args.inputs = [{ id: "unissued" }];
           args.requiredCapabilityReferences = [{ kind: "tool_source", reference: "invented-provider" }];
         } else {
-          assert.match(model.repairPrompts[0], /sourceBinding must contain mode/);
+          assert.match(model.repairPrompts[0], /issued ID/);
           assert.match(model.repairPrompts[0], /taskIntent\.deliverables\[0\]\.expectedArtifactCount/);
           assert.match(model.repairPrompts[0], /requiredCapabilityReferences must be/);
           (args.edits as unknown[]).push({ pointer: "/requiredCapabilityReferences/0", remove: true },
-            { pointer: "/sourceBinding", value: { mode: "none", visibleDirectoryIds: [] } });
+            { pointer: "/inputs", value: [] });
         }
         return response;
       } }),
-      plannerFactory: () => ({ plan: async () => { throw new AppError("PLANNING_ERROR", "resolver repaired", 422); } }),
+      compiledPlan: () => ({ plan: async () => { throw new AppError("PLANNING_ERROR", "resolver repaired", 422); } }),
     });
     await assert.rejects(() => runs.executeConversation(owner.user.id, "生成一个 PDF 文件"), /resolver repaired/);
     assert.equal(model.resolverAttempts, 2);
@@ -748,11 +758,11 @@ test("conversation resolver gives field-specific repair feedback for an invalid 
   try {
     const owner = testOwner();
     const model = new InvalidEvidenceStrategyResolverModel();
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills: new SkillService(database),
       modelFactory: () => model,
-      plannerFactory: () => ({
+      compiledPlan: () => ({
         plan: async () => { throw new AppError("PLANNING_ERROR", "stop after repaired resolver", 422); },
       }),
     });
@@ -765,7 +775,7 @@ test("conversation resolver gives field-specific repair feedback for an invalid 
     assert.equal(model.resolverAttempts, 2);
     assert.match(
       model.repairPrompts[0] ?? "",
-      /evidenceStrategy must be one of none, lookup_lite, source_grounded, strict_user_source, or bound_visible_sources/,
+      /additional observation/,
     );
   } finally {
     await database.close();
@@ -785,11 +795,11 @@ for (const fixture of [
   { name: "count exceeding the aggregate bound", deliverable: { expectedArtifactCount: 5 }, duplicate: true, distinctId: true, feedback: /at most 8 workspace artifacts in total/ },
   { name: "long multi-artifact ID", deliverable: { targetId: "a".repeat(127), expectedArtifactCount: 2 }, feedback: /targetId must be at most 126/ },
   { name: "inferred capability", root: { requiredCapabilityReferences: [{ kind: "skill", reference: "presentations" }] }, feedback: /requiredCapabilityReferences must be/ },
-  { name: "bound strategy without a directory", root: { evidenceStrategy: "bound_visible_sources" }, feedback: /evidenceStrategy and sourceBinding must agree/ },
-  { name: "empty primary directory binding", root: { sourceBinding: { mode: "primary_data", visibleDirectoryIds: [] } }, feedback: /evidenceStrategy and sourceBinding must agree/ },
-  { name: "uploaded source used as a directory", root: { sourceBinding: { mode: "primary_data", visibleDirectoryIds: ["src_uploaded"] } }, feedback: /sourceBinding must contain mode/ },
-  { name: "missing prior Result selector", root: { inputMode: "prior_result" }, feedback: /Choose one inputMode/ },
-  { name: "missing prior artifact selector", root: { inputMode: "prior_artifact" }, feedback: /Choose one inputMode/ },
+  { name: "bound strategy without a directory", root: { evidenceStrategy: "bound_visible_sources" }, feedback: /additional observation/ },
+  { name: "empty primary directory binding", root: { sourceBinding: { mode: "primary_data", visibleDirectoryIds: [] } }, feedback: /Unknown control fields/ },
+  { name: "uploaded source used as a directory", root: { sourceBinding: { mode: "primary_data", visibleDirectoryIds: ["src_uploaded"] } }, feedback: /Unknown control fields/ },
+  { name: "missing prior Result selector", root: { inputMode: "prior_result" }, feedback: /Unknown control fields/ },
+  { name: "missing prior artifact selector", root: { inputMode: "prior_artifact" }, feedback: /Unknown control fields/ },
 ]) {
   test(`conversation resolver repairs ${fixture.name} using its parser rejection`, async () => {
     const workspace = await fs.mkdtemp(join(tmpdir(), "agentloop-resolver-repair-"));
@@ -807,10 +817,10 @@ for (const fixture of [
           if (draft) {
             const { diagnostics } = JSON.parse(draft.content);
             repairPrompts.push(JSON.stringify(diagnostics));
-            if (diagnostics[0]?.pointer === "/inputMode") {
+            if (diagnostics[0]?.pointer === "/inputs") {
               assert.equal(request.tools[0].name, "submit_conversation_turn_correction");
               return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "fix-input", name: request.tools[0].name,
-                arguments: { edits: [{ pointer: "/inputMode", value: "none" }] } }] };
+                arguments: { edits: [{ pointer: "/inputs", value: [{ id: upload.id }] }] } }] };
             }
             if (fixture.deliverable || fixture.duplicate) {
               const valid: Record<string, unknown> = { targetId: "corrected", purpose: "制作游戏众筹推荐演示文稿",
@@ -832,13 +842,11 @@ for (const fixture of [
           };
           return {
             content: "", finishReason: "tool_calls",
-            toolCalls: [{ id: `resolution-${attempts}`, name: "resolve_conversation_turn", arguments: {
-              mode: "execute", relation: "new_goal", inputMode: "none",
+            toolCalls: [{ id: `resolution-${attempts}`, name: conversationDecisionToolName(request), arguments: {
+              mode: "execute", relation: "new_goal", inputs: [{ id: upload.id }],
               effectiveGoal: "基于上传的游戏设计稿，生成游戏众筹推荐 PPTX。",
-              evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-              userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+              evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
               taskIntent: {
-                operation: "create_artifact",
                 deliverables: [deliverable, ...(!repaired && fixture.duplicate ? [{ ...deliverable, ...(fixture.distinctId ? { targetId: "second-deck" } : {}) }] : [])],
               },
               ...(repaired ? {} : fixture.root),
@@ -846,9 +854,9 @@ for (const fixture of [
           };
         },
       };
-      const runs = new RunService({
+      const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
         database, workspaceRoot: workspace, skills: new SkillService(database), modelFactory: () => model,
-        plannerFactory: () => ({ plan: async (task) => {
+        compiledPlan: () => ({ plan: async (task) => {
           assert.equal(task.canonicalState.intent.understanding.deliverables[0]?.kind, "presentation");
           assert.equal(task.sources?.[0]?.originalName, "游戏设计稿.md");
           throw new AppError("PLANNING_ERROR", "repaired resolution reached Planner", 422);
@@ -856,7 +864,7 @@ for (const fixture of [
       });
       const conversation = "resolver-repair-fixture";
       await runs.ensureConversation(owner.user.id, conversation, "设计稿");
-      await runs.uploadSource(owner.user.id, { conversationId: conversation, originalName: "游戏设计稿.md", content: Buffer.from("# 游戏设计稿\n玩家探索村庄并发现秘密。") });
+      const upload = await runs.uploadSource(owner.user.id, { conversationId: conversation, originalName: "游戏设计稿.md", content: Buffer.from("# 游戏设计稿\n玩家探索村庄并发现秘密。") });
       let runId: string | undefined;
       await assert.rejects(
         () => runs.executeConversation(owner.user.id, "帮我生成一份 pptx，用于游戏众筹推荐", { conversationId: conversation }),
@@ -882,14 +890,14 @@ for (const fixture of [
   });
 }
 
-test("conversation resolver preserves a concrete contract error after three unrepairable attempts", async () => {
+test("conversation resolver preserves a concrete contract error when a rejection repeats", async () => {
   const database = new AppDatabase(":memory:");
   try {
     const owner = testOwner();
     const validModel = new InvalidExpectedArtifactCountResolverModel();
     let attempts = 0;
     let plannerCalls = 0;
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database, skills: new SkillService(database),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
         attempts += 1;
@@ -903,14 +911,14 @@ test("conversation resolver preserves a concrete contract error after three unre
           arguments: { edits: [{ pointer: "/requiredCapabilityReferences/0", value: args.requiredCapabilityReferences[0] }] } }] };
         return response!;
       } }),
-      plannerFactory: () => ({ plan: async () => { plannerCalls += 1; throw new Error("invalid resolution reached Planner"); } }),
+      compiledPlan: () => ({ plan: async () => { plannerCalls += 1; throw new Error("invalid resolution reached Planner"); } }),
     });
     const paused = await runs.executeConversation(owner.user.id, "生成一个 PDF 文件").catch(error => runs.get(owner.user.id, error.details.runId));
     assert.equal(paused.status, "failed");
     assert.equal(await runs.currentHumanLoop(owner.user.id, paused.id), undefined);
     const events = await runs.events(owner.user.id, paused.id);
     assert.match(String(events.filter((event) => event.type === "conversation.turn.resolution_rejected").at(-1)?.data.feedback), /requiredCapabilityReferences must be/);
-    assert.equal(attempts, 3);
+    assert.equal(attempts, 2);
     assert.equal(plannerCalls, 0);
   } finally {
     await database.close();
@@ -923,11 +931,11 @@ test("a new-goal resolver exposes only Runtime-issued candidates and repairs inv
   try {
     const owner = testOwner();
     const model = new InventedNewGoalCandidateResolverModel();
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills: new SkillService(database),
       modelFactory: () => model,
-      plannerFactory: () => ({
+      compiledPlan: () => ({
         plan: async () => { throw new AppError("PLANNING_ERROR", "stop after candidate-safe resolver", 422); },
       }),
     });
@@ -946,9 +954,8 @@ test("a new-goal resolver exposes only Runtime-issued candidates and repairs inv
     assert.deepEqual(model.firstRelationEnum, ["new_goal"]);
     assert.deepEqual(model.firstVisibleDirectoryIdEnum, ["visible_dir_1"]);
     assert.match(model.firstRuntimeContext, /"priorGoalCandidates":\[\]/);
-    assert.match(model.firstRuntimeContext, /"reusableArtifacts":\[\]/);
-    assert.match(model.firstRuntimeContext, /"reusableResultCandidates":\[\]/);
-    assert.match(model.repairPrompts[0] ?? "", /inputMode\.path must select one unambiguous Runtime-issued reusable prior artifact path/);
+    assert.doesNotMatch(model.firstRuntimeContext, /"reusableArtifacts"|"reusableResultCandidates"/);
+    assert.match(model.repairPrompts[0] ?? "", /distinct issued ID/);
   } finally {
     await database.close();
     await fs.rm(visible, { recursive: true, force: true });
@@ -962,13 +969,13 @@ test("a prior Result continuation does not turn historical ToolSource provenance
     const owner = testOwner();
     let capturedTask: TaskSpec | undefined;
     const sourceTool = ontoflowToolSourceFixture();
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills: new SkillService(database),
       workspaceRoot: workspace,
       tools: [sourceTool],
       modelFactory: () => priorResultContinuationResolver("prior_result"),
-      plannerFactory: () => ({
+      compiledPlan: () => ({
         plan: async (task) => {
           if (task.canonicalState.intent.userInput === "seed reusable ODS result") return await singleStepTestPlanner().plan(task);
           capturedTask = task;
@@ -983,8 +990,8 @@ test("a prior Result continuation does not turn historical ToolSource provenance
       conversationId: prior.conversationId,
     }), /Run failed/);
 
-    assert.equal(capturedTask?.canonicalState.intent.turnResolution?.inputMode, "prior_result");
-    assert.ok(capturedTask?.canonicalState.intent.turnResolution?.targetResult);
+    assert.equal(capturedTask?.canonicalState.intent.turnResolution?.inputs.flatMap(i => i.kind === "result" ? [i.result] : [])?.length, 1);
+    assert.ok(capturedTask?.canonicalState.intent.turnResolution?.inputs.flatMap(i => i.kind === "result" ? [i.result] : [])?.[0]);
     assert.equal(capturedTask?.canonicalState.intent.turnResolution?.evidenceDemand, "none");
     assert.deepEqual(capturedTask?.canonicalState.intent.requiredToolSourceIds, []);
   } finally {
@@ -1000,13 +1007,13 @@ test("a refresh-sources continuation retains an explicitly named ToolSource requ
     const owner = testOwner();
     let capturedTask: TaskSpec | undefined;
     const sourceTool = ontoflowToolSourceFixture();
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills: new SkillService(database),
       workspaceRoot: workspace,
       tools: [sourceTool],
       modelFactory: () => priorResultContinuationResolver("refresh_sources", true),
-      plannerFactory: () => ({
+      compiledPlan: () => ({
         plan: async (task) => {
           if (task.canonicalState.intent.userInput === "seed reusable ODS result") return await singleStepTestPlanner().plan(task);
           capturedTask = task;
@@ -1021,8 +1028,8 @@ test("a refresh-sources continuation retains an explicitly named ToolSource requ
       conversationId: prior.conversationId,
     }), /Run failed/);
 
-    assert.equal(capturedTask?.canonicalState.intent.turnResolution?.inputMode, "refresh_sources");
-    assert.equal(capturedTask?.canonicalState.intent.turnResolution?.targetResult, undefined);
+    assert.equal(capturedTask?.canonicalState.intent.turnResolution?.inputs.flatMap(i => i.kind === "result" ? [i.result] : []).length, 0);
+    assert.equal(capturedTask?.canonicalState.intent.turnResolution?.inputs.flatMap(i => i.kind === "result" ? [i.result] : [])?.[0], undefined);
     assert.equal(capturedTask?.canonicalState.intent.turnResolution?.temporalScope, undefined);
     assert.deepEqual(capturedTask?.canonicalState.intent.turnResolution?.userConstraints, ["Refresh the source data before delivery."]);
     assert.deepEqual(capturedTask?.canonicalState.intent.requiredToolSourceIds, ["ontoflow-jtbc"]);
@@ -1038,12 +1045,12 @@ test("conversation resolver publishes Action-bound model lifecycle telemetry wit
     const lines: string[] = [];
     const owner = testOwner();
     const model = new TimedConversationIntentModel();
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       runEventLogSink: (line) => { lines.push(line); },
       skills: new SkillService(database),
       modelFactory: () => model,
-      plannerFactory: () => ({
+      compiledPlan: () => ({
         plan: async () => { throw new AppError("PLANNING_ERROR", "stop after resolver telemetry", 422); },
       }),
     });
@@ -1085,7 +1092,7 @@ test("first decision publishes an Action-bound failed model request before its A
   try {
     const lines: string[] = [];
     const owner = testOwner();
-    const runs = new RunService({
+    const runs = new RunService({ decisions: testDecisions,
       database,
       runEventLogSink: (line) => { lines.push(line); },
       skills: new SkillService(database),
@@ -1123,7 +1130,7 @@ test("Conversation resolver atomically binds only the visible directory selected
   try {
     const owner = testOwner();
     let capturedTask: TaskSpec | undefined;
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills: new SkillService(database),
       workspaceRoot: workspace,
@@ -1136,15 +1143,14 @@ test("Conversation resolver atomically binds only the visible directory selected
               finishReason: "tool_calls" as const,
               toolCalls: [{
                 id: "atomic-visible-resolution",
-                name: "resolve_conversation_turn",
+                name: conversationDecisionToolName(request),
                 arguments: {
                   mode: "execute",
                   relation: "new_goal",
-                  inputMode: "none",
+                  inputs: [],
                   effectiveGoal: "读取 2026 年 8 月个人绩效评定表，汇总各等级与分值的人数及占比。",
                   taskIntent: { deliverables: [], operation: "analysis" },
-                  evidenceStrategy: "bound_visible_sources",
-                  sourceBinding: { mode: "primary_data", visibleDirectoryIds: ["visible_dir_2"] },
+                  evidenceStrategy: "none", inputs: [{ id: "visible_dir_2" }],
                   userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
                 },
               }],
@@ -1153,7 +1159,7 @@ test("Conversation resolver atomically binds only the visible directory selected
           return { content: "绩效分布已汇总。", finishReason: "stop" as const, toolCalls: [] };
         },
       }),
-      plannerFactory: () => ({
+      compiledPlan: () => ({
         plan: async (task) => {
           capturedTask = task;
           return {
@@ -1187,7 +1193,7 @@ test("Conversation resolver atomically binds only the visible directory selected
     assert.equal(capturedTask?.canonicalState.intent.understanding.operationProfiles.includes("data_analysis"), true);
     assert.equal(capturedTask?.availableToolNames.includes("visible_extract_tables"), true);
     const resolved = (await runs.events(owner.user.id, run.id)).find((event) => event.type === "conversation.turn.resolved");
-    assert.deepEqual(resolved?.data.sourceBinding, { mode: "primary_data", visibleDirectoryIds: ["visible_dir_2"] });
+    assert.deepEqual(resolved?.data.inputs, [{ kind: "visible_directory", id: "visible_dir_2" }]);
     assert.equal(resolved?.data.evidenceDemand, "source_grounded");
   } finally {
     await database.close();
@@ -1202,8 +1208,8 @@ for (const repair of [false, true]) test(`missing dataset uses input control bef
   let decisions = 0, planningCalls = 0, executionCalls = 0, assessmentCalls = 0;
   try {
     const owner = testOwner();
-    const runs = new RunService({ database, skills: new SkillService(database),
-      plannerFactory: () => ({ plan: async () => { planningCalls++; throw Error("Input control must precede a Plan"); } }),
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database),
+      compiledPlan: () => ({ plan: async () => { planningCalls++; throw Error("Input control must precede a Plan"); } }),
       assessorFactory: () => ({ assess: async () => { assessmentCalls++; throw Error("There is no result to assess"); } }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (!request.runId.startsWith("conversation-turn:")) { executionCalls++; throw Error("Dataset input is still missing"); }
@@ -1236,11 +1242,11 @@ test("Generic Run execution does not opt into conversation intent classification
     const skills = new SkillService(database);
     const owner = testOwner();
     const model = new ContextAwareConversationIntentModel();
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills,
       modelFactory: () => model,
-      plannerFactory: () => singleStepTestPlanner(),
+      compiledPlan: () => singleStepTestPlanner(),
       assessorFactory: () => approvingTestAssessor(),
     });
 
@@ -1266,7 +1272,7 @@ test("reply delivery targets remain canonical through planning, assessment, and 
   const database = new AppDatabase(":memory:");
   try {
     const owner = testOwner();
-    const runs = new RunService({
+    const runs = new RunService({ decisions: testDecisions,
       database,
       skills: new SkillService(database),
       modelFactory: () => new GreetingTargetConversationModel(),
@@ -1301,11 +1307,11 @@ test("a resource-free artifact conversation turn fails closed after using the ca
   try {
     const owner = testOwner();
     const model = new ContextAwareConversationIntentModel();
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills: new SkillService(database),
       modelFactory: () => model,
-      plannerFactory: () => singleStepTestPlanner(),
+      compiledPlan: () => singleStepTestPlanner(),
       assessorFactory: () => approvingTestAssessor(),
     });
 
@@ -1328,12 +1334,12 @@ test("Uploaded sources are bound to a run and read through source tools", async 
     const skills = new SkillService(database);
     const owner = testOwner();
     const planner = new UploadedSourcePlanner();
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills,
       workspaceRoot: workspace,
       modelFactory: () => new UploadedSourceReadModel(),
-      plannerFactory: () => planner,
+      compiledPlan: () => planner,
       assessorFactory: () => approvingTestAssessor(),
     });
     const source = await runs.uploadSource(owner.user.id, {
@@ -1376,12 +1382,12 @@ test("Uploaded source query matches separated search terms instead of one litera
 
     const skills = new SkillService(database);
     const owner = testOwner();
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills,
       workspaceRoot: workspace,
       modelFactory: () => new UploadedSourceQueryModel(),
-      plannerFactory: () => new UploadedSourcePlanner(),
+      compiledPlan: () => new UploadedSourcePlanner(),
       assessorFactory: () => approvingTestAssessor(),
     });
     const source = await runs.uploadSource(owner.user.id, {
@@ -1416,7 +1422,7 @@ test("Uploaded CID-font PDFs with ToUnicode maps become readable source chunks",
   try {
 
     const owner = testOwner();
-    const runs = new RunService({
+    const runs = new RunService({ decisions: testDecisions,
       database,
       skills: new SkillService(database),
       workspaceRoot: workspace,
@@ -1540,19 +1546,17 @@ function priorResultContinuationResolver(inputMode: "prior_result" | "refresh_so
         finishReason: "tool_calls",
         toolCalls: [{
           id: `resolve-${inputMode}`,
-          name: "resolve_conversation_turn",
+          name: conversationDecisionToolName(request),
           arguments: {
             mode: "execute",
             relation: "continue_prior",
-            inputMode: refreshSources ? "refresh_sources" : { resultCandidateId: "result_candidate_1" },
-            targetGoalCandidateId: "goal_candidate_1",
+            inputs: refreshSources ? [] : [{ id: "result_candidate_1" }],
             ...(conflictingDraft ? { timeRequirements: [{ kind: "interval", expression: "2026年7月至11月", window: {} }] } : {}),
             effectiveGoal: refreshSources
               ? "Refresh the ODS source through ontoflow-jtbc and produce the DDM report."
               : "Use the previously acquired ODS Result from ontoflow-jtbc to produce the DDM report.",
-            taskIntent: { operation: "create_artifact", deliverables: [{ targetId: "ddm-report", purpose: "Produce the requested DDM report.", kind: "document", format: "md" }] },
+            taskIntent: { deliverables: [{ targetId: "ddm-report", purpose: "Produce the requested DDM report.", kind: "document", format: "md" }] },
             evidenceStrategy: refreshSources ? "source_grounded" : "none",
-            sourceBinding: { mode: "none", visibleDirectoryIds: [] },
             userConstraints: refreshSources ? ["Refresh the source data before delivery."] : ["Do not refresh source data."], memoryAction: "none", memoryIntents: [],
             requiredCapabilityReferences: refreshSources ? [{ kind: "tool_source", reference: "ontoflow-jtbc" }] : [],
           },
@@ -1587,7 +1591,7 @@ class ConversationWriteModel implements ModelAdapter {
   }
 }
 
-class VisibleDirectoryPlanner implements Planner {
+class VisibleDirectoryPlanner implements PlanningDriver {
   visibleDirectoryCount = 0;
   visibleToolAvailable = false;
 
@@ -1610,8 +1614,9 @@ class VisibleDirectoryPlanner implements Planner {
   }
 }
 
-class RecordingVisibleDirectoryPlanner implements Planner {
+class RecordingVisibleDirectoryPlanner implements PlanningDriver {
   readonly visibleDirectoryCounts: number[] = [];
+  readonly workspaceDirectoryCounts: (number | undefined)[] = [];
   readonly structuredRequirements: NonNullable<TaskSpec["canonicalState"]["intent"]["turnResolution"]>["requirements"][] = [];
   readonly availableToolNameSnapshots: string[][] = [];
   readonly responseOnlyFlags: boolean[] = [];
@@ -1624,6 +1629,7 @@ class RecordingVisibleDirectoryPlanner implements Planner {
     this.structuredRequirements.push(task.canonicalState.intent.turnResolution?.requirements ?? []);
     const sourceGrounded = taskUnderstanding.evidence.need !== "none";
     this.visibleDirectoryCounts.push(task.visibleDirectories?.length ?? 0);
+    this.workspaceDirectoryCounts.push(task.workspaceFacts?.visibleDirectoryCount);
     this.availableToolNameSnapshots.push([...task.availableToolNames]);
     this.responseOnlyFlags.push(task.responseOnly === true);
     this.lastAvailableToolNames = task.availableToolNames;
@@ -1659,7 +1665,7 @@ class VisibleDirectoryReadModel implements ModelAdapter {
   private calls = 0;
 
   async complete(request: ModelInvocation): Promise<ModelResponse> {
-    assert.match(request.runtimeContext?.content ?? "", /"visibleDirectories":\[/);
+    assert.match(request.runtimeContext?.content ?? "", /"kind":"visible_directory"/);
     this.calls += 1;
     if (this.calls === 1) {
       return {
@@ -1691,7 +1697,7 @@ class VisibleDirectoryReadModel implements ModelAdapter {
   }
 }
 
-class UploadedSourcePlanner implements Planner {
+class UploadedSourcePlanner implements PlanningDriver {
   sourceCount = 0;
   readSourceAvailable = false;
 
@@ -1801,15 +1807,15 @@ class ContextAwareConversationIntentModel implements ModelAdapter {
         finishReason: "tool_calls",
         toolCalls: [{
           id: `intent-${this.intentCalls}`,
-          name: "resolve_conversation_turn",
+          name: conversationDecisionToolName(request),
           arguments: {
             mode,
             relation: "new_goal",
-            inputMode: "none",
+            inputs: usesVisibleData ? [{ id: "visible_dir_1" }] : [],
             requirements: latest.includes("分组") ? [{ id: "group-score-difference", kind: "acceptance",
               statement: "分析时突出各组打分差异", basis: "explicit" }] : [], effectiveGoal: latest,
             taskIntent: {
-              operation: latest.includes("生成") ? "create_artifact" : mode === "execute" ? "analysis" : "answer",
+              ...(!latest.includes("生成") && { operation: mode === "execute" ? "analysis" : "answer" }),
               deliverables: latest.includes("生成")
                 ? [{
                   targetId: "requested-html",
@@ -1821,10 +1827,7 @@ class ContextAwareConversationIntentModel implements ModelAdapter {
                 }]
                 : [],
             },
-            evidenceStrategy: usesVisibleData ? "bound_visible_sources" : "none",
-            sourceBinding: usesVisibleData
-              ? { mode: "primary_data", visibleDirectoryIds: ["visible_dir_1"] }
-              : { mode: "none", visibleDirectoryIds: [] },
+            evidenceStrategy: "none",
             userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
           },
         }],
@@ -1844,15 +1847,14 @@ class GreetingTargetConversationModel implements ModelAdapter {
         finishReason: "tool_calls",
         toolCalls: [{
           id: "resolve-greeting",
-          name: "resolve_conversation_turn",
+          name: conversationDecisionToolName(request),
           arguments: {
             mode: "reply",
             relation: "new_goal",
-            inputMode: "none",
+            inputs: [],
             effectiveGoal: "Greet the user warmly and invite them to state what they need help with.",
             taskIntent: { deliverables: [], operation: "answer" },
             evidenceStrategy: "none",
-            sourceBinding: { mode: "none", visibleDirectoryIds: [] },
             userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
           },
         }],
@@ -1898,21 +1900,20 @@ class OverEagerPriorArtifactResolverModel implements ModelAdapter {
         finishReason: "tool_calls",
         toolCalls: [{
           id: "over-eager-resolution",
-          name: "resolve_conversation_turn",
+          name: conversationDecisionToolName(request),
           arguments: {
             mode: mutation ? "execute" : "reply",
-            relation: "continue_prior",
-            inputMode: "none",
-            targetGoalCandidateId: "goal_candidate_1",
+            relation: mutation ? "refine_prior" : "continue_prior",
+            ...(request.tools[0].inputSchema.properties?.targetGoalCandidateId && { targetGoalCandidateId: "goal_candidate_1" }),
+            inputs: [],
             effectiveGoal: "重新读取并验收上一轮 PPT，再解释为何生成得快。",
             taskIntent: {
-              operation: mutation ? "transform_artifact" : "answer",
+              ...(!mutation && { operation: "answer" }),
               deliverables: mutation
                 ? [{ targetId: "prior-presentation", purpose: "Deliver the professionally revised prior presentation.", expectedArtifactCount: 1, action: "modify", kind: "presentation", format: "pptx" }]
                 : [],
             },
             evidenceStrategy: "none",
-            sourceBinding: { mode: "none", visibleDirectoryIds: [] },
             userConstraints: ["基于上一轮产物解释"], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
           },
         }],
@@ -1936,16 +1937,14 @@ class ErroneousSourceStrategyArtifactTransformModel extends ConversationWriteMod
       finishReason: "tool_calls",
       toolCalls: [{
         id: "erroneous-source-strategy",
-        name: "resolve_conversation_turn",
+        name: conversationDecisionToolName(request),
         arguments: {
           mode: "execute",
           relation: "refine_prior",
-          targetGoalCandidateId: "goal_candidate_1",
-          inputMode: { path: "prior.html" },
+          inputs: [{ id: "artifact_candidate_1" }],
           effectiveGoal: "将 prior.html 修改为不依赖外部资源的自包含文件。",
-          taskIntent: { operation: "transform_artifact", deliverables: [{ targetId: "self-contained-html", purpose: "Make the prior HTML self-contained.", action: "modify", kind: "html", format: "html" }] },
+          taskIntent: { deliverables: [{ targetId: "self-contained-html", purpose: "Make the prior HTML self-contained.", action: "modify", kind: "html", format: "html" }] },
           evidenceStrategy: "source_grounded",
-          sourceBinding: { mode: "none", visibleDirectoryIds: [] },
           userConstraints: ["不引用外部资源"], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         },
       }],
@@ -1973,16 +1972,14 @@ class ProcessArtifactPollutingResolverModel extends ConversationWriteModel {
       finishReason: "tool_calls",
       toolCalls: [{
         id: `terminal-deliverable-resolution-${this.resolverAttempts}`,
-        name: "resolve_conversation_turn",
+        name: conversationDecisionToolName(request),
         arguments: {
           mode: "execute",
           relation: "continue_prior",
-          targetGoalCandidateId: "goal_candidate_1",
-          inputMode: { path: "merged_output.pdf" },
+          inputs: [{ id: "artifact_candidate_1" }],
           effectiveGoal: "将 merged_output.pdf 平均拆分为 4 份 PDF 子文件并交付。",
-          taskIntent: { operation: "transform_artifact", deliverables: [{ targetId: "split_pdf_parts", purpose: "将合并 PDF 平均拆分为四份 PDF 子文件并交付。", expectedArtifactCount: 4, action: "transform", kind: "document", format: "pdf" }, { targetId: "split_pdfs_script", purpose: "生成用于执行拆分的 Python 脚本。", action: "create", kind: "code" as const, format: "py" }] },
+          taskIntent: { deliverables: [{ targetId: "split_pdf_parts", purpose: "将合并 PDF 平均拆分为四份 PDF 子文件并交付。", expectedArtifactCount: 4, action: "transform", kind: "document", format: "pdf" }, { targetId: "split_pdfs_script", purpose: "生成用于执行拆分的 Python 脚本。", action: "create", kind: "code" as const, format: "py" }] },
           evidenceStrategy: "none",
-          sourceBinding: { mode: "none", visibleDirectoryIds: [] },
           userConstraints: ["现在把合并文件拆分为平均的 4 份"], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         },
       }],
@@ -2011,15 +2008,14 @@ class InvalidExpectedArtifactCountResolverModel implements ModelAdapter {
       finishReason: "tool_calls",
       toolCalls: [{
         id: `missing-artifact-count-${this.resolverAttempts}`,
-        name: "resolve_conversation_turn",
+        name: conversationDecisionToolName(request),
         arguments: {
           mode: "execute",
           relation: "new_goal",
-          inputMode: "none",
+          inputs: [],
           effectiveGoal: "生成一个 PDF 文件。",
-          taskIntent: { operation: "create_artifact", deliverables: [{ targetId: "requested-pdf", purpose: "生成用户请求的 PDF 文件。", expectedArtifactCount: 0, kind: "document", format: "pdf" }] },
+          taskIntent: { deliverables: [{ targetId: "requested-pdf", purpose: "生成用户请求的 PDF 文件。", expectedArtifactCount: 0, kind: "document", format: "pdf" }] },
           evidenceStrategy: "none",
-          sourceBinding: { mode: "none", visibleDirectoryIds: [] },
           userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         },
       }],
@@ -2043,15 +2039,14 @@ class InvalidEvidenceStrategyResolverModel implements ModelAdapter {
       finishReason: "tool_calls",
       toolCalls: [{
         id: `invalid-evidence-strategy-${this.resolverAttempts}`,
-        name: "resolve_conversation_turn",
+        name: conversationDecisionToolName(request),
         arguments: {
           mode: "execute",
           relation: "new_goal",
-          inputMode: "none",
+          inputs: [],
           effectiveGoal: "生成一个 PDF 文件。",
-          taskIntent: { operation: "create_artifact", deliverables: [{ targetId: "requested-pdf", purpose: "生成用户请求的 PDF 文件。", kind: "document", format: "pdf" }] },
+          taskIntent: { deliverables: [{ targetId: "requested-pdf", purpose: "生成用户请求的 PDF 文件。", kind: "document", format: "pdf" }] },
           evidenceStrategy: this.resolverAttempts === 1 ? "unsupported" : "none",
-          sourceBinding: { mode: "none", visibleDirectoryIds: [] },
           userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         },
       }],
@@ -2078,40 +2073,38 @@ class InventedNewGoalCandidateResolverModel implements ModelAdapter {
       const schema = request.tools[0]?.inputSchema as { readonly properties?: Readonly<Record<string, unknown>> };
       const properties = schema.properties ?? {};
       this.firstSchemaHadTargetGoalCandidateId = properties.targetGoalCandidateId !== undefined;
-      this.firstSchemaHadTargetArtifact = (properties.inputMode as any).oneOf.some((item: any) => item.properties?.path);
+      this.firstSchemaHadTargetArtifact = (properties.inputs as any).items.oneOf?.some((item: any) => item.properties.id.enum.some((id: string) => id.startsWith("artifact_candidate_"))) ?? false;
       this.firstRelationEnum = (properties.relation as { readonly enum?: readonly unknown[] } | undefined)?.enum ?? [];
-      const sourceBinding = properties.sourceBinding as { readonly properties?: Readonly<Record<string, unknown>> } | undefined;
-      const visibleDirectoryIds = sourceBinding?.properties?.visibleDirectoryIds as { readonly items?: { readonly enum?: readonly unknown[] } } | undefined;
-      this.firstVisibleDirectoryIdEnum = visibleDirectoryIds?.items?.enum ?? [];
+      this.firstVisibleDirectoryIdEnum = (properties.inputs as any).items.oneOf?.flatMap((item: any) =>
+        item.properties.id.enum.filter((id: string) => id.startsWith("visible_dir_"))) ?? [];
       this.firstRuntimeContext = request.runtimeContext?.content ?? "";
     } else {
       const correction = request.runtimeContext?.promptSections?.sections.find(section => section.key === "resolver.correction");
       const diagnostics = JSON.parse(correction!.content).diagnostics;
       this.repairPrompts.push(JSON.stringify(diagnostics));
       assert.equal(request.tools[0].name, "submit_conversation_turn_correction");
-      assert.deepEqual(diagnostics.map((d: any) => d.pointer), ["/inputMode", "/targetGoalCandidateId"]);
+      assert.deepEqual(diagnostics.map((d: any) => d.pointer), ["/inputs", "/targetGoalCandidateId"]);
       return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "correct", name: request.tools[0].name,
-        arguments: { edits: [{ pointer: "/inputMode", value: "none" }, { pointer: "/targetGoalCandidateId", remove: true }] } }] };
+        arguments: { edits: [{ pointer: "/inputs", value: [] }, { pointer: "/targetGoalCandidateId", remove: true }] } }] };
     }
     return {
       content: "",
       finishReason: "tool_calls",
       toolCalls: [{
         id: `invented-new-goal-candidate-${this.resolverAttempts}`,
-        name: "resolve_conversation_turn",
+        name: conversationDecisionToolName(request),
         arguments: {
           mode: "execute",
           relation: "new_goal",
           ...(this.resolverAttempts === 1
             ? {
                 targetGoalCandidateId: "goal_candidate_1",
-                inputMode: { path: "/workspace/game-crowdfunding.pptx" },
+                inputs: [{ path: "/workspace/game-crowdfunding.pptx" }],
               }
             : {}),
           effectiveGoal: "根据当前材料生成一个用于众筹介绍的 PPTX。",
-          taskIntent: { operation: "create_artifact", deliverables: [{ targetId: "crowdfunding-presentation", purpose: "交付用于游戏众筹介绍的演示文稿。", kind: "presentation", format: "pptx" }] },
+          taskIntent: { deliverables: [{ targetId: "crowdfunding-presentation", purpose: "交付用于游戏众筹介绍的演示文稿。", kind: "presentation", format: "pptx" }] },
           evidenceStrategy: "none",
-          sourceBinding: { mode: "none", visibleDirectoryIds: [] },
           userConstraints: ["用于游戏众筹介绍"], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         },
       }],
@@ -2125,25 +2118,23 @@ class PriorArtifactLineageDriftModel extends ConversationWriteModel {
     const schema = request.tools[0]?.inputSchema as { readonly properties?: Readonly<Record<string, unknown>> };
     const properties = schema.properties ?? {};
     assert.equal(properties.targetGoalCandidateId, undefined);
-    const targetArtifact = (properties.inputMode as any).oneOf.find((item: any) => item.properties?.path);
-    assert.deepEqual(
-      (targetArtifact?.properties?.path as { readonly enum?: readonly unknown[] } | undefined)?.enum,
-      ["merged_output.pdf"],
+    const targetArtifact = (properties.inputs as any).items.oneOf.find((item: any) => item.properties?.editTargets);
+    assert.deepEqual(targetArtifact?.properties.id.enum,
+      ["artifact_candidate_1"],
     );
     return {
       content: "",
       finishReason: "tool_calls",
       toolCalls: [{
         id: "prior-artifact-lineage-drift",
-        name: "resolve_conversation_turn",
+        name: conversationDecisionToolName(request),
         arguments: {
           mode: "execute",
           relation: "new_goal",
-          inputMode: { path: "merged_output.pdf" },
+          inputs: [{ id: "artifact_candidate_1" }],
           effectiveGoal: "将 merged_output.pdf 平均拆分为 4 份 PDF 子文件并交付。",
-          taskIntent: { operation: "transform_artifact", deliverables: [{ targetId: "split_pdf_parts", purpose: "将合并 PDF 平均拆分为四份 PDF 子文件并交付。", expectedArtifactCount: 4, action: "transform", kind: "document", format: "pdf" }] },
+          taskIntent: { deliverables: [{ targetId: "split_pdf_parts", purpose: "将合并 PDF 平均拆分为四份 PDF 子文件并交付。", expectedArtifactCount: 4, action: "transform", kind: "document", format: "pdf" }] },
           evidenceStrategy: "none",
-          sourceBinding: { mode: "none", visibleDirectoryIds: [] },
           userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         },
       }],
@@ -2162,16 +2153,14 @@ class AlwaysMalformedPriorArtifactResolverModel extends ConversationWriteModel {
       finishReason: "tool_calls",
       toolCalls: [{
         id: `malformed-prior-artifact-${this.resolverAttempts}`,
-        name: "resolve_conversation_turn",
+        name: conversationDecisionToolName(request),
         arguments: {
           mode: "execute",
           relation: "refine_prior",
-          targetGoalCandidateId: "goal_candidate_1",
-          inputMode: { path: "merged_output.pdf" },
+          inputs: [{ id: "artifact_candidate_1" }],
           effectiveGoal: "将 merged_output.pdf 平均拆分为 4 份 PDF 子文件并交付。",
-          taskIntent: { operation: "transform_artifact", deliverables: [{ targetId: "split_pdf_parts", purpose: "将合并 PDF 平均拆分为四份 PDF 子文件并交付。", expectedArtifactCount: 0, action: "transform", kind: "document", format: "pdf" }] },
+          taskIntent: { deliverables: [{ targetId: "split_pdf_parts", purpose: "将合并 PDF 平均拆分为四份 PDF 子文件并交付。", expectedArtifactCount: 0, action: "transform", kind: "document", format: "pdf" }] },
           evidenceStrategy: "none",
-          sourceBinding: { mode: "none", visibleDirectoryIds: [] },
           userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         },
       }],

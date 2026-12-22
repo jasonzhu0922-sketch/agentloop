@@ -1,3 +1,4 @@
+import { testPlanner } from "./fixtures/in-memory-decisions.ts";
 import { registeredTestTools } from "./registered-runtime-tools.ts";
 import { WORK_TRANSITION_TOOL } from "../src/planning/work-transition.ts";
 import assert from "node:assert/strict";
@@ -7,7 +8,7 @@ import { renderPromptBlocks } from "../src/runtime/prompt-sections.ts";
 import { buildDynamicSystemPromptRepresentation } from "../src/runtime/dynamic-prompt.ts";
 import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
 import { understandTask } from "../src/runtime/task-intent.ts";
-import { GoalExecutionPlanner, executionPlanningOptions } from "../src/planning/goal-execution.ts";
+import { PlanningRuntime, executionPlanningOptions } from "../src/planning/goal-execution.ts";
 import { createRunPlanningState } from "../src/planning/progressive-plan.ts";
 import { admitPlan } from "../src/planning/admission.ts";
 
@@ -27,7 +28,7 @@ test(`${Model.name} ${layout} sends the stable work control and current-work fac
       schema: "agentloop.conversationTaskIntent/v1", operation: "analysis", requiresExecution: true,
       deliverables: [{ targetId: "answer", purpose: "Explain records", expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }],
     } }) });
-  const proposal = await new GoalExecutionPlanner().plan({ runId: state.runId, canonicalState: state, availableSkills: [], availableToolNames: [], availableTools: registeredTestTools([]) });
+  const proposal = await new PlanningRuntime({ ...testPlanner, descriptor: { ...testPlanner.descriptor, kind: "deterministic" }, prepare: () => ({ kind: "proposal", proposal: { skillIds: [], capabilityIds: [] } }) }, {} as any).plan({ runId: state.runId, canonicalState: state, availableSkills: [], availableToolNames: [], availableTools: registeredTestTools([]) });
   const plan = admitPlan({ runId: state.runId, canonicalState: state, proposal, availableSkills: [], availableToolNames: new Set(), availableTools: registeredTestTools(new Set()),
     localMethodSelection: "at_dispatch", admissionPolicy: "progressive-v1" });
   const system = buildDynamicSystemPromptRepresentation({ phase: "execution", baseInstructions: ["Fixed system authority"], contractLines: ["Respect current permissions"] });

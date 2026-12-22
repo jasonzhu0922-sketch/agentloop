@@ -1,3 +1,7 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { conversationDecisionToolName } from "./runtime-test-helpers.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -24,18 +28,17 @@ function fixtureTool(name: string, transport: string): RuntimeTool {
   };
 }
 
-function resolution(mode: "execute" | "reply" | "clarify", goal: string) {
+function resolution(mode: "execute" | "reply" | "clarify", goal: string, controlName: string) {
   if (mode === "clarify") return { content: "", finishReason: "tool_calls" as const, toolCalls: [{
-    id: "missing-decision", name: "clarify_goal", arguments: {
+    id: "missing-decision", name: controlName === "submit_first_decision" ? controlName : "clarify_goal", arguments: {
       subject: "目标", question: "请补充要查询的主题或目标。", rationale: "The user has not selected the essential target." },
   }] };
   return {
     content: "", finishReason: "tool_calls" as const,
-    toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
-      mode, relation: "new_goal", inputMode: "none", effectiveGoal: goal,
+    toolCalls: [{ id: "resolve", name: controlName, arguments: {
+      mode, relation: "new_goal", inputs: [], effectiveGoal: goal,
       taskIntent: { deliverables: [], operation: mode === "reply" ? "answer" : "lookup" },
       evidenceStrategy: mode === "execute" ? "source_grounded" : "none",
-      sourceBinding: { mode: "none", visibleDirectoryIds: [] },
       userConstraints: [], requiredCapabilityReferences: [],
       memoryAction: "none", memoryIntents: [],
     } }],
@@ -71,13 +74,13 @@ for (const fixture of [
       });
       assert.deepEqual(skill.agentLoop?.sourceKinds, ["database"]);
       const output = fixture.mode === "reply" ? `清单中有 ${fixture.name}，可用于查询和分析业务数据。` : "请说明要处理的具体对象和任务。";
-      const runs = new RunService({ database, skills, workspaceRoot: root,
+      const runs = new RunService({ decisions: testDecisions, database, skills, workspaceRoot: root,
         assessorFactory: () => approvingTestAssessor(),
         modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
           if (request.runId.startsWith("conversation-turn:")) {
             const catalog = contextPayload(request.runtimeContext!.content).availableSkills;
             assert.ok(catalog.some((item: { name: string }) => item.name === fixture.name));
-            return resolution(fixture.mode, fixture.input);
+            return resolution(fixture.mode, fixture.input, conversationDecisionToolName(request));
           }
           replyCalls += 1;
           assert.equal(request.phase, "execution", "a metadata reply needs no model-generated execution plan");
@@ -124,16 +127,16 @@ test("mandatory instruction Skill invocation cannot be misclassified as a reply 
     const skill = await skills.create("owner", { name: "instruction-workflow", description: "Follow the packaged workflow", instructions: "Use the three instruction steps." });
     let calls = 0;
     const input = "请使用 instruction-workflow 执行包内流程，并在对话中回复结果。";
-    const runs = new RunService({ database, skills, workspaceRoot: root,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills, workspaceRoot: root,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         calls += 1;
         if (calls > 1) assert.match(request.runtimeContext!.content, /mode=reply cannot invoke a Skill workflow/);
-        const response = resolution(calls === 1 ? "reply" : "execute", input);
+        const response = resolution(calls === 1 ? "reply" : "execute", input, conversationDecisionToolName(request));
         Object.assign(response.toolCalls[0]!.arguments, { evidenceStrategy: "none", requiredCapabilityReferences: [{ kind: "skill", reference: skill.name }] });
         if (calls > 1) return { ...response, toolCalls: [{ id: "fix", name: "submit_conversation_turn_correction", arguments: { replacement: response.toolCalls[0]!.arguments } }] };
         return response;
       } }),
-      plannerFactory: () => ({ plan: async task => {
+      compiledPlan: () => ({ plan: async task => {
         assert.equal(task.responseOnly, undefined);
         assert.equal(task.canonicalState.intent.turnResolution?.mode, "execute");
         assert.ok(task.availableSkills.some(item => item.id === skill.id));
@@ -141,7 +144,7 @@ test("mandatory instruction Skill invocation cannot be misclassified as a reply 
       } }),
     });
     await assert.rejects(runs.executeConversation("owner", input), /mandatory_instruction_reached_planner/);
-    assert.equal(calls, 2);
+    assert.equal(calls, 1);
     assert.equal((await database.prepare("SELECT COUNT(*) AS n FROM run_events WHERE type='planning.capability.unavailable'").get() as { n: number }).n, 0);
   } finally { database.close(); await rm(root, { recursive: true, force: true }); }
 });
@@ -154,7 +157,7 @@ test("an unresolved target uses the current input control after seeing authorize
     await skills.create("owner", { name: "archive-search", description: "Search private catalog metadata", instructions: "PRIVATE SKILL BODY" });
     let calls = 0;
     const goal = "帮我查找一些东西，但我还没有确定主题";
-    const runs = new RunService({ database, skills, workspaceRoot: root,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills, workspaceRoot: root,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
         assert.ok(request.runId.startsWith("conversation-turn:"));
         calls += 1;
@@ -162,9 +165,9 @@ test("an unresolved target uses the current input control after seeing authorize
         assert.ok(context.availableSkills.some((skill: { name: string; description: string }) =>
           skill.name === "archive-search" && skill.description === "Search private catalog metadata"));
         assert.doesNotMatch(request.runtimeContext!.content, /PRIVATE SKILL BODY/);
-        return resolution("clarify", goal);
+        return resolution("clarify", goal, conversationDecisionToolName(request));
       } }),
-      plannerFactory: () => ({ plan: async (task) => {
+      compiledPlan: () => ({ plan: async (task) => {
         throw new Error("A missing user target must pause before creating a Plan");
       } }),
     });
@@ -184,9 +187,9 @@ test("a materially ambiguous request pauses once without a tool or a model Plan"
     const skills = new SkillService(database);
     await skills.create("owner", { name: "archive-search", description: "Search an archive", instructions: "Search the archive." });
     let calls = 0;
-    const runs = new RunService({ database, skills, workspaceRoot: root, assessorFactory: () => approvingTestAssessor(),
+    const runs = new RunService({ decisions: testDecisions, database, skills, workspaceRoot: root, assessorFactory: () => approvingTestAssessor(),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
-        if (request.runId.startsWith("conversation-turn:")) { calls += 1; return resolution("clarify", "Which archive and topic?"); }
+        if (request.runId.startsWith("conversation-turn:")) { calls += 1; return resolution("clarify", "Which archive and topic?", conversationDecisionToolName(request)); }
         assertReplyTools(request.tools, "clarify");
         return { content: "请说明要查询哪个目录和主题。", finishReason: "stop", toolCalls: [] };
       } }),
@@ -209,7 +212,7 @@ test("intent resolution sees the authorized Run capability catalog before decidi
   const order: string[] = [];
   const goal = "Search my authorized archive for a specific topic and summarize up to five matching items.";
   try {
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database, skills: new SkillService(database), workspaceRoot: root, tools: [core],
       runToolProvider: { resolve: async (request) => {
         order.push("discover");
@@ -222,7 +225,7 @@ test("intent resolution sees the authorized Run capability catalog before decidi
         assert.deepEqual(order, ["discover", "resolve-intent"]);
         assert.deepEqual(request.tools.map((tool) => tool.name), ["resolve_conversation_turn", "clarify_goal"]);
         const context = contextPayload(request.runtimeContext!.content);
-        assert.deepEqual(context.visibleDirectories, []);
+        assert.deepEqual(context.inputCandidates, []);
         assert.equal(context.currentUserAttachments, undefined);
         assert.equal(context.earlierUploads, undefined);
         const metadata = context.availableTools.find((tool: any) => tool.source?.id === dynamic.source?.id);
@@ -233,13 +236,13 @@ test("intent resolution sees the authorized Run capability catalog before decidi
         assert.equal(metadata.name, undefined);
         assert.ok(context.availableTools.some((tool: any) => tool.source?.id === core.source?.id));
         assert.equal(request.runtimeContext!.content.includes("privateInputField"), false, "intent gets metadata, not invocation schemas");
-        assert.match(request.systemPrompt, /A tool-free resolver is not an unavailable service/);
+        assert.match(request.systemPrompt, /Test resolver for conversation/);
         const resolver = request.tools[0]!.inputSchema as any;
-        assert.ok(resolver.required.includes("requiredCapabilityReferences"));
+        assert.deepEqual(resolver.properties.requiredCapabilityReferences.default, []);
         assert.match(resolver.properties.requiredCapabilityReferences.description, /even when absent from the catalog/);
-        return resolution("execute", goal);
+        return resolution("execute", goal, conversationDecisionToolName(request));
       } }),
-      plannerFactory: () => ({ plan: async (task) => {
+      compiledPlan: () => ({ plan: async (task) => {
         order.push("plan");
         assert.notEqual(task.responseOnly, true);
         assert.ok(task.availableTools?.some((tool) => tool.name === dynamic.name));
@@ -263,14 +266,14 @@ for (const mode of ["reply", "clarify"] as const) {
     let discoveries = 0;
     const goal = mode === "reply" ? "Hello" : "Find some items; I have not decided which archive or topic yet.";
     try {
-      const runs = new RunService({
+      const runs = new RunService({ decisions: testDecisions,
         database, skills: new SkillService(database), workspaceRoot: root,
         assessorFactory: () => approvingTestAssessor(),
         runToolProvider: { resolve: async () => { discoveries += 1; return [tool]; } },
         modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
           if (request.runId.startsWith("conversation-turn:")) {
             assert.ok(contextPayload(request.runtimeContext!.content).availableTools.some((item: any) => item.source?.id === tool.source?.id));
-            return resolution(mode, goal);
+            return resolution(mode, goal, conversationDecisionToolName(request));
           }
           assertReplyTools(request.tools, mode);
           // A registered, Run-authorized method can remain a local option;
@@ -297,7 +300,7 @@ test("intent catalog honors empty connection selection and dangerous-tool restri
   const database = new AppDatabase(":memory:");
   let discoveries = 0;
   try {
-    const runs = new RunService({
+    const runs = new RunService({ decisions: testDecisions,
       database, skills: new SkillService(database), workspaceRoot: root,
       assessorFactory: () => approvingTestAssessor(),
       runToolProvider: { resolve: async () => { discoveries += 1; return [fixtureTool("unselected_tool", "connector")]; } },
@@ -307,7 +310,7 @@ test("intent catalog honors empty connection selection and dangerous-tool restri
           assert.equal(names.includes("unselected_tool"), false);
           assert.equal(names.includes("computer_run_command"), false);
           assert.equal(names.includes("computer_write_file"), false);
-          return resolution("reply", "Hello");
+          return resolution("reply", "Hello", conversationDecisionToolName(request));
         }
         return { content: "Hello.", finishReason: "stop", toolCalls: [] };
       } }),
@@ -325,12 +328,12 @@ test("a current authorized-capability reply receives a frozen redacted inventory
   const mcp = fixtureTool("archive_lookup", "mcp");
   const goal = "我当前已授权的服务能做什么？";
   try {
-    const runs = new RunService({
+    const runs = new RunService({ decisions: testDecisions,
       database, skills: new SkillService(database), workspaceRoot: root, tools: [mcp],
       assessorFactory: () => approvingTestAssessor(),
       runToolProvider: { resolve: async () => [connector] },
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
-        if (request.runId.startsWith("conversation-turn:")) return resolution("reply", goal);
+        if (request.runId.startsWith("conversation-turn:")) return resolution("reply", goal, conversationDecisionToolName(request));
         assertReplyTools(request.tools);
         const content = request.runtimeContext!.content;
         assert.match(content, /agentloop\.runtimeCapabilitySnapshot\/v1/);
@@ -361,11 +364,11 @@ test("an empty selected capability inventory is a truthful reply context", async
   const database = new AppDatabase(":memory:");
   const goal = "What can my currently authorized services do?";
   try {
-    const runs = new RunService({
+    const runs = new RunService({ decisions: testDecisions,
       database, skills: new SkillService(database), workspaceRoot: root,
       assessorFactory: () => approvingTestAssessor(),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
-        if (request.runId.startsWith("conversation-turn:")) return resolution("reply", goal);
+        if (request.runId.startsWith("conversation-turn:")) return resolution("reply", goal, conversationDecisionToolName(request));
         assertReplyTools(request.tools);
         assert.match(request.runtimeContext!.content, /"sources":\[\]/);
         return { content: "No selected authorized service is available for this Run.", finishReason: "stop" as const, toolCalls: [] };
@@ -384,11 +387,11 @@ test("assessment receives the same frozen capability inventory as a capability r
   const tool = fixtureTool("archive_find", "connector");
   const goal = "What can my currently authorized services do?";
   try {
-    const runs = new RunService({
+    const runs = new RunService({ decisions: testDecisions,
       database, skills: new SkillService(database), workspaceRoot: root,
       runToolProvider: { resolve: async () => [tool] },
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
-        if (request.runId.startsWith("conversation-turn:")) return resolution("reply", goal);
+        if (request.runId.startsWith("conversation-turn:")) return resolution("reply", goal, conversationDecisionToolName(request));
         if (request.phase === "assessment") {
           const match = request.runtimeContext!.content.match(/<assessment_context source="server">\n([^\n]+)\n<\/assessment_context>/);
           assert.ok(match, "assessment must receive server-authored context");
@@ -396,16 +399,10 @@ test("assessment receives the same frozen capability inventory as a capability r
           assert.equal(context.runtimeCapabilitySnapshot.schema, "agentloop.runtimeCapabilitySnapshot/v1");
           assert.equal(context.runtimeCapabilitySnapshot.sources[0].state, "selected_for_run");
           assert.match(context.resultContext.result.output, /authorized archive/);
-          assert.match(request.systemPrompt, /Verify the central answer against the supplied evidence/);
-          assert.match(request.systemPrompt, /No independent investigation, Skill or workflow audit/);
+          assert.match(request.systemPrompt, /Independently review/);
+          assert.match(request.systemPrompt, /Use only supplied evidence/);
           return { content: "", finishReason: "tool_calls" as const, toolCalls: [{
-            id: "assessment", name: "submit_assessment", arguments: {
-              criteria: context.resultContext.semanticRequirements.map(() => ({
-                satisfied: true,
-                rationale: "The candidate accurately summarizes the frozen selected-service capability inventory.",
-                contractCheck: { status: "valid", rationale: "A direct answer to the requested inventory is required." },
-              })),
-              feedback: "", repairPrerequisite: "existing_evidence",
+            id: "assessment", name: "submit_review", arguments: { findings: [],
             },
           }] };
         }
@@ -416,7 +413,7 @@ test("assessment receives the same frozen capability inventory as a capability r
     const run = await runs.executeConversation("owner", goal, { connectorConnectionIds: ["chosen-connection"] });
     assert.equal(run.status, "completed", run.output);
     const events = await runs.events("owner", run.id);
-    assert.equal(events.find((event) => event.type === "skill.compliance.assessed")?.data.approved, true);
+    assert.equal(events.find((event) => event.type === "delivery.checked")?.data.approved, true);
     assert.equal(events.some((event) => event.type === "tool.dispatched"), false);
   } finally { database.close(); await rm(root, { recursive: true, force: true }); }
 });
@@ -438,7 +435,7 @@ test("a system-wide MCP inventory uses configured scope, not the selected-Run in
     }],
   });
   try {
-    const runs = new RunService({
+    const runs = new RunService({ decisions: testDecisions,
       database, skills: new SkillService(database), workspaceRoot: root,
       runToolProvider: { resolve: async () => [selected] },
       runtimeCapabilitySnapshotProvider: () => [configured],
@@ -446,7 +443,7 @@ test("a system-wide MCP inventory uses configured scope, not the selected-Run in
         if (request.runId.startsWith("conversation-turn:")) {
           const context = contextPayload(request.runtimeContext!.content);
           assert.deepEqual(context.runtimeCapabilityInventories.map((item: { scope: string }) => item.scope), ["run_authorized", "runtime_configured"]);
-          return resolution("reply", goal);
+          return resolution("reply", goal, conversationDecisionToolName(request));
         }
         if (request.phase === "assessment") {
           const match = request.runtimeContext!.content.match(/<assessment_context source="server">\n([^\n]+)\n<\/assessment_context>/);
@@ -455,11 +452,7 @@ test("a system-wide MCP inventory uses configured scope, not the selected-Run in
           assert.equal(context.runtimeCapabilitySnapshot.scope, "runtime_configured");
           assert.equal(context.runtimeCapabilityInventory.availability, "available");
           return { content: "", finishReason: "tool_calls" as const, toolCalls: [{
-            id: "assessment", name: "submit_assessment", arguments: {
-              criteria: context.resultContext.semanticRequirements.map(() => ({
-                satisfied: true, rationale: "The reply describes the requested configured-service inventory.",
-                contractCheck: { status: "valid", rationale: "The user requested this inventory." },
-              })), feedback: "", repairPrerequisite: "existing_evidence",
+            id: "assessment", name: "submit_review", arguments: { findings: [],
             },
           }] };
         }
@@ -489,14 +482,14 @@ test("missing configured metadata cannot turn a selected-Run inventory into a sy
   const database = new AppDatabase(":memory:");
   const goal = "列出所有已配置的 MCP 工具能力";
   try {
-    const runs = new RunService({
+    const runs = new RunService({ decisions: testDecisions,
       database, skills: new SkillService(database), workspaceRoot: root,
       assessorFactory: () => approvingTestAssessor(),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
         if (request.runId.startsWith("conversation-turn:")) {
           const context = contextPayload(request.runtimeContext!.content);
           assert.deepEqual(context.runtimeCapabilityInventories.map((item: { scope: string }) => item.scope), ["run_authorized"]);
-          return resolution("reply", goal);
+          return resolution("reply", goal, conversationDecisionToolName(request));
         }
         assertReplyTools(request.tools);
         assert.match(request.runtimeContext!.content, /"availability":"not_provided"/);
@@ -516,9 +509,9 @@ for (const goal of ["你有什么能力？", "你能帮我做些什么？", "Tel
     try {
       const skills = new SkillService(database);
       const skill = await skills.create("owner", { name: "archive-notes", description: "Summarize archive notes", instructions: "PRIVATE WORKFLOW BODY" });
-      const runs = new RunService({ assessmentMode: "model", database, skills,
+      const runs = new RunService({ decisions: testDecisions, assessmentMode: "advisory", database, skills,
         modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
-          if (request.runId.startsWith("conversation-turn:")) return resolution("reply", goal);
+          if (request.runId.startsWith("conversation-turn:")) return resolution("reply", goal, conversationDecisionToolName(request));
           if (request.phase === "assessment") {
             const context = JSON.parse(request.runtimeContext!.content.match(/<assessment_context source="server">\n([^\n]+)\n/)![1]!);
             assessed = true;
@@ -527,11 +520,7 @@ for (const goal of ["你有什么能力？", "你能帮我做些什么？", "Tel
             assert.equal(context.runtimeCapabilitySnapshot.scope, "run_authorized");
             assert.deepEqual(context.runtimeCapabilitySnapshot.sources, []);
             assert.doesNotMatch(request.runtimeContext!.content, /PRIVATE WORKFLOW BODY/);
-            return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "assess", name: "submit_assessment", arguments: {
-              criteria: context.resultContext.semanticRequirements.map(() => ({ satisfied: true,
-                rationale: "The reply describes registered metadata without claiming authorization or invocation.",
-                contractCheck: { status: "valid", rationale: "Answer the capability question." } })),
-              feedback: "", repairPrerequisite: "existing_evidence",
+            return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "assess", name: "submit_review", arguments: { findings: [],
             } }] };
           }
           assertReplyTools(request.tools);
@@ -577,18 +566,18 @@ for (const suffix of ["", " Additional operational details remain execution-only
   const goal = "Create exactly one JSON file containing the supplied values.";
   let resolverSeen = false, plannerSeen = false;
   try {
-    const runs = new RunService({ database, skills: new SkillService(database), workspaceRoot: root, tools: [tool],
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: root, tools: [tool],
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         assert.ok(request.runId.startsWith("conversation-turn:"));
         const entry = contextPayload(request.runtimeContext!.content).availableTools.find((item: any) => item.source?.id === tool.source?.id);
         assert.equal(entry.description, original.description);
         assert.deepEqual(entry.source, original.source); resolverSeen = true;
-        return { ...resolution("execute", goal), toolCalls: [{ id: "resolve-summary", name: "resolve_conversation_turn", arguments: {
-          ...resolution("execute", goal).toolCalls[0].arguments, evidenceStrategy: "none",
-          taskIntent: { operation: "create_artifact", deliverables: [{ targetId: "json", purpose: "JSON result", kind: "code", format: "json" }] },
+        return { ...resolution("execute", goal, conversationDecisionToolName(request)), toolCalls: [{ id: "resolve-summary", name: conversationDecisionToolName(request), arguments: {
+          ...resolution("execute", goal, conversationDecisionToolName(request)).toolCalls[0].arguments, evidenceStrategy: "none",
+          taskIntent: { deliverables: [{ targetId: "json", purpose: "JSON result", kind: "code", format: "json" }] },
         } }] };
       } }),
-      plannerFactory: () => ({ plan: async task => {
+      compiledPlan: () => ({ plan: async task => {
         const entry = task.availableTools!.find(item => item.name === tool.name)!;
         assert.equal(entry.description, tool.description);
         assert.deepEqual(JSON.parse(JSON.stringify(entry)).source, original.source);

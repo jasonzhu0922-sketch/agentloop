@@ -1,6 +1,6 @@
 import { escape as e, badge, dateTime, statusBadge } from './console-ui.js';
 import { card, table } from './console-views.js';
-const modes = [['auto_approve', '自动批准'], ['model', '模型评估']];
+const modes = [['auto_approve', '自动提交'], ['advisory', '模型审阅']];
 const layouts = [['legacy', '兼容布局'], ['stable-prefix-v1', '稳定指令前缀'], ['history-prefix-v1', '长历史前缀'], ['history-prefix-v2', '长历史与工作契约前缀']];
 const label = (options, value) => options.find(([key]) => key === value)?.[1] || '沿用模型配置';
 export function createEvaluationController({ api, perform, notify }) {
@@ -16,7 +16,7 @@ export function createEvaluationController({ api, perform, notify }) {
       <form id="evaluation-form" class="evaluation-form">
         <section><h3>答案评估</h3><label for="assessment-mode">评估方式</label>
           <select id="assessment-mode" name="assessmentMode">${modes.map(([value,text]) => `<option value="${value}" ${value === config.assessmentMode ? 'selected' : ''}>${text}</option>`).join('')}</select>
-          <p class="note">自动批准：接受执行阶段形成的候选答案，跳过模型评估。模型评估：由模型评估候选答案，通过后交付，增加调用与等待时间。</p></section>
+          <p class="note">自动提交跳过模型审阅。模型审阅通常一次，最多两次，由执行阶段核实建议并定稿。两种模式均检查必要的来源、权限与交付条件。</p></section>
         <section><h3>前缀缓存</h3><label for="runtime-prompt-layout">前缀缓存布局</label>
           <select id="runtime-prompt-layout" name="promptLayout">${layouts.map(([value,text]) => `<option value="${value}" ${value === config.promptLayout ? 'selected' : ''}>${text}</option>`).join('')}</select>
           <p class="note">统一作用于所有模型。稳定指令前缀复用固定规则与 Skill；长历史前缀进一步为保留的工具历史提供前缀复用条件。实际命中取决于模型服务。</p></section>

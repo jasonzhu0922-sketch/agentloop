@@ -153,6 +153,21 @@ export class LocalMemorySettlementReader implements MemorySettlementReader {
     const observations: NonNullable<MemorySettlementEvidence["observations"]>[number][] = [];
     const positions = new Map<string, { at: number; seq: number }>();
     const dependencies: NonNullable<MemorySettlementEvidence["dependencies"]>[number][] = [];
+    // The goal owner may be unrelated to the selected producer. Derive
+    // provenance only from current, verified Result preparation receipts.
+    const producers = new Map<string, Map<string, MemorySourceRef>>();
+    for (const event of events.filter(e => e.type === "runtime.bound_results.prepared")) {
+      const entries = parseJsonRecord(event.payload_json).entries;
+      if (!Array.isArray(entries)) continue;
+      for (const entry of entries) {
+        const id = entry?.result?.resultId, run = entry?.producer?.runId;
+        if (entry?.integrity !== "verified" || typeof id !== "string" || typeof run !== "string"
+            || !run || !/^[a-f0-9]{64}$/iu.test(entry.version)) continue;
+        const refs = producers.get(id) ?? new Map<string, MemorySourceRef>();
+        refs.set(run, { type: "event", runId: input.runId, sourceId: input.runId + ":" + event.seq });
+        producers.set(id, refs);
+      }
+    }
     const semanticEvents = events.filter(event => ["human_loop.answered", "conversation.turn.resolved", "memory.recalled"].includes(event.type));
     const safeValue = (value: unknown, depth = 0): unknown => {
       if (depth > 4) return "[OMITTED]";
@@ -182,18 +197,21 @@ export class LocalMemorySettlementReader implements MemorySettlementReader {
       } else if (event.type === "conversation.turn.resolved") {
         observations.push({ id: `turn_${event.seq}`, kind: "decision", status: "interpreted",
           summary: safe(recordString(payload, "effectiveGoal") ?? "本轮任务意图"),
-          details: safeValue({ relation: payload.relation, mode: payload.mode, inputMode: payload.inputMode,
-            userConstraints: payload.userConstraints, sourceBinding: payload.sourceBinding, targetRunId: payload.targetRunId,
-            targetResult: payload.targetResult, comparisonResults: payload.comparisonResults, authority: "model_interpretation" }) as Record<string, unknown>, sourceRefs: refs });
+          details: safeValue({ relation: payload.relation, mode: payload.mode, inputs: payload.inputs,
+            userConstraints: payload.userConstraints, targetRunId: payload.targetRunId,
+            authority: "model_interpretation" }) as Record<string, unknown>, sourceRefs: refs });
         positions.set(observations.at(-1)!.id, { at: event.created_at, seq: event.seq });
-        if (payload.inputMode === "prior_result" && Array.isArray(payload.comparisonResults)) {
-          for (const item of payload.comparisonResults) {
-            if (typeof item?.resultId === "string") dependencies.push({ kind: "prior_result", id: item.resultId, sourceRefs: refs });
+        if (Array.isArray(payload.inputs)) {
+          for (const input of payload.inputs) {
+            if (input?.kind !== "result") continue;
+            const item = input.result;
+            if (typeof item?.resultId !== "string") continue;
+            const known = producers.get(item.resultId);
+            const source = known?.size === 1 ? [...known.entries()][0] : undefined;
+            dependencies.push({ kind: "prior_result", id: item.resultId, ...(source && { sourceRunId: source[0] }),
+              sourceRefs: source ? [...refs, source[1]] : refs });
           }
         }
-        const resultId = recordString(recordAt(payload, ["targetResult"]), "resultId");
-        if (payload.inputMode === "prior_result" && resultId) dependencies.push({ kind: "prior_result", id: resultId,
-          ...(recordString(payload, "targetRunId") ? { sourceRunId: recordString(payload, "targetRunId") } : {}), sourceRefs: refs });
       } else if (Array.isArray(payload.memoryRevisionIds)) {
         for (const id of payload.memoryRevisionIds) if (typeof id === "string") dependencies.push({ kind: "memory", id, sourceRefs: refs });
       }

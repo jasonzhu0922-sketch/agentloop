@@ -1,3 +1,6 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
@@ -8,8 +11,8 @@ import { AppDatabase } from '../src/storage/database.ts';
 import { SkillService } from '../src/skills/skill-service.ts';
 import { approvingTestAssessor, singleStepTestPlanner, TEST_MODEL_LIMITS } from './runtime-test-helpers.ts';
 const call = (name: string, args: any, id = name) => ({ content: '', finishReason: 'tool_calls', reasoningContent: 'reasoning-test', toolCalls: [{ id, name, arguments: args }] });
-const intent = (goal: string) => ({ mode: 'execute', relation: 'new_goal', inputMode: 'none', effectiveGoal: goal,
-  evidenceStrategy: 'none', sourceBinding: { mode: 'none', visibleDirectoryIds: [] }, userConstraints: [], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
+const intent = (goal: string) => ({ mode: 'execute', relation: 'new_goal', inputs: [], effectiveGoal: goal,
+  evidenceStrategy: 'none', userConstraints: [], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
   taskIntent: { deliverables: [], operation: 'analysis' } });
 for (const sourceKind of ['result', 'file'] as const) for (const promptLayout of ['legacy', 'stable-prefix-v1', 'history-prefix-v1'] as const)
 test(`indexed ${sourceKind} search reaches actual downstream consumption (${promptLayout})`, async () => {
@@ -17,7 +20,7 @@ test(`indexed ${sourceKind} search reaches actual downstream consumption (${prom
   let phase = 'seed', seedContent = '', now = Date.now() - 5000, turns = 0, consumed = false, resultId: string | undefined, file: any;
   const goal = '总结华东 INV_38 的原始统计值，保留零值。';
   try {
-    const service = new RunService({ database, skills: new SkillService(database), workspaceRoot: root, promptLayout, clock: () => now++, modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: root, promptLayout, clock: () => now++, modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (phase === 'seed') return { content: seedContent, finishReason: 'stop', toolCalls: [] };
         if (request.runId.startsWith('conversation-turn:')) {
           turns++;
@@ -34,22 +37,23 @@ test(`indexed ${sourceKind} search reaches actual downstream consumption (${prom
           assert.match(JSON.parse(exact.content).content, /amount=0 flag=false empty=null/);
           if (sourceKind === 'file') {
             const context = JSON.parse(request.runtimeContext!.content.split('\n')[1]);
-            assert.equal(context.conversationWorkingSet.workspaceSourceCandidates[0].path, 'old-source.json');
-            return call('resolve_conversation_turn', intent(goal));
+            const selectedFile = context.inputCandidates.find(item => item.kind === 'workspace_file');
+            assert.equal(selectedFile.path, 'old-source.json');
+            return call('resolve_conversation_turn', { ...intent(goal), inputs: [{ id: selectedFile.id }] });
           }
-          return call('resolve_conversation_turn', { ...intent(goal), relation: 'refine_prior', inputMode: { resultCandidateId: selected.resultCandidateId } });
+          return call('resolve_conversation_turn', { ...intent(goal), relation: 'refine_prior', inputs: [{ id: selected.resultCandidateId }] });
         }
         const reader = sourceKind === 'result' ? 'read_result' : 'computer_read_file';
         const read = request.messages.findLast(m => m.role === 'tool' && m.name === reader);
         if (!read) return call(reader, sourceKind === 'result' ? { resultId } : { path: file.path, expectedSha256: file.sha256 });
         assert.match(read.content, /amount=0 flag=false empty=null/); consumed = true;
         return { content: '华东 INV_38：amount=0，flag=false，empty=null。', finishReason: 'stop', toolCalls: [] };
-      } }), plannerFactory: () => ({ plan: async task => {
+      } }), compiledPlan: () => ({ plan: async task => {
         if (phase === 'followup') {
-          if (sourceKind === 'result') { resultId = task.canonicalState.intent.turnResolution?.targetResult?.resultId; assert.ok(resultId); }
+          if (sourceKind === 'result') { resultId = task.canonicalState.intent.turnResolution?.inputs.flatMap(i => i.kind === "result" ? [i.result] : [])?.[0]?.resultId; assert.ok(resultId); }
           else {
             file = task.conversationWorkingSet?.workspaceSourceCandidates?.[0]; assert.equal(file?.path, 'old-source.json'); assert.ok(file.sha256);
-            assert.equal(task.canonicalState.intent.turnResolution?.targetResult, undefined, 'a current file is never promoted to a published Result');
+            assert.equal(task.canonicalState.intent.turnResolution?.inputs.flatMap(i => i.kind === "result" ? [i.result] : [])?.[0], undefined, 'a current file is never promoted to a published Result');
           }
         }
         return singleStepTestPlanner().plan(task);

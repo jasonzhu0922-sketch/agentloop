@@ -1,3 +1,6 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
 import { readLoopStepFrame } from "./fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
@@ -38,7 +41,7 @@ test("same-Run recovery preserves an evidence conflict until a repaired observat
   let oldRef = "";
   let sawRepairContext = false;
   try {
-    const runs = new RunService({ assessmentMode: "model", database, skills: new SkillService(database), plannerFactory: singleStepTestPlanner,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, assessmentMode: "advisory", database, skills: new SkillService(database), compiledPlan: singleStepTestPlanner,
       tools: [{ name: "inspect_filter", capabilities: builtinToolCapabilities("custom_tool_call"), description: "Inspect a recorded filter", inputSchema: { type: "object" },
         executionMode: "parallel", replaySafe: true, parse: (value) => value,
         execute: async () => ({ predicate: ++reads === 1 ? "time >= 00 OR time <= 06" : "time >= 00 AND time <= 06" }) }],
@@ -139,10 +142,10 @@ test(`${transport} ${scenario.name} delivers the user goal after exact Result co
     await skills.refreshSkillDirectory();
     const sourceSkill = (await skills.resolveForConversation("owner"))[0];
     const base = singleStepTestPlanner();
-    const runs = new RunService({ assessmentMode: "model",
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, assessmentMode: "advisory",
       database, skills, workspaceRoot,
       computerExecutableAliases: { "fixture-node": process.execPath },
-      plannerFactory: () => ({ plan: async (task) => {
+      compiledPlan: () => ({ plan: async (task) => {
         const proposal = await base.plan(task);
         return { ...proposal,
           selectedSkillIds: sourceSkill ? [sourceSkill.id] : [],
@@ -229,8 +232,8 @@ test("partial source observations keep complementary acquisition available until
   let turns = 0;
   const base = singleStepTestPlanner();
   try {
-    const runs = new RunService({ assessmentMode: "model", database, skills: new SkillService(database),
-      plannerFactory: () => ({ plan: async (task) => {
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, assessmentMode: "advisory", database, skills: new SkillService(database),
+      compiledPlan: () => ({ plan: async (task) => {
         const proposal = await base.plan(task);
         return { ...proposal, steps: proposal.steps.map((step) => ({ ...step,
           requiredCapabilities: ["web_research", "conversation_delivery"],
@@ -274,8 +277,8 @@ test("fact acquisition synthesizes its owned facts before a delivery Step consum
   let consumedResultId = "";
   const scopes: string[] = [];
   try {
-    const runs = new RunService({ assessmentMode: "model", database, skills: new SkillService(database), maxSteps: 6,
-      plannerFactory: () => ({ plan: async () => ({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, assessmentMode: "advisory", database, skills: new SkillService(database), maxSteps: 6,
+      compiledPlan: () => ({ plan: async () => ({
         schema: "agentloop.outcomePlan/v2", shape: "fact_then_produce", goal, selectedSkillIds: [], selectedSkillRoles: [], steps: [
           { id: "acquire", role: "fact_acquisition", objective: "取得两个仓库的库存事实。", dependencies: [], skillIds: [],
             requiredCapabilities: ["web_research"], evidenceContract: { requiredKinds: ["source_summary"], caveatPolicy: "mark_unverified_facts" },
@@ -330,23 +333,35 @@ test("fact acquisition synthesizes its owned facts before a delivery Step consum
   } finally { await database.close(); }
 });
 
-test("source receipts and non-empty fabricated claims cannot bypass semantic assessment or restart repair indefinitely", async () => {
+test("a required source validator can stop unsupported names without repeated model review", async () => {
   const database = new AppDatabase(":memory:");
   let assessments = 0;
   let fetches = 0;
   let recoveryCalls = 0;
   try {
     const base = singleStepTestPlanner();
-    const runs = new RunService({
-      assessmentMode: "model",
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+      assessmentMode: "advisory",
       database, skills: new SkillService(database),
-      plannerFactory: () => ({ plan: async (task) => {
+      compiledPlan: () => ({ plan: async (task) => {
         const proposal = await base.plan(task);
         return { ...proposal, steps: proposal.steps.map((step) => ({ ...step,
           requiredCapabilities: ["web_research", "conversation_delivery"],
           evidenceContract: { requiredKinds: ["source_summary", "source_urls"], caveatPolicy: "none" as const },
           successCriteria: [{ id: "verified-answer", description: "Answer using the current readable source facts.", source: "task" as const }],
         })) };
+      } }),
+      assessorFactory: () => ({ assess: async input => {
+        assessments++;
+        const source = input.resultSet!.entries.find(entry => entry.source?.toolName === "webfetch")!;
+        const value = source.values.find(item => item.selection.pointer === "/content")!;
+        assert.equal(value.complete,true);
+        assert.equal(JSON.parse(value.content), "公告仅说明会议召开，没有披露负责人姓名。");
+        const check = await approvingTestAssessor().assess(input);
+        return { ...check, approved: false, feedback: "负责人姓名缺少原文支持。",
+          criteria: check.criteria.map(c => ({...c, satisfied: false, rationale: "Missing required name"})),
+          failedBoundary: { stepId: input.step.id, missingEvidenceKinds: [], violatedSkillRequirements: [],
+            reusableEvidenceRefs: ["fetch-source"], suggestedRepairShape: "repair_leaf" as const, repairPrerequisite: "new_observation" as const } };
       } }),
       recoveryPlannerFactory: () => ({ decide: async (input) => {
         recoveryCalls += 1;
@@ -365,25 +380,6 @@ test("source receipts and non-empty fabricated claims cannot bypass semantic ass
               facts: [], caveats: [], evidenceKinds: { satisfied: ["source_summary", "source_urls"], caveated: [], failed: [] } } };
         } }],
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
-        if (request.phase === "assessment") {
-          assessments += 1;
-          const context = request.runtimeContext?.content ?? "";
-          const match = context.match(/<assessment_context source="server">\n([^\n]+)\n/);
-          assert.ok(match);
-          const view = JSON.parse(match[1]);
-          assert.equal(view.step, undefined); assert.equal(view.evidenceTimeline, undefined);
-          const source = view.resultContext.observations.resultSet.entries.find((entry: any) => entry.source?.toolName === "webfetch");
-          assert.equal(source.availability, "provided");
-          const value = source.values.find((item: any) => item.selection.pointer === "/content");
-          assert.equal(value.complete, true);
-          assert.equal(JSON.parse(value.content), "公告仅说明会议召开，没有披露负责人姓名。");
-          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `assessment-${assessments}`, name: "submit_assessment", arguments: {
-            criteria: view.resultContext.semanticRequirements.map(() => ({ satisfied: false,
-              rationale: "The supplied result does not establish the requested name.",
-              contractCheck: { status: "valid", rationale: "The user requested the person's name." } })),
-            feedback: "负责人姓名缺少原文支持。", repairPrerequisite: "new_observation",
-          } }] };
-        }
         if ((request.runtimeContext?.content ?? "").includes("<runtime_failure_report>")) {
           return { content: "已取得公告，但未核实负责人姓名，不能作出确定回答。", finishReason: "stop", toolCalls: [] };
         }
@@ -417,9 +413,9 @@ for (const approveRepair of [true, false]) {
     const answer = "周丁、赵丙";
     try {
       const base = singleStepTestPlanner();
-      const runs = new RunService({ assessmentMode: "model",
+      const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, assessmentMode: "advisory",
         database, skills: new SkillService(database),
-        plannerFactory: () => ({ plan: async (task) => {
+        compiledPlan: () => ({ plan: async (task) => {
           const proposal = await base.plan(task);
           return { ...proposal, steps: proposal.steps.map((step) => ({ ...step,
             requiredCapabilities: ["web_research", "conversation_delivery"],
@@ -498,8 +494,8 @@ for (const approveRepair of [true, false]) {
     let recoveryCalls = 0;
     let sourceResultId: string | undefined;
     try {
-      const runs = new RunService({ assessmentMode: "model",
-        database, skills: new SkillService(database), plannerFactory: singleStepTestPlanner,
+      const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, assessmentMode: "advisory",
+        database, skills: new SkillService(database), compiledPlan: singleStepTestPlanner,
         recoveryPlannerFactory: () => ({ decide: async (input) => {
           assert.ok(input.canonicalGap);
           assert.equal(input.action.metadata.localRepairExhausted, true);

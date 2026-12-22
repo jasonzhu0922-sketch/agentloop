@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { AppError } from "../shared/errors.ts";
-import { RUNTIME_RESULT_ID_PATTERN } from "../runtime/runtime-result.ts";
+import { RUNTIME_RESULT_ID_PATTERN } from "../runtime/result-id.ts";
 import { planDiagnostic, planDiagnosticAt, type PlanDiagnostic } from "./plan-diagnostics.ts";
-import { EVIDENCE_KINDS, type EvidenceKind } from "./contracts.ts";
+import { EVIDENCE_KINDS, type EvidenceKind } from "./evidence-kinds.ts";
 
 const id = z.string().trim().min(1).max(128);
 const ids = z.array(id).max(100).refine(items => new Set(items).size === items.length, "Identifiers must be unique");
@@ -24,14 +24,15 @@ const compiledDraftSchema = z.strictObject({
     continuation: z.string().trim().min(1).max(4000), stopCondition: z.string().trim().min(1).max(4000),
   })]).nullable().optional(),
   leaves: z.array(z.strictObject({
-    key: id.regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/u), objective: z.string().trim().min(1).max(20000),
+    key: id.regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/u), objective: z.string().trim().min(1).max(20000)
+      .describe("Local business purpose and use of inputs for this leaf. Inherit the current goal and constraints. Delivery responsibility comes only from targetIds. Do not redefine scope, format or necessity."),
     targetIds: ids.min(0).max(8).describe("Delivery targets this leaf produces. Each outstanding target has exactly one producer. Prerequisite leaves use [] and dependsOn expresses their support."),
     role: z.enum(["fact_acquisition", "produce", "deliver", "repair"]).optional(),
     dependsOn: ids.describe("Local leaf keys for work that must finish first. Future outputs flow through dependencies; they are not existing Result IDs.").optional(),
     skillBindings: z.array(z.strictObject({ skillId: id, role: z.enum(["primary_builder", "source_provider", "support", "qa"]),
       reason: z.string().trim().min(1).max(1000).optional() })).max(20).optional(),
     requiredCapabilities: ids.optional(),
-    inputs: z.array(z.strictObject({ kind: z.enum(["result", "uploaded_source", "visible_directory"]),
+    inputs: z.array(z.strictObject({ kind: z.enum(["result", "uploaded_source", "visible_directory", "selected_file"]),
       id: id.describe("Copy an existing identity from the corresponding Runtime catalog. kind=result requires an offered committed rr_* Result, never a local leaf key or a future output.") })).max(100)
       .refine(values => new Set(values.map(value => `${value.kind}/${value.id}`)).size === values.length, "Input selections must be unique").optional(),
     resultRequirements: z.array(z.strictObject({ id: id.max(100), description: z.string().trim().min(1).max(2000),
@@ -81,11 +82,15 @@ export const DELIVERY_PLAN_DRAFT_V2_TOOL = { ...PLAN_DRAFT_V2_TOOL,
  * schema. Catalog absence is unknown; an explicitly empty catalog offers none.
  * Admission remains the authority, including after a grant changes. */
 export function planDraftToolForCurrentMethods<T extends { inputSchema: object }>(tool: T, input: {
+  readonly selectedFileIds?: readonly string[];
   readonly receiptKinds?: readonly EvidenceKind[];
   readonly skillIds?: readonly string[]; readonly capabilityIds?: readonly string[]; readonly artifactTargetIds?: readonly string[];
 }): T {
   const inputSchema = structuredClone(tool.inputSchema) as Record<string, any>;
   const leaf = inputSchema.properties.leaves.items;
+  const kinds = leaf.properties.inputs.items.properties.kind;
+  if (!input.selectedFileIds?.length) kinds.enum = kinds.enum.filter((kind: string) => kind !== "selected_file");
+  else leaf.properties.inputs.description = "For multi-leaf work assign each selected_file to its consumers. A single leaf inherits selected originals. IDs: " + input.selectedFileIds.join(", ");
   if (input.receiptKinds !== undefined) {
     const receipts = leaf.properties.receipts;
     const kinds = (receipts.items.enum as EvidenceKind[]).filter(kind => input.receiptKinds!.includes(kind));
@@ -170,9 +175,6 @@ export function expandPlanDraft(value: unknown, goal: string, options: {
   };
   const keyMap = new Map(draft.leaves.map((leaf, index) => [leaf.key, `outcome.${index + 1}`]));
   if (keyMap.size !== draft.leaves.length) throw new AppError("PLANNING_ERROR", "Draft leaf keys must be unique", 422);
-  for (const leaf of draft.leaves) if (leaf.dependsOn?.some(key => !keyMap.has(key))) {
-    throw new AppError("PLANNING_ERROR", `Draft ${leaf.key} refers to an unknown dependency`, 422);
-  }
   const inputDiagnostics: PlanDiagnostic[] = [];
   const relationshipDiagnostics: PlanDiagnostic[] = [];
   // Diagnose ownership on the submitted fields before generated Step ids and
@@ -194,6 +196,14 @@ export function expandPlanDraft(value: unknown, goal: string, options: {
   }
   for (const [index, leaf] of draft.leaves.entries()) {
     const role = effectiveRole(leaf);
+    leaf.dependsOn?.forEach((key, i) => {
+      if (keyMap.has(key) && key !== leaf.key) return;
+      const alternatives = [...keyMap.keys()].filter(other => other !== leaf.key);
+      relationshipDiagnostics.push({ ...planDiagnosticAt(["leaves", index, "dependsOn", i], key,
+        `Draft ${leaf.key} refers to an unknown dependency or itself. Remove this dependency`
+        + (alternatives.length ? ` or select another leaf: ${alternatives.join(", ")}.` : ".")),
+        removable: true });
+    });
     if (receiptKinds) leaf.receipts?.forEach((kind, i) => {
       if (!receiptKinds.has(kind)) relationshipDiagnostics.push({ ...planDiagnosticAt(["leaves", index, "receipts", i], kind,
         `Remove unsupported receipt ${kind} or select an additional receipt produced by available methods.`), removable: true });
@@ -238,7 +248,9 @@ export function expandPlanDraft(value: unknown, goal: string, options: {
         targetIds: requirement.targetIds ?? requirement.basis.targetIds, checks: requirement.checks ?? [] })),
       ...(!inputs?.some(input => input.kind === "result") ? {} : { inputResultRefs: inputs.filter(input => input.kind === "result")
         .map(input => ({ schema: "agentloop.resultRef/v1", resultId: input.id })) }),
-      ...(!inputs?.some(input => input.kind !== "result") ? {} : { sourceConstraint: { bindings: ["uploaded_source", "visible_directory"]
+      ...(!inputs?.some(input => input.kind === "selected_file") ? {} : {
+        fileInputIds: inputs.filter(input => input.kind === "selected_file").map(input => input.id) }),
+      ...(!inputs?.some(input => input.kind !== "result" && input.kind !== "selected_file") ? {} : { sourceConstraint: { bindings: ["uploaded_source", "visible_directory"]
         .map(kind => ({ kind, ids: inputs.filter(input => input.kind === kind).map(input => input.id) })).filter(binding => binding.ids.length) } }),
       ...(!receipts?.length ? {} : { evidenceContract: { requiredKinds: [...new Set(receipts)], caveatPolicy: caveatPolicy ?? "none" } }),
     }; }) };

@@ -1,3 +1,7 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testPlanner } from "./fixtures/in-memory-decisions.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import { readLoopStepFrame } from "./fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -9,8 +13,8 @@ import { ArtifactAcceptanceService } from "../src/acceptance/artifact-acceptance
 import { builtinArtifactVerificationCapabilities } from "../src/acceptance/verification-capabilities.ts";
 import { ComputerExecutor } from "../src/computer/computer-executor.ts";
 import { compileGoalEvaluationContract, inheritTargetRequirements } from "../src/planning/evaluation-contract.ts";
-import { enforceAdmittedAssessment, ModelStepAssessor } from "../src/planning/assessor.ts";
-import { ModelPlanner } from "../src/planning/planner.ts";
+import { enforceAdmittedAssessment, AutoApprovedStepAssessor } from "../src/planning/assessor.ts";
+import { GraphDecisionRuntime } from "../src/planning/planner.ts";
 import { PlanRepository } from "../src/planning/plan-repository.ts";
 import type { SuccessCriterion, StepAssessmentInput } from "../src/planning/contracts.ts";
 import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
@@ -79,8 +83,8 @@ for (const goal of ["生成一份有中文标题的 HTML。", "生成 HTML，必
     understanding: understandTask({ objective: goal, resolvedTaskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "analysis", requiresExecution: true,
       deliverables: [{ targetId: "report", purpose: goal, kind: "html", format: "html", surface: "workspace_artifact", action: "create", expectedArtifactCount: 1 }] } }) });
   const tools = createComputerTools(new ComputerExecutor(tmpdir()), undefined, new ArtifactAcceptanceService({ providers: [boundaryProvider] }));
-  const result = await new ModelPlanner({ limits: TEST_MODEL_LIMITS, complete: async request => {
-    assert.match(request.systemPrompt, /Keep optional inspections nonblocking/);
+  const result = await new GraphDecisionRuntime(testPlanner, { limits: TEST_MODEL_LIMITS, complete: async request => {
+    assert.match(request.systemPrompt, /Test planner for work_graph/);
     return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "plan", name: "submit_outcome_plan", arguments: {
       schema: "agentloop.planDraft/v2",
       leaves: [{ key: "produce", objective: goal, role: "produce", targetIds: ["report"],
@@ -103,10 +107,7 @@ test("a valid subcheck does not approve a semantic property that the candidate h
     step: { id: "produce", kind: "leaf", position: 0, status: "running", objective: state.intent.userInput, dependencies: [], skillIds: [], requiredCapabilities: [], requiredFacts: [], refinementState: "not_refinable", successCriteria: [criterion],
       executionBinding: { schema: "agentloop.stepExecutionBinding/v1", evaluationContract: contract, artifactTargets: [target("report")], requiredCapabilities: [], resolvedToolNames: [], evidenceProducers: [], sourceKinds: [], sideEffect: "none", evidenceKinds: [], targetIds: [] } },
     evidence: { candidateOutput: "The title is Wrong.", modelSteps: 1, toolCalls: [] } };
-  const assessment = await new ModelStepAssessor({ limits: TEST_MODEL_LIMITS, complete: async () => ({ content: "", finishReason: "tool_calls", toolCalls: [{ id: "assess", name: "submit_assessment", arguments: {
-    criteria: [{ satisfied: false, rationale: "The title differs from the request.", contractCheck: { status: "valid", rationale: "Requested title" } }],
-    feedback: "Use the requested title.", repairPrerequisite: "existing_evidence",
-  } }] }) }).assess(input);
+  const assessment = await new AutoApprovedStepAssessor().assess(input);
   assert.equal(assessment.approved, false);
 });
 
@@ -136,16 +137,16 @@ test("RunService commits delivery after acceptance, explicit binding and a reuse
   let verificationCalls = 0;
   const goal = "Create report.html and deliver it after checking its format.";
   try {
-    const runs = new RunService({ database, workspaceRoot: root,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, workspaceRoot: root,
       skills: new SkillService(database), maxSteps: 8,
-      plannerFactory: () => ({ plan: async () => ({ goal, selectedSkillIds: [], steps: [{ id: "produce", objective: goal,
+      compiledPlan: () => ({ plan: async () => ({ goal, selectedSkillIds: [], steps: [{ id: "produce", objective: goal,
         dependencies: [], role: "produce", skillIds: [], targetIds: ["report"], requiredCapabilities: ["workspace_artifact_write", "artifact_acceptance"],
         successCriteria: [{ id: "content", targetId: "report", description: "Create report.html.", source: "task", verification: "model_judged" }] }] }) }),
       assessorFactory: () => approvingTestAssessor(),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
-          mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal, evidenceStrategy: "none",
-          sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [],
+          mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal, evidenceStrategy: "none",
+          userConstraints: [], memoryAction: "none", memoryIntents: [],
           requiredCapabilityReferences: [], taskIntent: { deliverables: [{ targetId: "report", purpose: goal, kind: "html", format: "html" }] },
         } }] };
         executionTurns += 1;
@@ -276,25 +277,25 @@ for (const rejectUnreadInput of [false, true]) test(`feedback reuses the publish
   let skippedInput = false;
   const content = (text: string) => `<!doctype html><html><head><title>收入报告</title></head><body><table><tr><td>销售</td><td>300</td></tr><tr><td>研发</td><td>300</td></tr></table><p>${text}</p></body></html>`;
   try {
-    const runs = new RunService({ database, workspaceRoot: root, skills: new SkillService(database), maxSteps: 6,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, workspaceRoot: root, skills: new SkillService(database), maxSteps: 6,
       assessorFactory: () => approvingTestAssessor(),
       recoveryPlannerFactory: () => ({ decide: async () => { throw new Error("Feedback should execute the new request directly"); } }),
-      plannerFactory: () => ({ plan: async task => {
-        if (followup) resultId = task.canonicalState.intent.turnResolution!.targetResult!.resultId;
+      compiledPlan: () => ({ plan: async task => {
+        if (followup) resultId = task.canonicalState.intent.turnResolution!.inputs.flatMap(i => i.kind === "result" ? [i.result] : [])?.[0]!.resultId;
         return { goal: task.canonicalState.intent.userInput, selectedSkillIds: [], steps: [{ id: "produce", objective: task.canonicalState.intent.userInput,
-          ...(followup && rejectUnreadInput ? { inputResultRefs: [task.canonicalState.intent.turnResolution!.targetResult!] } : {}),
+          ...(followup && rejectUnreadInput ? { inputResultRefs: [task.canonicalState.intent.turnResolution!.inputs.flatMap(i => i.kind === "result" ? [i.result] : [])?.[0]!] } : {}),
           dependencies: [], role: "produce", skillIds: [], targetIds: ["report"], requiredCapabilities: ["workspace_artifact_write", "artifact_acceptance"],
           successCriteria: [{ id: "content", description: task.canonicalState.intent.userInput, source: "task", verification: "model_judged" }] }] };
       } }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) {
           const context = JSON.parse(request.runtimeContext!.content.split("\n")[1]!);
-          const candidate = followup ? context.conversationWorkingSet.reusableResultCandidates[0] : undefined;
+          const candidate = followup ? context.inputCandidates.filter((item: any) => item.kind === "run_reply" || item.kind === "step_result")[0] : undefined;
           if (followup) assert.ok(candidate);
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
-            mode: "execute", relation: followup ? "refine_prior" : "new_goal", inputMode: candidate?.inputMode ?? "none",
+            mode: "execute", relation: followup ? "refine_prior" : "new_goal", inputs: candidate ? [{ id: candidate.id }] : [],
             effectiveGoal: followup ? feedback : initial,
-            evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+            evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
             taskIntent: { deliverables: [{ targetId: "report", purpose: followup ? feedback : initial, kind: "html", format: "html" }] },
           } }] };
         }
@@ -349,8 +350,8 @@ test("bounded argument repair records the current contract before canonical Reco
   let calls = 0, recoveries = 0;
   const goal = "Generate report.html for review.";
   try {
-    const runs = new RunService({ database, assessmentMode: "model", workspaceRoot: root, skills: new SkillService(database),
-      plannerFactory: () => ({ plan: async () => ({ goal, selectedSkillIds: [], steps: [{ id: "produce", objective: goal,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, assessmentMode: "advisory", workspaceRoot: root, skills: new SkillService(database),
+      compiledPlan: () => ({ plan: async () => ({ goal, selectedSkillIds: [], steps: [{ id: "produce", objective: goal,
         dependencies: [], role: "produce", skillIds: [], targetIds: ["report"], requiredCapabilities: ["workspace_artifact_write", "artifact_acceptance"],
         successCriteria: [{ id: "content", description: goal, source: "task", verification: "model_judged" }] }] }) }),
       assessorFactory: () => approvingTestAssessor(),
@@ -362,8 +363,7 @@ test("bounded argument repair records the current contract before canonical Reco
       } }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
-          mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal, evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-          userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+          mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal, evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
           taskIntent: { deliverables: [{ targetId: "report", purpose: goal, kind: "html", format: "html" }] },
         } }] };
         if (request.tools.length === 0 && request.runtimeContext?.content.includes("<runtime_failure_report>")) return { content: "File creation did not execute because its arguments were invalid.", finishReason: "stop", toolCalls: [] };
@@ -402,8 +402,8 @@ for (const scenario of [{ format: "html", failed: false }, { format: "csv", fail
       return { providerId: "browser-down", checks: [{ id: "rendered_open", status: "failed" as const, message: "Optional rendering observation failed" }] };
     } }];
   try {
-    const runs = new RunService({ database, assessmentMode: "model", workspaceRoot: root, skills: new SkillService(database), acceptanceProviders: providers, maxSteps: 5,
-      plannerFactory: () => ({ plan: async () => ({ goal, selectedSkillIds: [], steps: [{ id: "produce", objective: goal, dependencies: [], role: "produce", skillIds: [], targetIds: ["report"],
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, assessmentMode: "advisory", workspaceRoot: root, skills: new SkillService(database), acceptanceProviders: providers, maxSteps: 5,
+      compiledPlan: () => ({ plan: async () => ({ goal, selectedSkillIds: [], steps: [{ id: "produce", objective: goal, dependencies: [], role: "produce", skillIds: [], targetIds: ["report"],
         requiredCapabilities: ["workspace_artifact_write", "artifact_acceptance"], successCriteria: [
           { id: "content", description: goal, source: "task", verification: "model_judged", ...(failed ? { targetId: "report", checks: ["rendered_open"] } : {}) },
           { id: "browser-observation", targetId: "report", description: "Optional browser observation", source: "planner", checks: ["rendered_open"], blocking: false },
@@ -417,7 +417,7 @@ for (const scenario of [{ format: "html", failed: false }, { format: "csv", fail
       } }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
-          mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal, evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+          mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal, evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
           taskIntent: { deliverables: [{ targetId: "report", purpose: goal, format: null, kind: format === "html" ? "html" : format === "csv" ? "spreadsheet" : "document" }] },
         } }] };
         if (!wrote) { wrote = true; writes++; return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "write", name: "computer_write_file", arguments: { path, content: format === "html" ? html : "收入,成本\n800,520\n", deliveryTargetId: "report" } }] }; }
@@ -456,7 +456,7 @@ for (const scenario of [{ format: "html", failed: false }, { format: "csv", fail
   } finally { await database.close(); }
   database = new AppDatabase(dbPath);
   try {
-    const runs = new RunService({ database, workspaceRoot: root, skills: new SkillService(database) });
+    const runs = new RunService({ decisions: testDecisions, database, workspaceRoot: root, skills: new SkillService(database) });
     assert.equal((await runs.get("owner", runId)).status, "completed");
     const repository = new PlanRepository(database); const plan = await repository.getByRun(runId);
     assert.deepEqual({ plan, assessments: await repository.assessments(plan!.id), events: await runs.events("owner", runId) }, snapshot);

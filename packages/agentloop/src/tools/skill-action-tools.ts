@@ -20,6 +20,11 @@ export type SkillActionContinuation = ((input: {
   skillName: string; executorId: string; actionId: string; stdout: string;
   methods: readonly { name: string; sourceId: string; operation: string; capabilityIds: readonly string[] }[];
 }) => ToolOutput | undefined) & {
+  /** The application interprets membership only. Runtime checks the committed
+   * producer and every selected member against the registered versions. */
+  readonly deliverySet?: (input: {
+    skillName: string; executorId: string; actionId: string; stdout: string; userText: string;
+  }) => { packageRoot: string; members: readonly { path: string; sha256: string; bytes: number }[] } | undefined;
   /** Application-owned assessment projection for the committed named action. */
   readonly assessmentResult?: (method: {skillName: string; executorId: string; actionId: string}) =>
     import("../runtime/result-assessment.ts").ResultAssessmentDefinition | undefined;

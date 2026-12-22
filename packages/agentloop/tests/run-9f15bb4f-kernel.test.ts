@@ -1,3 +1,6 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
@@ -115,7 +118,7 @@ for (const change of ["unchanged", "modified", "deleted"] as const) test(`recove
 test("catalog discovery grants no scope; host plugin enable/disable, unknown tools and foreign scopes fail closed", async t => {
   const root = await workspace(t), grant = scope(root), context = products(root);
   const db = new AppDatabase(":memory:"); t.after(() => db.close());
-  const runs = new RunService({ database: db, skills: new SkillService(db), workspaceRoot: root,
+  const runs = new RunService({ decisions: testDecisions, database: db, skills: new SkillService(db), workspaceRoot: root,
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => { throw Error("unused"); } }) });
   assert.deepEqual(runs.toolCatalog().find(tool => tool.name === "bind_delivery_target"), DELIVERY_BINDING_CAPABILITY);
   const metadata = await new ComputerExecutor(root).inspectFile(path);
@@ -175,13 +178,13 @@ test("full RunService recovery reuses an accepted PNG, reads the bound producing
   const root = await workspace(t); const db = new AppDatabase(join(root, "service.db")); t.after(() => db.close());
   let produced = 0, phase = 0, repairRead = false, boundResultId = "", repairAssessed = false, recovering = false;
   const { approvingTestAssessor, replanTestRecovery } = await import("./runtime-test-helpers.ts");
-  const runs = new RunService({ database: db, workspaceRoot: root, skills: new SkillService(db), maxSteps: 20,
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database: db, workspaceRoot: root, skills: new SkillService(db), maxSteps: 20,
     computerCommandRunner: async request => {
       produced++; await fs.mkdir(join(request.cwd, "artifacts"), { recursive: true });
       await fs.copyFile(new URL("./fixtures/run-9f15bb4f/chart.png", import.meta.url), join(request.cwd, path));
       return { exitCode: 0, stdout: "generated", stderr: "", signal: null };
     },
-    plannerFactory: () => ({ plan: async () => ({ goal: "Create chart", selectedSkillIds: [], steps: [{ id: "produce", objective: "Create chart", dependencies: [], skillIds: [],
+    compiledPlan: () => ({ plan: async () => ({ goal: "Create chart", selectedSkillIds: [], steps: [{ id: "produce", objective: "Create chart", dependencies: [], skillIds: [],
       targetIds: [targetId], requiredCapabilities: ["workspace_artifact_write", "artifact_acceptance"],
       successCriteria: [{ id: "accurate-source", description: "Ground the chart in supplied source", source: "task" }] }] }) }),
     assessorFactory: () => ({ assess: async input => {
@@ -208,9 +211,8 @@ test("full RunService recovery reuses an accepted PNG, reads the bound producing
     } }),
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
-        mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: "Create chart", evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-        userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-        taskIntent: { operation: "create_artifact", deliverables: [{ targetId, purpose: "Chart", format: null, kind: "image" }] },
+        mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: "Create chart", evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+        taskIntent: { deliverables: [{ targetId, purpose: "Chart", format: null, kind: "image" }] },
       } }] };
       if ((request.runtimeContext?.content ?? "").includes("<runtime_failure_report>")) return { content: "Stopped", finishReason: "stop", toolCalls: [] };
       if (recovering && !repairRead) {

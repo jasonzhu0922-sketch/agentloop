@@ -1013,7 +1013,8 @@ test("Web uses the shared format-aware preview component instead of text-only ar
   assert.match(html, /artifact-preview\.js/);
   assert.match(html, /artifact-markdown\.css/);
   assert.match(html, /"marked":"\/marked\.js"/);
-  assert.match(app, /import \{[^}]*openArtifactPreview[^}]*renderMarkdown[^}]*\} from "\/artifact-preview\.js"/);
+  assert.ok(html.includes('"@zhujun/agentloop-artifact-preview/browser":"/artifact-preview.js"'));
+  assert.match(app, /import \{[^}]*openArtifactPreview[^}]*renderMarkdown[^}]*\} from "@zhujun\/agentloop-artifact-preview\/browser"/);
   assert.match(app, /fetchStructuredPreview/);
   assert.match(app, /fetchBytes/);
   assert.doesNotMatch(app, /function previewText\(/);
@@ -1374,12 +1375,13 @@ test("Web projects durable Plan transitions, formats final Markdown, and preserv
   assert.match(app, /function projectPlanStatuses\(plan, events, runStatus\)/);
   assert.match(app, /projectAssistantEvent\(assistant, event\)/);
   assert.match(app, /mergeRuntimeEvents\(assistant\.events, \[event\]\)/);
-  assert.match(app, /message\.status === "completed" \? renderMarkdown\(message\.text\) : formatText\(message\.text\)/);
+  assert.match(app, /!isLive && message\.text && message\.status !== "failed" \? renderMarkdown\(message\.text\) : ""/);
+  assert.match(app, /formatText\(message\.error \|\| presentation\.emptyText\)/);
   assert.match(app, /function renderRecovery\(message\)/);
   assert.match(app, /checkpoint\/start/);
   assert.match(app, /从检查点启动/);
   assert.doesNotMatch(app, /data-recovery-advance/);
-  assert.match(app, /import \{[^}]*openArtifactPreview[^}]*renderMarkdown[^}]*\} from "\/artifact-preview\.js"/);
+  assert.match(app, /import \{[^}]*openArtifactPreview[^}]*renderMarkdown[^}]*\} from "@zhujun\/agentloop-artifact-preview\/browser"/);
   assert.match(detailProjection, /completedCalls: 0, rejectedCalls: 0, failedCalls: 0, runningCalls: 0/);
   assert.match(overrides, /\.tool-tag\.partial \.tool-status-dot/);
   assert.match(overrides, /\.live-output-text\.md\s*\{[^}]*line-height:\s*1\.5;[^}]*white-space:\s*normal;/s);
@@ -1758,7 +1760,8 @@ test("Web persists question and terminal-response timing for the conversation st
   assert.match(app, /提问于 \$\{askedAt\}/);
   assert.match(app, /class="msg assistant \$\{isLive \? "live" : "final"\}/);
   assert.doesNotMatch(app, /\$\{isLive \? liveEventIndicator : ""\}/);
-  assert.match(app, /renderMessageFooter\(message, completedAt[^\n]+liveEventIndicator\)/);
+  assert.match(app, /const timingParts = \[completedAt \? /);
+  assert.match(app, /renderMessageFooter\(message, escapeHtml\(timingParts\.join\(" · "\)\), "回答", liveEventIndicator\)/);
   assert.match(app, /正在连接 Runtime/);
   assert.match(app, /function renderMessageFooter\(message, timing, kind, eventFeedback = ""\)/);
   assert.match(app, /data-copy-message=/);
@@ -2462,7 +2465,7 @@ test("Router preserves Host round-limit failures for browser replay and recovery
   };
   assert.equal(projectAssistantEvent(assistant, observed?.events[0] as unknown as Record<string, unknown>), true);
   assert.equal(assistant.status, "failed");
-  assert.equal(assistant.error, "本轮达到可用轮次上限，尚未形成最终结果。");
+  assert.equal(assistant.error, "本轮处理次数已达上限，任务尚未完成。");
   assert.equal(assistant.text, "");
   assert.doesNotMatch(assistant.error ?? "", /12-step limit|required evidence remained missing/);
   await database.close();

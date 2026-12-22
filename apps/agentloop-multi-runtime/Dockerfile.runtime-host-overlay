@@ -44,6 +44,8 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 COPY packages/agentloop ./packages/agentloop
 COPY packages/agentloop-artifact-preview ./packages/agentloop-artifact-preview
+COPY packages/agentloop-resolver-default ./packages/agentloop-resolver-default
+COPY packages/agentloop-planner-default ./packages/agentloop-planner-default
 COPY packages/agentloop-plan-template ./packages/agentloop-plan-template
 COPY packages/agentloop-skills ./packages/agentloop-skills
 COPY packages/agentloop-memory ./packages/agentloop-memory
@@ -55,6 +57,8 @@ RUN npm install --workspace agentloop-multi-runtime --ignore-scripts --no-audit 
   && npm rebuild sharp --workspace agentloop-multi-runtime --foreground-scripts \
   && npm run build --workspace @zhujun/agentloop \
   && npm run build --workspace @zhujun/agentloop-artifact-preview \
+  && npm run build --workspace @zhujun/agentloop-resolver-default \
+  && npm run build --workspace @zhujun/agentloop-planner-default \
   && npm run build --workspace @zhujun/agentloop-plan-template \
   && npm run build --workspace @zhujun/agentloop-skills \
   && npm run build --workspace @zhujun/agentloop-memory \

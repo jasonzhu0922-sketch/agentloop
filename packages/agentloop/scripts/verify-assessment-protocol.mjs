@@ -1,10 +1,8 @@
 /** Isolated saved-candidate assessment. Never executes SQL, tools, or writes a Run. */
 import fs from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
-import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
-import { ModelStepAssessor } from '../src/planning/assessor.ts';
-import { assessmentRepairDetails, assessmentRepairPath } from '../src/planning/assessment-repair.ts';
+import { ModelResultReviewer } from '../src/planning/assessor.ts';
 import { assessmentArtifactFacts } from '../src/runtime/artifact-reference.ts';
 import { LlmProviderRegistry } from '../src/runtime/provider-registry.ts';
 import { fromJSONSchema } from 'zod';
@@ -25,21 +23,17 @@ const input = { runId: snapshot.run.id, planId: checkpoint.planId, attempt: 1, s
   currentDecisionView: candidate.currentDecisionView, decisionWorkingSet: candidate.decisionWorkingSet,
   artifactFacts: assessmentArtifactFacts(snapshot.run.id, candidate.fullDecisionView, []),
 };
-const details = assessmentRepairDetails(checkpoint.repair);
 const output = { scope: 'Saved candidate/evidence reconstruction, not an exact historical outbound prompt. No SQL execution or historical Run mutation.',
   runId: snapshot.run.id, snapshotSha256: createHash('sha256').update(bytes).digest('hex'),
-  offline: { retainedRootKeys: Object.keys(checkpoint.repair.draft), repairScope: details?.repairScope, nextPatchPath: assessmentRepairPath(checkpoint.repair) ?? null,
-    requiresRootResubmission: details?.repairScope === 'root' }, samples: [] };
+  offline: { retainedRootKeys: Object.keys(checkpoint.repair?.draft ?? {}), retryable: false }, samples: [] };
 await fs.writeFile(arg('--output'), JSON.stringify(output, null, 2), { mode: 0o600 });
 if (!args.includes('--live')) { console.log(JSON.stringify(output)); process.exit(0); }
 const config = JSON.parse(await fs.readFile(arg('--config'), 'utf8'));
 const modelKey = arg('--model-key');
 const repeat = Number(arg('--repeat') ?? 1);
 if (!config.models?.[modelKey] || !Number.isInteger(repeat) || repeat < 1 || repeat > 3) throw Error('Invalid explicit model/repeat');
-const baseline = args.includes('--baseline-module') ? (await import(pathToFileURL(resolve(arg('--baseline-module'))).href)).ModelStepAssessor : undefined;
-for (let iteration = 1; iteration <= repeat; iteration++) for (const [variant, Assessor] of [...(baseline ? [['baseline', baseline]] : []), ['current', ModelStepAssessor]]) {
-  // A new adapter isolates request diagnostics; both variants keep the same
-  // model/thinking/provider options. No on-disk configuration is changed.
+for (let iteration = 1; iteration <= repeat; iteration++) {
+  const variant = "advisory";
   const raw = structuredClone(config); raw.models[modelKey] = { ...raw.models[modelKey], maxAttempts: 1 };
   const provider = LlmProviderRegistry.fromConfigObject(raw, process.env).create(modelKey);
   const requestRunId = 'assessment-protocol-' + randomUUID();
@@ -55,12 +49,12 @@ for (let iteration = 1; iteration <= repeat; iteration++) for (const [variant, A
     sample.reasoningCharacters = response.reasoningContent?.length ?? 0;
     sample.finishReason = response.finishReason;
     sample.toolNames = response.toolCalls.map(call => call.name);
-    const formal = response.toolCalls.find(call => call.name === 'submit_assessment');
+    const formal = response.toolCalls.find(call => call.name === 'submit_review');
     if (formal) {
       sample.formalSubmissions++;
       sample.rootType = Array.isArray(formal.arguments) ? 'array' : formal.arguments === null ? 'null' : typeof formal.arguments;
       sample.rootKeys = formal.arguments && typeof formal.arguments === 'object' ? Object.keys(formal.arguments) : [];
-      const schema = request.tools.find(tool => tool.name === 'submit_assessment').inputSchema;
+      const schema = request.tools.find(tool => tool.name === 'submit_review').inputSchema;
       sample.firstFormalSchemaValid = fromJSONSchema(schema).safeParse(formal.arguments).success;
     }
     return response;
@@ -68,16 +62,13 @@ for (let iteration = 1; iteration <= repeat; iteration++) for (const [variant, A
   const model = { ...provider, limits: provider.limits, complete: request => generate(request),
     ...(args.includes('--stream') ? { streamComplete: (request, sink) => generate(request, sink) } : {}) };
   try {
-    const result = await new Assessor(model).assess(input, undefined, async event => {
-      if (event.type === 'assessment.validation.rejected') {
-        sample.validationRejections++;
-        if (event.data.validationDetails?.repairScope === 'root') sample.structuralRejections++;
-        sample.validationError = event.data.validationError;
-      }
-    });
-    sample.runtimeAccepted = true; sample.approved = result.approved;
+    const findings = await new ModelResultReviewer(model).review(input, {
+      goal: input.runId, attempt: 1, candidate: output.snapshotSha256, basis: 'offline-reconstruction',
+    }, undefined, async () => {});
+    sample.reviewCompleted = findings !== undefined;
+    sample.findingCount = findings?.length;
   } catch (error) {
-    sample.runtimeAccepted = false;
+    sample.reviewCompleted = false;
     sample.stoppedAfterFirstGeneration = error.message === 'FIRST_GENERATION_ONLY';
     if (!sample.stoppedAfterFirstGeneration) sample.error = error.code ?? error.name;
   }

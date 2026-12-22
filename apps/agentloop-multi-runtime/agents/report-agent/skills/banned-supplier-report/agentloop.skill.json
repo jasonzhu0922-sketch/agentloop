@@ -2,7 +2,7 @@
   "schema": "agentloop.skillDeclaration/v1",
   "identity": {
     "name": "banned-supplier-report",
-    "description": "生成供应商结算管理报告（禁入供应商），单公司默认三个 DOCX（主报告及两个独立附件），完整核对为零行时只用文字说明，不生成报告。统计洞察为 JSON。"
+    "description": "按账套和期间生成供应商结算管理报告（禁入供应商）及统计洞察。"
   },
   "activation": {
     "semanticTags": [

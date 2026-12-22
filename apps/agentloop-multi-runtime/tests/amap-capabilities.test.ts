@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { loadMcpToolsFromConfigWithFactory, parseMcpServersConfig } from "@zhujun/agentloop";
-import { planningCapabilitiesFromTools, resolveToolNamesForCapabilities } from "../../../packages/agentloop/src/planning/step-execution-binding.ts";
+import { loadMcpToolsFromConfigWithFactory, parseMcpServersConfig, planningCapabilitiesFromTools } from "@zhujun/agentloop";
+import { resolveToolNamesForCapabilities } from "../../../packages/agentloop/dist/planning/step-execution-binding.js";
 
 test("Amap declares independent business operations on one MCP connection", async () => {
   const file = new URL("../config/mcp-servers.example.json", import.meta.url);
@@ -63,6 +63,7 @@ test("Amap declares independent business operations on one MCP connection", asyn
       [name("maps_direction_driving")]);
     assert.deepEqual(bind(["spatial_planning.route", "spatial_planning.navigation"]), []);
   } finally {
+    assert.ok(loaded.close, "The MCP factory must provide a way to close the connection");
     await loaded.close();
   }
 });

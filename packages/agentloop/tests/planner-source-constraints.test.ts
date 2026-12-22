@@ -1,8 +1,9 @@
+import { testPlanner } from "./fixtures/in-memory-decisions.ts";
 import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
 import { registeredTestTools } from "./registered-runtime-tools.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DEFAULT_MAX_PLANNING_TURNS, MAX_SUPPORTED_PLANNING_TURNS, ModelPlanner, compilePlanDraft } from "../src/planning/planner.ts";
+import { DEFAULT_MAX_PLANNING_TURNS, MAX_SUPPORTED_PLANNING_TURNS, GraphDecisionRuntime, compilePlanDraft } from "../src/planning/planner.ts";
 import { admitPlan } from "../src/planning/admission.ts";
 import { applyPlanFieldEdits, readPlanDiagnostics } from "../src/planning/plan-diagnostics.ts";
 import type { TaskSpec } from "../src/planning/contracts.ts";
@@ -78,7 +79,7 @@ test("Planner records response and proposal failure boundaries without retaining
       limits: { contextWindowTokens: 40_000, maxOutputTokens: 2_048 },
       complete: async () => response,
     };
-    await assert.rejects(new ModelPlanner(model, { maxPlanningTurns: 1 }).plan(
+    await assert.rejects(new GraphDecisionRuntime(testPlanner, model, { maxPlanningTurns: 1 }).plan(
       planningRetryTask(), undefined, async (event) => {
         if (event.type === "planning.contract_failed") events.push(event.data);
       },
@@ -99,10 +100,10 @@ test("deterministic response plan owns every canonical conversation delivery tar
     runId,
     userInput: "IT 软件安全里面有一个名词叫垂直越权，这个是什么风险？",
     turnResolution: {
-      schema: "agentloop.conversationTurnResolution/v1",
+      schema: "agentloop.conversationTurnResolution/v3",
       mode: "reply",
       relation: "new_goal",
-      inputMode: "none",
+
       effectiveGoal: "Explain vertical privilege escalation as a software security risk.",
       taskIntent: {
         schema: "agentloop.conversationTaskIntent/v1",
@@ -118,7 +119,7 @@ test("deterministic response plan owns every canonical conversation delivery tar
         }],
       },
       evidenceStrategy: "none",
-      sourceBinding: { mode: "none", visibleDirectoryIds: [] },
+      inputs: [],
       evidenceDemand: "none",
       userConstraints: [],
       source: "model",
@@ -154,8 +155,8 @@ test("deterministic response plan owns every canonical conversation delivery tar
     availableTools: [],
   };
 
-  const proposal = await new ModelPlanner(model).plan(task);
-  const withTools = await new ModelPlanner(model).plan({ ...task, availableToolNames: ["read_source"] });
+  const proposal = await new GraphDecisionRuntime(testPlanner, model).plan(task);
+  const withTools = await new GraphDecisionRuntime(testPlanner, model).plan({ ...task, availableToolNames: ["read_source"] });
   assert.deepEqual(withTools.steps[0].requiredCapabilities, ["conversation_delivery"]);
   assert.deepEqual(proposal.steps[0]?.targetIds, [targetId]);
 
@@ -270,10 +271,10 @@ test("Admission scopes artifact evidence to the leaf that owns the workspace tar
   ]);
 });
 
-test("ModelPlanner rejects an unsafe configured planning turn limit", () => {
+test("GraphDecisionRuntime rejects an unsafe configured planning turn limit", () => {
   const model: ModelAdapter = { limits: TEST_MODEL_LIMITS, complete: async () => { throw Error("invalid configuration must not invoke a model"); } };
-  assert.throws(() => new ModelPlanner(model, { maxPlanningTurns: 0 }), /maxPlanningTurns must be a positive safe integer/);
-  assert.throws(() => new ModelPlanner(model, { maxPlanningTurns: MAX_SUPPORTED_PLANNING_TURNS + 1 }), /maxPlanningTurns must be a positive safe integer/);
+  assert.throws(() => new GraphDecisionRuntime(testPlanner, model, { maxPlanningTurns: 0 }), /maxPlanningTurns must be a positive safe integer/);
+  assert.throws(() => new GraphDecisionRuntime(testPlanner, model, { maxPlanningTurns: MAX_SUPPORTED_PLANNING_TURNS + 1 }), /maxPlanningTurns must be a positive safe integer/);
 });
 
 function sourceTask(required = "requested"): TaskSpec {
@@ -322,7 +323,7 @@ for (const withWorkflow of [false, true]) test(`file delivery retains its source
 });
 test("v2 source lookup binds the canonical source once without forcing an acquisition/delivery split", async () => {
   const task = sourceTask(); let calls = 0;
-  const proposal = await new ModelPlanner({ limits: TEST_MODEL_LIMITS, async complete(request) {
+  const proposal = await new GraphDecisionRuntime(testPlanner, { limits: TEST_MODEL_LIMITS, async complete(request) {
     calls++;
     const schema = request.tools.find(tool => tool.name === "submit_outcome_plan")!.inputSchema as any;
     assert.equal(schema.properties.schema.const, "agentloop.planDraft/v2");
@@ -375,7 +376,7 @@ test("v2 future-Result correction retains the requested source, execution method
   const task = sourceTask(), candidate = sourceDraft(task);
   candidate.leaves[0]!.inputs = [{ kind: "result", id: "future-output" }];
   let calls = 0;
-  const proposal = await new ModelPlanner({ limits: TEST_MODEL_LIMITS, async complete(request) {
+  const proposal = await new GraphDecisionRuntime(testPlanner, { limits: TEST_MODEL_LIMITS, async complete(request) {
     if (++calls === 1) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "first", name: "submit_outcome_plan", arguments: candidate }] };
     assert.equal(request.tools[0]!.name, "submit_plan_field_correction");
     const correction = JSON.parse(request.runtimeContext!.promptSections!.sections.find(section => section.key === "runtime.correction")!.content);
@@ -393,7 +394,7 @@ for (const maxPlanningTurns of [1, DEFAULT_MAX_PLANNING_TURNS]) {
   test(`unchanged invalid source decisions stop within the configured ${maxPlanningTurns}-turn budget`, async () => {
     const task = sourceTask(), candidate = sourceDraft(task); let calls = 0;
     candidate.leaves[0]!.execution = { kind: "capabilities", capabilityIds: ["capability_not_available_in_this_run"] };
-    await assert.rejects(new ModelPlanner({ limits: TEST_MODEL_LIMITS, async complete() {
+    await assert.rejects(new GraphDecisionRuntime(testPlanner, { limits: TEST_MODEL_LIMITS, async complete() {
       calls++; return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "bad", name: "submit_outcome_plan", arguments: candidate }] };
     } }, { maxPlanningTurns }).plan(task));
     assert.ok(calls >= 1 && calls <= maxPlanningTurns);
@@ -427,12 +428,11 @@ function boundPriorResultTask(input: {
       runId: input.runId,
       userInput: "Produce the requested DDM model from the previously acquired result without refreshing source data.",
       turnResolution: {
-        schema: "agentloop.conversationTurnResolution/v1",
+        schema: "agentloop.conversationTurnResolution/v3",
         mode: "execute",
         relation: "continue_prior",
-        inputMode: "prior_result",
         targetRunId: "prior-run",
-        targetResult: priorResult,
+        inputs: [{ kind: "result" as const, result: priorResult }],
         effectiveGoal: "Produce the requested DDM model from the prior Runtime Result.",
         taskIntent: {
           schema: "agentloop.conversationTaskIntent/v1",
@@ -441,7 +441,7 @@ function boundPriorResultTask(input: {
           deliverables: [{ targetId: "ddm-model", purpose: "Deliver the requested DDM model.", expectedArtifactCount: 1, action: "create", kind: "document", format: "markdown", surface: "workspace_artifact" }],
         },
         evidenceStrategy: "none",
-        sourceBinding: { mode: "none", visibleDirectoryIds: [] },
+
         evidenceDemand: "none",
         userConstraints: ["Do not refresh source data."],
         source: "model",

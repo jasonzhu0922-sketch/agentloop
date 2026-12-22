@@ -43,3 +43,6 @@ apps/agentloop-desktop/release/
 
 # Private business Agent modules; never part of public source distribution
 .private-agent-modules/
+
+# Local conversation replay includes original user inputs, attachments and downloads
+/verification/conversation-replay/

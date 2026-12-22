@@ -25,11 +25,11 @@ test("run settings persist, reject stale/invalid writes, preserve legacy default
     let registry = new AgentRegistry(db); await new ControlPlaneStore(db, registry).ready();
     let settings = new RunSettingsService(db, registry);
     assert.equal((await settings.snapshot()).saved, false);
-    const defaults = { assessmentMode: "model" as const, promptLayout: "history-prefix-v1" as const };
+    const defaults = { assessmentMode: "advisory" as const, promptLayout: "history-prefix-v1" as const };
     assert.deepEqual(runtimeOptionsFromSettings(await settings.snapshot(), defaults), defaults);
     await assert.rejects(platformAdminRequest(registry, { ...admin, userId: "other" }, [admin], "GET", "/v1/platform/admin/run-settings", undefined, undefined, undefined, undefined, undefined, settings), /platform_admin_required/);
-    for (const body of [{ expectedRevision: 0, assessmentMode: "auto", promptLayout: "legacy" }, { expectedRevision: 0, assessmentMode: "model", promptLayout: "unknown" }, { expectedRevision: 0, assessmentMode: "model", promptLayout: "legacy", extra: true }]) await assert.rejects(settings.save(body, "admin"), /invalid_run_settings/);
-    const results = await Promise.allSettled([settings.save({ expectedRevision: 0, assessmentMode: "auto_approve", promptLayout: "legacy" }, "admin"), settings.save({ expectedRevision: 0, assessmentMode: "model", promptLayout: "history-prefix-v1" }, "admin")]);
+    for (const body of [{ expectedRevision: 0, assessmentMode: "auto", promptLayout: "legacy" }, { expectedRevision: 0, assessmentMode: "advisory", promptLayout: "unknown" }, { expectedRevision: 0, assessmentMode: "advisory", promptLayout: "legacy", extra: true }]) await assert.rejects(settings.save(body, "admin"), /invalid_run_settings/);
+    const results = await Promise.allSettled([settings.save({ expectedRevision: 0, assessmentMode: "auto_approve", promptLayout: "legacy" }, "admin"), settings.save({ expectedRevision: 0, assessmentMode: "advisory", promptLayout: "history-prefix-v1" }, "admin")]);
     assert.equal(results.filter(result => result.status === "fulfilled").length, 1);
     assert.equal(results.filter(result => result.status === "rejected").length, 1);
     const saved = await settings.snapshot();
@@ -37,7 +37,7 @@ test("run settings persist, reject stale/invalid writes, preserve legacy default
     await db.close(); db = new AppDatabase(join(root, "settings.db")); registry = new AgentRegistry(db); settings = new RunSettingsService(db, registry);
     assert.deepEqual(await settings.snapshot(), saved);
     await registry.put("model-catalog-revision", "old", { configuration: { providers: { p: { runtimeContextPlacement: "user-envelope" } }, models: { m: { providerKey: "p" } } } });
-    await assert.rejects(settings.save({ expectedRevision: saved.revision, assessmentMode: "model", promptLayout: "history-prefix-v1" }, "admin"), /placement_conflict/);
+    await assert.rejects(settings.save({ expectedRevision: saved.revision, assessmentMode: "advisory", promptLayout: "history-prefix-v1" }, "admin"), /placement_conflict/);
     assert.deepEqual(await settings.snapshot(), saved);
     assert.equal((await registry.list("audit")).length, 1);
   } finally { await db.close(); await rm(root, { recursive: true, force: true }); }
@@ -66,11 +66,11 @@ test("authenticated admin save reaches Host startup and real Runs, while old Hos
   };
   try {
     assert.equal((await api("GET", undefined, other.token)).status, 403);
-    assert.equal((await api("POST", { expectedRevision: 0, assessmentMode: "model", promptLayout: "stable-prefix-v1" }, other.token)).status, 403);
+    assert.equal((await api("POST", { expectedRevision: 0, assessmentMode: "advisory", promptLayout: "stable-prefix-v1" }, other.token)).status, 403);
     await assert.rejects(loadRouterRunSettings({ routerUrl: url, runtimeId: "host", token: "wrong-token" }), /denied/);
     await assert.rejects(loadRouterRunSettings({ routerUrl: url, runtimeId: "unknown-host", token }), /denied/);
     runtime = await start();
-    assert.equal((await api("POST", { expectedRevision: 0, assessmentMode: "model", promptLayout: "history-prefix-v2" })).status, 200);
+    assert.equal((await api("POST", { expectedRevision: 0, assessmentMode: "advisory", promptLayout: "history-prefix-v2" })).status, 200);
     const old = await runtime.runs.executeConversation("owner", "hello");
     assert.equal(old.status, "completed");
     assert.equal((await new CanonicalRunStateRepository(hostDb).get(old.id)).assessmentMode, "auto_approve");
@@ -78,11 +78,11 @@ test("authenticated admin save reaches Host startup and real Runs, while old Hos
     await runtime.close(); runtime = await start(); seen.length = 0;
     const current = await runtime.runs.executeConversation("owner", "hello");
     assert.equal(current.status, "completed");
-    assert.equal((await new CanonicalRunStateRepository(hostDb).get(current.id)).assessmentMode, "model");
+    assert.equal((await new CanonicalRunStateRepository(hostDb).get(current.id)).assessmentMode, "advisory");
     assert.equal((await new CanonicalRunStateRepository(hostDb).get(old.id)).assessmentMode, "auto_approve");
-    assert.ok(seen.some(invocation => invocation.tools.some(tool => tool.name === "submit_assessment")));
+    assert.ok(seen.some(invocation => invocation.tools.some(tool => tool.name === "submit_review")));
     assert.ok(seen.every(invocation => invocation.promptLayout === "history-prefix-v2"));
-    const heartbeat = await fetch(url + "/v1/internal/runtimes/host/heartbeat", { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ status: "ready", activeRunCount: 0, queuedRunCount: 0, runSettings: { revision: 1, assessmentMode: "model", promptLayout: "history-prefix-v2" } }) });
+    const heartbeat = await fetch(url + "/v1/internal/runtimes/host/heartbeat", { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ status: "ready", activeRunCount: 0, queuedRunCount: 0, runSettings: { revision: 1, assessmentMode: "advisory", promptLayout: "history-prefix-v2" } }) });
     assert.equal(heartbeat.status, 204);
     const snapshot = await (await api("GET")).json() as any;
     assert.equal(snapshot.runtimeNodes[0].runSettings.revision, 1);
@@ -94,7 +94,7 @@ test("old Router fallback is explicit; auth and invalid settings never silently 
   const options = { routerUrl: "http://fixture", runtimeId: "host", token: "token" };
   assert.equal(await loadRouterRunSettings({ ...options, fetchImpl: async () => new Response("", { status: 404 }) }), undefined);
   await assert.rejects(loadRouterRunSettings({ ...options, fetchImpl: async () => new Response("", { status: 403 }) }), /denied/);
-  await assert.rejects(loadRouterRunSettings({ ...options, fetchImpl: async () => Response.json({ schema: "agentloop.platformRunSettings/v1", revision: 1, saved: true, assessmentMode: "model", promptLayout: "invalid" }) }), /invalid_run_settings/);
+  await assert.rejects(loadRouterRunSettings({ ...options, fetchImpl: async () => Response.json({ schema: "agentloop.platformRunSettings/v2", revision: 1, saved: true, assessmentMode: "advisory", promptLayout: "invalid" }) }), /invalid_run_settings/);
 });
 
 
@@ -113,5 +113,23 @@ test("saved prefix policy rejects a later incompatible model and v2 Hosts requir
     await assert.rejects(request({ runtimeId: binding.runtimeId }, "Bearer synthetic-service-token"), /binding_denied/);
     await assert.rejects(request({ runtimeId: binding.runtimeId, binding: { ...binding, agentId: "other" } }, "Bearer synthetic-service-token"), /binding_denied/);
     assert.deepEqual(await request({ runtimeId: binding.runtimeId, binding }, "Bearer synthetic-service-token"), await settings.snapshot());
+  } finally { await db.close(); }
+});
+
+for (const mode of ["model", "auto_approve"]) test("v1 Router settings upgrade once: " + mode, async () => {
+  const db = new AppDatabase(":memory:");
+  try {
+    const registry = new AgentRegistry(db);
+    await new ControlPlaneStore(db, registry).ready();
+    await registry.put("runtime-run-settings", "current", { schema: "agentloop.platformRunSettings/v1", saved: true,
+      revision: 8, assessmentMode: mode, promptLayout: "history-prefix-v1", updatedAt: 42 });
+    const settings = new RunSettingsService(db, registry);
+    await settings.migrateReviewMode();
+    await settings.migrateReviewMode();
+    const saved = await settings.snapshot();
+    assert.equal(saved.schema, "agentloop.platformRunSettings/v2");
+    assert.equal(saved.revision, 9);
+    assert.equal(saved.assessmentMode, mode === "model" ? "advisory" : mode);
+    assert.equal(saved.promptLayout, "history-prefix-v1");
   } finally { await db.close(); }
 });

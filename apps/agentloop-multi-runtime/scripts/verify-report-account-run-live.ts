@@ -1,3 +1,5 @@
+import { createDefaultResolver } from "@zhujun/agentloop-resolver-default";
+import { HOST_WORK_POLICY } from "../../../packages/agentloop/src/runtime/work-policy.ts";
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -7,12 +9,12 @@ import { LlmProviderRegistry } from '../../../packages/agentloop/src/runtime/pro
 import { AppDatabase } from '../../../packages/agentloop/src/storage/database.ts';
 import { RunService } from '../../../packages/agentloop/src/runtime/run-service.ts';
 import { SkillService } from '../../../packages/agentloop/src/skills/skill-service.ts';
-import { ModelPlanner } from '../../../packages/agentloop/src/planning/planner.ts';
+import { createDefaultPlanner } from '@zhujun/agentloop-planner-default';
 import { loadMcpToolsFromConfig } from '../../../packages/agentloop/src/mcp/mcp-loader.ts';
 import { AgentRegistry } from '../src/platform/registry.ts';
 import { ModelCatalogService } from '../src/router/models/model-catalog-service.ts';
 import { IntegrationSettingsService } from '../src/router/settings/integration-settings-service.ts';
-import { withAgentPlanningKnowledge } from '../src/platform/module-contributions.ts';
+import { resolverKnowledge } from '../src/platform/module-contributions.ts';
 import reportModule from '../agents/report-agent/module.mjs';
 
 // Isolated state and workspace, real configured model and read-only MCP sources.
@@ -46,13 +48,12 @@ const domain = await reportModule.prepare({ moduleConfig: { python: resolve('dat
 const skills = new SkillService(db, { ...domain.skillOptions, packageStoreRoot: join(root, 'skills') });
 await skills.refreshSkillDirectory();
 const privateSkills = await skills.resolveForConversation('verification');
-const runs = new RunService({ ...domain.runOptions, database: db, skills, tools: loaded.tools, workspaceRoot: join(root, 'workspace'),
-  promptLayout: 'history-prefix-v1', assessmentMode: 'model', stepCandidateControl: true,
+const runs = new RunService({ decisions: { resolver: createDefaultResolver(), planner: createDefaultPlanner(), workPolicy: HOST_WORK_POLICY, resolverKnowledge: resolverKnowledge(domain.planningKnowledge) }, ...domain.runOptions, database: db, skills, tools: loaded.tools, workspaceRoot: join(root, 'workspace'),
+  promptLayout: 'history-prefix-v1', assessmentMode: 'advisory', stepCandidateControl: true,
   maxSteps: 24, maxPlanningTurns: 2,
   skillInvocationBindings: privateSkills.map(skill => ({ skillId: skill.id, packageHash: skill.package!.packageHash, mode: 'named-actions' as const })),
-  modelFactory: () => withAgentPlanningKnowledge(registry.create('model-74da0574'), domain.planningKnowledge),
-  plannerFactory: model => ({ plan: (task, signal, emit) => new ModelPlanner(model, { maxPlanningTurns: 2 })
-    .plan({ ...task, planningExtensionContexts: [...(task.planningExtensionContexts ?? []), domain.planningKnowledge.forSkills(task.availableSkills)] }, signal, emit) }),
+  modelFactory: () => registry.create('model-74da0574'),
+  decisionHost: { authorize: async () => {}, planningKnowledge: candidates => domain.planningKnowledge.forSkills(candidates) },
 });
 let runId: string | undefined;
 try {

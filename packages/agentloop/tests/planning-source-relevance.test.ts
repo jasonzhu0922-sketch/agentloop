@@ -1,3 +1,4 @@
+import { testPlanner } from "./fixtures/in-memory-decisions.ts";
 import { registeredTestTools } from "./registered-runtime-tools.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -5,7 +6,7 @@ import { selectPlanningSkillRoles } from "../src/runtime/run-service.ts";
 import { understandTask } from "../src/runtime/task-intent.ts";
 import type { PrivateSkill } from "../src/skills/skill-service.ts";
 import type { UploadedSourceSummary } from "../src/runtime/contracts.ts";
-import { ModelPlanner } from "../src/planning/planner.ts";
+import { GraphDecisionRuntime } from "../src/planning/planner.ts";
 import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
 
 const businessAnalysis = {
@@ -43,7 +44,7 @@ test("current-events conversation can acquire and explain evidence in one admitt
   const objective = "帮我分析一下今天 A 股的情况";
   const runId = "current-events-single-leaf";
   let profile: Record<string, unknown> | undefined;
-  const plan = await new ModelPlanner({
+  const plan = await new GraphDecisionRuntime(testPlanner, {
     limits: { contextWindowTokens: 40000, maxOutputTokens: 4096 },
     complete: async () => ({ content: "", finishReason: "tool_calls", toolCalls: [{ id: "answer", name: "submit_outcome_plan", arguments: {
       schema: "agentloop.planDraft/v2",

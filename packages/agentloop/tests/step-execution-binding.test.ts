@@ -7,15 +7,14 @@ import {
   planningCapabilitiesFromSkills,
   planningCapabilitiesFromTools,
   skillSourceProviderCapabilityId,
-  requiredToolSourceIdsForConversationTurn,
+  resolveTurnCapabilities,
   resolveToolNamesForCapabilities,
-  reusableToolSourceIdsForContinuation,
   unsatisfiedToolCapabilities,
 } from "../src/planning/step-execution-binding.ts";
-import type { ConversationTurnResolution, ConversationWorkingSet, PlanningToolSummary } from "../src/planning/contracts.ts";
+import type { ConversationTurnResolution, PlanningToolSummary } from "../src/planning/contracts.ts";
 import { understandTask } from "../src/runtime/task-intent.ts";
 import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
-import { createRuntimeResult, createRuntimeResultCard } from "../src/runtime/runtime-result.ts";
+import { createRuntimeResult } from "../src/runtime/runtime-result.ts";
 import type { PrivateSkill } from "../src/skills/skill-service.ts";
 
 const tools: readonly PlanningToolSummary[] = [
@@ -30,7 +29,7 @@ const tools: readonly PlanningToolSummary[] = [
       }], source: {
       id: "ontoflow-jtbc",
       transport: "mcp",
-      
+
     },
   },
   { capabilities: builtinToolCapabilities("skill_instruction_load"),  name: "load_skill", description: "Load the selected Skill" },
@@ -180,7 +179,7 @@ test("Admission rejects a Skill source capability whose declaring Skill is not b
   }), /requires source-provider capability\(ies\) without binding the declaring Skill: .*discovered:unbound-source/);
 });
 
-test("continued Runs reuse only ToolSources backed by published completed Step Results", () => {
+test("a prior Result never creates or waives an explicit source requirement", () => {
   const sourceResult = createRuntimeResult({
     kind: "step",
     producer: { runId: "failed-run", planId: "failed-plan", stepId: "source-step" },
@@ -189,11 +188,11 @@ test("continued Runs reuse only ToolSources backed by published completed Step R
     createdAt: 1,
   });
   const resolution = {
-    schema: "agentloop.conversationTurnResolution/v1",
+    schema: "agentloop.conversationTurnResolution/v3",
     mode: "execute",
     relation: "continue_prior",
-    inputMode: "none",
-    targetRunId: "failed-run",
+
+    inputs: [{ kind: "result" as const, result: sourceResult.ref }], targetRunId: "failed-run",
     effectiveGoal: "Continue the failed goal.",
     taskIntent: {
       schema: "agentloop.conversationTaskIntent/v1",
@@ -202,88 +201,25 @@ test("continued Runs reuse only ToolSources backed by published completed Step R
       deliverables: [],
     },
     evidenceStrategy: "source_grounded",
-    sourceBinding: { mode: "none", visibleDirectoryIds: [] },
+
     evidenceDemand: "source_grounded",
     userConstraints: [],
     memoryAction: "none",
     memoryIntents: [],
     source: "model_guarded",
   } as const satisfies ConversationTurnResolution;
-  const sourceBinding = {
-    schema: "agentloop.stepExecutionBinding/v1",
-    requiredCapabilities: ["data_asset.ods_read"],
-    resolvedToolNames: ["mcp_ontoflow_jtbc_call_rdb_sql_api_query"],
-    evidenceProducers: [],
-    sourceKinds: ["database"],
-    sideEffect: "external_read",
-    evidenceKinds: ["source_summary"],
-    targetIds: [],
-    requiredToolSourceIds: ["ontoflow-jtbc"],
-  } as const;
-  const workset: ConversationWorkingSet = {
-    schema: "conversation.workset/v1",
-    conversationId: "conversation",
-    runCount: 1,
-    planCursors: [{
-      runId: "failed-run",
-      planId: "failed-plan",
-      goal: "Acquire ODS evidence and deliver reports.",
-      status: "failed",
-      selectedSkillIds: [],
-      steps: [{
-        id: "source-step",
-        position: 0,
-        status: "completed",
-        objective: "Acquire ODS evidence.",
-        dependencies: [],
-        skillIds: [],
-        requiredCapabilities: ["data_asset.ods_read"],
-        executionBinding: sourceBinding,
-      }, {
-        id: "failed-step",
-        position: 1,
-        status: "failed",
-        objective: "Produce the remaining report.",
-        dependencies: ["source-step"],
-        skillIds: [],
-        requiredCapabilities: [],
-        executionBinding: { ...sourceBinding, requiredToolSourceIds: ["unpublished-source"] },
-      }],
-    }],
-    resultCards: [createRuntimeResultCard({
-      result: sourceResult,
-      goal: "Acquire ODS evidence.",
-      summary: "accepted source evidence",
-      summaryTruncated: false,
-    })],
-    reusableArtifacts: [],
-    failedBoundaries: [],
-    recommendedCapabilities: { skillIds: [], capabilityIds: [] },
-  };
-
-  assert.deepEqual(reusableToolSourceIdsForContinuation({ resolution, workset }), ["ontoflow-jtbc"]);
-  assert.deepEqual(requiredToolSourceIdsForConversationTurn({
-    input: "继续",
-    effectiveGoal: "Continue the ODS task using ontoflow-jtbc evidence.",
-    allowedTools: tools,
-    resolution,
-    workset,
-  }), []);
-  assert.deepEqual(reusableToolSourceIdsForContinuation({
-    resolution: { ...resolution, inputMode: "refresh_sources" },
-    workset,
-  }), []);
-  assert.deepEqual(requiredToolSourceIdsForConversationTurn({
-    input: "Refresh source data with ontoflow-jtbc.",
-    effectiveGoal: "Refresh the ODS evidence.",
-    allowedTools: tools,
-    resolution: { ...resolution, inputMode: "refresh_sources" },
-    workset,
-  }), ["ontoflow-jtbc"]);
-  assert.deepEqual(reusableToolSourceIdsForContinuation({
-    resolution,
-    workset: { ...workset, resultCards: [] },
-  }), []);
+  for (const evidenceDemand of ["none", "source_grounded"] as const) for (const mandatory of [true, false]) {
+    const named = mandatory ? [{ kind: "tool_source" as const, reference: "ontoflow-jtbc" }] : [];
+    const resolved = resolveTurnCapabilities({
+      input: "Continue with ontoflow-jtbc", allowedTools: tools,
+      resolution: { ...resolution, evidenceDemand, evidenceStrategy: evidenceDemand, requiredCapabilityReferences: named },
+    });
+    assert.deepEqual(resolved.requiredToolSourceIds, mandatory ? ["ontoflow-jtbc"] : []);
+    const unavailable = resolveTurnCapabilities({ input: "Continue", allowedTools: [],
+      resolution: { ...resolution, requiredCapabilityReferences: named } });
+    assert.deepEqual(unavailable.missing, named);
+    assert.deepEqual(unavailable.requiredToolSourceIds, resolved.requiredToolSourceIds);
+  }
 });
 
 test("ToolSource constraints retain Runtime-owned capabilities beside the bound MCP Tool", () => {

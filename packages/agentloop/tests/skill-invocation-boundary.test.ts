@@ -1,3 +1,6 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -296,7 +299,7 @@ async function admittedFixture(t: test.TestContext) {
   const options = {
     database, skills, workspaceRoot: f.workspace,
     computerExecutableAliases: { "fixture-node": process.execPath },
-    plannerFactory: () => singleStepTestPlanner(), assessorFactory: () => approvingTestAssessor(),
+    compiledPlan: () => singleStepTestPlanner(), assessorFactory: () => approvingTestAssessor(),
     skillInvocationBindings: [{ skillId: selected.id, packageHash: selected.package!.packageHash, mode: "named-actions" as const }],
   };
   return options;
@@ -306,7 +309,7 @@ test("a denied Runtime load keeps its failure receipt and never activates or ret
   const { RunService } = await import("../src/runtime/run-service.ts");
   const options = await admittedFixture(t);
   const requests: ModelInvocation[] = [];
-  const runs = new RunService({ ...options,
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, ...options,
     toolExecutionPlugins: [{ id: "deny-load", version: "1", evaluate: ({ tool }) => tool.name === "load_skill"
       ? { decision: "deny", code: "SKILL_REVOKED", reason: "Fixture Skill access revoked" } : { decision: "allow" } }],
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
@@ -341,7 +344,7 @@ for (const Model of [OpenAICompatibleModel, ResponsesModel]) {
     });
     const provider = new Model({ baseUrl: "https://fixture.invalid/v1", apiKey: "fixture-only-key", model: "fixture-model",
       maxAttempts: 1, contextWindowTokens: 128000, maxOutputTokens: 4096 });
-    const runs = new RunService({ ...options, promptLayout: "history-prefix-v1",
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, ...options, promptLayout: "history-prefix-v1",
       modelFactory: () => ({ limits: provider.limits, complete: (request, signal) => provider.complete(request, signal) }) });
     const run = await runs.execute(scope.actorUserId, "Use fixture-reader", { allowDangerousTools: true });
     assert.equal(run.status, "completed");
@@ -363,7 +366,7 @@ test("RunService grants, persisted events and a recreated host use the explicit 
   const options = await admittedFixture(t);
   for (let host = 0; host < 2; host++) {
     let turn = 0;
-    const runs = new RunService({ ...options, modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, ...options, modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       turn++;
       assert.ok(!request.tools.some(tool => tool.name === "computer_run_command"));
       if (turn === 1) assert.ok(request.messages.some(m => m.role === "tool" && m.name === "load_skill"));

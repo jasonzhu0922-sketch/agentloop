@@ -2,6 +2,8 @@
 
 2026-12-20 · 对应[改造方案](modular-agent-loop-redesign-20261220.md)。本记录覆盖内核工作树、隔离候选包和合成输入。data-agent 经用户决定退出本轮迁移，待模式稳定后统一接入，不为旧应用增加兼容分支。
 
+首轮入口后续已收口并命名为 `submit_first_decision`，`answer`、`methods`、`constraints`、`clarification` 从既有定义派生互斥分支；原四个并列首轮控制退出新请求。对应真实故障、候选承接与最新验证边界见 [Responses 首轮决策记录](responses-first-decision-results-20261220.md)。
+
 ## P0 至 P5 的实际边界
 
 | 批次 | 本轮落地 | 可核对的证据 |

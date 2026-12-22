@@ -106,6 +106,7 @@ export class RuntimeActionRepository {
     metadata?: Readonly<Record<string, unknown>>;
     /** A resolved operation may still report a semantic failure, such as a nonzero command exit. */
     resultFailureCode?: (value: unknown) => string | undefined;
+    reviewReceipt?: (value: T) => readonly import("./contracts.ts").ReviewFinding[] | undefined;
 
     /** Commit an observed return value with its Action, including operation failures. */
     prepareResult?: (value: T, action: RuntimeActionRecord) => Promise<RuntimeResultRecord>;
@@ -142,7 +143,7 @@ export class RuntimeActionRepository {
             await this.commitResult(action.id, action.fence, result, resultFailureCode === undefined ? undefined : {
               code: resultFailureCode,
 
-            }, toolOperationOutcome));
+            }, toolOperationOutcome, input.reviewReceipt?.(value)));
           return value;
         } catch (error) {
           await runtimePerformanceSpan("action.fail", { category: "action", actionKind: input.kind, code: errorCode(error) },
@@ -175,6 +176,17 @@ export class RuntimeActionRepository {
       const run = (await this.database.records.find("runs", { id: input.runId }))[0];
       if (run === undefined || run.status !== "running") {
         throw new AppError("CONFLICT", "Cannot dispatch an Action for a terminal Run", 409);
+      }
+      if (input.kind === "assessment" && metadata.reviewRequest) {
+        await new RunInputRepository(this.database).assertDrained(input.runId);
+        const state = await new CanonicalRunStateRepository(this.database).get(input.runId);
+        const request = metadata.reviewRequest as NonNullable<import("./contracts.ts").ModelInvocation["reviewRequest"]>;
+        const prior = (await this.database.records.find("runtime_actions", { run_id: input.runId, kind: "assessment" }))
+          .map(row => JSON.parse(row.metadata_json).reviewRequest).filter(item => item?.goal === request.goal);
+        if (state.assessmentMode !== "advisory" || request.goal !== reviewGoal(state) || prior.length >= 2
+          || request.attempt !== prior.length + 1 || prior.some(item => item.candidate === request.candidate || item.basis === request.basis)) {
+          throw new AppError("CONFLICT", "Review scope or budget changed before dispatch", 409, { reason: "review_budget" });
+        }
       }
       if (input.kind === "planning" && metadata.phase === "planning" && typeof metadata.requestId === "string") {
         const canonical = await new CanonicalRunStateRepository(this.database).getOptional(input.runId);
@@ -377,7 +389,8 @@ export class RuntimeActionRepository {
   }
 
   private async commitResult(actionId: string, fence: number, runtimeResult?: RuntimeResultRecord,
-    failure?: { readonly code: string }, toolOperationOutcome?: ToolOperationOutcome): Promise<void> {
+    failure?: { readonly code: string }, toolOperationOutcome?: ToolOperationOutcome,
+    findings?: readonly import("./contracts.ts").ReviewFinding[]): Promise<void> {
     const now = Date.now();
     await recordTransaction(this.database, async () => {
       const row = await this.requireRow(actionId);
@@ -396,7 +409,7 @@ export class RuntimeActionRepository {
       }
       const metadata = JSON.parse(row.metadata_json) as Record<string, unknown>;
       const resultRef = runtimeResult?.ref.resultId;
-      const nextMetadata = { ...metadata, ...(runtimeResult ? { runtimeResult } : {}),
+      const nextMetadata = { ...metadata, ...(findings ? { findings } : {}), ...(runtimeResult ? { runtimeResult } : {}),
         ...(toolOperationOutcome ? { toolOperationOutcome } : {}) };
       const changed = await this.database.records.update("runtime_actions", { id: actionId, state: "dispatched", fence, revision: row.revision }, value =>
         ({ state: failure === undefined ? "succeeded" as const : "failed" as const, lease_until: null, error_code: failure?.code ?? null,
@@ -526,4 +539,11 @@ function stringMetadataField(metadataJson: string, key: string): string | undefi
   } catch {
     return undefined;
   }
+}
+
+
+// Only a formal user amendment starts a new review scope. Replans, temporal
+// adoption, HIL, canonical revisions and worker restarts share the same slots.
+export function reviewGoal(state: import("./canonical-run-state.ts").CanonicalRunState): string {
+  return state.intent.amendments?.at(-1)?.messageId ?? state.intent.id;
 }

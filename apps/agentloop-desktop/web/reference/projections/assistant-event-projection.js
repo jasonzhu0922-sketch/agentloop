@@ -121,8 +121,11 @@ export function liveProgressForEvent(event) {
   }
   if (event.type === "loop.convergence_reopened") return "检测到仍需工具处理，已继续执行";
   if (event.type === "candidate.rejected") return "当前结果尚未通过核验，正在修正";
+  if (event.type === "review.completed" && data.outcome === "advice") return "正在核对审阅建议";
+  if (event.type === "review.considered") return "已核对建议，正在定稿";
+  if (event.type === "candidate.approved" && data.approvalPolicy === "execution") return "已定稿，正在提交";
   if (event.type === "candidate.approved") return data.approvalPolicy === "auto_approve"
-    ? "已按自动批准策略允许提交，未做业务核验"
+    ? "已通过提交检查，自动提交未调用模型审阅"
     : data.assessmentMethod === "model" ? "当前结果已通过模型评估，正在提交" : "当前结果已获准提交";
   if (event.type === "run.waiting_user") return "等待你的确认或补充信息";
   if (event.type === "run.recovery_required") return "模型流中断，当前步骤已保留，等待恢复决策";

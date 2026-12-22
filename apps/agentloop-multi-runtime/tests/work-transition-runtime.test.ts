@@ -24,7 +24,7 @@ test("deployed Host invokes on-demand v2 graph planning under live authorization
     runtime = await createAgentRuntime({ runtimeId: binding.runtimeId, state, catalogue: db, namespace: "goal-host",
       workspaceRoot: join(root, "workspace"), archiveRoot: join(root, "archive"),
       skillOptions: { skillDirectories: [], packageStoreRoot: join(root, "skills") },
-      runOptions: { modelFactory: () => adapter, modelKeys: ["fixture"], requireExplicitModel: true, assessmentMode: "model", assessorFactory: () => ({ assess: async input => ({
+      runOptions: { modelFactory: () => adapter, modelKeys: ["fixture"], requireExplicitModel: true, assessmentMode: "advisory", assessorFactory: () => ({ assess: async input => ({
           id: randomUUID(), planId: input.planId, stepId: input.step.id, attempt: input.attempt, approved: true,
           criteria: input.step.successCriteria.map(criterion => ({ criterionId: criterion.id, targetId: criterion.targetId,
             blocking: criterion.blocking ?? true, satisfied: true, rationale: "Explicit Host fixture assessment", evidenceRefs: ["candidateOutput"] })),

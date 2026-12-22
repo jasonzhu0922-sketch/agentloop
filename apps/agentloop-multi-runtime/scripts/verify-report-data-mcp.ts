@@ -278,11 +278,9 @@ try {
             return { content: "", finishReason: "tool_calls" as const, toolCalls: [{ id: "fixture-model-" + turns, name, arguments: args }] };
           };
           if (view.runId.startsWith("conversation-turn:")) return call("resolve_conversation_turn", {
-            mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
-            taskIntent: { operation: "create_artifact",
-              deliverables: [{ purpose: goal, expectedArtifactCount: settlement ? 3 : 1, kind: exportList ? "spreadsheet" : "document", format: settlement || advisory ? "html" : exportList ? "xlsx" : "docx" }] },
-            evidenceStrategy: "source_grounded", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-            userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [], timeRequirements: [{ kind: "interval", expression: "2026年9月份", period: "2026-09" }],
+            mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
+            taskIntent: { deliverables: [{ purpose: goal, expectedArtifactCount: settlement ? 3 : 1, kind: exportList ? "spreadsheet" : "document", format: settlement || advisory ? "html" : exportList ? "xlsx" : "docx" }] },
+            evidenceStrategy: "source_grounded", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [], timeRequirements: [{ kind: "interval", expression: "2026年9月份", period: "2026-09" }],
           });
           if (view.phase === "planning") {
             assert.deepEqual(view.tools.map(tool => tool.name), ["select_methods", "request_planning_input", "request_work_graph", "report_unavailable_method"]);
@@ -416,7 +414,7 @@ try {
       skillOptions: { skillDirectories: [], packageStoreRoot: join(root, "live/store") },
       platformTools: tools, maxConcurrentRuns: 1, attachmentToken: "isolated",
       resourceImporter: () => ({ importForRun: async () => [] }),
-      runOptions: { skillInvocationBindings: bindings, modelKeys: [key], assessmentMode: "model",
+      runOptions: { skillInvocationBindings: bindings, modelKeys: [key], assessmentMode: "advisory",
         stepCandidateControl: true, promptLayout: "history-prefix-v1", maxSteps: 14,
         modelFactory: retry => registry.create(key, retry) },
     });

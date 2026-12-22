@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm';
 
 for (const [name, file, end, key] of [
   ['Desktop', new URL('../web/app.js', import.meta.url), "element('logout').onclick", 'agentloop.desktop.theme.v1'],
-  ['Multi Runtime', new URL('../../agentloop-multi-runtime/web/user/app.js', import.meta.url), 'createUserSettings({', 'agentloop.multi-runtime.theme.v1'],
+  ['Multi Runtime', new URL('../../agentloop-multi-runtime/web/user/app.js', import.meta.url), 'const userSettings = createUserSettings({', 'agentloop.multi-runtime.theme.v1'],
 ]) {
   test(`${name} defaults to blue and white, cycles themes and migrates purple preferences`, () => {
     const source = readFileSync(file, 'utf8');

@@ -6,7 +6,7 @@
   "type": "module",
   "description": "Framework-neutral, format-aware AgentLoop artifact preview",
   "exports": {
-    ".": "./src/index.ts",
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
     "./browser": "./dist/index.js",
     "./markdown.css": "./markdown.css"
   },

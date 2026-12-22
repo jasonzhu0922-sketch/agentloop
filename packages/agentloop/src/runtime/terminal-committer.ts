@@ -60,6 +60,7 @@ export class TerminalCommitter {
     const assessments = await this.plans.assessments(planId);
     for (const step of leafSteps) {
       const latest = assessments.filter((item) => item.stepId === step.id).at(-1);
+      if (latest?.assessmentMethod === "model") throw new AppError("ASSESSMENT_ERROR", "A model opinion cannot authorize publication", 409);
       if (latest?.approved !== true) {
         throw new AppError(
           "ASSESSMENT_ERROR",
@@ -102,6 +103,7 @@ export class TerminalCommitter {
     const assessments = await this.plans.assessments(planId);
     for (const step of leafSteps) {
       const latest = assessments.filter((item) => item.stepId === step.id).at(-1);
+      if (latest?.assessmentMethod === "model") throw new AppError("ASSESSMENT_ERROR", "A model opinion cannot authorize publication", 409);
       if (latest?.approved !== true && !isCaveatedStepResult(latest, step.evidence ?? {})) {
         throw new AppError("ASSESSMENT_ERROR", `Round commit requires an approved or caveated assessment for step ${step.id}`, 409);
       }
@@ -146,6 +148,7 @@ export class TerminalCommitter {
     const assessments = await this.plans.assessments(planId);
     for (const step of leafSteps) {
       const latest = assessments.filter((item) => item.stepId === step.id).at(-1);
+      if (latest?.assessmentMethod === "model") throw new AppError("ASSESSMENT_ERROR", "A model opinion cannot authorize publication", 409);
       if (latest?.approved === true) {
         // An approved assessment may still carry non-blocking uncertainty.
         // Treat that uncertainty as a caveat and deliver it, rather than

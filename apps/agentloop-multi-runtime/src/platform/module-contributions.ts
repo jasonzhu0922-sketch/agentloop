@@ -1,4 +1,4 @@
-import { appendDynamicPromptSection, type ModelAdapter, type ModelInvocation, type RuntimeTool } from "@zhujun/agentloop";
+import type { RuntimeTool } from "@zhujun/agentloop";
 import { PlatformError } from "./contracts.ts";
 import type { AgentContributions, AgentPlanningKnowledge } from "./agent-module.ts";
 
@@ -39,18 +39,7 @@ export function mergeAgentTools(...sources: readonly (readonly RuntimeTool<unkno
   return tools;
 }
 
-/** Host-owned encoding of declared knowledge; modules never receive the model. */
-export function agentKnowledgeInvocation(invocation: ModelInvocation, knowledge?: AgentPlanningKnowledge): ModelInvocation {
-  if (!knowledge?.resolverGuidance || invocation.phase !== "planning" || invocation.plannerRequest === true) return invocation;
-  const next = appendDynamicPromptSection(invocation.systemPrompt, invocation.systemPromptSections, `${knowledge.name}.planning-guidance`, knowledge.resolverGuidance);
-  return { ...invocation, systemPrompt: next.content, ...(next.promptSections ? { systemPromptSections: next.promptSections } : {}) };
-}
-export function withAgentPlanningKnowledge(model: ModelAdapter, knowledge?: AgentPlanningKnowledge): ModelAdapter {
-  if (!knowledge?.resolverGuidance) return model;
-  const invocation = (input: ModelInvocation) => agentKnowledgeInvocation(input, knowledge);
-  return { ...model, complete: (input, signal) => model.complete(invocation(input), signal),
-    ...(model.estimateInputTokens ? { estimateInputTokens: input => model.estimateInputTokens!(invocation(input)) } : {}),
-    ...(model.requestLogContext ? { requestLogContext: (input, stream) => model.requestLogContext!(invocation(input), stream) } : {}),
-    ...(model.streamComplete ? { streamComplete: (input, sink, signal) => model.streamComplete!(invocation(input), sink, signal) } : {}),
-  };
+/** Project only declared Resolver knowledge. Skill knowledge stays with planning. */
+export function resolverKnowledge(knowledge?: AgentPlanningKnowledge) {
+  return knowledge?.resolverGuidance ? { source: knowledge.name, content: knowledge.resolverGuidance } : undefined;
 }

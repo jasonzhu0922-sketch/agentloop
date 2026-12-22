@@ -22,7 +22,7 @@ import { createRuntimeServices } from "../src/router/composition/runtime-service
 
 async function listen(server: Server) { server.listen(0, "127.0.0.1"); await once(server, "listening"); return `http://127.0.0.1:${(server.address() as { port: number }).port}`; }
 async function close(server: Server) { server.closeAllConnections(); await new Promise<void>(done => server.close(() => done())); }
-async function fixture() {
+async function fixture(legacyThinkingOwner?: "model" | "provider", protocol = "chat-completions") {
   const root = await mkdtemp(join(tmpdir(), "platform-user-admin-"));
   const db = new SqliteConnection(join(root, "accounts.sqlite")), control = new AppDatabase(":memory:");
   const users = new AccountUserManagement(db), local = new IdentityService(db, undefined, undefined, users);
@@ -41,7 +41,15 @@ async function fixture() {
   await store.seedRuntimes([{ id: "host", endpoint: "http://host.invalid", profile: "general", capabilities: [], status: "ready", maxConcurrentRuns: 4, activeRunCount: 0 }]);
   await store.heartbeat({ runtimeId: "host", status: "ready", activeRunCount: 1, queuedRunCount: 0, maxConcurrentRuns: 4, observedAt: Date.now() });
   const models = new ModelCatalogService(control, registry, Buffer.alloc(32, 7));
-  await models.seed({defaultProvider:"synthetic",defaultModelKey:"initial",providers:{synthetic:{kind:"openai-compatible",baseUrl:"https://synthetic.invalid/v1",defaultModel:"initial",apiKeyEnv:"SYNTHETIC_KEY"}},models:{initial:{providerKey:"synthetic",providerModel:"initial",displayName:"初始合成模型"}}}, {SYNTHETIC_KEY:"synthetic-original-key"});
+  const legacyThinking = { enableThinking: false, reasoningEffort: "none", ...(protocol === "chat-completions" ? { thinkingMode: "enabled", thinkingEffort: "high", planningThinkingMode: "enabled" } : {}) };
+  await models.seed({
+    defaultProvider: "synthetic", defaultModelKey: "initial",
+    providers: { synthetic: { kind: "openai-compatible", baseUrl: "https://synthetic.invalid/v1", defaultModel: "initial", apiKeyEnv: "SYNTHETIC_KEY", ...(legacyThinkingOwner ? { protocol } : {}), ...(legacyThinkingOwner === "provider" ? legacyThinking : {}) } },
+    models: {
+      initial: { providerKey: "synthetic", providerModel: "initial", displayName: "初始合成模型", ...(legacyThinkingOwner === "model" ? legacyThinking : {}) },
+      ...(legacyThinkingOwner ? { sibling: { providerKey: "synthetic", providerModel: "sibling", displayName: "共享连接模型" } } : {}),
+    },
+  }, { SYNTHETIC_KEY: "synthetic-original-key" });
   const router = createRouterHttpServer({ submit: async () => { throw Error("unexpected submit"); }, assignment: async () => undefined }, { identity,
     platformAdmin: (principal, method, path, body, authorization) => platformAdminRequest(registry, principal, [admin.principal], method, path, body, async (agentId, releaseId) => {
       for (const deployment of await registry.list<import("../src/platform/contracts.ts").AgentDeployment>("deployment")) if (deployment.agentId === agentId && deployment.releaseId === releaseId && await store.deploymentReady(deployment.runtimeId)) return true;
@@ -131,6 +139,45 @@ test("account authority and Router admin support users without exposing credenti
 });
 
 const chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+for (const protocol of ["chat-completions", "responses"]) for (const owner of ["model", "provider"] as const) test(`model console replaces ${owner} legacy thinking controls when reasoning changes (${protocol})`, { skip: !existsSync(chrome), timeout: 30000 }, async t => {
+  const f = await fixture(owner, protocol); t.after(() => f.close());
+  const original = await f.models.adminSnapshot();
+  const web = createWebServer({ routerUpstreamUrl: f.routerUrl, platformModelCatalog: true });
+  const url = await listen(web); t.after(() => close(web));
+  const browser = await chromium.launch({ executablePath: chrome, headless: true }); t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto(url + "/login?next=/admin/models");
+  await page.locator("#auth-email").fill("admin-users@example.test");
+  await page.locator("#auth-password").fill(f.password); await page.locator("#auth-submit").click();
+  const edit = () => page.locator(".model-row").filter({ hasText: "初始合成模型" }).getByRole("button", { name: "编辑", exact: true }).click();
+  const save = async () => {
+    const response = page.waitForResponse(r => r.url().includes("/models") && r.request().method() === "POST");
+    await page.locator("#form-dialog button[type=submit]").click();
+    const result = await response; assert.equal(result.status(), 200, await result.text());
+    await page.locator("#form-dialog").waitFor({ state: "hidden" });
+  };
+  await edit(); await save();
+  assert.deepEqual((await f.models.adminSnapshot()).configuration, original.configuration, "unrelated saves preserve legacy controls");
+  for (const reasoning of ["none", "high", "provider-default"]) {
+    const before = await f.models.adminSnapshot();
+    await edit(); await page.locator("#reasoning").selectOption(reasoning); await save();
+    const snapshot = await f.models.adminSnapshot(), key = snapshot.configuration.defaultModelKey;
+    assert.notEqual(key, before.configuration.defaultModelKey);
+    const model = snapshot.configuration.models[key], provider = snapshot.configuration.providers[String(model.providerKey)];
+    assert.equal(model.reasoning, reasoning);
+    for (const field of ["enableThinking", "reasoningEffort", "thinkingMode", "thinkingEffort", "planningThinkingMode"]) {
+      assert.equal(Object.hasOwn(model, field), false); assert.equal(Object.hasOwn(provider, field), false);
+    }
+    assert.deepEqual(snapshot.configuration.models.sibling, original.configuration.models.sibling);
+    assert.deepEqual(snapshot.configuration.providers.synthetic, original.configuration.providers.synthetic);
+    assert.deepEqual((await f.models.forHost(1)).configuration, original.configuration);
+    assert.equal((await f.models.forHost()).credentials.SYNTHETIC_KEY, "synthetic-original-key");
+    await page.reload(); await edit();
+    assert.equal(await page.locator("#reasoning").inputValue(), reasoning);
+    await page.getByRole("button", { name: "取消", exact: true }).click();
+  }
+});
+
 test("admin user browser creates, searches, edits, grants, disables and re-enables through real Router and account service", { skip: !existsSync(chrome) }, async t => {
   const f = await fixture(); t.after(() => f.close());
   await f.registry.registerAgent({ schema: "agentloop.agentManifest/v1", agentId: "zz-unpublished", displayName: "待发布助手", description: "Synthetic", capabilities: [] });

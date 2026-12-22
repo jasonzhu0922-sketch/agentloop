@@ -197,12 +197,12 @@ export class PlanRepository {
       assertAssessmentReferenceScope(assessment, plan?.run_id);
     }
     await this.database.records.insert("skill_compliance_assessments", { id: assessment.id, plan_id: assessment.planId, step_id: assessment.stepId,
-      attempt: assessment.attempt, assessment_profile: assessment.assessmentProfile ?? "result_judged", assessment_method: assessment.assessmentMethod ?? "model",
+      attempt: assessment.attempt, assessment_profile: assessment.assessmentProfile ?? "result_judged", assessment_method: assessment.assessmentMethod ?? "rule",
       approved: assessment.approved ? 1 : 0, criteria_json: JSON.stringify(assessment.criteria), skills_json: JSON.stringify(assessment.skills),
       claim_dependencies_json: JSON.stringify(assessment.claimDependencies ?? []),
-      inspection_json: assessment.approvalPolicy === undefined && assessment.evidenceReferenceAudit === undefined && assessment.concernResolutions === undefined && assessment.evaluationContractDigest === undefined && assessment.publicationIdentityDigest === undefined && assessment.boundResultAssessment === undefined && assessment.reviewBinding === undefined ? null
+      inspection_json: assessment.approvalPolicy === undefined && assessment.evidenceReferenceAudit === undefined && assessment.concernResolutions === undefined && assessment.evaluationContractDigest === undefined && assessment.publicationIdentityDigest === undefined && assessment.boundResultAssessment === undefined && assessment.reviewBinding === undefined && assessment.reviewActionIds === undefined ? null
         : JSON.stringify({ schema: "agentloop.assessmentInspection/v1", evidenceReferenceAudit: assessment.evidenceReferenceAudit,
-          approvalPolicy: assessment.approvalPolicy, boundResultAssessment: assessment.boundResultAssessment, reviewBinding: assessment.reviewBinding,
+          approvalPolicy: assessment.approvalPolicy, reviewActionIds: assessment.reviewActionIds, boundResultAssessment: assessment.boundResultAssessment, reviewBinding: assessment.reviewBinding,
           concernResolutions: assessment.concernResolutions, evaluationContractDigest: assessment.evaluationContractDigest,
           publicationIdentityDigest: assessment.publicationIdentityDigest }),
       evidence_digest: assessment.evidenceDigest, feedback: assessment.feedback,
@@ -223,13 +223,14 @@ export class PlanRepository {
         attempt: row.attempt,
         assessmentProfile: parseAssessmentProfile(row.assessment_profile),
         assessmentMethod: parseAssessmentMethod(row.assessment_method),
-        ...(referenceState?.approvalPolicy === "auto_approve" || referenceState?.approvalPolicy === "assessed" ? { approvalPolicy: referenceState.approvalPolicy } : {}),
+        ...(referenceState?.approvalPolicy === "auto_approve" || referenceState?.approvalPolicy === "execution" || referenceState?.approvalPolicy === "assessed" ? { approvalPolicy: referenceState.approvalPolicy } : {}),
         approved: row.approved === 1,
         criteria: JSON.parse(row.criteria_json),
         decisionBindings: JSON.parse(row.decision_bindings_json ?? "[]"),
         skills: JSON.parse(row.skills_json),
         claimDependencies: JSON.parse(row.claim_dependencies_json ?? "[]"),
         ...(referenceState?.boundResultAssessment === undefined ? {} : { boundResultAssessment: referenceState.boundResultAssessment }),
+        ...(referenceState?.reviewActionIds === undefined ? {} : { reviewActionIds: referenceState.reviewActionIds }),
         ...(referenceState?.reviewBinding === undefined ? {} : { reviewBinding: referenceState.reviewBinding }),
         ...(referenceState?.evidenceReferenceAudit === undefined ? {} : { evidenceReferenceAudit: referenceState.evidenceReferenceAudit }),
         ...(referenceState?.concernResolutions === undefined ? {} : { concernResolutions: referenceState.concernResolutions }),
@@ -471,6 +472,9 @@ function toStep(row: StepRow): PlanStep {
     || !Array.isArray(executionBinding.targetIds)
     || !Array.isArray(executionBinding.evidenceProducers)
     || !executionBinding.evidenceProducers.every(isValidEvidenceProducerBinding)
+    || (executionBinding.fileInputIds !== undefined && (!Array.isArray(executionBinding.fileInputIds) ||
+      !executionBinding.fileInputIds.length || executionBinding.fileInputIds.some(id => typeof id !== "string" || !/^original_[a-f0-9]{64}$/.test(id)) ||
+      new Set(executionBinding.fileInputIds).size !== executionBinding.fileInputIds.length))
     || (executionBinding.inputResultRefs !== undefined && (!Array.isArray(executionBinding.inputResultRefs)
       || !executionBinding.inputResultRefs.every((ref: unknown) => parseRuntimeResultRef(ref) !== undefined)))
   ) {

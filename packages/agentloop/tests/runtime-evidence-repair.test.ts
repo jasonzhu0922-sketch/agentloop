@@ -10,10 +10,12 @@ import { projectAssessmentContext } from "../src/planning/assessment-context-pro
 import type { AgentLoopToolEvidence } from "../src/runtime/contracts.ts";
 import { projectDecisionEvidence } from "../src/runtime/decision-evidence-projection.ts";
 import { DefaultStepExecutionStrategy } from "../src/runtime/step-execution-strategy.ts";
-import { ModelStepAssessor } from "../src/planning/assessor.ts";
+import { ModelResultReviewer } from "../src/planning/assessor.ts";
 import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
 import { understandTask } from "../src/runtime/task-intent.ts";
 import type { StepAssessmentInput } from "../src/planning/contracts.ts";
+
+const reviewRequest = { goal: "fixture", candidate: "answer", basis: "observation", attempt: 1 };
 
 const fixture = JSON.parse(readFileSync(new URL("./fixtures/runtime-evidence/chart-first-accepted.json", import.meta.url), "utf8"));
 const binding = fixture.executionBinding;
@@ -135,14 +137,13 @@ for (const correct of [true, false]) test(`independent semantic assessment recei
     ...binding, evaluationContract: compileGoalEvaluationContract({ state: sourceInput.canonicalState,
       criteria: sourceInput.step.successCriteria, targets: binding.artifactTargets ?? [], capabilities: [] }),
   } } };
-  const result = await new ModelStepAssessor({ limits: { contextWindowTokens: 1000000, maxOutputTokens: 8192 }, async complete(request) {
+  const result = await new ModelResultReviewer({ limits: { contextWindowTokens: 1000000, maxOutputTokens: 8192 }, async complete(request) {
     assert.match(request.runtimeContext!.content, /Orders=7200/);
     assert.doesNotMatch(request.runtimeContext!.content, /evidenceTimeline/);
-    return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "semantic", name: "submit_assessment", arguments: {
-      criteria: [{ satisfied: correct, rationale: correct ? "Value matches authorized source" : "99999 contradicts source 7200",
-        contractCheck: { status: "valid", rationale: "Explicit requested value" } }],
-      feedback: correct ? "" : "Correct the unsupported chart value", repairPrerequisite: "existing_evidence",
+    return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "semantic", name: "submit_review", arguments: {
+      findings: correct ? [] : [{location: "chart", observation: "99999 contradicts 7200", evidence: "Orders", suggestion: "Correct the chart"}],
     } }] };
-  } }).assess(activeTestAssessmentInput(input));
-  assert.equal(result.approved, correct, "eligibility and accepted physical checks never substitute semantic approval");
+  } }).review(activeTestAssessmentInput(input), reviewRequest);
+  assert.equal(result?.length, correct ? 0 : 1);
+  assert.equal(Object.hasOwn(result!, "approved"),false);
 });

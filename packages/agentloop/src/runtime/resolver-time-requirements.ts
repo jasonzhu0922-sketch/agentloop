@@ -1,45 +1,15 @@
+import { RESOLVER_TIME_REQUIREMENTS_SCHEMA } from "./resolver-time-schema.ts";
+export { RESOLVER_TIME_REQUIREMENTS_SCHEMA } from "./resolver-time-schema.ts";
 import { planDiagnostic, planDiagnosticAt, type PlanDiagnostic } from "../planning/plan-diagnostics.ts";
-import { compileResolverTemporalScope, TEMPORAL_WINDOW_SCHEMA, TemporalScopeFieldError, validTimeTargets,
+import { compileResolverTemporalScope, TemporalScopeFieldError, validTimeTargets,
   type TemporalRole, type RuntimeClock, type ResolvedTemporalScope, type PendingTemporalRequirement, type RecurringTimeCondition } from "./runtime-clock.ts";
 
-const intervalFields = {
-  window: TEMPORAL_WINDOW_SCHEMA,
-  period: { type: "string", minLength: 1, maxLength: 40, description: "One fixed civil unit, for example 2026, 2026-10, 2026-10-15, 2026-Q4 or 2026-H2. Runtime derives both local boundaries." },
-  startInclusive: { type: "string", description: "For a fixed range, inclusive RFC3339 timestamp with UTC offset. Supply with endExclusive." },
-  endExclusive: { type: "string", description: "For a fixed range, exclusive RFC3339 timestamp with UTC offset. Supply with startInclusive." },
-  timeZone: { type: "string", description: "IANA zone selected for this condition. Omit to use the frozen Run time zone." },
-} as const;
-const requirementFields = {
-  kind: { enum: ["interval", "recurring", "pending"], description: "interval for a known period, recurring for a repeating condition, pending only if an authoritative business definition is needed before the interval can be selected." },
-  expression: { type: "string", minLength: 1, maxLength: 240, description: "Describe the selected condition. Paraphrasing is allowed. Selecting a dated file does not request filtering its contents." },
-  role: { type: "string", minLength: 1, maxLength: 240, description: "Object or event constrained by this period when distinct roles exist. Use one entry per role, even for equal periods." },
-  targetIds: { type: "array", minItems: 1, maxItems: 8, uniqueItems: true, items: { type: "string" }, description: "When this condition applies to only some deliverables, select those target IDs." },
-} as const;
-type IntervalKeys = keyof typeof intervalFields;
-const intervalVariant = (...keys: (Exclude<IntervalKeys, "timeZone">)[]) => ({
-  type: "object", additionalProperties: false, required: ["kind", "expression", ...keys],
-  properties: { kind: { const: "interval" }, expression: {}, role: {}, targetIds: {}, timeZone: {},
-    ...Object.fromEntries(keys.map(key => [key, {}])) },
-});
-
-/** Model input only. Adopted intervals and pending decisions retain their existing owners. */
-export const RESOLVER_TIME_REQUIREMENTS_SCHEMA = {
-  type: "array", maxItems: 8,
-  description: "Decide the requested time conditions governing work or data. Use one interval form for each known period. Dates to write into an output belong in its content requirements. Omit when no time condition applies or the selected prior observation already supplies it. For follow-ups, submit only new or changed conditions.",
-  items: { type: "object", additionalProperties: false, required: ["kind", "expression"],
-    properties: { ...requirementFields, ...intervalFields },
-    oneOf: [intervalVariant("window"), intervalVariant("period"), intervalVariant("startInclusive", "endExclusive"),
-      { type: "object", additionalProperties: false, required: ["kind", "expression"],
-        properties: { kind: { enum: ["recurring", "pending"] }, expression: {}, role: {}, targetIds: {} } }],
-  },
-} as const;
-
 interface TimeRequirement {
-  readonly kind: "interval" | "recurring" | "pending"; readonly expression: string;
+  readonly kind: "interval" | "recurring" | "business_calendar"; readonly expression: string;
   readonly role?: string; readonly targetIds?: readonly string[]; readonly scope?: ResolvedTemporalScope;
 }
 
-export function parseResolverTimeRequirements(value: unknown, clock: RuntimeClock, targets?: readonly string[]): {
+export function parseResolverTimeRequirements(value: unknown, clock: RuntimeClock, targets?: readonly string[], calendarLookup = false): {
   readonly requirements: readonly TimeRequirement[]; readonly diagnostics: readonly PlanDiagnostic[];
 } {
   if (value === undefined) return { requirements: [], diagnostics: [] };
@@ -54,14 +24,14 @@ export function parseResolverTimeRequirements(value: unknown, clock: RuntimeCloc
     const valid = row && Object.keys(row).every(key => Object.hasOwn(RESOLVER_TIME_REQUIREMENTS_SCHEMA.items.properties, key))
       && (row.targetIds === undefined || validTimeTargets(row.targetIds) && row.targetIds.every(id => !targets || targets.includes(id)))
       && (row.role === undefined || typeof row.role === "string" && row.role.trim().length > 0 && row.role.length <= 240)
-      && (row.kind === "interval" || row.kind === "recurring" || row.kind === "pending")
+      && (row.kind === "interval" || row.kind === "recurring" || calendarLookup && row.kind === "business_calendar")
       && typeof row.expression === "string" && row.expression.length > 0 && row.expression.length <= 240
       && row.expression.trim() === row.expression && !seen.has(identity);
     const reject = (expected: string) => diagnostics.push({
       ...planDiagnosticAt(["timeRequirements", index], item, expected), removable: true,
     });
     if (!valid) {
-      reject("Use one time condition with kind=interval|recurring|pending, a nonempty expression up to 240 characters, and valid optional role and target IDs.");
+      reject("Remove a non-condition or optional date. Ask for a required user choice through clarification. Choose only an offered kind with a nonempty expression and valid targets.");
       continue;
     }
     const { kind, role, targetIds, expression, ...spec } = row as {
@@ -84,7 +54,12 @@ export function parseResolverTimeRequirements(value: unknown, clock: RuntimeCloc
         continue;
       }
     } else if (Object.keys(spec).length) {
-      reject("Recurring and pending conditions take only expression, role and targetIds; omit interval fields.");
+      reject("Omit interval fields for a recurrence or business calendar.");
+      continue;
+    }
+    if (kind === "business_calendar" && (role || requirements.some(item => !item.role && item.kind !== "recurring"))
+      || kind === "interval" && !role && requirements.some(item => item.kind === "business_calendar")) {
+      reject("A business calendar lookup must be the sole global interval. Clarify any unresolved user choice first.");
       continue;
     }
     seen.add(identity);
@@ -109,5 +84,5 @@ export function prepareResolverTimeRequirements(requirements: readonly TimeRequi
   }));
   return { temporalRoles, ...(interval?.scope ? { temporalScope: { ...interval.scope, ...targets(interval) } } : {}),
     ...(recurrence ? { recurringTime: { kind: "recurring" as const, expression: recurrence.expression } } : {}),
-    pendingTemporalRequirements: interval?.kind === "pending" ? [{ expression: interval.expression, ...targets(interval) }] : [] };
+    pendingTemporalRequirements: interval?.kind === "business_calendar" ? [{ expression: interval.expression, ...targets(interval) }] : [] };
 }

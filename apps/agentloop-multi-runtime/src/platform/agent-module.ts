@@ -8,7 +8,7 @@ export type AgentSkillOptions = Pick<NonNullable<SkillOptions>, "skillDirectory"
 /** A module owns domain behavior; never an HTTP server, account system or another execution kernel. */
 export interface AgentModule {
   readonly manifest: AgentManifest;
-  readonly requirements?: { readonly commands?: readonly string[]; readonly pythonModules?: readonly string[]; readonly python?: string };
+  readonly requirements?: { readonly hostPlanning?: true; readonly commands?: readonly string[]; readonly pythonModules?: readonly string[]; readonly python?: string };
   prepare(context: AgentModuleContext): Promise<AgentContributions> | AgentContributions;
 }
 export interface AgentModuleContext {

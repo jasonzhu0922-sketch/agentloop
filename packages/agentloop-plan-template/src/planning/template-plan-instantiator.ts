@@ -1,11 +1,11 @@
-import type { PlanProposal, PlanningExtensionInput, SelectedSkillRole } from "@zhujun/agentloop";
+import type { PlanDraftV2Input, PlanningExtensionInput, SelectedSkillRole } from "@zhujun/agentloop";
 import type { PlanTemplate, PlanStepSkeleton, TaskFingerprint } from "../types.ts";
 
 export function instantiatePlanTemplate(input: {
   readonly template: PlanTemplate;
   readonly task: PlanningExtensionInput;
   readonly fingerprint: TaskFingerprint;
-}): PlanProposal {
+}): PlanDraftV2Input {
   const selectedSkillRoles = selectSkillRoles(input.task.selectedSkillRoles, input.template);
   const userInput = input.task.canonicalState.intent.userInput;
   const dependedOnStepIds = new Set(input.template.planSkeleton.flatMap((step) => step.dependsOn));
@@ -14,36 +14,22 @@ export function instantiatePlanTemplate(input: {
     .map((step) => step.id);
   const canonicalTargetIds = (input.task.canonicalState.intent.understanding.deliverables ?? [])
     .map((target) => target.targetId);
-  const steps = input.template.planSkeleton.map((step) => ({
-    id: step.id,
-    kind: "leaf" as const,
-    objective: instantiateObjective(step, userInput),
-    dependencies: step.dependsOn,
-    role: step.role,
-    skillIds: skillIdsForStep(step, selectedSkillRoles),
-    requiredCapabilities: step.requiredCapabilities,
-    targetIds: terminalStepIds.length === 1 && terminalStepIds[0] === step.id ? canonicalTargetIds : [],
-    evidenceContract: {
-      requiredKinds: step.requiredEvidenceKinds,
-      caveatPolicy: "none" as const,
-    },
-    successCriteria: [
-      {
-        id: `${step.id}.evidence`,
-        description: successCriterionDescription(step),
-        source: "planner" as const,
-      },
-    ],
-  }));
-  const selectedSkillIds = unique(steps.flatMap((step) => step.skillIds));
-  return {
-    schema: "agentloop.outcomePlan/v2",
-    shape: inferShape(input.template),
-    goal: userInput,
-    selectedSkillIds,
-    ...(selectedSkillRoles.length === 0 ? {} : { selectedSkillRoles }),
-    steps,
-  };
+  const leaves: PlanDraftV2Input["leaves"] = input.template.planSkeleton.map(step => {
+    const ids = skillIdsForStep(step, selectedSkillRoles);
+    const bindings = selectedSkillRoles.filter(binding => ids.includes(binding.skillId))
+      .map(({ skillId, role, reason }) => ({ skillId, role, reason }));
+    const capabilityIds = [...step.requiredCapabilities];
+    return {
+      key: step.id, role: step.role, objective: instantiateObjective(step, userInput),
+      dependsOn: [...step.dependsOn],
+      targetIds: terminalStepIds.length === 1 && terminalStepIds[0] === step.id ? canonicalTargetIds : [],
+      execution: bindings.length ? { kind: "skills", bindings, additionalCapabilityIds: capabilityIds }
+        : capabilityIds.length ? { kind: "capabilities", capabilityIds } : { kind: "conversation" },
+      receipts: step.requiredEvidenceKinds.filter(kind => kind !== "basic_navigation" && kind !== "artifact_openable"
+        && kind !== "format_matches_request" && kind !== "delivery_receipt"),
+    };
+  });
+  return { schema: "agentloop.planDraft/v2", shape: inferShape(input.template), leaves };
 }
 
 function selectSkillRoles(
@@ -87,17 +73,7 @@ function preferredObjectivePrefix(userInput: string): string {
   return /[\u3400-\u9fff]/u.test(userInput) ? "完成当前任务：" : "Complete current task: ";
 }
 
-function successCriterionDescription(step: PlanStepSkeleton): string {
-  if (step.producedEvidenceKinds.length > 0) {
-    return `Step produces evidence: ${step.producedEvidenceKinds.join(", ")}.`;
-  }
-  if (step.requiredEvidenceKinds.length > 0) {
-    return `Step satisfies evidence: ${step.requiredEvidenceKinds.join(", ")}.`;
-  }
-  return "Step completes its planned operation with non-empty output.";
-}
-
-function inferShape(template: PlanTemplate): PlanProposal["shape"] {
+function inferShape(template: PlanTemplate): PlanDraftV2Input["shape"] {
   if (template.planSkeleton.length === 1) return "single_leaf";
   if (template.planSkeleton.some((step) => step.role === "fact_acquisition")) return "fact_then_produce";
   return "pipeline";

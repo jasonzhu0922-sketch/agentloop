@@ -68,7 +68,8 @@ const MAX_WRITE_CONTENT_CHARACTERS = 48_000;
 
 interface FileReadInput {
   path: string;
-  kind: "text" | "lines" | "characters" | "json" | "metadata" | "tables";
+  originalId?: string;
+  kind: "original_text" | "text" | "lines" | "characters" | "json" | "metadata" | "tables";
   tableRead?: ReturnType<typeof parseTableRead>;
   expectedSha256?: string;
   offset?: number;
@@ -281,11 +282,16 @@ export function createComputerTools(
       name: "computer_list_directory",
       effect: "read",
       description: "List entries under the configured workspace root or an authorized read-only @skills/<skill-name> root. path must be relative to an authorized root; absolute paths are rejected.",
-      inputSchema: objectSchema(["path"], { path: { type: "string" } }),
+      inputSchema: objectSchema(["path"], { path: { type: "string" },
+        cursor: { type: "string", description: "Copy nextCursor for the same directory. A null nextCursor ends the listing." } }),
       executionMode: "parallel",
       replaySafe: true,
-      parse: (value) => ({ path: rootPathString(value, "path", 4_000) }),
-      execute: async (context, value) => executorForContext(executor, context).listDirectory((value as { path: string }).path),
+      parse: value => ({ path: rootPathString(value, "path", 4_000),
+        cursor: requireRecord(value).cursor === undefined ? undefined : fieldString(value, "cursor", 256) }),
+      execute: async (context, value) => {
+        const { path, cursor } = value as { path: string; cursor?: string };
+        return executorForContext(executor, context).directoryPage(path, cursor);
+      },
     },
     {
       scopeRole: "base",
@@ -298,6 +304,35 @@ export function createComputerTools(
       maxResultCharacters: CONTENT_REFERENCE_WINDOW_CHARACTERS * 6 + 32_000,
       description: "Read exact workspace or authorized Skill file windows with version pinning. Use read_result for committed evidence; uploads and visible directories have separate readers. Copy nextRead for omitted values and continuation; preserve revisionId for patches." ,
       inputSchema: FILE_READ_SCHEMA,
+      bindInputs(_inputs, grant) {
+        const files = grant.selectedFiles ?? [];
+        const continuations = files.filter(file => file.continueText);
+        if (!files.length) return { inputSchema: FILE_READ_SCHEMA, parse: parseFileRead };
+        const { $defs, ...readFile } = FILE_READ_SCHEMA;
+        return { inputSchema: !continuations.length ? FILE_READ_SCHEMA : { $defs, oneOf: [readFile,
+          objectSchema(["originalTextOffset", ...(continuations.length > 1 ? ["originalId"] : [])], {
+            ...(continuations.length > 1 && { originalId: { type: "string", enum: continuations.map(file => file.id) } }),
+            originalTextOffset: { type: "integer", minimum: 0, description: "Continue the selected original body at a UTF-16 offset from nextRead." },
+            characterCount: { type: "integer", minimum: 1, maximum: CONTENT_REFERENCE_WINDOW_CHARACTERS },
+          })] }, parse(value) {
+          const args = requireRecord(value);
+          if (!Object.hasOwn(args, "originalTextOffset")) {
+            const input = parseFileRead(value);
+            const matching = files.filter(file => file.path === input.path && (!input.expectedSha256 || input.expectedSha256 === file.sha256));
+            if (!files.some(file => file.path === input.path)) return input;
+            if (matching.length !== 1) throw badRequest("Conflicting file version or ambiguous selected path");
+            const [source] = matching;
+            if (input.expectedSha256 && input.expectedSha256 !== source.sha256) throw badRequest("Conflicting file version");
+            return parseFileRead({ ...args, expectedSha256: source.sha256 });
+          }
+          const source = continuations.length === 1 ? continuations[0] : continuations.find(file => file.id === args.originalId);
+          if (!source) throw badRequest("No continuation for this selection");
+          assertReadKeys(args, ["originalTextOffset", "characterCount", ...(continuations.length > 1 ? ["originalId"] : [])], "arguments");
+          return { originalId: source.id, path: source.path, expectedSha256: source.sha256, kind: "original_text",
+            characterOffset: requireBoundedInteger(args.originalTextOffset, "originalTextOffset", 0, Number.MAX_SAFE_INTEGER),
+            characterLimit: requireBoundedInteger(args.characterCount ?? CONTENT_REFERENCE_WINDOW_CHARACTERS, "characterCount", 1, CONTENT_REFERENCE_WINDOW_CHARACTERS) };
+        } };
+      },
       executionMode: "parallel",
       replaySafe: true,
       parse: parseFileRead,
@@ -305,6 +340,9 @@ export function createComputerTools(
       observation: {
         capture: async (context, value) => {
           const input = value as FileReadInput;
+          if (input.kind === "original_text") return { capability: "agentloop.file.read", recipeVersion: "original-text/v1",
+            implementationVersion: "original-text/v1", arguments: input, dependencies: [],
+            sourceScope: { actor: context.grant.actorUserId, runId: context.grant.runId, stepId: context.grant.stepId, file: context.grant.selectedFiles?.find(file => file.id === input.originalId) } };
           return { capability: "agentloop.file.read", recipeVersion: "file-read/v1", implementationVersion: "file-read/v3",
             arguments: input, dependencies: await executorForContext(executor, context).captureInputDependencies([input.path]),
             sourceScope: { kind: "authorized_file", authorization: observationHash({
@@ -325,6 +363,17 @@ export function createComputerTools(
       execute: async (context, value) => {
         const input = value as FileReadInput;
         const scoped = executorForContext(executor, context);
+        if (input.kind === "original_text") {
+          const source = context.grant.selectedFiles?.find(file => file.id === input.originalId);
+          if (!source?.continueText || source.path !== input.path || source.sha256 !== input.expectedSha256 || !context.readOriginalText)
+            throw badRequest("Original source has changed or is unavailable");
+          const page = await context.readOriginalText(input.characterOffset!, input.characterLimit!, source.id);
+          if (page.path !== source.path || page.sha256 !== source.sha256) throw badRequest("Original version changed");
+          const budget = context.readAdmission;
+          if (budget && !(budget.commit ? budget.commit(JSON.stringify(page)) : budget.take(page.content.length) >= page.content.length))
+            throw badRequest("Reduce characterCount to fit the read budget", { reason: "read_capacity_insufficient" });
+          return page;
+        }
         if (input.kind === "tables") {
           const result = await readTables(scoped, input.tableRead!);
           const receipt = JSON.stringify(result);

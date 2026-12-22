@@ -56,14 +56,14 @@ export async function prepareBoundResults(input: {
     ...(input.actorUserId === undefined ? {} : { actorUserId: input.actorUserId }),
     ...(input.conversationId === undefined ? {} : { conversationId: input.conversationId }) };
   const budgetCharacters = Math.max(0, Math.floor(input.budgetCharacters ?? 24_000));
-  const refs = [...new Map(runtimeResultBindingsForStep(input.plan, input.step).map(binding => [binding.result.resultId, binding.result])).values()];
+  const bindings = runtimeResultBindingsForStep(input.plan, input.step);
   const entries: BoundResultPreparation["entries"][number][] = [];
   const prepared = { schema: "agentloop.boundResultPreparation/v1" as const, origin: input.origin, scope,
-    bindingDigest: boundResultBindingDigest(input.plan, input.step), budgetCharacters, entries };
+    bindingDigest: hash(JSON.stringify(bindings)), budgetCharacters, entries };
   const envelope = JSON.stringify(prepared).length;
   const payloads: { index: number; prefix: string; cost: number; minimum: number }[] = [];
   const encodedSize = (text: string) => JSON.stringify(text).length - 2;
-  for (const ref of refs) {
+  for (const { result: ref } of bindings) {
     let raw: RuntimeResultRecord | undefined;
     try { raw = await input.repository.readAuthorized({ ...scope, resultId: ref.resultId }); } catch { /* Unreadable inputs remain explicit unavailable evidence. */ }
     const result = parseRuntimeResult(raw);

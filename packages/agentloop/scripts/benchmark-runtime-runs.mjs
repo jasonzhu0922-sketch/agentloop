@@ -1,3 +1,6 @@
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { fixturePlanner } from "../scripts/fixture-planner.ts";
+import { createDefaultResolver } from "@zhujun/agentloop-resolver-default";
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -31,7 +34,7 @@ try {
   const metrics = [];
   const { RunService } = await import("../src/runtime/run-service.ts");
   const { SkillService } = await import("../src/skills/skill-service.ts");
-  const { singleStepTestPlanner, approvingTestAssessor, TEST_MODEL_LIMITS } = await import("../tests/runtime-test-helpers.ts");
+  const { approvingTestAssessor, TEST_MODEL_LIMITS } = await import("../tests/runtime-test-helpers.ts");
   for (const backend of ["sqlite-disk", "redis-native-records", "redis-legacy-changeset"]) for (const concurrency of (process.env.AGENTLOOP_BENCHMARK_CONCURRENCY ?? "1,8,16").split(",").map(Number)) {
     const prefix = `benchmark:{${randomUUID()}}`, commandTimes = [];
     const clients = [];
@@ -47,8 +50,8 @@ try {
       await sql.ready(); state = runtimePersistence(sql); other = state;
     }
     const catalogue = new AppDatabase(join(directory, `${randomUUID()}-catalogue.sqlite`));
-    const services = [state, other].map(database => new RunService({ database, skills: new SkillService(catalogue), workspaceRoot: directory,
-      plannerFactory: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
+    const services = [state, other].map(database => new RunService({ decisions: { resolver: createDefaultResolver(), planner: fixturePlanner(), workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(catalogue), workspaceRoot: directory,
+      assessorFactory: approvingTestAssessor,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => ({ content: "Verified benchmark answer.", finishReason: "stop", toolCalls: [] }) }) }));
     try {
       const count = Number(process.env.AGENTLOOP_BENCHMARK_RUNS ?? 32), latencies = []; let next = 0;

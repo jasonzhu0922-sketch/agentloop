@@ -1,3 +1,7 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testPlanner } from "./fixtures/in-memory-decisions.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import { registeredTestTools } from "./registered-runtime-tools.ts";
 import { planningCapabilitiesFromTools } from "../src/planning/step-execution-binding.ts";
 import assert from "node:assert/strict";
@@ -55,7 +59,7 @@ import { AppDatabase } from "../src/storage/database.ts";
 import { PlanRepository } from "../src/planning/plan-repository.ts";
 import { RunService } from "../src/runtime/run-service.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
-import { ModelPlanner } from "../src/planning/planner.ts";
+import { GraphDecisionRuntime } from "../src/planning/planner.ts";
 import { CanonicalRunStateRepository } from "../src/runtime/canonical-run-state-repository.ts";
 import { TEST_MODEL_LIMITS, approvingTestAssessor } from "./runtime-test-helpers.ts";
 import { parsePlanStorageMetadata, encodePlanStorageMetadata } from "../src/planning/plan-storage-metadata.ts";
@@ -90,9 +94,9 @@ test("a trial production Plan is new admission capability, not a renamed researc
   ]) for (const policy of [undefined, "progressive-v1"] as const) assert.throws(() => invoke(proposal, policy));
 });
 
-test("ModelPlanner precheck accepts trial production without adding final delivery criteria", async () => {
+test("GraphDecisionRuntime precheck accepts trial production without adding final delivery criteria", async () => {
   const canonical = draftState();
-  const planner = new ModelPlanner({ limits: TEST_MODEL_LIMITS, complete: async () => ({ content: "", finishReason: "tool_calls", toolCalls: [{ id: "plan", name: "submit_outcome_plan", arguments: {
+  const planner = new GraphDecisionRuntime(testPlanner, { limits: TEST_MODEL_LIMITS, complete: async () => ({ content: "", finishReason: "tool_calls", toolCalls: [{ id: "plan", name: "submit_outcome_plan", arguments: {
     schema: "agentloop.planDraft/v2", shape: "single_leaf", roundScope: trialProposal().roundScope,
     leaves: [{ key: "trial", objective: "Compare trial schedules", role: "produce", execution: { kind: "conversation" }, targetIds: [] }],
   } }] }) });
@@ -125,8 +129,8 @@ test("RunService executes an assessed trial then reads its published Result in a
   const database = new AppDatabase(":memory:");
   let planningCalls = 0, readPrior = false, priorId = "";
   try {
-    const runs = new RunService({ database, executionLimits, assessmentMode: "model", skills: new SkillService(database), assessorFactory: () => approvingTestAssessor(),
-      plannerFactory: () => ({ plan: async task => {
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, executionLimits, assessmentMode: "advisory", skills: new SkillService(database), assessorFactory: () => approvingTestAssessor(),
+      compiledPlan: () => ({ plan: async task => {
         planningCalls++;
         if (planningCalls === 1) return trialProposal();
         assert.equal(task.canonicalState.targets.answer!.status, "open");
@@ -137,9 +141,9 @@ test("RunService executes an assessed trial then reads its published Result in a
       } }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
-          mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: draftGoal,
+          mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: draftGoal,
           taskIntent: { deliverables: [], operation: "analysis" },
-          evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+          evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         } }] };
         if (planningCalls === 2 && !readPrior) { readPrior = true; return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "prior", name: "read_result", arguments: { resultId: priorId } }] }; }
         return { content: planningCalls === 1 ? "Candidate A: 09:00, zero violations. Candidate B: 10:00, one overlap. Choose A next." : "Use schedule A at 09:00 because it avoids the overlap found in candidate B.", finishReason: "stop", toolCalls: [] };
@@ -247,10 +251,10 @@ test("v2 drafts compile targetless trial work without accepting the final goal",
 test("the default current-work planner completes an ordinary reply without an initial model Plan", async () => {
   const database = new AppDatabase(":memory:");
   try {
-    const runs = new RunService({ database, executionLimits, assessmentMode: "model", skills: new SkillService(database), assessorFactory: () => approvingTestAssessor(),
+    const runs = new RunService({ decisions: testDecisions, database, executionLimits, assessmentMode: "advisory", skills: new SkillService(database), assessorFactory: () => approvingTestAssessor(),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
-        if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
-          mode: "reply", relation: "new_goal", inputMode: "none", effectiveGoal: "Reply with hello", taskIntent: { deliverables: [], operation: "answer" }, evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+        if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "submit_first_decision", arguments: {
+          mode: "reply", relation: "new_goal", inputs: [], effectiveGoal: "Reply with hello", taskIntent: { deliverables: [], operation: "answer" }, evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         } }] };
         return { content: "hello", finishReason: "stop", toolCalls: [] };
       } }),
@@ -266,13 +270,13 @@ test("provisional work stops at the persisted total round cap instead of accepti
   const database = new AppDatabase(":memory:");
   let plans = 0;
   try {
-    const runs = new RunService({ database, executionLimits: { ...executionLimits, maxRounds: 1 }, assessmentMode: "model", skills: new SkillService(database), assessorFactory: () => approvingTestAssessor(),
-      plannerFactory: () => ({ plan: async task => { plans++; const proposal = trialProposal(); return { ...proposal, roundScope: { ...proposal.roundScope!, supportsTargetIds: Object.keys(task.canonicalState.targets) } } as PlanProposal; } }),
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, executionLimits: { ...executionLimits, maxRounds: 1 }, assessmentMode: "advisory", skills: new SkillService(database), assessorFactory: () => approvingTestAssessor(),
+      compiledPlan: () => ({ plan: async task => { plans++; const proposal = trialProposal(); return { ...proposal, roundScope: { ...proposal.roundScope!, supportsTargetIds: Object.keys(task.canonicalState.targets) } } as PlanProposal; } }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
-          mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: draftGoal,
+          mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: draftGoal,
           taskIntent: { deliverables: [], operation: "analysis" },
-          evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+          evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         } }] };
         return { content: "Candidate A=46, candidate B=34, difference=12; selection remains for the next Plan.", finishReason: "stop", toolCalls: [] };
       } }),

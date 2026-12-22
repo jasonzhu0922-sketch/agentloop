@@ -13,11 +13,6 @@ interface StepResultRow {
   readonly evidence_json: string | null;
 }
 
-interface BoundStepResultRow extends StepResultRow {
-  readonly plan_id: string;
-  readonly run_id: string;
-}
-
 /**
  * Reads Runtime-owned results from their canonical producer records.
  *
@@ -233,7 +228,7 @@ export class RuntimeResultRepository {
   }): Promise<RuntimeResultRecord | undefined> {
     if (input.actorUserId !== undefined) {
       const owner = (await this.database.records.find("runs", { id: input.runId, owner_user_id: input.actorUserId }))[0];
-      if (owner === undefined) return undefined;
+      if (owner === undefined || input.conversationId !== undefined && input.conversationId !== owner.conversation_id) return undefined;
     }
     const action = (await this.database.records.find("runtime_actions", { result_ref: input.resultId, run_id: input.runId, plan_id: input.planId, step_id: input.stepId }))
       .find(row => row.state === "succeeded" || row.state === "failed");
@@ -247,8 +242,10 @@ export class RuntimeResultRepository {
     const currentStep = owningPlan ? (await this.database.records.find("plan_steps", { plan_id: input.planId, step_id: input.stepId }))[0] : undefined;
     if (currentStep === undefined) return undefined;
     const binding = parseRecord(currentStep.execution_binding_json);
-    if (["agentloop.stepExecutionBinding/v1", "agentloop.stepExecutionBinding/v2"].includes(String(binding?.schema)) && Array.isArray(binding?.inputResultRefs)
-      && binding.inputResultRefs.some(ref => parseRuntimeResultRef(ref)?.resultId === input.resultId)) {
+    const selected = ["agentloop.stepExecutionBinding/v1", "agentloop.stepExecutionBinding/v2"].includes(String(binding?.schema))
+      && Array.isArray(binding?.inputResultRefs) && binding.inputResultRefs.some(ref => parseRuntimeResultRef(ref)?.resultId === input.resultId);
+    const planBound = selected && boundResult(owningPlan?.input_bindings_json, input.resultId);
+    if (selected && !planBound) {
       // Recovery inputs are not implicitly visible just because a revision
       // copied their opaque ref into a replacement leaf.  A durable handoff
       // proves that this exact leaf was admitted to reuse this exact payload.
@@ -267,19 +264,19 @@ export class RuntimeResultRepository {
     if (dependencies.length > 0) {
       const candidates = await this.database.records.find("plan_steps", { plan_id: input.planId, status: "completed" });
       for (const candidate of candidates) {
-        if (!dependencies.includes(candidate.step_id)) continue;
+        if (!dependencies.includes(candidate.step_id) ||
+            (await this.database.records.find("plan_step_retirements", { plan_id: input.planId, step_id: candidate.step_id })).length) continue;
         const result = resultFromEvidence(candidate.evidence_json);
         if (
           result?.ref.resultId === input.resultId
-          && result.kind === "step"
+          && result.kind === "step" && result.publication.status === "published"
           && result.producer.runId === input.runId
           && result.producer.planId === input.planId
           && result.producer.stepId === candidate.step_id
         ) return result;
       }
     }
-    const plan = owningPlan;
-    if (!hasBoundResult(plan?.input_bindings_json, input.resultId)) return undefined;
+    if (!planBound) return undefined;
     const retired = await this.database.records.find("plan_step_retirements", { plan_id: input.planId });
     const archived: StepResultRow[] = [];
     for (const retirement of retired) {
@@ -327,7 +324,8 @@ export class RuntimeResultRepository {
       return result;
     }
     if (input.actorUserId === undefined || input.conversationId === undefined) return undefined;
-    return await this.findPublishedConversationResult({ ...input, actorUserId: input.actorUserId, conversationId: input.conversationId });
+    const published = await this.findPublishedConversationResult({ ...input, actorUserId: input.actorUserId, conversationId: input.conversationId });
+    return planBound.payloadSha256 && published?.payload.sha256 !== planBound.payloadSha256 ? undefined : published;
   }
 
   /** Initial intent has a real consumer Run but no fabricated Plan/Step. Only
@@ -376,35 +374,45 @@ export class RuntimeResultRepository {
     return producer ? result : undefined;
   }
 
+  /** Enumerate only publications whose owning record and producer agree.
+   * All rounds participate. Missing legacy payloads never certify an empty catalog. */
+  async publishedResults(actorUserId: string, conversationId: string, runId: string, onlyResultId?: string) {
+    const run = (await this.database.records.find("runs", { id: runId, owner_user_id: actorUserId, conversation_id: conversationId }))[0];
+    const entries: { result: RuntimeResultRecord; title: string }[] = [];
+    if (!run || run.parent_run_id !== null) return { entries, complete: false };
+    const outcome = (await this.database.records.find("run_outcomes", { run_id: runId, status: "completed" }))[0];
+    const final = outcome?.result_json ? parseRuntimeResultJson(outcome.result_json) : undefined;
+    let complete = run.status !== "running";
+    if (final?.kind === "run" && final.publication.status === "published" && final.producer.runId === runId
+        && final.ref.resultId === outcome?.result_ref) entries.push({ result: final, title: run.input.slice(0, 1200) });
+    else if (outcome || run.status === "completed") complete = false;
+    if (onlyResultId && entries[0]?.result.ref.resultId === onlyResultId) return { entries, complete: false };
+    for (const plan of await this.database.records.find("plans", { run_id: runId })) {
+      for (const step of await this.database.records.find("plan_steps", { plan_id: plan.id, status: "completed" })) {
+        const result = resultFromEvidence(step.evidence_json);
+        if (result?.kind === "step" && result.publication.status === "published" && result.producer.runId === runId
+            && result.producer.planId === plan.id && result.producer.stepId === step.step_id)
+          entries.push({ result, title: step.objective.slice(0, 600) });
+        else complete = false;
+      }
+    }
+    return { entries, complete: complete && !onlyResultId };
+  }
+
   private async findPublishedConversationResult(input: {
     readonly actorUserId: string; readonly conversationId: string; readonly runId: string; readonly resultId: string; readonly producerRunId?: string;
   }): Promise<RuntimeResultRecord | undefined> {
-    const conversationRuns = await this.database.records.find("runs", { ...(input.producerRunId === undefined ? {} : { id: input.producerRunId }), owner_user_id: input.actorUserId, conversation_id: input.conversationId });
-    const outcomes = await this.database.records.find("run_outcomes", { result_ref: input.resultId, status: "completed" });
-    const outcome = outcomes.find(row => conversationRuns.some(run => run.id === row.run_id));
-    const result = outcome?.result_json === null || outcome?.result_json === undefined
-      ? undefined
-      : parseRuntimeResultJson(outcome.result_json);
-    if (result?.kind === "run") return result;
-
-    const stepCandidates: BoundStepResultRow[] = [];
-    for (const run of conversationRuns) {
+    const { actorUserId, conversationId, resultId } = input;
+    const outcome = (await this.database.records.find("run_outcomes", { result_ref: resultId, status: "completed" }))[0];
+    const producer = input.producerRunId ?? outcome?.run_id;
+    const runs = producer ? [{ id: producer }] : await this.database.records.find("runs", {
+      owner_user_id: actorUserId, conversation_id: conversationId,
+    });
+    for (const run of runs) {
       if (run.id === input.runId) continue;
-      for (const plan of await this.database.records.find("plans", { run_id: run.id })) {
-        for (const step of await this.database.records.find("plan_steps", { plan_id: plan.id, status: "completed" })) {
-          stepCandidates.push({ ...step, run_id: run.id });
-        }
-      }
-    }
-    for (const candidate of stepCandidates) {
-      const stepResult = resultFromEvidence(candidate.evidence_json);
-      if (
-        stepResult?.kind === "step"
-        && stepResult.ref.resultId === input.resultId
-        && stepResult.producer.runId === candidate.run_id
-        && stepResult.producer.planId === candidate.plan_id
-        && stepResult.producer.stepId === candidate.step_id
-      ) return stepResult;
+      const { entries } = await this.publishedResults(actorUserId, conversationId, run.id, resultId);
+      const match = entries.find(entry => entry.result.ref.resultId === resultId);
+      if (match) return match.result;
     }
     return undefined;
   }
@@ -473,13 +481,14 @@ export class RuntimeResultRepository {
   async assertRecoveryInputsAuthorized(input: { readonly runId: string; readonly planId: string; readonly actorUserId: string; readonly stepIds: readonly string[] }): Promise<void> {
     const plan = (await this.database.records.find("plans", { id: input.planId, run_id: input.runId }))[0];
     if (!plan) throw new Error("Recovery authorization has no current Plan");
+    const owner = (await this.database.records.find("runs", { id: input.runId, owner_user_id: input.actorUserId }))[0];
     for (const stepId of input.stepIds) {
       const step = (await this.database.records.find("plan_steps", { plan_id: input.planId, step_id: stepId }))[0];
       const refs = parseRecord(step?.execution_binding_json)?.inputResultRefs;
       if (!step || !Array.isArray(refs)) continue;
       for (const ref of refs) {
         const parsed = parseRuntimeResultRef(ref);
-        if (!parsed || !(await this.readAuthorized({ runId: input.runId, planId: input.planId, stepId, actorUserId: input.actorUserId, resultId: parsed.resultId }))) {
+        if (!parsed || !(await this.readAuthorized({ runId: input.runId, planId: input.planId, stepId, actorUserId: input.actorUserId, conversationId: owner?.conversation_id ?? undefined, resultId: parsed.resultId }))) {
           throw new Error(`Recovery leaf ${stepId} has unreadable Runtime Result ${parsed?.resultId ?? "invalid"}`);
         }
       }
@@ -566,15 +575,10 @@ function parseStringArray(value: string): string[] {
   }
 }
 
-function hasBoundResult(value: string | undefined, resultId: string): boolean {
-  if (value === undefined) return false;
-  const parsed = parseJson(value);
-  return Array.isArray(parsed) && parsed.some((binding) => {
-    const parsedBinding = parseRuntimeResultBinding(binding);
-    return parsedBinding !== undefined
-      && parsedBinding.relation !== "dependency"
-      && parsedBinding.result.resultId === resultId;
-  });
+function boundResult(value: string | undefined, resultId: string) {
+  const parsed = value && parseJson(value);
+  return Array.isArray(parsed) ? parsed.map(parseRuntimeResultBinding)
+    .find(binding => binding && binding.relation !== "dependency" && binding.result.resultId === resultId) : undefined;
 }
 
 function parseJson(value: string): unknown {

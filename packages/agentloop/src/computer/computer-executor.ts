@@ -417,12 +417,34 @@ export class ComputerExecutor {
   }
 
   async listDirectory(path: string): Promise<Array<{ name: string; type: string }>> {
+    return (await this.directoryPage(path, undefined, 2_000)).entries;
+  }
+
+  /** Sort before slicing. A continuation is meaningful only under the original
+   * scoped executor and unchanged directory membership. */
+  async directoryPage(path: string, cursor?: string, limit = 200,
+    workspaceFilter?: (name: string) => boolean) {
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 2_000) throw badRequest("Invalid directory page size");
     const target = (await this.resolveReadablePath(path)).absolutePath;
-    const entries = await fs.readdir(target, { withFileTypes: true });
-    return entries.slice(0, 2_000).map((entry) => ({
-      name: entry.name,
+    if (workspaceFilter && target !== this.lexicalPath(path)) throw forbidden("Cannot browse a linked workspace directory");
+    const before = await fs.stat(target, { bigint: true });
+    const children = await fs.readdir(target, { withFileTypes: true });
+    const after = await fs.stat(target, { bigint: true });
+    if (before.ino !== after.ino || before.ctimeNs !== after.ctimeNs) throw conflict("Directory changed while listing");
+    const ordered = children.filter(entry => !workspaceFilter ||
+      ((entry.isDirectory() || entry.isFile()) && workspaceFilter(entry.name))).map(entry => ({ name: entry.name,
       type: entry.isDirectory() ? "directory" : entry.isFile() ? "file" : entry.isSymbolicLink() ? "symlink" : "other",
-    }));
+    })).sort((a, b) => a.name < b.name ? -1 : a.name === b.name ? 0 : 1);
+    const version = createHash("sha256").update(JSON.stringify([this.fileRevisionScope, target, String(after.dev),
+      String(after.ino), String(after.ctimeNs), ordered])).digest("hex");
+    const token = (start: number) => Buffer.from(version + ":" + start).toString("base64url");
+    const offset = cursor === undefined ? 0 : Number(Buffer.from(cursor, "base64url").toString().split(":")[1]);
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset > ordered.length || cursor !== undefined && cursor !== token(offset))
+      throw conflict("Directory page expired or belongs to another scope. Restart this directory.");
+    const entries = ordered.slice(offset, offset + limit);
+    const end = offset + entries.length;
+    return { entries, offset, total: ordered.length, version, complete: offset === 0 && end === ordered.length,
+      nextCursor: end < ordered.length ? token(end) : null };
   }
 
   async readFile(

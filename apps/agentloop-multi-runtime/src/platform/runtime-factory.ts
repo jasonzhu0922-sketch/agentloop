@@ -1,9 +1,11 @@
+import { createDefaultPlanner } from "@zhujun/agentloop-planner-default";
+import { createDefaultResolver } from "@zhujun/agentloop-resolver-default";
 import { mkdir } from "node:fs/promises";
 import { realpathSync } from "node:fs";
 import { relative, resolve, isAbsolute } from "node:path";
 import { bundledSkillDirectories } from "@zhujun/agentloop-skills";
 import type { AgentCapabilityCatalog, AgentCapabilityEntry } from "../shared/agent-capability-contracts.ts";
-import { GoalExecutionPlanner, RunService, SkillService, FileRuntimeArchiveStore, RuntimeHistoryView, RuntimeRecordMaintenance, createRuntimeHistory, prepareRuntimeExecutor, verifyRuntimeExecutor, type SqlConnection, type RuntimePersistence, type RuntimeHistoryConfig } from "@zhujun/agentloop";
+import { HOST_WORK_POLICY, OPEN_WORK_POLICY, RunService, SkillService, FileRuntimeArchiveStore, RuntimeHistoryView, RuntimeRecordMaintenance, createRuntimeHistory, prepareRuntimeExecutor, verifyRuntimeExecutor, type SqlConnection, type RuntimePersistence, type RuntimeHistoryConfig } from "@zhujun/agentloop";
 import { HostDispatchStore } from "../runtime-host/persistence/host-dispatch-store.ts";
 import { AgentLoopRuntimeRunPort } from "../runtime-host/infrastructure/agentloop-runtime-run-port.ts";
 import { RuntimeHostService, type ResourceImporter } from "../runtime-host/service/runtime-host-service.ts";
@@ -11,7 +13,7 @@ import { HttpResourceImporter } from "../runtime-host/infrastructure/http-resour
 import { assertRequiredRuntimeCommands, assertRequiredRuntimePythonModules, runtimeCommandProbeArguments } from "../runtime-host/service/runtime-command-preflight.ts";
 import { PlatformError, type AgentDeployment, type AgentRelease } from "./contracts.ts";
 import { generalAgentModule, type AgentModule, type RunOptions, type SkillOptions, type AgentContributions } from "./agent-module.ts";
-import { assertAgentContributions, mergeAgentTools, withAgentPlanningKnowledge } from "./module-contributions.ts";
+import { assertAgentContributions, mergeAgentTools, resolverKnowledge } from "./module-contributions.ts";
 import { mergeAgentSkillOptions, agentSkillCatalog } from "./skill-catalog.ts";
 import type { RuntimeDispatchEnvelope } from "../shared/contracts.ts";
 
@@ -19,7 +21,10 @@ import type { RuntimeDispatchEnvelope } from "../shared/contracts.ts";
 export async function createAgentRuntime(input: {
   runtimeId: string; state: RuntimePersistence; catalogue: SqlConnection; namespace: string;
   workspaceRoot: string; archiveRoot: string; skillOptions: SkillOptions;
-  runOptions: Omit<RunOptions, "database" | "skills" | "executionRuntimeId" | "workspaceRoot" | "artifactArchiveStore">;
+  resolver?: RunOptions["decisions"]["resolver"];
+  planner?: RunOptions["decisions"]["planner"];
+  workPolicy?: RunOptions["decisions"]["workPolicy"];
+  runOptions: Omit<RunOptions, "decisions" | "database" | "skills" | "executionRuntimeId" | "workspaceRoot" | "artifactArchiveStore">;
   platformTools?: readonly import("@zhujun/agentloop").RuntimeTool<unknown>[];
   maxConcurrentRuns: number; attachmentToken: string; attachmentBaseUrl?: string;
   executorRequirements?: { pythonModules?: readonly string[]; nodeModules?: readonly string[]; commands?: readonly string[] };
@@ -31,6 +36,10 @@ export async function createAgentRuntime(input: {
   resourceImporter?(runs: RunService): ResourceImporter;
 }) {
   const module = input.module ?? generalAgentModule;
+  const policy = input.workPolicy ?? OPEN_WORK_POLICY;
+  // Declared workflow requirements may narrow the host policy, never broaden it.
+  const workPolicy = module.requirements?.hostPlanning === true
+    ? { ...HOST_WORK_POLICY, allowReplan: policy.allowReplan } : policy;
   if (input.deployment && (!input.release || !input.authorize || module.manifest.agentId !== input.deployment.agentId || input.release.releaseId !== input.deployment.releaseId)) throw new PlatformError("module_deployment_mismatch", 503);
   assertRequiredRuntimeCommands(module.requirements?.commands ?? []);
 
@@ -70,7 +79,6 @@ export async function createAgentRuntime(input: {
   }
   const domainOptions: NonNullable<AgentContributions["runOptions"]> = contributions.runOptions ?? {};
   const domainContext = contributions.domainContext ?? { mode: "off" as const };
-  const originalPlanner = input.runOptions.plannerFactory;
   const { runtimeExecutor: suppliedExecutor, computerExecutableAliases, computerCommandEnvironment,
     computerCommandRunner, computerCommandSandbox, ...baseRunOptions } = input.runOptions;
   if (suppliedExecutor && [computerExecutableAliases, computerCommandEnvironment, computerCommandRunner, computerCommandSandbox,
@@ -97,31 +105,26 @@ export async function createAgentRuntime(input: {
     domainContextMode: domainContext.mode,
     domainContextProvider: domainContext.provider,
     tools: mergeAgentTools(input.runOptions.tools, contributions.tools, input.platformTools),
-    modelFactory: (retry, key) => withAgentPlanningKnowledge(input.runOptions.modelFactory(retry, key), contributions.planningKnowledge),
+    decisions: { workPolicy, planner: input.planner ?? createDefaultPlanner(), resolver: input.resolver ?? createDefaultResolver(),
+      resolverKnowledge: resolverKnowledge(contributions.planningKnowledge) },
     workspaceRoot: input.workspaceRoot, executionRuntimeId: input.runtimeId, artifactArchiveStore: archive,
     ...(input.deployment ? { ownerScopedWorkspace: true,
-      plannerFactory: model => {
-        const planner = originalPlanner?.(model) ?? new GoalExecutionPlanner(model, input.runOptions.maxPlanningTurns);
-        return { initialMethods: contributions.planningKnowledge ? undefined : planner.initialMethods,
-          plan: async (task, signal, emit) => {
-          const row = (await input.state.records.find("runs", { id: task.runId }))[0];
+      decisionHost: {
+        async authorize(runId, reviewed) {
+          const row = (await input.state.records.find("runs", { id: runId }))[0];
           if (!row) throw new PlatformError("run_identity_unavailable", 403);
-          // Resolve live policy before planning, rather than reusing a startup catalog snapshot.
-          const receipt = await ledger.envelopeForRun(task.runId);
+          const receipt = await ledger.envelopeForRun(runId);
           if (!receipt) throw new PlatformError("run_binding_unavailable", 403);
           await input.authorize!(receipt);
+          if (!reviewed.length) return;
           const current = new Map((await skills.resolveForConversation(row.owner_user_id)).map(skill => [skill.id, skill]));
-          const candidates = task.availableSkills.map(skill => {
+          for (const skill of reviewed) {
             const refreshed = current.get(skill.id);
-            if (!refreshed || refreshed.contentHash !== skill.contentHash || refreshed.package?.packageHash !== skill.package?.packageHash)
+            if (!refreshed || refreshed.contentHash !== skill.contentHash || refreshed.package?.packageHash !== skill.packageHash)
               throw new PlatformError("planning_skill_scope_changed", 403);
-            return refreshed;
-          });
-          const knowledge = contributions.planningKnowledge?.forSkills(candidates);
-          if (knowledge && (knowledge.schema !== "agentloop.planningExtensionContext/v1" || !knowledge.extensionName || !knowledge.kind)) throw new PlatformError("invalid_agent_planning_knowledge", 400);
-          return planner.plan({ ...task, availableSkills: candidates,
-            ...(knowledge ? { planningExtensionContexts: [...(task.planningExtensionContexts ?? []), knowledge] } : {}) }, signal, emit);
-        } };
+          }
+        },
+        planningKnowledge: contributions.planningKnowledge?.forSkills.bind(contributions.planningKnowledge),
       },
       toolExecutionPlugins: [{ id: "platform.current-authorization", version: "1", evaluate: async call => {
         const receipt = await ledger.envelopeForRun(call.context.grant.runId);

@@ -1,10 +1,12 @@
+import { createDefaultPlanner } from "@zhujun/agentloop-planner-default";
+import { GraphDecisionRuntime } from "../../../packages/agentloop/dist/planning/planner.js";
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { reportPlanningTask } from './fixtures/report-planning-task.ts';
-import { compilePlanDraft, ModelPlanner } from '../../../packages/agentloop/dist/planning/planner.js';
+import { compilePlanDraft } from '../../../packages/agentloop/dist/planning/planner.js';
 import { admitPlan } from '../../../packages/agentloop/dist/planning/admission.js';
 import { OpenAICompatibleModel, ResponsesModel } from '../../../packages/agentloop/dist/runtime/models.js';
 import { bindSkillInvocationRoots } from '../../../packages/agentloop/dist/runtime/skill-invocation-policy.js';
@@ -37,7 +39,7 @@ for (const Model of [OpenAICompatibleModel, ResponsesModel]) test(`Report v2 fir
   });
   const model = new Model({ baseUrl: 'https://fixture.example.test/v1', apiKey: 'fixture', model: 'fixture',
     contextWindowTokens: 128000, maxOutputTokens: 8192, maxAttempts: 1, promptLayout: 'history-prefix-v1' });
-  const proposal = await new ModelPlanner(model, { maxPlanningTurns: 1 }).plan(task);
+  const proposal = await new GraphDecisionRuntime(createDefaultPlanner(), model, { maxPlanningTurns: 1 }).plan(task);
   assert.equal(fetch.mock.callCount(), 1);
   const plan = admitPlan({ runId: task.runId, canonicalState: task.canonicalState, proposal,
     availableSkills: task.availableSkills, availableToolNames: new Set(task.availableToolNames), availableTools: task.availableTools, availableCapabilities: task.availableCapabilities });

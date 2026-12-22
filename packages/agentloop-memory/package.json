@@ -21,6 +21,8 @@
     "@zhujun/agentloop": "*"
   },
   "devDependencies": {
+    "@zhujun/agentloop-resolver-default": "0.1.0",
+    "@zhujun/agentloop-planner-default": "0.1.0",
     "@types/node": "^26.3.0",
     "typescript": "^7.0.2"
   }

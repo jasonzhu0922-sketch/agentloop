@@ -1,10 +1,13 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import test from "node:test";
-import type { Planner, StepAssessor, TaskSpec } from "../src/planning/contracts.ts";
+import type { PlanningDriver, StepAssessor, TaskSpec } from "../src/planning/contracts.ts";
 import type { ModelAdapter, ModelInvocation, ModelResponse } from "../src/runtime/contracts.ts";
 import { RunService } from "../src/runtime/run-service.ts";
 import { copySkillPackage, inspectSkillPackage, removeSkillPackage } from "../src/skills/skill-package.ts";
@@ -85,12 +88,12 @@ test("Agent Loop discovers from an unlocked directory but executes an immutable 
     assert.equal((await fs.stat(resolve(ownerSkills[0].package!.root, "SKILL.md"))).mode & 0o222, 0);
     assert.equal(ownerSkills[0].package?.packageHash, fixture.packageHash);
 
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills,
       workspaceRoot: fixture.root,
       modelFactory: () => new DirectorySkillModel(),
-      plannerFactory: () => directoryPlanner(),
+      compiledPlan: () => directoryPlanner(),
       assessorFactory: () => approvingAssessor(),
     });
     const run = await runs.execute(owner.user.id, "apply the discovered workflow");
@@ -150,12 +153,12 @@ test("an explicitly requested discovered Skill remains canonical from intent thr
     });
     const owner = testOwner();
     let capturedTask: TaskSpec | undefined;
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills,
       workspaceRoot: fixture.root,
       modelFactory: () => new ExplicitDirectorySkillModel(),
-      plannerFactory: () => ({
+      compiledPlan: () => ({
         plan: async (task) => {
           capturedTask = task;
           const skill = task.availableSkills.find((item) => item.name === "directory-demo");
@@ -219,9 +222,9 @@ test("a question about an available Skill remains a tool-free reply with catalog
   try {
     const skills = new SkillService(database, { packageStoreRoot: fixture.packageStore, skillDirectory: fixture.skillDirectory });
     let responseOnly = false;
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database, skills, workspaceRoot: fixture.root,
-      plannerFactory: () => ({ async plan(task) {
+      compiledPlan: () => ({ async plan(task) {
         responseOnly = task.responseOnly === true;
         return { goal: "Answer the capability question", selectedSkillIds: [], steps: [{
           id: "answer", objective: "Answer the question", dependencies: [], skillIds: [], role: "deliver",
@@ -233,9 +236,9 @@ test("a question about an available Skill remains a tool-free reply with catalog
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, async complete(request) {
         if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{
           id: "intent", name: "resolve_conversation_turn", arguments: {
-            mode: "reply", relation: "new_goal", inputMode: "none", effectiveGoal: "Answer whether directory-demo is available.",
+            mode: "reply", relation: "new_goal", inputs: [], effectiveGoal: "Answer whether directory-demo is available.",
             taskIntent: { deliverables: [], operation: "answer" },
-            evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+            evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
           },
         }] };
         assert.ok(request.tools.some(tool => tool.name === "read_result"));
@@ -295,12 +298,12 @@ test("discovered Skill references stay canonical across admission, grant, and lo
       skillDirectory: fixture.skillDirectory,
     });
     const owner = testOwner();
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills,
       workspaceRoot: fixture.root,
       modelFactory: () => new DirectorySkillModel(),
-      plannerFactory: () => directoryReferencePlanner(),
+      compiledPlan: () => directoryReferencePlanner(),
       assessorFactory: () => approvingAssessor(),
     });
 
@@ -465,12 +468,12 @@ test("RunService refreshes the discovered Skill directory before planning a new 
       "",
     ].join("\n"));
 
-    const runs = new RunService({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
       database,
       skills,
       workspaceRoot: fixture.root,
       modelFactory: () => new RefreshedDirectorySkillModel(),
-      plannerFactory: () => refreshedDirectoryPlanner(),
+      compiledPlan: () => refreshedDirectoryPlanner(),
       assessorFactory: () => approvingAssessor(),
     });
     const run = await runs.execute(owner.user.id, "查询宝武集团数据中台中合同备案 API 的参数信息");
@@ -796,7 +799,7 @@ async function createSourceProviderDirectoryFixture(): Promise<{
   };
 }
 
-function directoryPlanner(): Planner {
+function directoryPlanner(): PlanningDriver {
   return {
     plan: async (task) => {
       assert.equal(task.availableSkills.length, 1);
@@ -823,7 +826,7 @@ function directoryPlanner(): Planner {
   };
 }
 
-function directoryReferencePlanner(): Planner {
+function directoryReferencePlanner(): PlanningDriver {
   return {
     plan: async (task) => {
       assert.equal(task.availableSkills.length, 1);
@@ -850,7 +853,7 @@ function directoryReferencePlanner(): Planner {
   };
 }
 
-function refreshedDirectoryPlanner(): Planner {
+function refreshedDirectoryPlanner(): PlanningDriver {
   return {
     plan: async (task) => {
       assert.equal(task.availableSkills.length, 1);
@@ -931,11 +934,10 @@ class ExplicitDirectorySkillModel implements ModelAdapter {
           arguments: {
             mode: "execute",
             relation: "new_goal",
-            inputMode: "none",
+            inputs: [],
             effectiveGoal: "Use directory-demo to answer the requested organization headcount.",
             taskIntent: { deliverables: [], operation: "lookup" },
             evidenceStrategy: "source_grounded",
-            sourceBinding: { mode: "none", visibleDirectoryIds: [] },
             userConstraints: ["Use directory-demo."], memoryAction: "none", memoryIntents: [],
             requiredCapabilityReferences: [{ kind: "skill", reference: "directory-demo" }],
           },

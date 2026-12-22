@@ -1,3 +1,6 @@
+import { OPEN_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { createDefaultPlanner } from "@zhujun/agentloop-planner-default";
+import { createDefaultResolver } from "@zhujun/agentloop-resolver-default";
 // Isolated source candidates and real-model acceptance. Never resume archived Runs.
 import assert from 'node:assert/strict';
 import { readFile, writeFile, mkdir, readdir, cp, stat, appendFile } from 'node:fs/promises';
@@ -175,9 +178,9 @@ try {
         sandbox: { mode: 'required' } });
       report.executor = await executor.verifyRuntimeExecutor(runtimeExecutor, { workspaceRoot: root, pythonModules: ['pypdf'] });
       const registry = LlmProviderRegistry.fromConfigObject(models.configuration, models.credentials);
-      runs = new RunService({ database, skills: new SkillService(database), workspaceRoot: root, runtimeExecutor,
+      runs = new RunService({ decisions: { resolver: createDefaultResolver(), planner: createDefaultPlanner(), workPolicy: OPEN_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: root, runtimeExecutor,
         tools: integrations.tools, modelFactory: () => registry.create(modelKey), defaultModelKey: modelKey,
-        assessmentMode: 'model', stepExecutionStrategy: strategy.createStepExecutionStrategyProfile(strategyConfig.profile, strategyConfig.projection),
+        assessmentMode: 'advisory', stepExecutionStrategy: strategy.createStepExecutionStrategyProfile(strategyConfig.profile, strategyConfig.projection),
         stepCandidateControl: true, promptLayout: 'history-prefix-v1', maxSteps: 12, timeZone: 'Asia/Shanghai' });
       const original = (scenario === 'pdf' ? sourcePdf : sourceRoute).value.summary.run;
       const owner = original.owner_user_id;

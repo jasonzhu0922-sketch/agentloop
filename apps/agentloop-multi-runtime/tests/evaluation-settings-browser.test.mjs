@@ -24,7 +24,7 @@ test('admin evaluation page saves real SQL settings, shows pending and active st
  const owner = await identity.register('evaluation-admin@example.test', 'synthetic-long-password');
  await store.seedRuntimes([{ id: 'general-01', endpoint: 'http://fixture', profile: 'general', capabilities: [], maxConcurrentRuns: 2, activeRunCount: 0, status: 'ready' }]);
  const heartbeat = async config => store.heartbeat({ runtimeId: 'general-01', status: 'ready', activeRunCount: 0, queuedRunCount: 0, observedAt: Date.now(), runSettings: config });
- await heartbeat({ revision: 0, assessmentMode: 'auto_approve' });
+ await heartbeat({ revision: 0, assessmentMode: 'advisory' });
  const router = createRouterHttpServer(new RouterService({ store, endpointFactory: () => { throw new Error('no dispatch expected'); } }), { identity,
   platformAdmin: (principal, method, path, body) => platformAdminRequest(registry, principal, [owner.principal], method, path, body, undefined, undefined, () => store.adminOperations(), undefined, settings),
  });
@@ -37,8 +37,8 @@ test('admin evaluation page saves real SQL settings, shows pending and active st
   await page.addInitScript(token => sessionStorage.setItem('agentloop.multi-runtime.auth-token.v1', token), owner.token);
   await page.goto(origin + '/admin/evaluation');
   await page.getByRole('heading', { name: '答案评估', exact: true }).waitFor();
-  assert.equal(await page.locator('#assessment-mode').inputValue(), 'auto_approve');
-  await page.locator('#assessment-mode').selectOption('model');
+  assert.equal(await page.locator('#assessment-mode').inputValue(), 'advisory');
+  await page.locator('#assessment-mode').selectOption('auto_approve');
   await page.locator('#runtime-prompt-layout').selectOption('history-prefix-v1');
   await page.getByRole('button', { name: '保存运行设置', exact: true }).click();
   await page.getByText('已保存 v1', { exact: true }).waitFor();
@@ -46,11 +46,11 @@ test('admin evaluation page saves real SQL settings, shows pending and active st
   assert.equal((await settings.snapshot()).promptLayout, 'history-prefix-v1');
   await page.screenshot({ path: evidence + 'pending-desktop.png', fullPage: true });
   await page.reload(); await page.locator('#assessment-mode').waitFor();
-  assert.equal(await page.locator('#assessment-mode').inputValue(), 'model');
-  await heartbeat({ revision: 1, assessmentMode: 'model', promptLayout: 'history-prefix-v1' });
+  assert.equal(await page.locator('#assessment-mode').inputValue(), 'auto_approve');
+  await heartbeat({ revision: 1, assessmentMode: 'auto_approve', promptLayout: 'history-prefix-v1' });
   await page.locator('#refresh').click(); await page.getByText('已生效 v1', { exact: true }).waitFor();
   await page.screenshot({ path: evidence + 'active-desktop.png', fullPage: true });
-  await settings.save({ expectedRevision: 1, assessmentMode: 'auto_approve', promptLayout: 'stable-prefix-v1' }, 'another-admin');
+  await settings.save({ expectedRevision: 1, assessmentMode: 'advisory', promptLayout: 'stable-prefix-v1' }, 'another-admin');
   await page.getByRole('button', { name: '保存运行设置', exact: true }).click();
   await page.locator('#evaluation-error').getByText('运行设置已被其他管理员更新，请刷新后重新编辑。', { exact: true }).waitFor();
   assert.equal((await settings.snapshot()).revision, 2);

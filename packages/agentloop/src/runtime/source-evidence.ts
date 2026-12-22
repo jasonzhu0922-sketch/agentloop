@@ -1,3 +1,4 @@
+import { coverageKinds } from "./upload-schema.ts";
 import { createHash } from "node:crypto";
 import { planDiagnosticAt, type PlanDiagnostic } from "../planning/plan-diagnostics.ts";
 import type { UploadedSourceSummary } from "./contracts.ts";
@@ -91,26 +92,8 @@ export function matchesCurrentUploadedSource(toolName: string, result: string, s
   return currentUploadedSourceId(toolName, result, sources) !== undefined;
 }
 
-type UploadCoverage = NonNullable<import("../planning/contracts.ts").ConversationTurnResolution["uploadCoverage"]>;
+type UploadCoverage = readonly (import("../planning/contracts.ts").UploadOperation & { sourceId: string })[];
 type Observation = NonNullable<ReturnType<typeof currentUploadObservation>>;
-
-const coverageKinds = ["all_text", "all_tables", "aggregate", "grouped_aggregate"] as const;
-
-export function uploadCoverageSchema(uploads: readonly string[]) {
-  return {
-    type: "array", maxItems: uploads.length,
-    description: "Only whole-input requirements for uploads selected in this turn. Use [] for reusing a prior analysis, a sample, a lookup or no selected upload. Do not copy prior analysis requirements from history.",
-    items: { type: "object", additionalProperties: false, required: ["kind", "quote"],
-      properties: {
-        kind: { type: "string", enum: coverageKinds,
-          description: "Complete text, all tables, whole-table statistics or per-group statistics over all records, respectively." },
-        quote: { type: "string", minLength: 1, maxLength: 256,
-          description: "Verbatim words from the current request or accepted answer requiring that extent." },
-        ...(uploads.length > 1 ? { sourceId: { type: "string", enum: uploads,
-          description: "Required only for multiple selected uploads. Use each selected ID at most once." } } : {}),
-      } },
-  };
-}
 
 export function resolveUploadCoverage(value: unknown, selected: readonly string[], userTexts?: readonly string[],
   diagnostics?: PlanDiagnostic[]): UploadCoverage | undefined {
@@ -134,8 +117,8 @@ export function resolveUploadCoverage(value: unknown, selected: readonly string[
     } else if (!selected.includes(sourceId)) {
       reject("UNSELECTED_UPLOAD", selected.length === 1 ? "Omit sourceId for one selected upload."
         : "Choose a selected upload ID from " + JSON.stringify(selected) + ".");
-    } else if (result.some(item => item.sourceId === sourceId)) {
-      reject("DUPLICATE_UPLOAD_COVERAGE", "This upload already has a requirement. Specify its extent once.");
+    } else if (result.some(item => item.sourceId === sourceId && item.kind === entry.kind)) {
+      reject("DUPLICATE_UPLOAD_COVERAGE", "This operation is already covered for this upload.");
     } else if (!coverageKinds.includes(entry.kind)) {
       reject("INVALID_COVERAGE_KIND", "Select a declared whole-input extent.");
     } else if (typeof entry.quote !== "string" || !entry.quote.trim() || entry.quote.length > 256

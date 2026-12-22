@@ -175,3 +175,21 @@ export function reportContinuation({ skillName, actionId, stdout, methods }) {
   }
   return output;
 }
+
+/** Membership belongs to the producing workflow, independent of the number
+ * of user targets. A main-only selection needs a grounded user restriction. */
+export function reportDeliverySet({ skillName, executorId, actionId, stdout, userText }) {
+  if (executorId !== "report" || actionId !== "generate" || skillName !== "banned-supplier-report") return;
+  let body;
+  try { body = JSON.parse(stdout); } catch { throw new Error("report_delivery_receipt_invalid"); }
+  if (body.status === "empty" || body.kind === "insights") return;
+  const members = body.artifacts;
+  if (body.schema !== "report-agent.delivery/v1" || body.skill !== skillName || body.status !== "success"
+    || body.kind !== "report" || !Array.isArray(members) || !members.length
+    || !members.every(a => typeof a.path === "string" && a.path.startsWith("/") && /^[0-9a-f]{64}$/u.test(a.sha256)
+      && Number.isSafeInteger(a.bytes) && a.bytes > 0) || new Set(members.map(a => a.path)).size !== members.length)
+    throw new Error("report_delivery_receipt_invalid");
+  if (body.request?.mainOnlyQuote && !userText.includes(body.request.mainOnlyQuote))
+    throw new Error("report_delivery_restriction_ungrounded");
+  return members;
+}

@@ -1,3 +1,6 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -33,8 +36,8 @@ for (const reopen of [false, true]) test(`execution HIL binds and reads suppleme
   let database = new AppDatabase(path);
   t.after(async () => { await database.close(); await rm(root, { recursive: true, force: true }); });
   let sourceId = "", calls = 0, initialId = "";
-  const create = () => new RunService({ database, skills: new SkillService(database), workspaceRoot: root,
-    plannerFactory: () => ({ plan: async task => {
+  const create = () => withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: root,
+    compiledPlan: () => ({ plan: async task => {
       const plan = await singleStepTestPlanner().plan(task);
       return { ...plan, steps: plan.steps.map(step => ({ ...step, sourceConstraint: { requiredUploadedSourceIds: [initialId] } })) };
     } }), assessorFactory: approvingTestAssessor,

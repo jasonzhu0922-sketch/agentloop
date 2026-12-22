@@ -27,8 +27,8 @@ test('a non-temporal local argument failure exposes exact correction fields to t
 });
 
 test('typed control transport discards redundant metadata without adopting its decisions or changing host collisions',()=>{
- const call={id:'control',name:'resolve_temporal_scope',arguments:{scope:{expression:'period'},evidenceRefs:['formal-result'],_agentloopContext:{updates:[{kind:'grant'}]}}};
- assert.deepEqual(toolCallWithoutDecisionContext(call,new Set()).arguments,{scope:{expression:'period'},evidenceRefs:['formal-result']});
+ const call={id:'control',name:'resolve_temporal_scope',arguments:{evidenceRef:'formal-result',_agentloopContext:{updates:[{kind:'grant'}]}}};
+ assert.deepEqual(toolCallWithoutDecisionContext(call,new Set()).arguments,{evidenceRef:'formal-result'});
  assert.deepEqual(decisionContextArgumentUpdates([call],[]),[]);
  const host={...call,name:'host_tool'};assert.equal(toolCallWithoutDecisionContext(host,new Set()),host);
 });

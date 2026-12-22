@@ -37,7 +37,7 @@ export function routePlanTemplate(input: {
       fingerprint: input.fingerprint,
       template: best.template,
       score: best.score,
-      proposal: instantiatePlanTemplate({
+      draft: instantiatePlanTemplate({
         template: best.template,
         task: input.task,
         fingerprint: input.fingerprint,

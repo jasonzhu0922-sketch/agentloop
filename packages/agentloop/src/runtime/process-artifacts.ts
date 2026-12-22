@@ -1,3 +1,4 @@
+import { AppError } from "../shared/errors.ts";
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { basename, isAbsolute, relative, resolve, sep } from "node:path";
@@ -286,45 +287,65 @@ export async function previewProcessArtifact(input: {
 }
 
 /** Preview immutable history content with the same renderer used by live workspace artifacts. */
-export function previewProcessArtifactContent(artifact: ProcessArtifact, content: Buffer): ProcessArtifactPreview {
-  const input = { artifact };
+export function previewProcessArtifactContent(artifact: Pick<ProcessArtifact, "name" | "path" | "mimeType">, content: Buffer): ProcessArtifactPreview {
+  return artifactContentReader(artifact, content).preview();
+}
+
+/** The existing readers own format decoding. Each advertises only the
+ * selections it can reproduce independently of display truncation. */
+function artifactContentReader(artifact: Pick<ProcessArtifact, "name" | "path" | "mimeType">, content: Buffer): {
+  preview(): ProcessArtifactPreview;
+  text?(): { selection: string; text: string } | undefined;
+} {
+  const { name, mimeType } = artifact;
   const extension = extensionFor(artifact.path);
-  if (extension === "docx") {
-    return {
-      kind: "docx",
-      name: input.artifact.name,
-      ...previewDocx(content),
-    };
-  }
-  if (extension === "xlsx") {
-    return {
-      kind: "xlsx",
-      name: input.artifact.name,
-      sheets: previewXlsx(content),
-    };
-  }
-  if (extension === "pptx") {
-    return {
-      kind: "pptx",
-      name: input.artifact.name,
-      ...previewPptx(content),
-    };
-  }
-  if (isTextPreview(input.artifact.mimeType, extension)) {
+  if (extension === "docx") return {
+    preview: () => ({ kind: "docx", name, ...previewDocx(content) }),
+    text: () => {
+      const document = readZipEntries(content, "word/document.xml").get("word/document.xml");
+      if (!document) throw new AppError("CONFLICT", "Document body is missing or unavailable", 409);
+      return { selection: "body_paragraphs", text: wordParagraphs(document).join("\n") };
+    },
+  };
+  if (extension === "xlsx") return { preview: () => ({ kind: "xlsx", name, sheets: previewXlsx(content) }) };
+  if (extension === "pptx") return { preview: () => ({ kind: "pptx", name, ...previewPptx(content) }) };
+  if (isTextPreview(mimeType, extension)) {
     const text = content.toString("utf8");
     return {
-      kind: "text",
-      name: input.artifact.name,
-      mimeType: input.artifact.mimeType,
-      text: text.length > MAX_PREVIEW_TEXT_CHARS ? text.slice(0, MAX_PREVIEW_TEXT_CHARS) : text,
-      truncated: text.length > MAX_PREVIEW_TEXT_CHARS,
+      preview: () => ({ kind: "text", name, mimeType, text: text.slice(0, MAX_PREVIEW_TEXT_CHARS),
+        truncated: text.length > MAX_PREVIEW_TEXT_CHARS }),
+      text: () => Buffer.from(text).equals(content) ? { selection: "utf8", text } : undefined,
     };
   }
-  return {
-    kind: "binary",
-    name: input.artifact.name,
-    mimeType: input.artifact.mimeType,
-  };
+  return { preview: () => ({ kind: "binary", name, mimeType }) };
+}
+
+export function selectedTextWindow(file: Pick<ProcessArtifact, "path" | "name" | "mimeType">, bytes: Buffer, offset: number, limit: number) {
+  const reader = artifactContentReader(file, bytes);
+  const source = reader.text?.();
+  if (!source) {
+    const preview = reader.preview();
+    return { ...artifactTextWindow(preview, limit), selection: "preview", truncated: true, nextRead: null };
+  }
+  if (offset > 0 && /[\uDC00-\uDFFF]/u.test(source.text.charAt(offset)))
+    throw new AppError("BAD_REQUEST", "Original text offset splits a character", 400);
+  if (offset > source.text.length) throw new AppError("BAD_REQUEST", "Original text offset exceeds selection", 400);
+  let end = Math.min(source.text.length, offset + limit);
+  if (end < source.text.length && /[\uD800-\uDBFF]/u.test(source.text.charAt(end - 1))) end--;
+  if (end <= offset && offset < source.text.length) throw new AppError("BAD_REQUEST", "Increase the window to fit a character", 400);
+  const nextRead = end < source.text.length ? { name: "computer_read_file", arguments: { originalTextOffset: end } } : null;
+  return { selection: source.selection, characterOffset: offset, totalCharacters: source.text.length,
+    content: source.text.slice(offset, end), truncated: offset > 0 || end < source.text.length, nextRead };
+}
+
+export function artifactTextWindow(preview: ProcessArtifactPreview, remaining: number) {
+  const text = preview.kind === "text" ? preview.text : preview.kind === "docx" ? preview.paragraphs.join("\n")
+    : preview.kind === "xlsx" ? JSON.stringify(preview.sheets)
+    : preview.kind === "pptx" ? JSON.stringify(preview.slides.map(slide => ({ index: slide.index, title: slide.title, paragraphs: slide.paragraphs }))) : "";
+  const take = Math.max(0, Math.min(remaining, text.length));
+  return { content: text.slice(0, take),
+    truncated: preview.kind === "binary" || take < text.length || ("truncated" in preview && preview.truncated === true)
+      || preview.kind === "xlsx" && preview.sheets.some(sheet => sheet.truncated) };
 }
 
 export function artifactId(runId: string, path: string): string {
@@ -567,14 +588,17 @@ function isTextPreview(mimeType: string, extension: string): boolean {
   return extension === "md" || extension === "txt" || extension === "csv" || extension === "json" || extension === "html" || extension === "htm";
 }
 
+function wordParagraphs(documentXml: string) {
+  return [...documentXml.matchAll(/<w:p\b[\s\S]*?<\/w:p>/g)]
+    .map(match => xmlTextFromWordParagraph(match[0])).filter(text => text.length > 0);
+}
+
 function previewDocx(content: Buffer): { paragraphs: readonly string[]; truncated: boolean; schema: "agentloop.docxPreview/v2"; page: DocxPreviewPage; blocks: readonly DocxPreviewBlock[] } {
   const files = readZipEntries(content);
   const binaryFiles = readZipBinaryEntries(content);
   const documentXml = files.get("word/document.xml");
   if (documentXml === undefined) return { paragraphs: [], truncated: false, schema: "agentloop.docxPreview/v2", page: defaultDocxPage(), blocks: [] };
-  const paragraphs = [...documentXml.matchAll(/<w:p\b[\s\S]*?<\/w:p>/g)]
-    .map((match) => xmlTextFromWordParagraph(match[0]))
-    .filter((text) => text.length > 0);
+  const paragraphs = wordParagraphs(documentXml);
   const truncated = paragraphs.join("\n").length > MAX_PREVIEW_TEXT_CHARS;
   const selected: string[] = [];
   let chars = 0;
@@ -862,7 +886,7 @@ function normalizePresentationTarget(target: string): string {
   return "";
 }
 
-function readZipEntries(content: Buffer): Map<string, string> {
+function readZipEntries(content: Buffer, selectedName?: string): Map<string, string> {
   const entries = new Map<string, string>();
   const eocd = findEndOfCentralDirectory(content);
   if (eocd < 0) return entries;
@@ -879,6 +903,10 @@ function readZipEntries(content: Buffer): Map<string, string> {
     const commentLength = content.readUInt16LE(offset + 32);
     const localHeaderOffset = content.readUInt32LE(offset + 42);
     const name = content.subarray(offset + 46, offset + 46 + fileNameLength).toString("utf8");
+    if (selectedName && selectedName !== name) {
+      offset += 46 + fileNameLength + extraLength + commentLength;
+      continue;
+    }
     const data = readZipFileData(content, localHeaderOffset, compression, compressedSize, uncompressedSize);
     if (data !== undefined) entries.set(name, data.toString("utf8"));
     offset += 46 + fileNameLength + extraLength + commentLength;

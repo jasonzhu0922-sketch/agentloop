@@ -1,3 +1,5 @@
+import { mock } from "node:test";
+import { testDecisions } from "./in-memory-decisions.ts";
 import { approvingTestAssessor } from "../runtime-test-helpers.ts";
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -12,9 +14,22 @@ const db = new api.AppDatabase(path.join(root, 'state.sqlite'));
 const goal = 'Explain the supplied observation 42 for 2026年11月; preserve instrument A and source S.';
 const skills = new api.SkillService(db);
 let planned = 0, corrected = 0, executed = 0;
-const service = new api.RunService({ database: db, skills, assessmentMode: "model", assessorFactory: approvingTestAssessor, workspaceRoot: path.join(root, 'workspace'),
+const service = new api.RunService({ decisions: { ...testDecisions, workPolicy: api.HOST_WORK_POLICY }, database: db, skills, assessmentMode: "advisory", assessorFactory: approvingTestAssessor, workspaceRoot: path.join(root, 'workspace'),
   clock: () => Date.parse('2026-12-06T12:00:00Z'), timeZone: 'Asia/Shanghai', promptLayout: 'history-prefix-v1',
-  plannerFactory: () => ({ identity: { id: 'fixture.fixed-planner', version: process.env.INITIAL_PLANNER_VERSION ?? '1', kind: 'deterministic' },
+  modelFactory: () => ({ limits: { contextWindowTokens: 1000000, maxOutputTokens: 8192 }, complete: async request => {
+    if (request.tools[0]?.name === 'resolve_conversation_turn') return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'resolve', name: 'resolve_conversation_turn', arguments: {
+      mode: 'execute', relation: 'new_goal', inputs: [], effectiveGoal: goal, evidenceStrategy: 'none',
+      userConstraints: ['instrument A', 'source S'], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
+      timeRequirements: [{ kind: 'interval', expression: '2026年11月', period: '2026-11' }],
+      taskIntent: { deliverables: [] },
+    } }] };
+    assert.ok(!request.tools.some(t => t.name.startsWith('submit_recovery')), 'pre-admission failures never enter Plan revision');
+    executed++;
+    assert.match(request.runtimeContext.content, /instrument-A/);
+    return { content: 'Instrument A, source S: supplied observation 42 for 2026年11月.', finishReason: 'stop', toolCalls: [] };
+  } }),
+});
+mock.method(service, "planningRuntime", () => ({ identity: { id: 'fixture.model-planner', version: process.env.INITIAL_PLANNER_VERSION ?? '1', kind: 'model' },
     plan: async task => {
       planned++;
       const contexts = [{ schema: 'agentloop.hostExecutionContext/v1', namespace: 'fixture', key: 'scope', revision: '1',
@@ -40,20 +55,7 @@ const service = new api.RunService({ database: db, skills, assessmentMode: "mode
       delete draft.leaves[0].inputs;
       return api.compilePlanDraft(draft, task);
     },
-  }),
-  modelFactory: () => ({ limits: { contextWindowTokens: 1000000, maxOutputTokens: 8192 }, complete: async request => {
-    if (request.tools[0]?.name === 'resolve_conversation_turn') return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'resolve', name: 'resolve_conversation_turn', arguments: {
-      mode: 'execute', relation: 'new_goal', inputMode: 'none', effectiveGoal: goal, evidenceStrategy: 'none', sourceBinding: { mode: 'none', visibleDirectoryIds: [] },
-      userConstraints: ['instrument A', 'source S'], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
-      timeRequirements: [{ kind: 'interval', expression: '2026年11月', period: '2026-11' }],
-      taskIntent: { deliverables: [] },
-    } }] };
-    assert.ok(!request.tools.some(t => t.name.startsWith('submit_recovery')), 'pre-admission failures never enter Plan revision');
-    executed++;
-    assert.match(request.runtimeContext.content, /instrument-A/);
-    return { content: 'Instrument A, source S: supplied observation 42 for 2026年11月.', finishReason: 'stop', toolCalls: [] };
-  } }),
-});
+  }));
 try {
   if (phase === 'interrupt' || phase === 'direct') {
     const run = await service.executeConversation('owner', goal);

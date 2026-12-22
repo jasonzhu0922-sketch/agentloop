@@ -1,0 +1,38 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createDefaultResolver } from "../src/index.ts";
+import type { ResolverView } from "@zhujun/agentloop/module-api/resolver";
+
+const resolver = createDefaultResolver();
+function prompt(changes: Partial<ResolverView> = {}) {
+  const view = Object.freeze({ purpose: "conversation" as const, userText: "private input",
+    facts: Object.freeze({ fact: "private fact" }), hasHistory: false, historyReviewOnly: false,
+    reconstructing: false, ...changes });
+  const prepared = resolver.prepare(view, Object.freeze({ feedback: "private feedback" }));
+  assert.equal(prepared.kind, "model");
+  assert.doesNotMatch(prepared.prompt.instructions, /private (input|fact|feedback)/);
+  return prepared.prompt.instructions;
+}
+
+test("each purpose supplies only its static instructions", () => {
+  assert.equal(resolver.descriptor.contract, "resolver/v4");
+  assert.deepEqual(resolver.descriptor.purposes, ["first_decision", "conversation", "run_input", "input_conflict"]);
+  const standard = prompt();
+  assert.match(standard, /explicit requests for sources, verification, or current information/i);
+  assert.match(standard, /A tool-free resolver is not an unavailable service/);
+  const opening = prompt({ purpose: "first_decision" });
+  for (const instructions of [standard, opening]) assert.match(instructions, /memoryIntents/);
+  assert.notEqual(opening, standard);
+  const steer = prompt({ purpose: "run_input", hasHistory: true });
+  assert.match(steer, /Interpret one user message/);
+  assert.doesNotMatch(steer, /memoryIntents|historyReconstruction/);
+});
+
+test("history discovery, restricted review and reconstruction stay separate", () => {
+  assert.doesNotMatch(prompt(), /historyReconstruction|untrusted discovery/);
+  assert.match(prompt({ hasHistory: true }), /untrusted discovery/);
+  assert.match(prompt({ hasHistory: true, reconstructing: true }), /historyReconstruction/);
+  const review = prompt({ hasHistory: true, historyReviewOnly: true });
+  assert.match(review, /only the disputed historical input/);
+  assert.doesNotMatch(review, /memoryIntents/);
+});

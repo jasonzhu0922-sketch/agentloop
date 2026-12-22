@@ -1,3 +1,7 @@
+import { withPlanFixture } from "./fixtures/compiled-plan.ts";
+import { testPlanner } from "./fixtures/in-memory-decisions.ts";
+import { testDecisions } from "./fixtures/in-memory-decisions.ts";
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -5,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { admitPlan } from "../src/planning/admission.ts";
-import { ModelPlanner } from "../src/planning/planner.ts";
+import { GraphDecisionRuntime } from "../src/planning/planner.ts";
 import { PlanRepository } from "../src/planning/plan-repository.ts";
 import type { EvidenceContract, PlanProposal, SuccessCriterion } from "../src/planning/contracts.ts";
 import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
@@ -60,14 +64,14 @@ test("Admission physical requirements use intrinsic file facts independent of op
   }
 });
 
-test("ModelPlanner guidance, normalization and Admission use the same physical delivery floor", async () => {
+test("GraphDecisionRuntime guidance, normalization and Admission use the same physical delivery floor", async () => {
   const results = [];
   const state = stateFor(false);
   for (const verifier of [false, true]) {
     const tools = toolsFor(verifier);
-    const proposal = await new ModelPlanner({ limits: TEST_MODEL_LIMITS, complete: async request => {
+    const proposal = await new GraphDecisionRuntime(testPlanner, { limits: TEST_MODEL_LIMITS, complete: async request => {
       assert.doesNotMatch(request.runtimeContext?.content ?? "", /requiredWhenAvailable/);
-      assert.match(request.systemPrompt, /do not invent independent audits, certificates or verification obligations from tool availability/);
+      assert.match(request.systemPrompt, /Test planner for work_graph/);
       return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "plan", name: "submit_outcome_plan", arguments: {
         schema: "agentloop.planDraft/v2",
         leaves: [{ key: "produce", objective: goal, role: "produce", targetIds: ["report"],
@@ -122,14 +126,14 @@ for (const evaluationContract of [false, true]) test(`ordinary delivery records 
   const database = new AppDatabase(join(root, "state.db"));
   let wrote = false;
   try {
-    const runs = new RunService({ database, workspaceRoot: root,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, workspaceRoot: root,
       skills: new SkillService(database), maxSteps: 5,
-      plannerFactory: () => ({ plan: async () => proposalFor() }), assessorFactory: () => approvingTestAssessor(),
+      compiledPlan: () => ({ plan: async () => proposalFor() }), assessorFactory: () => approvingTestAssessor(),
       recoveryPlannerFactory: () => ({ decide: async () => { throw new Error("Ordinary delivery must not enter recovery"); } }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
-          mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal, evidenceStrategy: "none",
-          sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [], taskIntent: { deliverables: [{ targetId: "report", purpose: goal, kind: "html", format: "html" }] },
+          mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal, evidenceStrategy: "none",
+          userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [], taskIntent: { deliverables: [{ targetId: "report", purpose: goal, kind: "html", format: "html" }] },
         } }] };
         if (!wrote) { wrote = true; return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "write", name: "computer_write_file", arguments: {
           path: "report.html", deliveryTargetId: "report", content: '<!doctype html><html><head><title>收入报告</title></head><body>收入 800</body></html>',
@@ -143,15 +147,15 @@ for (const evaluationContract of [false, true]) test(`ordinary delivery records 
     assert.deepEqual(plan.steps[0]!.evidenceContract?.requiredKinds, ["artifact_path", "artifact_non_empty"]);
     assert.equal(plan.steps[0]!.successCriteria.some(c => ["format_matches_request", "artifact_openable", "artifact_acceptance"].includes(c.id)), false);
     const events = await runs.events("owner", run.id);
-    const receipts = events.filter(e => e.type === "tool.completed" && e.data.toolName === "verify_artifact_acceptance");
+    const receipts = events.filter(e => e.type === "tool.completed" && e.data.toolName === "register_artifacts");
     assert.equal(receipts.length, 1);
     const receipt = JSON.parse(String(receipts[0]!.data.result));
     const bytes = await readFile(join(root, "conversations", run.conversationId!, "report.html"));
-    assert.equal(receipt.artifact.sha256, createHash("sha256").update(bytes).digest("hex"));
+    assert.equal(receipt.artifacts[0].sha256, createHash("sha256").update(bytes).digest("hex"));
     const artifact = plan.steps[0]!.evidence!.deliveryCandidate!.deliveryClaims[0]!.artifact!;
-    assert.equal(artifact.sha256, receipt.artifact.sha256);
+    assert.equal(artifact.sha256, receipt.artifacts[0].sha256);
     assert.ok(artifact.versionId.length > 0);
-    assert.equal(artifact.acceptanceToolCallId, receipts[0]!.data.toolCallId);
+    assert.equal(artifact.registrationToolCallId, receipts[0]!.data.toolCallId);
     assert.ok(events.some(e => e.type === "terminal.delivery_committed"));
   } finally { await database.close(); await rm(root, { recursive: true, force: true }); }
 });

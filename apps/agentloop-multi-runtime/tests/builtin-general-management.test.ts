@@ -1,3 +1,5 @@
+import { PlanningRuntime } from "../../../packages/agentloop/dist/planning/goal-execution.js";
+import { HOST_WORK_POLICY } from "@zhujun/agentloop";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -8,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { AppDatabase, ModelPlanner, runtimePersistence, type ToolExecutionContext } from "@zhujun/agentloop";
+import { AppDatabase, runtimePersistence, type ToolExecutionContext } from "@zhujun/agentloop";
 import { IdentityService } from "@zhujun/agentloop-identity";
 import { chromium } from "playwright-core";
 import { AgentRegistry } from "../src/platform/registry.ts";
@@ -110,13 +112,19 @@ test("builtin registration persists real identity and MCP settings without chang
   } finally { await explicitDb.close(); }
 });
 
-test("Agent details save MCP selection for the real legacy Host, preserve old Run controls and revoke loaded tools", async () => {
+test("Agent details save MCP selection for the real legacy Host, preserve old Run controls and revoke loaded tools", async t => {
   const root = await mkdtemp(join(tmpdir(), "builtin-mcp-consumer-"));
   const database = new AppDatabase(join(root, "router.sqlite")), accounts = new AppDatabase(":memory:"), hostDb = new AppDatabase(join(root, "host.sqlite"));
   const registry = new AgentRegistry(database), store = new ControlPlaneStore(database, registry); await store.ready();
   const integrations = new IntegrationSettingsService(database, registry, Buffer.alloc(32, 1));
   const identity = new IdentityService(accounts), owner = await identity.register("builtin-admin@example.test", "builtin-admin-password");
   const token = "builtin-synthetic-service-token", methods: string[] = [], inventories: string[][] = [];
+  const plan = PlanningRuntime.prototype.plan;
+  t.mock.method(PlanningRuntime.prototype, "plan", function (this: PlanningRuntime, ...args: Parameters<typeof plan>) {
+    const [task] = args;
+    inventories.push((task.availableTools ?? []).map(tool => tool.name));
+    return plan.apply(this, args);
+  });
   const upstream = createServer(async (request, response) => {
     let raw = ""; for await (const chunk of request) raw += chunk;
     const body = JSON.parse(raw); methods.push(body.method);
@@ -145,9 +153,7 @@ test("Agent details save MCP selection for the real legacy Host, preserve old Ru
     const loaded = await load();
     runtime = await createAgentRuntime({ runtimeId: "general-01", catalogue: hostDb, state: runtimePersistence(hostDb), namespace: "builtin-test",
       workspaceRoot: join(root, "workspace"), archiveRoot: join(root, "archive"), skillOptions: { skillDirectories: [] }, platformTools: loaded.tools,
-      runOptions: { modelFactory: () => model, modelKeys: ["fixture"], promptLayout: "stable-prefix-v1", plannerFactory: adapter => {
-        const planner = new ModelPlanner(adapter); return { plan: (task, signal, emit) => { inventories.push((task.availableTools ?? []).map(tool => tool.name)); return planner.plan(task, signal, emit); } };
-      } }, maxConcurrentRuns: 2, attachmentToken: token, resourceImporter: () => ({ importForRun: async () => [] }) });
+      runOptions: { modelFactory: () => model, modelKeys: ["fixture"], promptLayout: "stable-prefix-v1" }, workPolicy: HOST_WORK_POLICY, maxConcurrentRuns: 2, attachmentToken: token, resourceImporter: () => ({ importForRun: async () => [] }) });
     hostServer = createRuntimeHostHttpServer(runtime.host, { dispatchToken: token }); const endpoint = await listen(hostServer);
     await store.seedRuntimes([{ id: "general-01", endpoint, profile: "general", capabilities: [], maxConcurrentRuns: 2, activeRunCount: 0, status: "ready" }]);
     await store.heartbeat({ runtimeId: "general-01", status: "ready", activeRunCount: 0, queuedRunCount: 0, observedAt: Date.now() });

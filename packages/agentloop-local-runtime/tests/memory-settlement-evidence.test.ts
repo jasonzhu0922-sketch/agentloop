@@ -66,8 +66,10 @@ test("accepted HIL preserves original choices, selected identity, scope and task
 
 test("Result inheritance and Memory recall stay distinct from independent execution and adoption", async t => {
   const { event, read } = await setup(t);
-  await event("conversation.turn.resolved", { mode: "execute", relation: "continue_prior", inputMode: "prior_result", effectiveGoal: "Use the earlier report",
-    targetRunId: "original", targetResult: { resultId: "result-1" }, userConstraints: ["Only the approved scope"] });
+  await event("conversation.turn.resolved", { mode: "execute", relation: "continue_prior", effectiveGoal: "Use the earlier report",
+    targetRunId: "unrelated-goal", inputs: [{ kind: "result", result: { resultId: "result-1" } }], userConstraints: ["Only the approved scope"] });
+  await event("runtime.bound_results.prepared", { entries: [{ integrity: "verified", result: { resultId: "result-1" },
+    producer: { runId: "original" }, version: "a".repeat(64) }] });
   await event("memory.recalled", { projectionId: "projection", memoryRevisionIds: ["revision-1"] });
   const value = await read();
   assert.deepEqual(value!.dependencies!.map(item => ({ kind: item.kind, id: item.id })), [{ kind: "prior_result", id: "result-1" }, { kind: "memory", id: "revision-1" }]);
@@ -79,8 +81,7 @@ test("Result inheritance and Memory recall stay distinct from independent execut
 
 test("peer inputs keep separate Result identities without borrowing the goal as their producer", async t => {
   const { event, read } = await setup(t);
-  await event("conversation.turn.resolved", { mode: "reply", relation: "refine_prior", inputMode: "prior_result",
-    targetRunId: "another-goal", comparisonResults: [{ resultId: "first" }, { resultId: "third" }] });
+  await event("conversation.turn.resolved", { mode: "reply", relation: "refine_prior", targetRunId: "another-goal", inputs: ["first", "third"].map(resultId => ({ kind: "result", result: { resultId } })) });
   const value = await read();
   assert.deepEqual(value!.dependencies!.map(item => [item.kind, item.id, item.sourceRunId]),
     [["prior_result", "first", undefined], ["prior_result", "third", undefined]]);

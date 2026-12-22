@@ -15,8 +15,8 @@ test("deployed Host preserves live authorization while delegating current work w
   const requests: string[][] = [];
   const adapter: ModelAdapter = { limits: model.limits, complete: async input => {
     requests.push([input.phase, ...input.tools.map(t => t.name)]);
-    if (input.tools.some(t => t.name === "submit_step_candidate")) return { content: "", finishReason: "tool_calls",
-      toolCalls: [{ id: "greeting", name: "submit_step_candidate", arguments: { output: "Hello!" } }] };
+    if (input.tools.some(t => t.name === "submit_first_decision")) return { content: "", finishReason: "tool_calls",
+      toolCalls: [{ id: "greeting", name: "submit_first_decision", arguments: { output: "Hello!" } }] };
     if (input.tools.some(tool => tool.name === "submit_outcome_plan")) planningCalls++;
     return model.complete(input);
   } };
@@ -25,7 +25,7 @@ test("deployed Host preserves live authorization while delegating current work w
     runtime = await createAgentRuntime({ runtimeId: binding.runtimeId, state, catalogue: db, namespace: "goal-host",
       workspaceRoot: join(root, "workspace"), archiveRoot: join(root, "archive"),
       skillOptions: { skillDirectories: [], packageStoreRoot: join(root, "skills") },
-      runOptions: { modelFactory: () => adapter, modelKeys: ["fixture"], requireExplicitModel: true, assessmentMode: "model", assessorFactory: () => ({ assess: async input => ({
+      runOptions: { modelFactory: () => adapter, modelKeys: ["fixture"], requireExplicitModel: true, assessmentMode: "advisory", assessorFactory: () => ({ assess: async input => ({
           id: randomUUID(), planId: input.planId, stepId: input.step.id, attempt: input.attempt, approved: true,
           criteria: input.step.successCriteria.map(criterion => ({ criterionId: criterion.id, targetId: criterion.targetId,
             blocking: criterion.blocking ?? true, satisfied: true, rationale: "Explicit Host fixture assessment", evidenceRefs: ["candidateOutput"] })),

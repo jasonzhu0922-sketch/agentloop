@@ -1,3 +1,6 @@
+import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { fixturePlanner } from "../scripts/fixture-planner.ts";
+import { createDefaultResolver } from "@zhujun/agentloop-resolver-default";
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdir,writeFile,mkdtemp } from 'node:fs/promises';
@@ -12,7 +15,7 @@ import { RuntimeRedisClient } from '../src/storage/runtime-redis-client.ts';
 import { RunService } from '../src/runtime/run-service.ts';
 import { SkillService } from '../src/skills/skill-service.ts';
 import { AppDatabase } from '../src/storage/database.ts';
-import { singleStepTestPlanner,approvingTestAssessor,TEST_MODEL_LIMITS } from '../tests/runtime-test-helpers.ts';
+import { approvingTestAssessor,TEST_MODEL_LIMITS } from '../tests/runtime-test-helpers.ts';
 import { RuntimeRecordMaintenance,FileRuntimeArchiveStore } from '../src/storage/runtime-record-maintenance.ts';
 const original=process.env.DATA_AGENT_HISTORY_TIDB_URL??process.env.DATA_AGENT_TIDB_URL!;
 const control=await connectRuntimeHistory({url:original,timeoutMs:5000});
@@ -41,8 +44,8 @@ try{
   const maintenance=new RuntimeRecordMaintenance({state,namespace,archive});
   const catalogue=new AppDatabase(join(directory,mode,'catalogue.sqlite'));await catalogue.ready();
   let effects=0;
-  const service=new RunService({database:state,skills:new SkillService(catalogue),workspaceRoot:join(directory,mode,'workspace'),plannerFactory:singleStepTestPlanner,assessorFactory:approvingTestAssessor,
-    tools:[{name:'fixture',description:'Read test value',inputSchema:{type:'object'},executionMode:'parallel',replaySafe:true,parse:v=>v,execute:async()=>{effects++;return {value:42};}}],
+  const service=new RunService({ decisions: { resolver: createDefaultResolver(), planner: fixturePlanner(["fixture.read"]), workPolicy: HOST_WORK_POLICY },database:state,skills:new SkillService(catalogue),workspaceRoot:join(directory,mode,'workspace'),assessorFactory:approvingTestAssessor,
+    tools:[{name:'fixture',source:{id:'fixture-source',transport:'api',capabilities:[{id:'fixture.read',category:'source_acquisition'}]},description:'Read test value',inputSchema:{type:'object'},executionMode:'parallel',replaySafe:true,parse:v=>v,execute:async()=>{effects++;return {value:42};}}],
     modelFactory:()=>{let turns=0;return {limits:TEST_MODEL_LIMITS,complete:async()=>({content:'Fixture value 42.',finishReason:'stop',toolCalls:[]}),streamComplete:async(_request,sink)=>{
       if(++turns!==1)return {content:'Fixture value 42.',finishReason:'stop',toolCalls:[]};
       const call={id:randomUUID(),name:'fixture',arguments:{}};await sink({type:'tool_call_ready',index:0,...call});

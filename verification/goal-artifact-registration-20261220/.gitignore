@@ -1,0 +1,4 @@
+*.log
+kernel/
+consumer/
+live/

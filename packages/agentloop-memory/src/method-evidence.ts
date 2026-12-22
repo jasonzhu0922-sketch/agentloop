@@ -17,7 +17,7 @@ export function settlementMethodView(evidence: MemorySettlementEvidence) {
     // Explicit allowlist: no tool bodies, full candidate catalogs, model
     // prompts/responses, inherited answers or arbitrary nested payloads.
     const selected = observation.kind === "decision"
-      ? ["question", "rationale", "selectedOptions", "persistenceIntent", "relation", "mode", "inputMode", "userConstraints", "authority", "purpose", "purposeAuthority", "finding", "informationStatus", "nextAction", "grounding", "executionDecision", "executionObserved"]
+      ? ["question", "rationale", "selectedOptions", "persistenceIntent", "relation", "mode", "inputs", "userConstraints", "authority", "purpose", "purposeAuthority", "finding", "informationStatus", "nextAction", "grounding", "executionDecision", "executionObserved"]
       : ["method", "checks", "errorCodes", "resultDiagnostics", "causalVerification", "executionObserved", "purpose", "purposeAuthority", "resultProfile", "grounding", "pointer", "value", "deliveryRelation", "authority", "statementExcerpt", "excerptComplete", "inputLinkage", "reasonCode", "feedbackEffect", "relation"];
     const methodDetails = Object.fromEntries(selected.filter(key => details[key] !== undefined).map(key => [key, details[key]]));
     // stepOrder already resolves the broad objective in the supplied steps.

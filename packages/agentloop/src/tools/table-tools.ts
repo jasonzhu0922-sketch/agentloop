@@ -220,11 +220,13 @@ function calculate(query: Query, records: Record<string, unknown>[]) {
       unit: query.operation === "count_distinct" ? "distinct_non_null_values" : query.field === undefined ? "rows" : "rows_with_non_null_field",
       recordCount: records.length, ...(query.field === undefined ? {} : { missingCount, nullCount, distinctNonNullCount }) };
   }
+  const sum = (query.operation === "sum" || query.operation === "average") && numeric.length
+    ? numeric.reduce((n, v) => n + v, 0) : null;
   if (!numeric.length) value = null;
-  else if (query.operation === "sum" || query.operation === "average") value = numeric.reduce((n, v) => n + v, 0) / (query.operation === "average" ? numeric.length : 1);
+  else if (sum !== null) value = query.operation === "average" ? sum / numeric.length : sum;
   else value = numeric.reduce((n, v) => query.operation === "min" ? Math.min(n, v) : Math.max(n, v));
   if (value !== null && !Number.isFinite(value)) throw badRequest("Numeric computation exceeds the finite number range");
-  return { value, recordCount: records.length, missingCount, nullCount, numericValueCount: numeric.length, nonNumericCount };
+  return { value, ...(query.operation === "average" ? { sum } : {}), recordCount: records.length, missingCount, nullCount, numericValueCount: numeric.length, nonNumericCount };
 }
 function scalar(v: unknown): boolean { return v === null || ["string", "number", "boolean"].includes(typeof v); }
 
@@ -353,7 +355,7 @@ export function createTableTools(executor: ComputerExecutor, scoped: (executor: 
       },
       selections: computationSelections,
     },
-    description: "Aggregate bound records using optional grouping fields and equality filters. Numeric queries report exclusions.",
+    description: "Aggregate bound records using optional grouping fields and equality filters. Average includes sum, recordCount, numericValueCount and exclusions. Grouped averages include population totals and groupMeanRange (highest minus lowest unrounded mean across all numeric groups).",
     inputSchema: obj(["queries"], queryFields),
     bindInputs: bindTableQueries,
     parse: () => { throw badRequest("No committed table input"); },
@@ -403,7 +405,11 @@ export function createTableTools(executor: ComputerExecutor, scoped: (executor: 
         // denominators. Compute the population from the same filtered rows.
         const population = query.operation === "count_distinct" || query.operation === "count_non_null" || query.operation === "average"
           ? calculate(query, matched) : undefined;
+        // Compute before rounding and pagination. Null groups have no mean.
+        const means = query.operation === "average" ? values.filter(item => item.value !== null) : [];
+        const range = means.length > 1 ? Math.abs(means[0]!.value! - means.at(-1)!.value!) : undefined;
         return { ...base, ...(population ? { acrossAllGroups: population } : {}),
+          ...(range !== undefined && Number.isFinite(range) ? { groupMeanRange: range } : {}),
           ...(absent.length ? { groupsWithoutMatchingRows: { count: absent.length, sample: excluded, complete: excluded.length === absent.length } } : {}),
           groups: values, groupCount: values.length };
       });
