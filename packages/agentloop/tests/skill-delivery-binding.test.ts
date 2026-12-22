@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { WorkProductContext } from "../src/runtime/work-product-context.ts";
 import { deriveCurrentDecisionView, projectCurrentDecisionView } from "../src/runtime/current-decision-view.ts";
-import { createDeliveryBindingTool } from "../src/tools/delivery-binding-tool.ts";
+import { createDeliveryBindingTool } from "./fixtures/legacy-delivery-binding.ts";
 import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
 import { ToolRegistry } from "../src/tools/tool-registry.ts";
 import { runAgentLoop } from "../src/runtime/agent-loop.ts";
@@ -144,33 +144,6 @@ test("structured selection rejects unknown target, stale version, incomplete ide
   }
   await assert.rejects(() => tool.execute({ grant: { ...grant, runId: "other" } }, { targetId: "report", artifacts: [member] }));
   assert.equal(products.derive().semantics.deliveryTargets?.length, 0);
-});
-
-test("stop declaration repair keeps execution available when a binding gap remains", async () => {
-  const products = context(); capture(products, 1, { exitCode: 0, fileChanges: [output()] });
-  const observed = products.derive().observations.objects[0];
-  let calls = 0;
-  const events: any[] = [];
-  const result = await runAgentLoop({ runId: "run", systemPrompt: "Deliver the current report", input: "Deliver", maxSteps: 5,
-    grant: createCapabilityGrant({ runId: "run", depth: 0, allowedSkillIds: [], allowedToolNames: [], artifactTargetIds: ["report"] }),
-    tools: new ToolRegistry([]), initialWorkProductEvents: [{ type: "tool.completed", data: { toolName: "computer_run_command", toolCallId: "call-1", result: JSON.stringify({ exitCode: 0, fileChanges: [output()] }), isError: false } }],
-    workProductContext: { goalId: "goal", goal: "Deliver", workspaceId: "workspace", deliveryTargets: [target], storeSnapshot },
-    model: { limits: TEST_MODEL_LIMITS, complete: async request => {
-      calls++;
-      if (calls === 1) return { content: '<work_product_progress>{"updates":[{"kind":"delivery_target","targetId":"report","path":"z-report.md","versionId":"invented"}]}</work_product_progress>', finishReason: "stop", toolCalls: [] };
-      if (calls === 2) {
-        assert.doesNotMatch(request.runtimeContext!.content, /Do not request or emit tool calls\./);
-        assert.ok(request.tools.some(tool => tool.name === "bind_delivery_target"));
-        return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "select", name: "bind_delivery_target", arguments: { targetId: "report", artifacts: [{ path: observed.path, versionId: observed.currentVersionId }] } }] };
-      }
-      return { content: "The report is ready for independent assessment.", finishReason: "stop", toolCalls: [] };
-    } }, emit: event => { events.push(event); },
-    evaluateCandidate: async () => ({ approved: true, feedback: "fixture assessment" }),
-  });
-  assert.equal(calls, 3);
-  assert.equal(events.filter(event => event.type === "tool.completed").length, 1);
-  assert.equal(events.some(event => event.type === "candidate.repair_limit_blocked"), false);
-  assert.match(result.output, /report/);
 });
 
 test("failed-origin, hashless and ambiguous observations never acquire delivery ownership", async () => {

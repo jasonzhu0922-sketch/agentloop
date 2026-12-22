@@ -23,22 +23,27 @@ export interface FirstDecision {
   candidate?: ModelResponse;
 }
 
-export type FirstMethodDraft = MethodDraft & { evidenceStrategy: string; taskIntent: unknown };
+export type FirstMethodDraft = MethodDraft & { evidenceStrategy: string; taskIntent: unknown; effectiveGoal?: string };
 
-export function firstMethodInput(input: string, { taskIntent, evidenceStrategy }: Pick<FirstMethodDraft, "taskIntent" | "evidenceStrategy">) {
-  return { effectiveGoal: input, mode: "execute", requiredCapabilityReferences: [], taskIntent, evidenceStrategy };
+export function firstMethodInput(input: string, { taskIntent, evidenceStrategy, effectiveGoal }: Pick<FirstMethodDraft, "taskIntent" | "evidenceStrategy" | "effectiveGoal">) {
+  return { effectiveGoal: effectiveGoal ?? input, mode: "execute", requiredCapabilityReferences: [], taskIntent, evidenceStrategy };
 }
 
 export function stoppedFirstDecision(input: string, draft: FirstMethodDraft, reason: "no_progress" | "correction_budget"): FirstDecision {
-  const { taskIntent, evidenceStrategy, ...selection } = draft;
-  return { resolutionInput: firstMethodInput(input, { taskIntent, evidenceStrategy }),
+  const { taskIntent, evidenceStrategy, effectiveGoal, ...selection } = draft;
+  return { resolutionInput: firstMethodInput(input, { taskIntent, evidenceStrategy, effectiveGoal }),
     stoppedMethods: { ...selection, reason } };
 }
 
 /** Only selectors from the current authorized catalog. No operation schemas or execution authority. */
-export function firstDecisionOptions({ skillIds, capabilityIds }: MethodSelection, resolver: ModelToolDefinition, draft?: FirstMethodDraft,
-  policy: WorkPolicy = OPEN_WORK_POLICY) {
+export function firstDecisionOptions({ skillIds, capabilityIds, skillOperations }: MethodSelection & { skillOperations?: ReturnType<typeof import("./work-policy.ts").firstMethodCatalog>["skillOperations"] }, resolver: ModelToolDefinition, draft?: FirstMethodDraft,
+  policy: WorkPolicy = OPEN_WORK_POLICY, userInput = "") {
   const semantic = resolver.inputSchema as { required: string[]; properties: Record<string, unknown> };
+  const goalSchema = semantic.properties.effectiveGoal as { maxLength: number };
+  const needsGoalSummary = !!goalSchema && userInput.length > goalSchema.maxLength;
+  // Long submissions need a semantic goal within the existing formal bound.
+  // Short ones inherit their exact goal without a second model declaration.
+  const answerShape = needsGoalSummary ? direct.extend({ effectiveGoal: z.string().trim().min(1).max(goalSchema.maxLength) }) : direct;
   const selection = selectionTool({ skillIds, capabilityIds }, draft);
   const schema = selection.inputSchema as { required: string[]; properties: Record<string, unknown> };
   const evidence = z.enum(["none", "lookup_lite", "source_grounded", "strict_user_source"]);
@@ -46,7 +51,8 @@ export function firstDecisionOptions({ skillIds, capabilityIds }: MethodSelectio
     ...selection,
     name: "methods",
     description: "Start work with chosen methods and the requested outputs, including files. Use constraints for user-mandated methods or conditions requiring interpretation.",
-    inputSchema: { ...schema, required: ["taskIntent", ...schema.required, "evidenceStrategy"], properties: {
+    inputSchema: { ...schema, required: ["taskIntent", ...schema.required, "evidenceStrategy", ...(needsGoalSummary ? ["effectiveGoal"] : [])], properties: {
+      ...(needsGoalSummary ? { effectiveGoal: semantic.properties.effectiveGoal } : {}),
       taskIntent: semantic.properties.taskIntent, ...schema.properties,
       evidenceStrategy: { type: "string", enum: evidence.options } } },
   };
@@ -61,7 +67,7 @@ export function firstDecisionOptions({ skillIds, capabilityIds }: MethodSelectio
   // operations. Derive each alternative from its owning contract and expose
   // one callable entry, so required choice does not depend on multi-tool
   // selection support in a Responses-compatible service.
-  const alternatives = [resolve, ...(policy.allowFirstAnswer ? [answer] : []), ...(policy.allowFirstMethods ? [work] : []), { ...INTENT_INPUT_TOOL, name: "clarification" }];
+  const alternatives = [resolve, ...(policy.allowFirstAnswer ? [{ ...answer, inputSchema: z.toJSONSchema(answerShape, { target: "draft-7" }) }] : []), ...(policy.allowFirstMethods ? [work] : []), { ...INTENT_INPUT_TOOL, name: "clarification" }];
   const controls: ModelToolDefinition[] = [{
     name: FIRST_DECISION_TOOL_NAME,
     description: "Submit one first decision using exactly one available schema alternative.",
@@ -74,6 +80,7 @@ export function firstDecisionOptions({ skillIds, capabilityIds }: MethodSelectio
   return {
     controls: draft ? [{ ...selection, name: FIRST_DECISION_TOOL_NAME }] : controls,
     capabilityIds: new Set(policy.allowFirstMethods ? capabilityIds : []),
+    skillOperations: policy.allowFirstMethods ? (skillOperations ?? []).map(({ id, label, description, constraints }) => ({ id, label, description, constraints })) : [],
     read(response: ModelResponse, input: string, context: RuntimeContextSnapshot): FirstDecision | { feedback: string; repair?: FirstMethodDraft } {
       if (!response.toolCalls.length && response.finishReason === "stop") return {
         feedback: `No control decision was submitted. Call ${FIRST_DECISION_TOOL_NAME} using one schema alternative. The rejected text is not a committed answer.`,
@@ -87,18 +94,21 @@ export function firstDecisionOptions({ skillIds, capabilityIds }: MethodSelectio
         feedback: `${FIRST_DECISION_TOOL_NAME} requires an object containing one schema alternative.`,
       };
       const args = call.arguments as Record<string, unknown>;
-      const common = { effectiveGoal: input, requiredCapabilityReferences: [], taskIntent: { deliverables: [] } };
+      const effectiveGoal = draft?.effectiveGoal ?? (needsGoalSummary && typeof args.effectiveGoal === "string" ? args.effectiveGoal.trim() : input);
+      const common = { effectiveGoal, requiredCapabilityReferences: [], taskIntent: { fileRequests: [] } };
       const choose = (methods: unknown, evidenceStrategy: string, taskIntent: unknown) => {
         if (!policy.allowFirstMethods) return { feedback: "Method selection is unavailable. Use an offered alternative." };
+        if (needsGoalSummary && (!effectiveGoal || effectiveGoal.length > goalSchema.maxLength || effectiveGoal === input))
+          return { feedback: "Use /effectiveGoal for the current business outcome within the declared goal limit; preserve the original requirements." };
         const result = checkMethods(methods, { skillIds, capabilityIds }, undefined, draft);
-        if (!result.diagnostics.length) return { resolutionInput: firstMethodInput(input, { taskIntent, evidenceStrategy }), methods: result.candidate };
-        const repair = { ...methodDraft(result, draft), evidenceStrategy, taskIntent };
+        if (!result.diagnostics.length) return { resolutionInput: firstMethodInput(input, { taskIntent, evidenceStrategy, ...(needsGoalSummary ? { effectiveGoal } : {}) }), methods: result.candidate };
+        const repair = { ...methodDraft(result, draft), evidenceStrategy, taskIntent, ...(needsGoalSummary ? { effectiveGoal } : {}) };
         return { repair, feedback: repair.diagnostics.map(d => FIRST_DECISION_TOOL_NAME + d.pointer + ": " + d.expected).join("\n") };
       };
       if (draft) return choose(args, draft.evidenceStrategy, draft.taskIntent);
       if (Object.hasOwn(args, "output")) {
         if (!policy.allowFirstAnswer) return { feedback: "Answer is unavailable. Use an offered alternative." };
-        const parsed = direct.safeParse(args);
+        const parsed = answerShape.safeParse(args);
         if (!parsed.success) return { feedback: "The answer alternative accepts only /output, a nonempty text answer. Use the constraint alternative for file delivery or other obligations." };
         if (isRuntimeContextEcho(parsed.data.output, context)) return { feedback: "Do not reproduce internal context in /output." };
         // The first decision has already selected and validated this answer.
@@ -120,7 +130,7 @@ export function firstDecisionOptions({ skillIds, capabilityIds }: MethodSelectio
         if (mixed.length) return { feedback: "Choose one schema alternative; method selections cannot be mixed into a constraint decision: " + mixed.map(key => "/" + key).join(", ") };
         return { resolutionInput: { effectiveGoal: input, ...args } };
       }
-      const { evidenceStrategy, taskIntent, ...methods } = args;
+      const { evidenceStrategy, taskIntent, effectiveGoal: _goal, ...methods } = args;
       const strategy = evidence.safeParse(evidenceStrategy);
       if (!strategy.success) return { feedback: FIRST_DECISION_TOOL_NAME + "/evidenceStrategy: " + strategy.error.issues[0]!.message };
       return choose(methods, strategy.data, taskIntent);

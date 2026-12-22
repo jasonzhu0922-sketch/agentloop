@@ -564,14 +564,23 @@ test("terminal delivery retains an approved file review after an unrelated Plan 
   await plans.saveAssessment(repairApproval);
   state = await states.commit({ expectedRevision: state.revision,
     state: recordCanonicalAssessment(state, repairApproval, evidence(), 9), reason: "repair_assessed" });
-  const repaired = await new StepResultCommitter(plans).commit({ runId: state.runId, plan,
+  const replacementStep = plan.steps.find(step => step.id === replacement.id)!;
+  const committer = new StepResultCommitter(plans);
+  await assert.rejects(committer.commit({ runId: state.runId, plan: { ...plan, version: 1 }, step: replacementStep, evidence: evidence() }), /running Plan step/);
+  await assert.rejects(plans.completeStep(plan.id, 1, replacement.id, "stale", evidence()), /Plan version changed/);
+  assert.equal((await plans.get(plan.id)).steps.find(step => step.id === replacement.id)?.status, "running");
+  const repaired = await committer.commit({ runId: state.runId, plan,
     step: plan.steps.find(step => step.id === replacement.id)!, evidence: evidence() });
   state = await states.commit({ expectedRevision: state.revision,
     state: recordCanonicalStepResult(state, replacement.id, { ...evidence(), publishedResult: repaired.result }, 10), reason: "repair_published" });
   assert.equal(repaired.plan.version, 2);
   assert.equal(repaired.plan.steps[0]!.evidence!.reviewSnapshot!.identity.planVersion, 1);
-  await new TerminalCommitter(plans, new RunOutcomeRepository(database), undefined, states, database)
+  await plans.saveAssessment({ ...approved, id: "later-unpublished-review", attempt: approved.attempt + 1, approved: false, assessmentMethod: "model" });
+  const reason = await new TerminalCommitter(plans, new RunOutcomeRepository(database), undefined, states, database)
     .commitCompleted(state.runId, plan.id, "Report delivered");
+  assert.equal(reason, "plan_assessed_and_completed");
+  const storedRound = await database.prepare("SELECT result_json FROM run_round_results WHERE run_id = ?").get<{ result_json: string }>(state.runId);
+  assert.equal(JSON.parse(storedRound!.result_json).steps[0].assessmentId, approved.id);
   assert.equal((await states.get(state.runId)).terminal?.status, "completed");
   assert.equal((await runs.get(state.runId))?.status, "completed");
 });

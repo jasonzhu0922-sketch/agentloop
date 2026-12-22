@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
@@ -28,7 +28,7 @@ test("provider attempt IDs survive HTTP retries into durable events and terminal
   };
   try {
     const lines: string[] = [];
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
       database,
       skills: new SkillService(database),
       workspaceRoot: workspace,

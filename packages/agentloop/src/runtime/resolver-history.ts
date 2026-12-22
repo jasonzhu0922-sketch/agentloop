@@ -1,3 +1,4 @@
+import { currentUserClauses, inheritedConstraintClauses } from "./resolver-constraints.ts";
 import type { TurnInput } from "../planning/contracts.ts";
 import type { TurnUploadCatalog } from "./turn-uploads.ts";
 import type { ResolverInputChoice } from "./resolver-control.ts";
@@ -20,9 +21,26 @@ export function historyChoices(workset: ConversationWorkingSet | undefined) {
   return { goals, results, files, workspace };
 }
 
+/** Only a failed, undecided goal can supply original instructions. A gap
+ * after it could hide a correction. Never promote a draft, reply or grant. */
+function resumableRequest(workset: ConversationWorkingSet | undefined, runId: string, candidateId: string) {
+  const run = workset?.priorRuns?.find(item => item.runId === runId);
+  if (!workset || !run?.unresolvedRequest || run.status !== "failed" || !run.input.trim()
+    || workset.resolvedIntents?.some(item => item.runId === runId || item.resolution.targetRunId === runId)
+    || workset.planCursors.some(item => item.runId === runId)
+    || workset.outcomeRelations?.some(item => item.targetRunId === runId)) return;
+  const position = run.position;
+  if (position === undefined) return;
+  const later = new Set(workset.priorRuns?.flatMap(item =>
+    item.position && item.position > position && item.position <= workset.runCount ? [item.position] : []));
+  if (later.size !== workset.runCount - position) return;
+  return { input: run.input, clauses: currentUserClauses([run.input], "r-" + candidateId + "-") };
+}
+
 export function bindHistory(workset: ConversationWorkingSet | undefined, relation: unknown,
   goalId: unknown, input: unknown, catalog: TurnUploadCatalog, directories: readonly string[],
-  texts: readonly string[], edits: readonly string[]) {
+  texts: readonly string[], editTargetsForGoal: (targetRunId: string | undefined, requestTexts: readonly string[]) => readonly string[],
+  submissionRunIds: Readonly<Record<string, readonly string[]>> = {}) {
   const { goals, results, files, workspace } = historyChoices(workset);
   const diagnostics: ReturnType<typeof planDiagnostic>[] = [];
   const issue = (expected: string, code = "HISTORY_SELECTION") => {
@@ -40,6 +58,7 @@ export function bindHistory(workset: ConversationWorkingSet | undefined, relatio
   const inputs: TurnInput[] = [];
   const workspaceIds: ResolverInputChoice[] = [], originals: ResolverInputChoice[] = [];
   const localIssues: PlanDiagnostic[] = [];
+  const coverageChecks: { index: number; slot: number; id: string; scopes: NonNullable<ResolverInputChoice["scopes"]> }[] = [];
   let groundedPrior = false;
   for (const [index, item] of (selections as ResolverInputChoice[]).entries()) {
     if (!item || typeof item !== "object" || typeof item.id !== "string" || seen.has(item.id)
@@ -70,7 +89,7 @@ export function bindHistory(workset: ConversationWorkingSet | undefined, relatio
         !scope || Object.keys(scope).some(key => key !== "kind" && key !== "quote"))))
       issue("Supply only requested whole-content operations on selected uploads.");
     if (editTargets !== undefined && (card || !Array.isArray(editTargets) || !editTargets.length ||
-        new Set(editTargets).size !== editTargets.length || editTargets.some(target => !edits.includes(target))))
+        new Set(editTargets).size !== editTargets.length))
       issue("Associate originals only with affected file deliverables.");
     const use = { ...(quote && { quote }), ...(editTargets && { editTargets }) };
     if (card) {
@@ -87,19 +106,8 @@ export function bindHistory(workset: ConversationWorkingSet | undefined, relatio
     } else if (workspace.has(id)) workspaceIds.push(item);
     else {
       if (upload) {
-        let operations: import("../planning/contracts.ts").UploadOperation[] | undefined;
-        if (Array.isArray(scopes)) {
-          const errors: PlanDiagnostic[] = [];
-          const valid = resolveUploadCoverage(scopes, [id], texts, errors);
-          if (valid) operations = valid.map(({ kind, quote }) => ({ kind, quote }));
-          else for (const error of errors) {
-            const member = Number(error.pointer.split("/").at(-1));
-            localIssues.push({ ...planDiagnosticAt(["inputs", index, "scopes", member], scopes[member], error.expected),
-              code: error.code, removable: true });
-          }
-        }
-        inputs.push({ kind: "upload", id, ...(upload.sha256 && { sha256: upload.sha256 }),
-          ...(operations && { scopes: operations }), ...use });
+        if (Array.isArray(scopes)) coverageChecks.push({ index, slot: inputs.length, id, scopes });
+        inputs.push({ kind: "upload", id, ...(upload.sha256 && { sha256: upload.sha256 }), ...use });
       } else inputs.push({ kind: "visible_directory", id, ...use });
     }
   }
@@ -109,9 +117,6 @@ export function bindHistory(workset: ConversationWorkingSet | undefined, relatio
   if ((current && (usesProduct || uploads.some(id => !ready.some(u => u.id === id && u.attachedToThisRun))) ||
        usesProduct && uploads.length) && !groundedPrior)
     issue("Quote the current user reference on the prior product when combining it with uploads, or on the earlier material overriding current attachments. Select only the requested inputs.", "INPUT_COMBINATION");
-  if (edits.length && !originals.length && originalAvailable) issue("Select the original for the file operation. A reply provides text only.", "FILE_SOURCE_REQUIRED");
-  if (originals.length > 1 && edits.some(id => !originals.some(item => item.editTargets?.includes(id))))
-    issue("Assign each file edit to its original(s) using editTargets. Leave supplemental inputs unassigned.");
   const prior = relation !== "new_goal";
   const targetRunId = !prior ? undefined : typeof goalId === "string" ? goals.get(goalId)
     : goals.size === 1 ? [...goals.values()][0] : producers.size === 1 ? [...producers][0] : undefined;
@@ -121,6 +126,30 @@ export function bindHistory(workset: ConversationWorkingSet | undefined, relatio
       remove ? "Remove the unnecessary goal selector." : "Choose the prior goal whose requirements still apply."),
       code: remove ? "UNAVAILABLE_GOAL_SELECTOR" : "HISTORY_SELECTION" });
   }
+  const goalCandidate = [...goals].find(([, id]) => id === targetRunId)?.[0];
+  const resume = relation === "continue_prior" && targetRunId && goalCandidate
+    ? resumableRequest(workset, targetRunId, goalCandidate) : undefined;
+  const requestTexts = resume ? [...texts, resume.input] : texts;
+  // A historical operation can only apply to the upload originally submitted
+  // with that request. Combining or overriding current inputs still needs current evidence.
+  for (const { index, slot, id, scopes } of coverageChecks) {
+    const errors: PlanDiagnostic[] = [];
+    const evidence = targetRunId && submissionRunIds[id]?.includes(targetRunId) ? requestTexts : texts;
+    const valid = resolveUploadCoverage(scopes, [id], evidence, errors);
+    const source = inputs[slot];
+    if (valid && source.kind === "upload") inputs[slot] = { ...source, scopes: valid.map(({ kind, quote }) => ({ kind, quote })) };
+    else for (const error of errors) {
+      const member = Number(error.pointer.split("/").at(-1));
+      localIssues.push({ ...planDiagnosticAt(["inputs", index, "scopes", member], scopes[member], error.expected),
+        code: error.code, removable: true });
+    }
+  }
+  const edits = editTargetsForGoal(targetRunId, requestTexts);
+  if (originals.some(item => Array.isArray(item.editTargets) && item.editTargets.some(target => !edits.includes(target))))
+    issue("Associate originals only with affected file deliverables.");
+  if (edits.length && !originals.length && originalAvailable) issue("Select the original for the file operation. A reply provides text only.", "FILE_SOURCE_REQUIRED");
+  if (originals.length > 1 && edits.some(id => !originals.some(item => item.editTargets?.includes(id))))
+    issue("Assign each file edit to its original(s) using editTargets. Leave supplemental inputs unassigned.");
   if (originals.length === 1 && edits.length) {
     const only = originals[0]!;
     if (only.editTargets && edits.some(id => !only.editTargets!.includes(id))) issue("Every edit requires its original.");
@@ -153,7 +182,7 @@ export function bindHistory(workset: ConversationWorkingSet | undefined, relatio
     }
     diagnostics.push(...localIssues.filter(d => !diagnostics.some(parent => d.pointer.startsWith(parent.pointer + "/"))));
   }
-  return { diagnostics, originalAvailable, targetRunId, inputs, workspaceIds };
+  return { diagnostics, originalAvailable, targetRunId, inputs, workspaceIds, goalCandidate, requestTexts, resumedRequest: resume };
 }
 
 export function resolverInputs(workset: ConversationWorkingSet | undefined, uploads: TurnUploadCatalog,
@@ -183,7 +212,7 @@ export function resolverInputs(workset: ConversationWorkingSet | undefined, uplo
 
 /** Same authorized links for initial resolution and in-flight amendments. */
 export function priorGoalView(workset: ConversationWorkingSet | undefined, uploads: TurnUploadCatalog,
-  submissionRunIds: Readonly<Record<string, readonly string[]>>, directories: readonly { id: string }[]) {
+  submissionRunIds: Readonly<Record<string, readonly string[]>>, directories: readonly { id: string }[], allowResume = false) {
   const { goals, files, results, workspace } = historyChoices(workset);
   const priorGoalCandidates = [...goals].map(([candidateId, runId]) => {
     const priorRun = workset?.priorRuns?.find((item) => item.runId === runId);
@@ -192,6 +221,7 @@ export function priorGoalView(workset: ConversationWorkingSet | undefined, uploa
     const cursor = workset?.planCursors.find((item) => item.runId === runId);
     const intent = workset?.resolvedIntents?.find((item) => item.runId === runId)?.resolution;
     const failure = workset?.failedBoundaries.find((item) => item.runId === runId);
+    const resume = allowResume && resumableRequest(workset, runId, candidateId);
     return {
       candidateId, position: priorRun?.position,
       outputs: {
@@ -204,8 +234,9 @@ export function priorGoalView(workset: ConversationWorkingSet | undefined, uploa
         deliveredCount: workset?.artifactCounts?.[runId],
       },
       ...(priorInput === undefined ? {} : { input: priorInput }),
+      ...(resume && { resumeClauses: resume.clauses }),
       ...(submitted.length ? { submittedUploadIds: submitted } : {}),
-      goal: intent?.effectiveGoal ?? cursor?.goal ?? (
+      goal: resume ? undefined : intent?.effectiveGoal ?? cursor?.goal ?? (
         workset?.activeGoal?.runId === runId ? workset.activeGoal.goal : undefined
       ) ?? priorInput,
       status: priorRun?.status ?? cursor?.status ?? (
@@ -230,7 +261,7 @@ export function priorGoalView(workset: ConversationWorkingSet | undefined, uploa
           requestedFiles: intent.taskIntent?.deliverables.filter(item => item.surface === "workspace_artifact")
             .map(({ purpose, kind, format, expectedArtifactCount }) => ({ kind, format, purpose, expectedArtifactCount })),
           evidenceStrategy: intent.evidenceStrategy,
-          userConstraints: intent.userConstraints,
+          inheritedConstraintClauses: inheritedConstraintClauses(candidateId, intent.userConstraints),
           ...(intent.temporalScope === undefined ? {} : { temporalScope: intent.temporalScope }),
           ...(intent.pendingTemporalRequirements === undefined ? {} : { pendingTemporalRequirements: intent.pendingTemporalRequirements }),
           temporalRoles: intent.temporalRoles,

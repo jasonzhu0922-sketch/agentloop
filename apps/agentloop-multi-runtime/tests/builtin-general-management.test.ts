@@ -1,5 +1,5 @@
 import { PlanningRuntime } from "../../../packages/agentloop/dist/planning/goal-execution.js";
-import { HOST_WORK_POLICY } from "@zhujun/agentloop";
+import { RESOLVER_ONLY_TEST_POLICY } from "../../../packages/agentloop/tests/fixtures/resolver-only-policy.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -153,7 +153,7 @@ test("Agent details save MCP selection for the real legacy Host, preserve old Ru
     const loaded = await load();
     runtime = await createAgentRuntime({ runtimeId: "general-01", catalogue: hostDb, state: runtimePersistence(hostDb), namespace: "builtin-test",
       workspaceRoot: join(root, "workspace"), archiveRoot: join(root, "archive"), skillOptions: { skillDirectories: [] }, platformTools: loaded.tools,
-      runOptions: { modelFactory: () => model, modelKeys: ["fixture"], promptLayout: "stable-prefix-v1" }, workPolicy: HOST_WORK_POLICY, maxConcurrentRuns: 2, attachmentToken: token, resourceImporter: () => ({ importForRun: async () => [] }) });
+      runOptions: { modelFactory: () => model, modelKeys: ["fixture"], promptLayout: "stable-prefix-v1" }, workPolicy: RESOLVER_ONLY_TEST_POLICY, maxConcurrentRuns: 2, attachmentToken: token, resourceImporter: () => ({ importForRun: async () => [] }) });
     hostServer = createRuntimeHostHttpServer(runtime.host, { dispatchToken: token }); const endpoint = await listen(hostServer);
     await store.seedRuntimes([{ id: "general-01", endpoint, profile: "general", capabilities: [], maxConcurrentRuns: 2, activeRunCount: 0, status: "ready" }]);
     await store.heartbeat({ runtimeId: "general-01", status: "ready", activeRunCount: 0, queuedRunCount: 0, observedAt: Date.now() });

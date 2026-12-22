@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { AppDatabase } from "../src/storage/database.ts";
@@ -9,7 +9,8 @@ import { RunService } from "../src/runtime/run-service.ts";
 import { PlanRepository } from "../src/planning/plan-repository.ts";
 import { RunRepository } from "../src/storage/repositories/run-repository.ts";
 import { CanonicalRunStateRepository } from "../src/runtime/canonical-run-state-repository.ts";
-import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
+import { amendCanonicalIntent, createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
+import { RuntimeActionRepository, reviewGoal } from "../src/runtime/runtime-action-repository.ts";
 import { understandTask } from "../src/runtime/task-intent.ts";
 import { AutoApprovedStepAssessor } from "../src/planning/assessor.ts";
 import type { StepAssessmentInput } from "../src/planning/contracts.ts";
@@ -22,7 +23,7 @@ function resolverCall() {
     id: "resolve", name: "resolve_conversation_turn", arguments: {
       mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
       evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-      taskIntent: { deliverables: [], operation: "analysis" },
+      taskIntent: { fileRequests: [], operation: "analysis" },
     },
   };
 }
@@ -57,7 +58,7 @@ test("new Runs independently review the result without delegating publication", 
   const database = new AppDatabase(":memory:");
   try {
     let assessmentCalls = 0;
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), compiledPlan: planner(),
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), compiledPlan: planner(),
       modelFactory: () => model(() => { assessmentCalls += 1; }) });
     const run = await runs.executeConversation("owner", goal);
     assert.equal(run.status, "completed");
@@ -89,7 +90,7 @@ test(assessmentMode + " runs the application validator without the review adapte
   const database = new AppDatabase(":memory:");
   try {
     let assessmentCalls = 0;
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, assessmentMode, database, skills: new SkillService(database), compiledPlan: planner(),
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, assessmentMode, database, skills: new SkillService(database), compiledPlan: planner(),
       assessorFactory: () => ({ assess: async input => { assessmentCalls += 1; return approvingTestAssessor().assess(input); } }),
       modelFactory: () => model(() => { throw new Error("injected assessor owns this test"); }) });
     const run = await runs.executeConversation("owner", goal);
@@ -116,7 +117,7 @@ test("automatic publication never contacts the reviewer", async () => {
   const database = new AppDatabase(":memory:");
   try {
     let calls = 0;
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, assessmentMode: "auto_approve", database, skills: new SkillService(database), compiledPlan: planner(),
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, assessmentMode: "auto_approve", database, skills: new SkillService(database), compiledPlan: planner(),
       modelFactory: () => model(() => { calls++; }) });
     const run = await runs.executeConversation("owner", goal);
     assert.equal(run.status, "completed");
@@ -131,7 +132,7 @@ for (const scenario of ["retain", "revise", "malformed", "unavailable"] as const
     let reviews = 0, executions = 0;
     const adapter = model(() => {});
     try {
-      const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), compiledPlan: planner(),
+      const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), compiledPlan: planner(),
         modelFactory: () => ({ ...adapter, complete: async (request) => {
           if (request.phase === "assessment") {
             reviews++;
@@ -183,4 +184,64 @@ test("a persisted legacy Run cannot acquire automatic approval during an upgrade
   } finally {
     await database.close();
   }
+});
+
+test("an applied method amendment does not change the formal review goal", () => {
+  const understanding = understandTask({ objective: goal });
+  const initial = createCanonicalRunState({ runId: "method-change", userInput: goal, understanding, now: 1 });
+  const amended = amendCanonicalIntent(initial, {
+    messageId: "switch-method", seq: 1, text: "Use the backup source.", explanation: "Method change",
+    understanding, requiredToolSourceIds: ["backup"],
+  }, 2);
+  assert.equal(reviewGoal(amended), reviewGoal(initial));
+});
+
+test("review budgets survive a replacement and a reopened database, and only a changed target starts a new scope", async t => {
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const directory = await mkdtemp(join(tmpdir(), "review-budget-"));
+  const path = join(directory, "run.sqlite");
+  let database = new AppDatabase(path);
+  t.after(async () => { await database.close(); await rm(directory, { recursive: true, force: true }); });
+  const deliverables = ["a", "b"].map(targetId => ({ targetId, purpose: targetId, expectedArtifactCount: 1,
+    action: "create" as const, kind: "document" as const, format: "txt", surface: "workspace_artifact" as const }));
+  const understanding = (items = deliverables) => understandTask({ objective: goal, resolvedTaskIntent: {
+    schema: "agentloop.conversationTaskIntent/v1", operation: "create_artifact", requiresExecution: true, deliverables: items,
+  } });
+  const step = (stepId: string) => ({ stepId, targetIds: ["a", "b"], status: "running" as const, evidenceRefs: [], updatedAt: 1 });
+  const initial = { ...createCanonicalRunState({ runId: "review-budget", userInput: goal, understanding: understanding(), now: 1 }),
+    steps: { original: step("original") } };
+  await new RunRepository(database).insertRun({ id: initial.runId, ownerUserId: "owner", allowDangerousTools: false, input: goal, createdAt: 1 });
+  await new CanonicalRunStateRepository(database).create(initial);
+  let actions = new RuntimeActionRepository(database);
+  const first = (await actions.reviewBudget(initial, "original", { candidate: "draft", basis: "version1" })).request!;
+  assert.deepEqual(first.targetIds, ["a", "b"]);
+  const dispatch = (stepId: string, request: typeof first, findings: any[] = []) => actions.execute({
+    runId: initial.runId, stepId, kind: "assessment", deadlineMs: 1000, metadata: { reviewRequest: request }, reviewReceipt: () => findings,
+  }, async () => undefined);
+  await dispatch("original", first, [{ location: "a", observation: "Check value", evidence: "receipt", suggestion: "Recheck" }]);
+  const amended = { ...amendCanonicalIntent(initial, { messageId: "method", seq: 1, text: "Use the backup.",
+    explanation: "Method only", understanding: understanding() }), steps: { replacement: step("replacement") } };
+  await new CanonicalRunStateRepository(database).commit({ expectedRevision: initial.revision, state: amended, reason: "method replacement" });
+  await database.close();
+  database = new AppDatabase(path);
+  actions = new RuntimeActionRepository(database);
+  const current = await new CanonicalRunStateRepository(database).get(initial.runId);
+  assert.deepEqual((await actions.reviewBudget(current, "replacement")).priorAdviceBases, ["version1"]);
+  for (const proposed of [
+    { candidate: "new draft", basis: "version2" },
+    { candidate: "new draft", basis: "version1", followupRequested: true as const },
+    { candidate: "draft", basis: "version2", followupRequested: true as const },
+  ]) assert.equal((await actions.reviewBudget(current, "replacement", proposed)).request, undefined);
+  const followup = (await actions.reviewBudget(current, "replacement", { candidate: "new draft", basis: "version2", followupRequested: true })).request!;
+  assert.equal(followup.attempt, 2);
+  await dispatch("replacement", followup);
+  assert.equal((await actions.reviewBudget(current, "replacement", { candidate: "third", basis: "version3", followupRequested: true })).request, undefined);
+  const recommended = amendCanonicalIntent(current, { messageId: "advice", seq: 2, text: "Keep both files.",
+    explanation: "Encoding preference only", understanding: understanding([{ ...deliverables[0]!, recommendedFormat: "csv" }, deliverables[1]!]) });
+  assert.equal((await actions.reviewBudget(recommended, "replacement", { candidate: "same targets", basis: "version3" })).request, undefined);
+  const changed = amendCanonicalIntent(current, { messageId: "change-a", seq: 2, text: "Use CSV for a.",
+    explanation: "Change a only", understanding: understanding([{ ...deliverables[0]!, format: "csv" }, deliverables[1]!]) });
+  assert.deepEqual((await actions.reviewBudget(changed, "replacement", { candidate: "new a", basis: "version3" })).request?.targetIds, ["a"]);
 });

@@ -1,6 +1,7 @@
+import { userRequestQuote } from "./runtime-test-helpers.ts";
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -21,14 +22,14 @@ import { seedDirectory, paths, goal } from "./fixtures/registered-directory.ts";
 
 test("file encoding determines a physical family without weakening specialized checks", () => {
   for (const [format, kind] of [["zip", "generic_file"], ["epub", "generic_file"], ["xlsx", "spreadsheet"], ["pdf", "document"], ["py", "code"]]) {
-    const result = resolveTaskIntent({ deliverables: [{ format, purpose: goal }] }, "execute", goal);
+    const result = resolveTaskIntent({ fileRequests: [{ format, purpose: goal }] }, "execute", goal);
     assert.equal(result.intent?.deliverables[0]?.kind, kind);
     assert.equal(artifactMatchesExpectedTarget({ path: "a." + format }, kind, format), true);
   }
   assert.equal(artifactMatchesExpectedTarget({ path: "a.xlsx" }, "generic_file", "xlsx"), false);
   assert.equal(artifactMatchesExpectedTarget({ path: "a.txt" }, "generic_file", "zip"), false);
   for (const kind of ["code", "document"]) {
-    const result = resolveTaskIntent({ deliverables: [{ kind, format: "zip", purpose: goal }] }, "execute", goal);
+    const result = resolveTaskIntent({ fileRequests: [{ kind, format: "zip", purpose: goal }] }, "execute", goal);
     assert.equal(result.intent?.deliverables[0]?.kind, "generic_file");
     assert.equal(result.intent?.deliverables[0]?.format, "zip");
   }
@@ -62,7 +63,7 @@ test("6ccb7915 repairs independent fields together and delivers the exact six re
   const duplicated = (await duplicate.generateAsync({ type: "nodebuffer" })).toString("latin1").replaceAll("b.txt","a.txt");
   assert.throws(() => verifyZipDelivery(Buffer.from(duplicated,"latin1")), /duplicate/);
   let attempts = 0, verified = 0, executed = false;
-  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, workspaceRoot, artifactArchiveStore, skills: new SkillService(database),
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, workspaceRoot, artifactArchiveStore, skills: new SkillService(database),
     stepCandidateControl: true, assessmentMode: "advisory",
     compiledPlan: () => ({ plan: async task => {
       assert.equal(task.canonicalState.intent.turnResolution?.inputs.filter(i => i.kind === "prior_artifact" || i.kind === "workspace_file")?.[0]?.directoryVersion, group.reference.directoryVersion);
@@ -82,9 +83,9 @@ test("6ccb7915 repairs independent fields together and delivers the exact six re
           effectiveGoal: "将已有自驾规划 Skill 目录打包为 zip 供下载", evidenceStrategy: "none", requiredCapabilityReferences: [],
           taskIntent: {}, scopeChanges: [{ dimension: "definition", sourceQuote: goal }] });
         const schema = JSON.stringify(request.tools.find(tool => tool.name === "submit_conversation_turn_correction")?.inputSchema);
-        for (const path of ["/taskIntent/deliverables", "/targetGoalCandidateId", "/inputs", "directory_candidate_1"]) assert.ok(schema.includes(path), path);
+        for (const path of ["/taskIntent/fileRequests", "/targetGoalCandidateId", "/inputs", "directory_candidate_1"]) assert.ok(schema.includes(path), path);
         return call("submit_conversation_turn_correction", { edits: [
-          { pointer: "/taskIntent/deliverables", value: [{ format: "zip", purpose: goal }] },
+          { pointer: "/taskIntent/fileRequests", value: [{ format: "zip", purpose: goal, requestQuote: userRequestQuote(request) }] },
           { pointer: "/inputs", value: [{ id: "directory_candidate_1" }] },
         ] });
       }

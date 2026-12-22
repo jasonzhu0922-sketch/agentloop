@@ -59,9 +59,6 @@ export interface ExecutionGuardResult {
   readonly state: ExecutionCircuitState;
   readonly reason: string;
   readonly summary: ExecutionFailureSummary;
-  readonly requireStrategyChange: boolean;
-  readonly shouldReview: boolean;
-  readonly shouldRecover: boolean;
   readonly operationFingerprint: string;
   readonly failureFamilyFingerprint: string;
   readonly failureClass: ExecutionFailureClass;
@@ -316,7 +313,7 @@ export class ExecutionFailureGuard {
       // Any non-quarantined operation may probe the open circuit once. A probe
       // that fails returns to OPEN; only verified material progress closes it.
       const next = { ...scope, state: "half_open" as const, halfOpenOperationFingerprint: fingerprint };
-      this.scopes.set(scopeKey, next);
+      // Preview only. The committed outcome advances this budget once.
       return this.result(next, call, "continue", "A different operation is allowed as a bounded HALF_OPEN probe.", fingerprint, family, "unknown", false);
     }
     return this.result(scope, call, "continue", "Execution path is within the current failure budget.", fingerprint, family, "unknown", false);
@@ -420,7 +417,7 @@ export class ExecutionFailureGuard {
   }
 
   private result(scope: ExecutionFailureScopeState, call: ExecutionGuardCall, decision: ExecutionGuardDecision, reason: string, fingerprint: string, family: string, failureClass: ExecutionFailureClass, materialProgress: boolean): ExecutionGuardResult {
-    return { decision, state: scope.state, reason, summary: summarize(scope), requireStrategyChange: decision === "require_strategy_change", shouldReview: decision === "review_stalled_work" || decision === "block_repeated_operation", shouldRecover: decision === "review_stalled_work", operationFingerprint: fingerprint, failureFamilyFingerprint: family, failureClass, materialProgress };
+    return { decision, state: scope.state, reason, summary: summarize(scope), operationFingerprint: fingerprint, failureFamilyFingerprint: family, failureClass, materialProgress };
   }
 }
 

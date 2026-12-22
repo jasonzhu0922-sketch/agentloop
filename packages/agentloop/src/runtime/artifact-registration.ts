@@ -124,11 +124,6 @@ export class ArtifactRegistrationService {
           // Path/content identity is scoped to the originating Run, never just a digest.
           const existing = (await this.list(input.owner, owner.id)).filter(item => item.registration.sourceRunId === run.id
             && item.path === artifact.path);
-          if (input.expectedVersions && existing.some(item => item.sha256 !== artifact.sha256)) {
-            throw conflict("An earlier version is already registered. Select the intended version explicitly.", {
-              code: "artifact_registration_version_conflict", path: artifact.path,
-            });
-          }
           const prior = existing.find(item => item.sha256 === artifact.sha256);
           const descriptor = prior ?? { ...artifact, runId: owner.id };
           if (!prior) await this.state.records.insert("registered_artifacts", {

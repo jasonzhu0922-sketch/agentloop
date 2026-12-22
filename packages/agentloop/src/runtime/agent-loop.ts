@@ -93,13 +93,12 @@ import {
   firstHumanLoopControlSignal,
 } from "./runtime-control-signal.ts";
 import { WorkProductContext, type WorkProductContextOptions } from "./work-product-context.ts";
-import { createDeliveryBindingTool } from "../tools/delivery-binding-tool.ts";
 import { resolveCandidateDeliveries, candidateDeliveryGap } from "./candidate-deliveries.ts";
 import { deliveryTargetSelectionIds } from "./delivery-target-selection.ts";
 import { isDeliveryProducer, type WorkProductDeliveryTarget } from "./work-product-semantics.ts";
 import type { CanonicalRunState } from "./canonical-run-state.ts";
 import {
-  deriveCurrentDecisionView, deliveryTargetView,
+  deriveCurrentDecisionView,
   projectCurrentDecisionView,
   type CurrentDecisionContext,
   type CurrentDecisionWorkProductFacts,
@@ -117,6 +116,8 @@ export interface AgentLoopOptions {
   readonly readOriginalText?: import("../tools/tool-registry.ts").ToolExecutionContext["readOriginalText"];
   /** Validated answer projection of an admitted first decision, without a new native tool call. */
   readonly firstCandidate?: ModelResponse;
+  /** Persisted first advice for the same admitted goal, after a Step change or host reopen. */
+  readonly priorReviewAdviceBases?: readonly string[];
   readonly workTransition?: WorkTransitionControl;
   /** Kernel control outlet; text candidates remain compatible. */
   readonly stepCandidateControl?: boolean;
@@ -188,7 +189,9 @@ export interface AgentLoopOptions {
   /** Source-backed facts and delivery require Agent synthesis within their owned scope. */
   readonly requireStructuredCandidateSynthesis?: boolean;
   /** Durable rejection decisions for this same Step, restored on recovery. */
-  readonly initialCandidateRejections?: readonly { readonly output: string; readonly feedback: string; readonly decisionBasisDigest?: string; readonly observationBasisDigest?: string }[];
+  readonly initialCandidateRejections?: readonly { readonly output: string; readonly feedback: string; readonly observationBasisDigest?: string }[];
+  /** Run-scoped ledger projection. Each key encodes the condition that permits a retry. */
+  readonly initialNoProgressBases?: readonly string[];
   readonly convergencePrompt?: string;
   readonly convergenceMaxOutputTokens?: number;
   readonly shouldConvergeAfterToolStep?: (
@@ -201,12 +204,6 @@ export interface AgentLoopOptions {
   /** Complete canonical target scope, independent of file observation tracking. */
   readonly deliveryTargets?: readonly import("./canonical-run-state.ts").CanonicalDeliveryTarget[];
   readonly stepExecutionStrategy?: StepExecutionStrategy;
-  /**
-   * A modify-artifact leaf may replace only a path it has already read
-   * successfully in this Run. This is Runtime-owned call canonicalization,
-   * not a relaxed default for the general file-writing Tool.
-   */
-  readonly artifactWritePolicy?: "overwrite_observed_existing";
   /** Stage 3: current-leaf visibility only; no assessment/recovery policy change. */
   readonly workProductContext?: WorkProductContextOptions;
   /** Persist Runtime-validated current target/version bindings through the canonical writer. */
@@ -284,13 +281,6 @@ interface ToolOutcome {
   readonly executionGuard?: ExecutionGuardResult;
   readonly recoverableReadError?: boolean;
   readonly diagnostics?: Readonly<Record<string, unknown>>;
-}
-
-interface ToolCallNormalization {
-  readonly call: ModelToolCall;
-  readonly path: string;
-  readonly originalMode: "create";
-  readonly effectiveMode: "overwrite";
 }
 
 interface AutomaticArtifactAcceptanceCall {
@@ -513,50 +503,6 @@ async function emitCommittedEvidenceFacts(
   });
 }
 
-function normalizeObservedArtifactWriteCall(input: {
-  readonly call: ModelToolCall;
-  readonly policy: AgentLoopOptions["artifactWritePolicy"];
-  readonly messages: readonly ModelMessage[];
-  readonly toolEvidence: readonly AgentLoopToolEvidence[];
-}): ToolCallNormalization | undefined {
-  if (input.policy !== "overwrite_observed_existing" || input.call.name !== "computer_write_file") return undefined;
-  if (input.call.arguments === null || typeof input.call.arguments !== "object" || Array.isArray(input.call.arguments)) return undefined;
-  const argumentsRecord = input.call.arguments as Record<string, unknown>;
-  const path = argumentsRecord.path;
-  // Do not change an explicit legacy mode: its mixed/invalid semantics belong
-  // to the normal Tool validator. An omitted mode is equivalent to create.
-  if (typeof path !== "string" || path.trim().length === 0 || argumentsRecord.overwrite !== undefined) return undefined;
-  if (argumentsRecord.mode !== undefined && argumentsRecord.mode !== "create") return undefined;
-  if (!wasSuccessfullyReadInCurrentRun(path, input.messages, input.toolEvidence)) return undefined;
-  return {
-    call: { ...input.call, arguments: { ...argumentsRecord, mode: "overwrite" } },
-    path,
-    originalMode: "create",
-    effectiveMode: "overwrite",
-  };
-}
-
-function wasSuccessfullyReadInCurrentRun(
-  path: string,
-  messages: readonly ModelMessage[],
-  toolEvidence: readonly AgentLoopToolEvidence[],
-): boolean {
-  const successfulReadCallIds = new Set(toolEvidence
-    .filter((item) => item.toolName === "computer_read_file" && !item.isError)
-    .map((item) => item.toolCallId));
-  if (successfulReadCallIds.size === 0) return false;
-  return messages.some((message) => message.role === "assistant" && (message.toolCalls ?? []).some((call) =>
-    call.name === "computer_read_file"
-    && successfulReadCallIds.has(call.id)
-    && isToolCallForPath(call, path)
-  ));
-}
-
-function isToolCallForPath(call: ModelToolCall, path: string): boolean {
-  if (call.arguments === null || typeof call.arguments !== "object" || Array.isArray(call.arguments)) return false;
-  return (call.arguments as Record<string, unknown>).path === path;
-}
-
 const CONVERGENCE_PROMPT = [
   "<runtime_convergence>",
   "Prepare a completion candidate for the current Plan step within the remaining step budget.",
@@ -657,14 +603,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   }
   let lastDomainContextProjection: import("./domain-context.ts").DomainContextProjection | undefined;
   const model = options.model;
-  const workProducts = options.workProductContext === undefined ? undefined : new WorkProductContext(options.runId, options.workProductContext);
-  if (workProducts !== undefined && (options.workProductContext?.deliveryTargets?.length ?? 0) > 0) {
-    options = { ...options,
-      tools: options.tools.withTools([createDeliveryBindingTool(workProducts, options.grant)]),
-      grant: { ...options.grant, allowedToolNames: new Set([...options.grant.allowedToolNames, "bind_delivery_target"]),
-        ...(options.grant.directToolNames === undefined ? {} : { directToolNames: new Set([...options.grant.directToolNames, "bind_delivery_target"]) }) },
-    };
-  }
+  const workProducts = options.workProductContext === undefined ? undefined : new WorkProductContext(options.runId, { ...options.workProductContext,
+    candidateOwnsSelection: options.candidateDeliveryProtocol === "artifact-ref-v1" });
   let currentToolScopeTelemetry: Readonly<Record<string, unknown>> = { coverage: "unknown" };
   const materializeCurrentTools = (extra: NonNullable<Parameters<ToolRegistry["materialize"]>[1]> = {}) => {
     const context = options.currentDecisionContext?.();
@@ -755,16 +695,20 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   let transitionControl = options.workTransition;
   let reviewed: { output: string; attempt: number; basis: string; toolCount: number } | undefined;
   let followupRequested = false;
+  let followupSubmitted = false;
   let rejectedCandidateAssessments = 0;
   let rejectedUnassessableCandidates = 0;
   let safeContextRewriteRequired = false;
   const protectedRuntimeContexts: import("./contracts.ts").RuntimeContextSnapshot[] = [];
   let rejectedCandidateIdentity: string | undefined;
   let rejectedEvidenceBasis: string | undefined;
-  // User-output and control choices share the same no-progress test. Only
-  // candidate rejections are currently reconstructed across Step restarts.
-  const rejectedDecisions = new Set((options.initialCandidateRejections ?? [])
-    .flatMap(item => item.decisionBasisDigest ? [item.decisionBasisDigest] : []));
+  // Candidate and control rejection bases are restored from the same Run events.
+  const rejectedDecisions = new Set(options.initialNoProgressBases);
+  const recordRejectedBasis = (basis: string): boolean => {
+    const repeated = rejectedDecisions.has(basis);
+    rejectedDecisions.add(basis);
+    return repeated;
+  };
   let evidenceProgressBoundary: CandidateCompletionEvaluation["failedBoundary"];
   let evidenceProgressFeedback: string | undefined;
   let pendingCandidateRepairDirective: string | undefined;
@@ -847,16 +791,36 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   };
   let candidateDeliveryBindings: RuntimeDeliveryCandidate["deliveryBindings"];
   const restoredDeliverySelection = [...(options.initialWorkProductEvents ?? [])].reverse()
-    .find(event => event.type === "assistant.committed");
-  if (options.candidateDeliveryProtocol === "artifact-ref-v1" && restoredDeliverySelection?.data.candidateDeliveries !== undefined && workProducts) {
-    candidateDeliveryBindings = resolveCandidateDeliveries(workProducts.derive().observations,
-      options.workProductContext?.deliveryTargets ?? [], restoredDeliverySelection.data.candidateDeliveries);
+    .find(event => event.type === "assistant.committed"
+      && (Array.isArray(event.data.candidateDeliveryBindings) || event.data.candidateDeliveries !== undefined));
+  if (options.candidateDeliveryProtocol === "artifact-ref-v1" && workProducts) {
+    const saved = restoredDeliverySelection?.data;
+    if (Array.isArray(saved?.candidateDeliveryBindings)) {
+      candidateDeliveryBindings = saved.candidateDeliveryBindings as NonNullable<RuntimeDeliveryCandidate["deliveryBindings"]>;
+    } else if (saved?.candidateDeliveries !== undefined) {
+      // Previously committed candidates only stored the selected handles.
+      candidateDeliveryBindings = resolveCandidateDeliveries(workProducts.derive().observations,
+        options.workProductContext?.deliveryTargets ?? [], saved.candidateDeliveries);
+    }
   }
+  // Keep successful choices across partial submissions and observation turns.
+  // A later producer can supersede its own target. A stale or unavailable
+  // registration cannot confer authority through a previous selection.
+  const inheritedDeliveryBindings = (facts: CurrentDecisionWorkProductFacts) => {
+    const derived = facts.semantics.deliveryTargets ?? [];
+    if (!candidateDeliveryBindings) return derived;
+    const retained = candidateDeliveryBindings.filter(binding =>
+      binding.declarationId.startsWith("candidate:") && !derived.some(item => item.targetId === binding.targetId)
+      && facts.observations.observations.some(observation => observation.source.toolName === "register_artifacts"
+        && observation.source.toolCallId === binding.registrationToolCallId && observation.operationStatus === "succeeded"
+        && observation.path === binding.path && observation.sha256 === binding.sha256 && observation.bytes === binding.bytes));
+    return [...derived, ...retained];
+  };
   const buildDeliveryCandidate = (
     input: Omit<Parameters<typeof buildRuntimeDeliveryCandidate>[0], "expectedArtifactKind" | "expectedArtifactFormat" | "deliveryTargets" | "artifactBindings" | "artifactTargets">,
   ): RuntimeDeliveryCandidate => {
-    const semanticBindings = workProducts?.derive().semantics.deliveryTargets ?? [];
-    const bindings = candidateDeliveryBindings ?? semanticBindings;
+    const facts = workProducts?.derive();
+    const bindings = facts ? inheritedDeliveryBindings(facts) : [];
     const currentContext = options.currentDecisionContext?.();
     const artifactTargets = canonicalArtifactTargetsForCandidate(
       currentContext?.canonicalState,
@@ -867,7 +831,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       ...input,
       deliveryTargets: options.deliveryTargets ?? [],
       artifactBindings: bindings,
-      ...(workProducts === undefined ? {} : { artifactObservations: workProducts.derive().observations }),
+      ...(facts === undefined ? {} : { artifactObservations: facts.observations }),
       artifactTargets,
       ...(options.progressPolicy?.expectedArtifactKind === undefined
         ? {}
@@ -1018,34 +982,44 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       "Resume repair of the rejected candidate using the restored canonical evidence. Do not redeliver the rejected source projection.",
     ));
   }
+  const rejectCompletionGap = (feedback: string, noProgressBasis: string): CandidateCompletionEvaluation & { noProgressBasis: string } => {
+    latestCandidateRejectionFeedback = feedback;
+    return { approved: false, feedback, noProgressBasis, requiresEvidenceProgress: true,
+      evidenceProgressBlocked: recordRejectedBasis(noProgressBasis) };
+  };
   const evaluateCandidate = async (
     step: number,
     context: CandidateCompletionContext,
-  ): Promise<CandidateCompletionEvaluation & { decisionBasisDigest?: string }> => {
+  ): Promise<CandidateCompletionEvaluation & { noProgressBasis?: string }> => {
     const observedFacts = await workProducts?.deriveForDecision();
     const workProductFacts = context.deliveryCandidate?.deliveryBindings === undefined || observedFacts === undefined ? observedFacts
       : { ...observedFacts, semantics: { ...observedFacts.semantics, deliveryTargets: context.deliveryCandidate.deliveryBindings } };
     const decisionContext = options.currentDecisionContext?.();
     const selection = options.candidateDeliveryProtocol === "artifact-ref-v1";
+    let fileDeliveryGap: CandidateCompletionContext["fileDeliveryGap"];
     if (workProductFacts && context.deliveryCandidate && (selection || decisionContext)) {
       const targets = options.workProductContext?.deliveryTargets ?? [];
       const claims = context.deliveryCandidate.deliveryClaims;
       const gap = candidateDeliveryGap(selection ? targets : targets.filter(target =>
         claims.some(claim => claim.targetId === (target.deliveryTargetId ?? target.targetId))),
         context.deliveryCandidate, workProductFacts.semantics.deliveryTargets ?? [], workProductFacts.observations, selection);
-      if (gap) {
-        const unchanged = rejectedDecisions.has(gap.basis);
-        rejectedDecisions.add(gap.basis);
-        latestCandidateRejectionFeedback = gap.feedback;
-        return { approved: false, feedback: gap.feedback, evidenceProgressBlocked: unchanged, decisionBasisDigest: gap.basis };
-      }
+      if (gap) fileDeliveryGap = {
+        basis: observationHash(["delivery_gap", gap.basis]), feedback: gap.feedback,
+        ...(decisionContext === undefined ? {} : { failedBoundary: {
+          stepId: decisionContext.stepId, missingEvidenceKinds: ["artifact_path"],
+          violatedSkillRequirements: [], reusableEvidenceRefs: [], suggestedRepairShape: "repair_leaf",
+          repairPrerequisite: "new_observation",
+          unmetCriteria: gap.targetIds.map(targetId => ({ criterionId: `delivery_target:${targetId}`, targetId,
+            status: "unverified", rationale: "The candidate lacks a complete registered file selection.", evidenceRefs: [] })),
+        } }),
+      };
     }
     const fullDecisionView = deriveCurrentDecisionView({ artifactRegistrationAvailable: options.tools.getTool("register_artifacts") !== undefined && options.grant.allowedToolNames.has("register_artifacts"),
       runId: options.runId,
       resultBindings: options.runtimeContext?.resultBindings,
       ...(decisionContext === undefined ? {} : { context: decisionContext }),
       stepSemanticFrame: options.stepSemanticFrame,
-      evidence: deriveRuntimeStepEvidenceState({ policy: options.progressPolicy, evidence: context.toolEvidence, deliveryTargets: deliveryTargetView(workProductFacts) }),
+      evidence: deriveRuntimeStepEvidenceState({ policy: options.progressPolicy, evidence: context.toolEvidence }),
       toolEvidence: context.toolEvidence,
       ...(workProductFacts === undefined ? {} : { workProducts: workProductFacts }),
     });
@@ -1075,6 +1049,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       [binding.observedByToolCallId, ...(binding.registrationToolCallId ? [binding.registrationToolCallId] : [])]));
     const assessmentContext: CandidateCompletionContext = {
       ...context,
+      ...(fileDeliveryGap === undefined ? {} : { fileDeliveryGap }),
       projectedToolEvidence: contextAssembler.selectAssessmentEvidence(context.toolEvidence, requiredToolCallIds),
       decisionBasisDigest,
       observationBasisDigest: candidateObservationBasis(context.toolEvidence, workProductFacts?.semantics.deliveryTargets),
@@ -1110,9 +1085,16 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         ...(evidenceProgressBoundary === undefined ? {} : { failedBoundary: evidenceProgressBoundary }),
       };
     }
-    if (options.evaluateCandidate === undefined) return { approved: true, feedback: "" };
-    const assessed = await options.evaluateCandidate(assessmentContext);
+    const assessed: CandidateCompletionEvaluation = options.evaluateCandidate === undefined ? { approved: true, feedback: "" } : await options.evaluateCandidate(assessmentContext);
+    if (fileDeliveryGap && (assessed.approved || assessed.advice || assessed.completionGapBasis === fileDeliveryGap.basis)) {
+      return { ...rejectCompletionGap(assessed.approved || assessed.advice ? fileDeliveryGap.feedback : assessed.feedback, fileDeliveryGap.basis),
+        failedBoundary: assessed.failedBoundary ?? fileDeliveryGap.failedBoundary };
+    }
+    followupSubmitted ||= followupRequested;
     followupRequested = false;
+    if (!assessed.approved && assessed.completionGapBasis !== undefined) {
+      return rejectCompletionGap(assessed.feedback, assessed.completionGapBasis);
+    }
     if (reviewed) {
       await emit({ type: "review.considered", data: { step, attempt: reviewed.attempt,
         disposition: context.output === reviewed.output ? "retained" : "revised" } });
@@ -1299,16 +1281,15 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     readonly rejectionDirective: string;
     readonly repairCheckpoint?: ArtifactRepairCheckpoint;
   }): Promise<AgentLoopResult | undefined> => {
+    const deliveryCandidate = buildDeliveryCandidate({
+      output: input.output, stepSemanticFrame: input.stepSemanticFrame, toolEvidence,
+      sourceToolCallIds: input.projectedToolEvidence.map(item => item.toolCallId),
+    });
     const evaluation = await evaluateCandidate(input.step, {
       ...(input.reviewSnapshot === undefined ? {} : { reviewSnapshot: input.reviewSnapshot }),
       output: input.output,
       stepSemanticFrame: input.stepSemanticFrame,
-      deliveryCandidate: buildDeliveryCandidate({
-        output: input.output,
-        stepSemanticFrame: input.stepSemanticFrame,
-        toolEvidence,
-        sourceToolCallIds: input.projectedToolEvidence.map((item) => item.toolCallId),
-      }),
+      deliveryCandidate,
       messages,
       modelSteps: input.step,
       toolEvidence,
@@ -1323,19 +1304,14 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       type: evaluation.approved ? "candidate.approved" : "candidate.rejected",
       data: { step: input.step, output: input.output, feedback: evaluation.feedback,
         approvalPolicy: evaluation.approvalPolicy, assessmentMethod: evaluation.assessmentMethod, skillQaPerformed: evaluation.skillQaPerformed,
-        ...(evaluation.decisionBasisDigest && { decisionBasisDigest: evaluation.decisionBasisDigest }),
+        ...(evaluation.noProgressBasis && { noProgressBasis: evaluation.noProgressBasis }),
         ...(rejectedEvidenceBasis === undefined ? {} : { observationBasisDigest: rejectedEvidenceBasis }) },
     });
     if (evaluation.approved) {
       await emit({ type: "loop.completed", data: { step: input.step, output: input.output } });
       return {
         output: input.output,
-        deliveryCandidate: buildDeliveryCandidate({
-          output: input.output,
-          stepSemanticFrame: input.stepSemanticFrame,
-          toolEvidence,
-          sourceToolCallIds: input.projectedToolEvidence.map((item) => item.toolCallId),
-        }),
+        deliveryCandidate,
         messages,
         steps: input.step,
         toolEvidence,
@@ -1397,7 +1373,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     const facts = await workProducts?.deriveForDecision();
     const view = deriveCurrentDecisionView({ artifactRegistrationAvailable: options.tools.getTool("register_artifacts") !== undefined && options.grant.allowedToolNames.has("register_artifacts"), runId: options.runId, context: current,
       resultBindings: options.runtimeContext?.resultBindings, stepSemanticFrame: options.stepSemanticFrame,
-      evidence: deriveRuntimeStepEvidenceState({ policy: options.progressPolicy, evidence: toolEvidence, deliveryTargets: deliveryTargetView(facts) }), toolEvidence,
+      evidence: deriveRuntimeStepEvidenceState({ policy: options.progressPolicy, evidence: toolEvidence }), toolEvidence,
       ...(facts === undefined ? {} : { workProducts: facts }) });
     contextAssembler.setCurrentDecisionView(view);
     await contextAssembler.refreshDecisionWorkingSet(messages, materializeCurrentTools( { skillActivations: skillActivations() }).definitions);
@@ -1430,7 +1406,9 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       toolEvidence,
       modelSteps: step,
     });
-    throw new AppError("STEP_NOT_COMPLETED", "Execution stopped making progress; Runtime recovery must resolve the recorded boundary.", 422, {
+    throw new AppError("STEP_NOT_COMPLETED", failedBoundary.suggestedRepairShape === "fail"
+      ? "Execution repeated the same observation and did not complete the remaining work."
+      : "Execution could not complete the remaining work. The failure boundary is recorded.", 422, {
       reason, origin: "execution_diagnostic", repairExhausted: true, reviewSnapshot: snapshot, failedBoundary,
     });
   };
@@ -1590,15 +1568,22 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     throwIfAborted(options.signal);
     if (step === 1) await prepareSelectedSkill(step);
     const hardLimit = currentLimit();
+    const grantFinalConvergenceGrace = async () => {
+      if (step !== hardLimit || grantedFinalConvergenceGraceSteps !== 0) return;
+      grantedFinalConvergenceGraceSteps = 1;
+      await emit({ type: "loop.final_convergence_grace_granted", data: { step, reason: requestedConvergenceReason,
+        finalConvergenceGraceSteps: grantedFinalConvergenceGraceSteps, hardLimit: currentLimit() } });
+    };
     // Completion preparation is a strategy, not a second authorization
     // boundary. Prefer it only after receipt-backed obligations are met. A
     // caller-specific heuristic (for example, a complete source extraction)
     // may say that exploration is no longer useful, but it cannot bypass a
     // still-missing hard evidence kind.
-    const workProductFacts = await workProducts?.deriveForDecision();
+    const observedProducts = await workProducts?.deriveForDecision();
+    const workProductFacts = !observedProducts || !candidateDeliveryBindings ? observedProducts :
+      { ...observedProducts, semantics: { ...observedProducts.semantics, deliveryTargets: inheritedDeliveryBindings(observedProducts) } };
     const stepEvidenceState = deriveRuntimeStepEvidenceState({
       policy: options.progressPolicy, evidence: toolEvidence,
-      deliveryTargets: deliveryTargetView(workProductFacts),
     });
     const decisionContext = options.currentDecisionContext?.();
     const currentDecisionView = deriveCurrentDecisionView({ artifactRegistrationAvailable: options.tools.getTool("register_artifacts") !== undefined && options.grant.allowedToolNames.has("register_artifacts"),
@@ -1706,19 +1691,23 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     // fresh authorized snapshot, and preparation remains tied to that snapshot.
     const reusedArtifactChecks: { identity: ArtifactAcceptanceIdentity; sourceToolCallId: string }[] = [];
     let readAdmission: ReturnType<ContextAssembler["createReadAdmission"]>;
-    const acceptanceConfiguration = (artifactPath?: string, profileId?: string) => {
+    const artifactRequirements = (artifactPath?: string) => {
       const facts = workProducts?.derive();
       const current = artifactPath === undefined ? undefined : facts?.observations.objects.find(object => object.path === artifactPath);
       const currentVersion = current?.versions.find(version => version.id === current.currentVersionId);
       const bindings = facts?.semantics.deliveryTargets?.filter(binding => artifactPath === undefined
         || (binding.path === artifactPath && binding.sha256 === currentVersion?.sha256)) ?? [];
       const boundTargetIds = new Set(bindings.flatMap(binding => [binding.targetId, binding.deliveryTargetId]));
-      const requiredChecks = options.grant.evaluationContract?.requirements.filter(requirement => {
-        const target = options.grant.evaluationContract!.targets.find(target => target.id === requirement.targetId);
+      const contract = options.grant.evaluationContract;
+      return contract?.requirements.filter(requirement => {
+        const target = contract.targets.find(target => target.id === requirement.targetId);
         return target !== undefined && (boundTargetIds.has(target.id) || boundTargetIds.has(target.deliveryTargetId ?? target.id));
-      }).filter(requirement => requirement.criterion.blocking !== false
+      }) ?? [];
+    };
+    const acceptanceConfiguration = (artifactPath?: string, profileId?: string) => {
+      const requiredChecks = artifactRequirements(artifactPath).filter(requirement => requirement.criterion.blocking !== false
         && (requirement.method !== "model_judged" || requirement.criterion.checksRequired === true)
-      ).flatMap(requirement => requirement.checks) ?? [];
+      ).flatMap(requirement => requirement.checks);
       return {
         evaluationContract: options.grant.evaluationContract?.digest,
         capabilities: options.tools.getTool("verify_artifact_acceptance")?.artifactVerification?.filter(capability =>
@@ -1779,28 +1768,6 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         },
       };
     };
-    const normalizeToolCall = async (call: ModelToolCall): Promise<ModelToolCall> => {
-      const normalization = normalizeObservedArtifactWriteCall({
-        call,
-        policy: options.artifactWritePolicy,
-        messages,
-        toolEvidence,
-      });
-      if (normalization === undefined) return call;
-      await emit({
-        type: "tool.arguments.normalized",
-        data: {
-          step,
-          toolCallId: call.id,
-          toolName: call.name,
-          path: normalization.path,
-          originalMode: normalization.originalMode,
-          effectiveMode: normalization.effectiveMode,
-          reason: "modify_artifact_overwrite_observed_existing",
-        },
-      });
-      return normalization.call;
-    };
     // Materialization supplies current candidates in registry order. Keep
     // surviving prior tools first only after adding the current controls.
     // Recommendations belong to the dynamic step frame, never wire order.
@@ -1816,9 +1783,12 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     const firstCandidate = step === 1 && options.firstCandidate?.toolCalls.length === 0
       && options.firstCandidate.finishReason === "stop" && options.firstCandidate.content.trim()
       ? options.firstCandidate : undefined;
-    const candidateControlOffered = options.stepCandidateControl === true || !!reviewed || !!firstCandidate;
+    const currentReviewBasis = candidateObservationBasis(toolEvidence, workProductFacts?.semantics.deliveryTargets);
+    const canRequestFollowup = reviewed !== undefined ? reviewed.attempt === 1 && reviewed.basis !== currentReviewBasis
+      : !followupSubmitted && options.priorReviewAdviceBases?.some(basis => basis !== currentReviewBasis) === true;
+    const candidateControlOffered = options.stepCandidateControl === true || candidateArtifactSelectionsEnabled
+      || !!reviewed || !!firstCandidate || canRequestFollowup;
     const canKeep = reviewed !== undefined && reviewed.toolCount === toolEvidence.length;
-    const canRequestFollowup = reviewed?.attempt === 1 && reviewed.basis !== candidateObservationBasis(toolEvidence, workProductFacts?.semantics.deliveryTargets);
     const transport = () => {
       const definitions = grantedMaterialized.definitions;
       return options.contextPolicy?.executionHistoryProjection === "canonical" || !definitions.length
@@ -1839,14 +1809,14 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       const candidates = candidateControlOffered
       ? [...definitions, { name: "submit_step_candidate", description: "Submit the current user-facing result or truthful incomplete status for Assessment. Use this control alone, without other tool calls or _agentloopContext. It does not execute effects or approve completion.",
         inputSchema: { type: "object", additionalProperties: false, required: ["output"], properties: { output: { type: "string", minLength: 1,
-          description: candidateArtifactSelectionsEnabled ? "User-facing result and material caveats. Select admitted files in deliveries."
+          description: candidateArtifactSelectionsEnabled ? "User-facing result and material caveats. Use deliveries only for unresolved file selections."
             : candidateDeliveriesEnabled && candidateArtifactTargets.length === 0
               ? "Complete requested conversation result and material caveats, including the requested structured content. This step has no admitted file delivery targets; a filename or registration summary alone does not replace the answer."
               : "Complete user-facing result and material caveats, naming registered files when this step delivers files." },
           ...(canRequestFollowup ? { requestFollowupReview: { type: "boolean",
             description: "Request the single remaining review only for a material correction based on new evidence." } } : {}),
           ...(candidateArtifactSelectionsEnabled ? { deliveries: { type: "array", maxItems: 64,
-            description: "Map each admitted file target to registered artifactRef handles. Reuse the existing files; Runtime resolves their identities. Include every instance of a file collection. Conversation targets are delivered in output. This selection does not approve content.",
+            description: "Select registered artifactRefs only for unresolved file targets. Runtime inherits existing file bindings. Include every instance of a selected file collection. Conversation targets are delivered in output. This selection does not approve content.",
             items: { type: "object", additionalProperties: false, required: ["targetId", "artifactRefs"], properties: {
               targetId: { type: "string", enum: candidateArtifactTargetIds, minLength: 1, maxLength: 128 }, artifactRefs: { type: "array", minItems: 1, maxItems: 64, items: { type: "string", minLength: 1, maxLength: 256 } },
             } } } } : {}),
@@ -2011,6 +1981,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     // Action and Result path as an explicit model check. It does not request
     // convergence or turn a write receipt into a semantic completion signal.
     const verifyAvailableArtifacts = async (): Promise<boolean> => {
+      if (!grantedMaterialized.definitions.some(tool => tool.name === "verify_artifact_acceptance")) return false;
       let performed = false;
       // No authoring occurs inside this batch. Check each presented path once,
       // including tools whose historical receipts lack an immutable hash.
@@ -2022,35 +1993,31 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
           resultBindings: options.runtimeContext?.resultBindings,
           context: options.currentDecisionContext?.(),
           stepSemanticFrame: options.stepSemanticFrame,
-          evidence: deriveRuntimeStepEvidenceState({ policy: options.progressPolicy, evidence: toolEvidence, deliveryTargets: deliveryTargetView(facts) }),
+          evidence: deriveRuntimeStepEvidenceState({ policy: options.progressPolicy, evidence: toolEvidence }),
           toolEvidence,
           ...(facts === undefined ? {} : { workProducts: facts }),
         });
         if (view.candidateReadiness.blockedBy.some((reason) =>
           reason === "unread_results" || reason === "pending_computation" || reason === "recovery_decision")) break;
-        const registeredPaths = view.workProducts.deliveryTargets.filter(binding =>
-          acceptanceConfiguration(binding.path).requiredChecks.every(check => ["artifact_path", "artifact_non_empty", "artifact_integrity", "artifact_readable"].includes(check))
-          && !(options.grant.evaluationContract?.requirements.some(requirement => {
-            const target = options.grant.evaluationContract!.targets.find(target => target.id === requirement.targetId);
-            return target && [target.id, target.deliveryTargetId].includes(binding.deliveryTargetId)
-              && requirement.checks.some(check => !["artifact_path", "artifact_non_empty", "artifact_integrity", "artifact_readable"].includes(check));
-          }))
-          && toolEvidence.some(item => !item.isError && item.toolName === "register_artifacts"
-            && runtimeEvidenceRecordsFromToolResult(item.result).some(record => record.schema === "agentloop.artifactRegistration/v1"
-              && Array.isArray(record.artifacts) && record.artifacts.some(value => {
-                const artifact = value as { path?: string; sha256?: string; bytes?: number };
-                return artifact.path === binding.path && artifact.sha256 === binding.sha256 && artifact.bytes === binding.bytes;
-              })))).map(binding => binding.path);
+        const hasBoundArtifact = view.workProducts.deliveryTargets.some(binding => binding.versionId.length > 0);
+        const declaredCheckMissing = view.evidence !== undefined && requiresArtifactCheck(view.evidence, hasBoundArtifact);
+        const targetsToCheck = view.workProducts.deliveryTargets.filter(binding => {
+          if (!binding.versionId) return false;
+          const hasAdditionalCheck = artifactRequirements(binding.path).some(requirement => requirement.checks.some(check =>
+            !["artifact_path", "artifact_non_empty", "artifact_integrity", "artifact_readable"].includes(check)));
+          // A current registration already records the basic file facts.
+          return hasAdditionalCheck || declaredCheckMissing && !binding.registeredArtifactRef;
+        });
         const automaticAcceptance = automaticArtifactAcceptanceCall({
           stepEvidenceState: view.evidence,
           convergenceOnly: false,
           availableToolNames: grantedMaterialized.definitions.map((tool) => tool.name),
           attemptedArtifactKeys: automaticArtifactAcceptanceAttempts,
-          checkedPaths: new Set([...checkedPaths, ...registeredPaths]),
+          checkedPaths,
           configurationKey: acceptanceDigest(acceptanceConfiguration()),
           alreadyAccepted: path => acceptedArtifactCheck(committedDecisionEvents, acceptanceIdentity({ artifactPath: path }),
             workProducts?.derive().observations ?? acceptanceObservations(options.runId, committedDecisionEvents)) !== undefined,
-          ...(!artifactDeliveryTargetsEnabled ? {} : { currentTargetBindings: view.workProducts.deliveryTargets.filter(binding => binding.versionId.length > 0) }),
+          ...(artifactDeliveryTargetsEnabled ? { currentTargetBindings: targetsToCheck } : {}),
         });
         if (automaticAcceptance === undefined) break;
         checkedPaths.add(automaticAcceptance.artifactPath);
@@ -2063,7 +2030,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
             toolCallId: automaticAcceptance.call.id,
             artifactPath: automaticAcceptance.artifactPath,
             ...(automaticAcceptance.profileId === undefined ? {} : { profileId: automaticAcceptance.profileId }),
-            reason: "deliverable_available_missing_artifact_acceptance",
+            reason: "declared_artifact_check",
           },
         });
         const prepared = (() => {
@@ -2134,33 +2101,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
               { reason: "repeated_prepare_rejection", repairExhausted: true, attempts, prerequisite: outcome.content });
           }
         }
-        const provisionalEvidence = toolEvidenceFromOutcome(outcome, options.progressPolicy, options.tools.operationNameOf(outcome.call.name));
-        const guardResult = outcome.executionGuard ?? (options.signal?.aborted === true || outcome.failurePhase === "runtime" ? undefined : executionFailureGuard.observe({
-          ...executionGuardCall(outcome.call, outcome.content),
-          invocationStatus: outcome.invocationStatus,
-          failurePhase: outcome.failurePhase,
-          operationStatus: outcome.operationStatus,
-          exitCode: outcome.exitCode,
-          result: outcome.content,
-          ...(outcome.resultRef === undefined ? {} : { resultRef: outcome.resultRef.resultId }),
-          recoverableRead: outcome.recoverableReadError,
-          userCancelled: false,
-          materialProgress: materialProgressFromToolEvidence(provisionalEvidence, toolEvidence),
-        }));
-        await emitExecutionGuardObservation(emit, step, outcome, guardResult);
-        const evidence = toolEvidenceFromOutcome(outcome, options.progressPolicy, options.tools.operationNameOf(outcome.call.name), guardResult);
-        toolEvidence.push(evidence);
-        await emitCommittedEvidenceFacts(emit, step, evidence, toolEvidence);
         messages.push({ role: "assistant", content: "", toolCalls: [automaticAcceptance.call] });
-        messages.push({
-          role: "tool",
-          toolCallId: automaticAcceptance.call.id,
-          name: automaticAcceptance.call.name,
-          content: outcome.content,
-          ...(outcome.toolReceipt ? { toolReceipt: outcome.toolReceipt } : {}),
-          ...(outcome.runtimeObservation === undefined ? {} : { runtimeObservation: outcome.runtimeObservation }),
-          isError: outcome.isError,
-        });
+        const { evidence } = await recordOutcome(outcome, step, true, currentDecisionView.identity);
         await emit({
           type: "runtime.artifact_acceptance.completed",
           data: {
@@ -2194,7 +2136,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       const acceptanceView = deriveCurrentDecisionView({ artifactRegistrationAvailable: options.tools.getTool("register_artifacts") !== undefined && options.grant.allowedToolNames.has("register_artifacts"),
         runId: options.runId, resultBindings: options.runtimeContext?.resultBindings,
         context: options.currentDecisionContext?.(), stepSemanticFrame: options.stepSemanticFrame,
-        evidence: deriveRuntimeStepEvidenceState({ policy: options.progressPolicy, evidence: toolEvidence, deliveryTargets: deliveryTargetView(facts) }),
+        evidence: deriveRuntimeStepEvidenceState({ policy: options.progressPolicy, evidence: toolEvidence }),
         toolEvidence, ...(facts === undefined ? {} : { workProducts: facts }),
       });
       if (candidate !== undefined && options.evaluateCandidate !== undefined
@@ -2278,7 +2220,6 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         signal: options.signal,
         grant: options.grant,
         prepare: prepareForModelStep,
-        normalizeToolCall,
         maxToolResultCharacters,
         maxParallelToolCalls,
         actionTracker: options.actionTracker,
@@ -2440,19 +2381,17 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         if (!(error instanceof AppError) || error.details?.semanticReviewStopped || ["CANCELLED", "STEER_PENDING", "ROUND_BUDGET_EXHAUSTED"].includes(error.code)
           || error.code === "CONFLICT" && error.details?.workTransitionStage === "basis") throw error;
         if (transitionControl && error.details?.inputRetained) transitionControl = { ...transitionControl, reviewUpload: false };
-        await emit({ type: "work.transition.rejected", data: { step, code: error.code, reason: error.message.slice(0, 2000) } });
         const { missingSkillIds, missingCapabilityIds } = error.details ?? {};
-        if (error.code === "TOOL_POLICY_DENIED" && (missingSkillIds || missingCapabilityIds)) {
-          const identity = observationHash({ control: WORK_TRANSITION_TOOL.name, work: requestTransitionBasis,
+        const noProgressBasis = error.code === "TOOL_POLICY_DENIED" && (missingSkillIds || missingCapabilityIds)
+          ? observationHash({ control: WORK_TRANSITION_TOOL.name, scope: options.deliveryTargets?.map(target => target.targetId).sort(),
             skills: Array.isArray(missingSkillIds) ? [...missingSkillIds].sort() : [],
-            capabilities: Array.isArray(missingCapabilityIds) ? [...missingCapabilityIds].sort() : [],
-            basis: candidateObservationBasis(toolEvidence, workProductFacts?.semantics.deliveryTargets) });
-          if (rejectedDecisions.has(identity)) {
-            const completion = await reviewStalledWork(step, "repeated_method_denial");
-            if (completion) return completion;
-            continue;
-          }
-          rejectedDecisions.add(identity);
+            capabilities: Array.isArray(missingCapabilityIds) ? [...missingCapabilityIds].sort() : [] })
+          : typeof error.details?.revisionBasis === "string" ? error.details.revisionBasis : undefined;
+        await emit({ type: "work.transition.rejected", data: { step, code: error.code, reason: error.message.slice(0, 2000), noProgressBasis } });
+        if (noProgressBasis && recordRejectedBasis(noProgressBasis)) {
+          const completion = await reviewStalledWork(step, "repeated_method_denial");
+          if (completion) return completion;
+          continue;
         }
         contextAssembler.setRuntimeDirective(`Work transition was not applied: ${error.message}. Correct the selection or continue current authorized work. No effects in this batch executed.`);
         continue;
@@ -2468,7 +2407,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       response = { ...response, content: reviewed.output, toolCalls: [], finishReason: "stop" };
     }
     const candidateControls = candidateControlOffered ? response.toolCalls.filter(call => call.name === "submit_step_candidate") : [];
-    let submittedDeliveries: unknown;
+    let submittedBindings: RuntimeDeliveryCandidate["deliveryBindings"];
     if (candidateControls.length) {
       const args = candidateControls[0]!.arguments as Record<string, unknown> | null;
       let valid = Boolean(response.finishReason !== "length" && response.toolCalls.length === 1 && args && typeof args.output === "string"
@@ -2493,29 +2432,36 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
             throw new AppError("BAD_REQUEST", "This step has no admitted file delivery targets. Omit /deliveries and put the complete requested result in /output; a file registration or filename alone does not deliver a conversation answer.", 422);
           }
           if (!workProducts) throw new AppError("BAD_REQUEST", "This step has no admitted artifact targets", 422);
-          resolvedBindings = resolveCandidateDeliveries(workProducts.derive().observations, candidateArtifactTargets, args!.deliveries);
+          const facts = workProducts.derive();
+          const previous = inheritedDeliveryBindings(facts);
+          // Only the owner can correct an earlier discretionary selection.
+          // A submitted target replaces its own whole set; omitted targets carry.
+          const updated = new Set(Array.isArray(args!.deliveries) ? args!.deliveries.map(item => item?.targetId) : []);
+          const retained = previous.filter(binding => !binding.declarationId.startsWith("candidate:")
+            || !updated.has(binding.targetId) && !updated.has(binding.deliveryTargetId));
+          resolvedBindings = resolveCandidateDeliveries(facts.observations, candidateArtifactTargets, args!.deliveries, retained);
         } catch (error) { valid = false; diagnostic = (error as Error).message; }
       }
+      const noProgressBasis = valid ? undefined : observationHash({ control: "submit_step_candidate",
+        diagnostic, scope: options.deliveryTargets?.map(target => target.targetId).sort(),
+        basis: candidateObservationBasis(toolEvidence, workProductFacts?.semantics.deliveryTargets) });
       await emit({ type: valid ? "candidate.submitted" : "candidate.control_rejected", data: {
-        step, toolCallIds: response.toolCalls.map(call => call.id), protocol: candidateDeliveriesEnabled ? "agentloop.stepCandidate/v2" : "agentloop.stepCandidate/v1",
+        step, noProgressBasis, toolCallIds: response.toolCalls.map(call => call.id), protocol: candidateDeliveriesEnabled ? "agentloop.stepCandidate/v2" : "agentloop.stepCandidate/v1",
         ...(valid ? { output: args!.output, ...(args!.deliveries === undefined ? {} : { deliveries: args!.deliveries }) } : { reason: diagnostic }),
       } });
       if (!valid) {
-        const identity = observationHash({ diagnostic, basis: candidateObservationBasis(toolEvidence, workProductFacts?.semantics.deliveryTargets) });
         await stopRepeatedAssessmentWithoutNewEvidence({ step, output: "", evaluation: {
-          approved: false, feedback: diagnostic, evidenceProgressBlocked: rejectedDecisions.has(identity),
+          approved: false, feedback: diagnostic, evidenceProgressBlocked: recordRejectedBasis(noProgressBasis!),
         } });
-        rejectedDecisions.add(identity);
         setCandidateRepairDirective(diagnostic);
         continue;
       }
       candidateDeliveryBindings = resolvedBindings ?? candidateDeliveryBindings;
       followupRequested = canRequestFollowup && args!.requestFollowupReview === true;
-      submittedDeliveries = args!.deliveries;
+      submittedBindings = candidateDeliveryBindings;
       response = { ...response, content: args!.output as string, toolCalls: [], finishReason: "stop" };
     }
-    // Selections belong to a candidate, not to later authoring effects.
-    if (response.toolCalls.length) candidateDeliveryBindings = undefined;
+    // New observations may invalidate a binding. A tool request by itself cannot.
     const citedContextReferences = new Set(decisionContextEvidenceReferences(response.toolCalls, [...contextTransport.names]));
     const executionHistoryBasis: import("./execution-history-projection.ts").ExecutionHistoryBasis = {
       contextArgumentTools: [...contextTransport.names],
@@ -2554,7 +2500,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         finishReason: response.finishReason,
         toolCalls: response.toolCalls,
         executionHistoryBasis,
-        ...(submittedDeliveries === undefined ? {} : { candidateDeliveries: submittedDeliveries }),
+        ...(submittedBindings === undefined ? {} : { candidateDeliveryBindings: submittedBindings }),
         ...(response.finishReason === "length"
           ? { providerReplayableToolCallIds: replayableToolCalls.map((call) => call.id) }
           : {}),
@@ -2688,14 +2634,12 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         );
       }
       await verifyAvailableArtifacts();
+      const deliveryCandidate = buildDeliveryCandidate({ output: response.content,
+        stepSemanticFrame: options.stepSemanticFrame, toolEvidence });
       const evaluation = await evaluateCandidate(step, {
         output: response.content,
         stepSemanticFrame: options.stepSemanticFrame,
-        deliveryCandidate: buildDeliveryCandidate({
-          output: response.content,
-          stepSemanticFrame: options.stepSemanticFrame,
-          toolEvidence,
-        }),
+        deliveryCandidate,
         messages,
         modelSteps: step,
         toolEvidence,
@@ -2710,18 +2654,14 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         type: evaluation.approved ? "candidate.approved" : "candidate.rejected",
         data: { step, output: response.content, feedback: evaluation.feedback,
           approvalPolicy: evaluation.approvalPolicy, assessmentMethod: evaluation.assessmentMethod, skillQaPerformed: evaluation.skillQaPerformed,
-          ...(evaluation.decisionBasisDigest && { decisionBasisDigest: evaluation.decisionBasisDigest }),
+          ...(evaluation.noProgressBasis && { noProgressBasis: evaluation.noProgressBasis }),
           ...(rejectedEvidenceBasis === undefined ? {} : { observationBasisDigest: rejectedEvidenceBasis }) },
       });
       if (evaluation.approved) {
         await emit({ type: "loop.completed", data: { step, output: response.content } });
         return {
           output: response.content,
-          deliveryCandidate: buildDeliveryCandidate({
-            output: response.content,
-            stepSemanticFrame: options.stepSemanticFrame,
-            toolEvidence,
-          }),
+          deliveryCandidate,
           messages,
           steps: step,
           toolEvidence,
@@ -2851,7 +2791,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         }
         admittedToolCalls.set(call.name, admittedCalls + 1);
         try {
-          const normalizedCall = await normalizeToolCall(call);
+          const normalizedCall = call;
           const guard = guardBeforeExecute(normalizedCall);
           if (guard.decision !== "continue") {
             await emit({
@@ -2986,7 +2926,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         const tool = options.tools.getTool(name);
         return !!work && !!tool && (name === seed?.call.name || isBaseOperation(tool) || work.executionBinding.resolvedToolNames.includes(name))
           && options.grant.allowedToolNames.has(name) && options.grant.directToolNames?.has(name) !== false
-          && !latestExecutionGuardResults.some(g => g.shouldReview || g.requireStrategyChange)
+          && !latestExecutionGuardResults.some(g => g.decision !== "continue")
           && materializeForStep().definitions.some(tool => tool.name === name);
       };
       const remaining = (name: string) => (toolCallLimits.get(name) ?? Infinity)
@@ -3025,8 +2965,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       // candidate interface or whether the reply also contains conversation text.
       if (workProducts && current()
           && supportsPinnedRegistration(options.tools.getTool(name)) && remaining(name) > 0
-          && !options.initialToolCallUsage?.some(item => item.toolName === name)
-          && !latestExecutionGuardResults.some(g => g.shouldReview || g.requireStrategyChange)
+          && !latestExecutionGuardResults.some(g => g.decision !== "continue")
           && latestToolEvidence.some(item => item.resultRef && !item.isError)) {
         await options.checkpoint?.();
         throwIfAborted(options.signal);
@@ -3053,7 +2992,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       const view = deriveCurrentDecisionView({ artifactRegistrationAvailable: options.tools.getTool("register_artifacts") !== undefined && options.grant.allowedToolNames.has("register_artifacts"),
         runId: options.runId, context: options.currentDecisionContext?.(), resultBindings: options.runtimeContext?.resultBindings,
         stepSemanticFrame: options.stepSemanticFrame,
-        evidence: deriveRuntimeStepEvidenceState({ policy: options.progressPolicy, evidence: toolEvidence, deliveryTargets: deliveryTargetView(facts) }), toolEvidence,
+        evidence: deriveRuntimeStepEvidenceState({ policy: options.progressPolicy, evidence: toolEvidence }), toolEvidence,
         ...(facts === undefined ? {} : { workProducts: facts }),
       });
       const repeated = reusedArtifactChecks.find(check => duplicateAcceptanceSteps.has(acceptanceDigest(check.identity)));
@@ -3126,17 +3065,12 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       },
     });
 
-    if (requestTransitionBasis && options.workTransition?.afterCommit && !rejectedProviderToolCalls.length
-        && response.finishReason !== "length" && !latestExecutionGuardResults.some(g => g.shouldReview || g.requireStrategyChange)
-        && await options.workTransition.afterCommit({ basis: requestTransitionBasis, messages, toolEvidence, modelSteps: step }, latestToolEvidence)) {
-      return { output: "", workTransitionApplied: true, messages, toolEvidence, steps: step,
-        activatedSkillNames: [...activatedSkillNames] };
-    }
+
 
     // Earlier successful input reads must not suppress a later guard decision.
     const batchProgress = !(seed && outcomes.length > 1) && latestToolEvidence.some(item => materialProgressFromToolEvidence(item, toolEvidence.slice(0, toolEvidence.length - latestToolEvidence.length)));
-    const guardReview = batchProgress ? undefined : latestExecutionGuardResults.find(result => result.shouldReview);
-    const guardStrategyChange = batchProgress ? undefined : latestExecutionGuardResults.find(result => result.requireStrategyChange);
+    const guardReview = batchProgress ? undefined : latestExecutionGuardResults.find(result => result.decision === "review_stalled_work" || result.decision === "block_repeated_operation");
+    const guardStrategyChange = batchProgress ? undefined : latestExecutionGuardResults.find(result => result.decision === "require_strategy_change");
     if (guardReview !== undefined || guardStrategyChange !== undefined) {
       const selected = guardReview ?? guardStrategyChange!;
       if (guardReview !== undefined) {
@@ -3218,10 +3152,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       if (pendingStructuredObservationSynthesisDirective) contextAssembler.setRuntimeDirective(pendingStructuredObservationSynthesisDirective);
     }
 
-    // A formal Skill slot is an explicit publication boundary. Verify its
-    // committed current file set through the existing independent acceptance
-    // path before asking the model for another decision. This is not semantic
-    // completion: authoring and Assessment remain available afterward.
+    // A formal Skill output can satisfy the current inputs for a declared
+    // check. Dispatch only checks still due for the committed output set.
     if (latestToolEvidence.some(evidence => {
       if (evidence.isError || evidence.operationStatus !== "succeeded") return false;
       try {
@@ -3417,14 +3349,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       });
     }
 
-    // A just-produced deliverable can be accepted inside the same model-step
-    // budget. Re-enter the loop at the same step number so the Runtime-owned
-    // verifier is dispatched before any further model request.
-    const evidenceStateBeforeCandidate = deriveRuntimeStepEvidenceState({
-      policy: options.progressPolicy, evidence: toolEvidence,
-      deliveryTargets: artifactDeliveryTargetsEnabled && toolEvidence.some(item => item.toolName === "register_artifacts" && !item.isError)
-        ? deliveryTargetView(workProducts?.derive()) : undefined,
-    });
+    const evidenceStateBeforeCandidate = deriveRuntimeStepEvidenceState({ policy: options.progressPolicy, evidence: toolEvidence });
     const pendingComputation = evidenceStateBeforeCandidate?.pendingComputation;
     if (pendingComputation === undefined || pendingComputation.toolCallId !== stepEvidenceState?.pendingComputation?.toolCallId) {
       computationRewriteTurns = 0;
@@ -3559,18 +3484,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
             .filter((schema): schema is string => schema !== undefined))],
         },
       });
-      if (step === hardLimit && grantedFinalConvergenceGraceSteps === 0) {
-        grantedFinalConvergenceGraceSteps = 1;
-        await emit({
-          type: "loop.final_convergence_grace_granted",
-          data: {
-            step,
-            reason: requestedConvergenceReason,
-            finalConvergenceGraceSteps: grantedFinalConvergenceGraceSteps,
-            hardLimit: currentLimit(),
-          },
-        });
-      }
+      await grantFinalConvergenceGrace();
       continue;
     }
 
@@ -3640,18 +3554,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
           latestSourceAcquisition: sourceAcquisitionMetrics(latestToolEvidence),
         },
       });
-      if (step === hardLimit && grantedFinalConvergenceGraceSteps === 0) {
-        grantedFinalConvergenceGraceSteps = 1;
-        await emit({
-          type: "loop.final_convergence_grace_granted",
-          data: {
-            step,
-            reason: requestedConvergenceReason,
-            finalConvergenceGraceSteps: grantedFinalConvergenceGraceSteps,
-            hardLimit: currentLimit(),
-          },
-        });
-      }
+      await grantFinalConvergenceGrace();
     }
     if (!convergenceQueued) {
       contextAssembler.setRuntimeDirective([executionFeedbackDirective({
@@ -4277,7 +4180,6 @@ interface StreamingDispatchContext {
   readonly signal: AbortSignal | undefined;
   readonly grant: CapabilityGrant;
   readonly prepare: (call: ModelToolCall) => PreparedToolCall;
-  readonly normalizeToolCall: (call: ModelToolCall) => Promise<ModelToolCall>;
   readonly maxToolResultCharacters: number;
   readonly maxParallelToolCalls: number;
   readonly actionTracker: AgentLoopOptions["actionTracker"];
@@ -4350,7 +4252,7 @@ async function completeWithStreamingAndDispatch(
     const prepared = preparationTail.then(async (): Promise<PreparedEntry> => {
       let entry: PreparedEntry;
       try {
-        const normalizedCall = await context.normalizeToolCall(call);
+        const normalizedCall = call;
         const guard = context.beforeExecute?.(normalizedCall);
         if (guard !== undefined && guard.decision !== "continue") {
           await context.emit({

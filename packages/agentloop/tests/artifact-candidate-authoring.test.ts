@@ -97,25 +97,29 @@ test("same-leaf recovery restores explicit versioned selection; replacement leav
   assert.notEqual(bound.identity.decisionBasisDigest, unbound.identity.decisionBasisDigest);
   const replacement = selectRecoveryExchanges({ userInput: target.purpose, transcripts: [transcript], toolCallIds: new Set(["draft"]) });
   assert.equal("workProductEvents" in replacement, false);
-  let restoredChecks = 0;
-  await runAgentLoop({ runId: "run", grant, systemPrompt: "Finish the restored report", input: target.purpose,
-    initialWorkProductEvents: transcript.workProductEvents, initialToolEvidence: transcript.toolEvidence,
-    workProductContext: contextOptions, maxSteps: 2,
-    model: { limits: { contextWindowTokens: 100000, maxOutputTokens: 16384 }, complete: async () => stop() },
-    tools: new ToolRegistry([{ capabilities: builtinToolCapabilities("artifact_acceptance"),  name: "verify_artifact_acceptance", description: "Check restored bytes", inputSchema: { type: "object" },
-      executionMode: "parallel", replaySafe: true, parse: value => value, execute: async () => {
-        restoredChecks++;
-        return { schema: "agentloop.artifactAcceptance/v1", artifact: { path: "forecast.html", bytes: 2000, sha256: "1".repeat(64) },
-          verdict: "accepted", evidenceKinds: { satisfied: ["artifact_acceptance"], caveated: [], failed: [] } };
-      } }]),
-    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_acceptance"], [{ id: target.targetId, purpose: target.purpose, kind: target.kind, format: target.format, terminalRequired: true }]),
-    evaluateCandidate: async candidate => {
-      assert.equal(restoredChecks, 1);
-      assert.ok(candidate.toolEvidence.some(item => item.toolName === "verify_artifact_acceptance"));
-      return { approved: true, feedback: "" };
-    },
-  });
-  assert.equal(restoredChecks, 1);
+  for (const declared of [false, true]) {
+    let restoredChecks = 0;
+    await runAgentLoop({ runId: "run", grant, systemPrompt: "Finish the restored report", input: target.purpose,
+      initialWorkProductEvents: transcript.workProductEvents, initialToolEvidence: transcript.toolEvidence,
+      workProductContext: contextOptions, maxSteps: 2,
+      model: { limits: { contextWindowTokens: 100000, maxOutputTokens: 16384 }, complete: async () => stop() },
+      tools: new ToolRegistry([{ capabilities: builtinToolCapabilities("artifact_acceptance"), name: "verify_artifact_acceptance",
+        description: "Check restored bytes", inputSchema: { type: "object" },
+        executionMode: "parallel", replaySafe: true, parse: value => value, execute: async () => {
+          restoredChecks++;
+          return { schema: "agentloop.artifactAcceptance/v1", artifact: { path: "forecast.html", bytes: 2000, sha256: "1".repeat(64) },
+            verdict: "accepted", evidenceKinds: { satisfied: ["artifact_acceptance"], caveated: [], failed: [] } };
+        } }]),
+      progressPolicy: artifactProgressPolicyForTest(declared ? ["artifact_path", "artifact_acceptance"] : ["artifact_path"],
+        [{ id: target.targetId, purpose: target.purpose, kind: target.kind, format: target.format, terminalRequired: true }]),
+      evaluateCandidate: async candidate => {
+        assert.equal(restoredChecks, declared ? 1 : 0);
+        assert.equal(candidate.toolEvidence.some(item => item.toolName === "verify_artifact_acceptance"), declared);
+        return { approved: true, feedback: "" };
+      },
+    });
+    assert.equal(restoredChecks, declared ? 1 : 0);
+  }
   // A write without a fresh selection invalidates the old versioned declaration.
   restored.capture({ type: "tool.completed", data: { toolCallId: "changed", toolName: "computer_write_file", operationStatus: "succeeded", result: JSON.stringify(receipt(2, false)) } });
   assert.deepEqual(restored.derive().semantics.deliveryTargets, []);

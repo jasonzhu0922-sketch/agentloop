@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ContextAssembler } from "../src/runtime/context-assembler.ts";
@@ -201,7 +201,7 @@ test("RunService forwards reasoning capability through wrappers and supplies sel
   const database = new AppDatabase(":memory:");
   let turns = 0; let selectedResultChecked = false;
   try {
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), compiledPlan: singleStepTestPlanner, assessmentMode: "advisory",
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), compiledPlan: singleStepTestPlanner, assessmentMode: "advisory",
       tools: [{ name: "inspect", description: "Inspect a generic source", effect: "read", inputSchema: { type: "object" },
         parse: value => value, execute: async () => ({ measured: 42, unknown: "B remains unverified" }) }],
       assessorFactory: () => ({ assess: async (input, signal, emit) => {

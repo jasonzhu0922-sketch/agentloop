@@ -38,9 +38,9 @@ function fixture(operation: "transform_artifact" | "create_artifact" | "composit
 test("base operations remain in scope without implicitly selecting remote producers", () => {
   const input = fixture(), scope = executionToolScope(input);
   for (const name of ["computer_read_file", "computer_compute_table", "computer_write_file", "computer_patch_file",
-    "computer_run_command", "convert_artifact", "verify_artifact_acceptance", "read_result",
+    "computer_run_command", "convert_artifact", "read_result",
     "register_artifacts", "request_human_loop"]) assert.ok(scope.names.includes(name), name);
-  for (const name of ["websearch", "webfetch", "remote_file_producer", "arbitrary_external_operation"]) assert.ok(!scope.names.includes(name), name);
+  for (const name of ["verify_artifact_acceptance", "websearch", "webfetch", "remote_file_producer", "arbitrary_external_operation"]) assert.ok(!scope.names.includes(name), name);
   assert.equal(scope.unknownOperations, 1);
   assert.equal(scope.fullCatalogExplicit, false);
 });

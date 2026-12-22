@@ -6,7 +6,8 @@ import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { AppDatabase, RunService, SkillService, HOST_WORK_POLICY } from '@zhujun/agentloop';
+import { AppDatabase, RunService, SkillService } from '@zhujun/agentloop';
+import { RESOLVER_ONLY_TEST_POLICY } from "../../../packages/agentloop/tests/fixtures/resolver-only-policy.ts";
 import { packageReportAgent, reportAgentSourceRoot } from '../scripts/package-report-agent.ts';
 import { verifyExternalModule } from '../src/platform/module-package.ts';
 import { sandboxCommand } from '../../../packages/agentloop/dist/computer/command-sandbox.js';
@@ -161,7 +162,7 @@ test('Host knowledge stays in Resolver facts on both protocols', async t => {
     const adapter = new Model({ baseUrl: 'https://fixture.example/v1', apiKey: 'fixture-key', model: 'custom-model',
       contextWindowTokens: 128000, maxOutputTokens: 4096, promptLayout: 'history-prefix-v1', maxAttempts: 1 });
     const service = new RunService({ database: db, skills: new SkillService(db), promptLayout: 'history-prefix-v1',
-      decisions: { workPolicy: HOST_WORK_POLICY, planner: createDefaultPlanner(), resolver: createDefaultResolver(), resolverKnowledge: resolverKnowledge(knowledge) },
+      decisions: { workPolicy: RESOLVER_ONLY_TEST_POLICY, planner: createDefaultPlanner(), resolver: createDefaultResolver(), resolverKnowledge: resolverKnowledge(knowledge) },
       modelFactory: () => adapter });
     try {
       for (const revision of [1, 2]) {

@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -15,7 +15,7 @@ import { approvingTestAssessor, singleStepTestPlanner, TEST_MODEL_LIMITS } from 
 const intent = (goal: string) => ({ mode: 'execute', relation: 'new_goal', inputs: [], effectiveGoal: goal,
   evidenceStrategy: 'none', userConstraints: [],
   memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
-  taskIntent: { deliverables: [], operation: 'analysis' } });
+  taskIntent: { fileRequests: [], operation: 'analysis' } });
 const call = (name: string, args: any) => ({ content: '', reasoningContent: 'trusted-test-reasoning', finishReason: 'tool_calls',
   toolCalls: [{ id: `call-${name}-${JSON.stringify(args)}`, name, arguments: args }] });
 
@@ -26,7 +26,7 @@ test(`old source discovery reaches actual Result binding and downstream consumpt
   let now = 1, downstreamRead = false;
   const goal = '根据历史中华东主体十一月的快照总结总额，保持原值。';
   try {
-    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: root, promptLayout,
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), workspaceRoot: root, promptLayout,
       clock: () => now++, modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (phase === 'seed') return { content: seedContent, finishReason: 'stop', toolCalls: [] };
         if (request.runId.startsWith('conversation-turn:')) {
@@ -104,7 +104,7 @@ test('twelve new exact windows leave one decision with no discovery tools', asyn
   const goal = 'Summarize the earlier sensor trace';
   let calls = 0;
   try {
-    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database,
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database,
       skills: new SkillService(database), workspaceRoot: root, modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (!request.runId.startsWith('conversation-turn:')) return { content: 'sample: 0.25 '.repeat(160), finishReason: 'stop', toolCalls: [] };
         const view = JSON.parse(request.runtimeContext!.content.split('\n')[1]);
@@ -128,7 +128,7 @@ test('repeated history controls stop without progress without asking for interna
   const root = await mkdtemp(join(tmpdir(), 'history-budget-')), database = new AppDatabase(':memory:');
   let phase = 'seed', calls = 0;
   try {
-    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: root,
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), workspaceRoot: root,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => {
         if (phase === 'seed') return { content: 'old source', finishReason: 'stop', toolCalls: [] };
         calls++; return call('read_conversation_history', calls === 1 ? 'invalid root' : { view: 'runs', runOffset: 0 });
@@ -164,7 +164,7 @@ test(`history read schema and native pairs survive the actual ${protocol}/${layo
   const model = new Model({ baseUrl: 'https://history.example.test/v1', model: 'fixture', apiKey: 'fixture', contextWindowTokens: 128000,
     maxOutputTokens: 4096, promptLayout: layout, maxAttempts: 1 });
   try {
-    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: root, promptLayout: layout,
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), workspaceRoot: root, promptLayout: layout,
       modelFactory: () => seed ? { limits: TEST_MODEL_LIMITS, complete: async () => ({ content: 'exact source zero=0 flag=false empty=null', finishReason: 'stop', toolCalls: [] }) } : model,
       compiledPlan: () => ({ plan: async task => {
         if (!seed) { assert.ok(task.canonicalState.intent.turnResolution?.inputs.flatMap(i => i.kind === "result" ? [i.result] : [])?.[0]); throw new AppError('PLANNING_ERROR', 'wire boundary checked', 422, { initialPlanningTechnicalFailure: true }); }
@@ -205,7 +205,7 @@ test('invalid history selectors remain a technical failure even when all Run goa
   const root = await mkdtemp(join(tmpdir(), 'history-binding-')), database = new AppDatabase(':memory:');
   let seed = true;
   try {
-    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: root,
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), workspaceRoot: root,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => seed
         ? { content: 'source', finishReason: 'stop', toolCalls: [] }
         : call('resolve_conversation_turn', { ...intent('Use the historical result'), relation: 'refine_prior', inputs: [{ id: 'invented' }] }) }),

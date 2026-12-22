@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import test from "node:test";
 import { ComputerExecutor } from "../src/computer/computer-executor.ts";
 import { createComputerTools } from "../src/tools/computer-tools.ts";
-import { createDeliveryBindingTool, DELIVERY_BINDING_CAPABILITY } from "../src/tools/delivery-binding-tool.ts";
+import { createDeliveryBindingTool } from "./fixtures/legacy-delivery-binding.ts";
 import { ToolRegistry } from "../src/tools/tool-registry.ts";
 import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
 import { WorkProductContext } from "../src/runtime/work-product-context.ts";
@@ -120,11 +120,11 @@ test("catalog discovery grants no scope; host plugin enable/disable, unknown too
   const db = new AppDatabase(":memory:"); t.after(() => db.close());
   const runs = new RunService({ decisions: testDecisions, database: db, skills: new SkillService(db), workspaceRoot: root,
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => { throw Error("unused"); } }) });
-  assert.deepEqual(runs.toolCatalog().find(tool => tool.name === "bind_delivery_target"), DELIVERY_BINDING_CAPABILITY);
+  assert.equal(runs.toolCatalog().some(tool => tool.name === "bind_delivery_target"), false);
   const metadata = await new ComputerExecutor(root).inspectFile(path);
   context.capture({ type: "tool.completed", data: { toolCallId: "observe", toolName: "computer_read_file", result: JSON.stringify(metadata) } });
   const tool = createDeliveryBindingTool(context, grant), versionId = context.derive().observations.objects[0]!.currentVersionId!;
-  let enabled = true; const known = new Set(runs.toolCatalog().map(tool => tool.name));
+  let enabled = true; const known = new Set([tool.name]);
   const registry = new ToolRegistry([], { plugins: [{ id: "host", version: "1", evaluate: input => known.has(input.call.name) && enabled
     ? { decision: "allow" } : { decision: "deny", code: "TOOL_POLICY_DENIED", reason: "Explicitly disabled or unknown" } }] }).withTools([tool]);
   const call = { id: "bind", name: tool.name, arguments: { targetId, artifacts: [{ path, versionId }] } };
@@ -178,7 +178,7 @@ test("full RunService recovery reuses an accepted PNG, reads the bound producing
   const root = await workspace(t); const db = new AppDatabase(join(root, "service.db")); t.after(() => db.close());
   let produced = 0, phase = 0, repairRead = false, boundResultId = "", repairAssessed = false, recovering = false;
   const { approvingTestAssessor, replanTestRecovery } = await import("./runtime-test-helpers.ts");
-  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database: db, workspaceRoot: root, skills: new SkillService(db), maxSteps: 20,
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database: db, workspaceRoot: root, skills: new SkillService(db), maxSteps: 20,
     computerCommandRunner: async request => {
       produced++; await fs.mkdir(join(request.cwd, "artifacts"), { recursive: true });
       await fs.copyFile(new URL("./fixtures/run-9f15bb4f/chart.png", import.meta.url), join(request.cwd, path));
@@ -212,7 +212,7 @@ test("full RunService recovery reuses an accepted PNG, reads the bound producing
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
         mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: "Create chart", evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-        taskIntent: { deliverables: [{ targetId, purpose: "Chart", format: null, kind: "image" }] },
+        taskIntent: { fileRequests: [{ targetId, purpose: "Chart", requestQuote: "Create chart", format: null, kind: "image" }] },
       } }] };
       if ((request.runtimeContext?.content ?? "").includes("<runtime_failure_report>")) return { content: "Stopped", finishReason: "stop", toolCalls: [] };
       if (recovering && !repairRead) {

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { TaskSpec, TurnInput, ConversationSourceBinding, SelectedFileInput, RuntimeStepExecutionBinding, PlanStep } from "./contracts.ts";
+import type { TaskSpec, TurnInput, ConversationSourceBinding, SelectedFileInput, RuntimeStepExecutionBinding, PlanStep, PlanProposal, RoundResultCard } from "./contracts.ts";
 import { selectedTurnResults } from "../runtime/runtime-result.ts";
 
 type Selection = { readonly inputs: readonly TurnInput[] } | undefined;
@@ -43,6 +43,28 @@ export function stepInputs(turn: Selection, binding: RuntimeStepExecutionBinding
       default: return binding.fileInputIds?.includes(fileId(item));
     }
   }) ?? [];
+}
+
+/** Selected inputs already have a semantic owner. With exactly one consumer,
+ * Runtime projects those decisions once; discoverable observations are excluded. */
+export function bindSingleConsumerInputs(proposal: PlanProposal, turn: Selection, prior?: RoundResultCard): PlanProposal {
+  const leaves = proposal.steps.filter(step => (step.kind ?? "leaf") === "leaf");
+  if (leaves.length !== 1) return proposal;
+  const leaf = leaves[0]!;
+  const selected = selectedTurnResults(turn);
+  const inherited = prior?.resultRefs.length === 1 && prior.decision.openTargetIds.some(id => leaf.targetIds?.includes(id))
+    ? prior.resultRefs : [];
+  const refs = [...new Map([...selected, ...inherited].map(ref => [ref.resultId, ref])).values()];
+  const uploads = selectedUploadIds(turn) ?? [];
+  const directories = directoryBinding(turn).visibleDirectoryIds;
+  const assigned = { ...leaf,
+    ...(!leaf.inputResultRefs?.length && refs.length && { inputResultRefs: refs }),
+    ...((uploads.length || directories.length) && { sourceConstraint: { ...leaf.sourceConstraint,
+      ...(!leaf.sourceConstraint?.requiredUploadedSourceIds?.length && uploads.length && { requiredUploadedSourceIds: uploads }),
+      ...(!leaf.sourceConstraint?.requiredVisibleDirectoryIds?.length && directories.length && { requiredVisibleDirectoryIds: directories }),
+    } }),
+  };
+  return { ...proposal, steps: proposal.steps.map(step => step === leaf ? assigned : step) };
 }
 
 /** The same set is visible to the host, method selector, compiler and admission. */

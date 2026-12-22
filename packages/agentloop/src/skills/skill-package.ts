@@ -6,7 +6,6 @@ import { readSkillExecutionManifest, SKILL_EXECUTION_MANIFEST_FILE } from "./ski
 import {
   SKILL_AGENT_LOOP_ARTIFACT_KIND_VALUES,
   SKILL_AGENT_LOOP_EXECUTION_PROFILE_VALUES,
-  SKILL_AGENT_LOOP_PRODUCED_EVIDENCE_KIND_VALUES,
   SKILL_AGENT_LOOP_QA_KIND_VALUES,
   SKILL_AGENT_LOOP_ROLE_VALUES,
   SKILL_AGENT_LOOP_SOURCE_KIND_VALUES,
@@ -14,7 +13,6 @@ import {
 import type {
   SkillAgentLoopArtifactKind,
   SkillAgentLoopExecutionProfile,
-  SkillAgentLoopProducedEvidenceKind,
   SkillAgentLoopMetadata,
   SkillAgentLoopQaKind,
   SkillAgentLoopRole,
@@ -31,7 +29,6 @@ import {
 export type {
   SkillAgentLoopArtifactKind,
   SkillAgentLoopExecutionProfile,
-  SkillAgentLoopProducedEvidenceKind,
   SkillAgentLoopMetadata,
   SkillAgentLoopQaKind,
   SkillAgentLoopRole,
@@ -62,7 +59,6 @@ const ARTIFACT_KIND_VALUES = new Set<string>(SKILL_AGENT_LOOP_ARTIFACT_KIND_VALU
 const SOURCE_KIND_VALUES = new Set<string>(SKILL_AGENT_LOOP_SOURCE_KIND_VALUES);
 const QA_KIND_VALUES = new Set<string>(SKILL_AGENT_LOOP_QA_KIND_VALUES);
 const EXECUTION_PROFILE_VALUES = new Set<string>(SKILL_AGENT_LOOP_EXECUTION_PROFILE_VALUES);
-const PRODUCED_EVIDENCE_KIND_VALUES = new Set<string>(SKILL_AGENT_LOOP_PRODUCED_EVIDENCE_KIND_VALUES);
 const MAX_AGENT_LOOP_SEMANTIC_TAGS = 32;
 const MAX_AGENT_LOOP_INTENT_EXAMPLES = 16;
 export const SKILL_DECLARATION_FILE = "agentloop.skill.json" as const;
@@ -427,8 +423,6 @@ function parseAgentLoopFrontmatter(lines: readonly string[], closing: number): S
     .map((value) => parseAgentLoopSemanticTag(value));
   const intentExamples = (fields.get("intentExamples") ?? [])
     .map((value) => parseAgentLoopIntentExample(value));
-  const producesEvidenceKinds = (fields.get("producesEvidenceKinds") ?? [])
-    .map((value) => parseAgentLoopProducedEvidenceKind(value));
   const requiredSkillNames = (fields.get("requiredSkillNames") ?? [])
     .map((value) => normalizeAgentLoopSkillName(value));
   const requiredToolCapabilities = fields.get("requiredToolCapabilities") ?? [];
@@ -443,9 +437,6 @@ function parseAgentLoopFrontmatter(lines: readonly string[], closing: number): S
     }
   }
   if (roles.length === 0) throw invalidPackage("agentloop.roles must declare at least one role");
-  if (roles.includes("source_provider") && producesEvidenceKinds.length === 0) {
-    throw invalidPackage("agentloop.source_provider must declare at least one producesEvidenceKinds value");
-  }
   if (semanticTags.length > MAX_AGENT_LOOP_SEMANTIC_TAGS) {
     throw invalidPackage(`agentloop.semanticTags must contain at most ${MAX_AGENT_LOOP_SEMANTIC_TAGS} values`);
   }
@@ -460,7 +451,6 @@ function parseAgentLoopFrontmatter(lines: readonly string[], closing: number): S
     ...(executionProfiles.length === 0 ? {} : { executionProfiles: unique(executionProfiles) }),
     ...(semanticTags.length === 0 ? {} : { semanticTags: unique(semanticTags) }),
     ...(intentExamples.length === 0 ? {} : { intentExamples: unique(intentExamples) }),
-    ...(producesEvidenceKinds.length === 0 ? {} : { producesEvidenceKinds: unique(producesEvidenceKinds) }),
     ...(requiredSkillNames.length === 0 ? {} : { requiredSkillNames: unique(requiredSkillNames) }),
     ...(optionalToolCapabilities.length === 0 ? {} : { optionalToolCapabilities: unique(optionalToolCapabilities) }),
     ...(requiredToolCapabilities.length === 0 ? {} : { requiredToolCapabilities: unique(requiredToolCapabilities) }),
@@ -510,12 +500,6 @@ function parseAgentLoopIntentExample(value: string): string {
     throw invalidPackage("agentloop.intentExamples values must contain between 1 and 500 characters");
   }
   return normalized;
-}
-
-function parseAgentLoopProducedEvidenceKind(value: string): SkillAgentLoopProducedEvidenceKind {
-  const normalized = normalizeAgentLoopString(value, "producesEvidenceKinds");
-  if (PRODUCED_EVIDENCE_KIND_VALUES.has(normalized)) return normalized as SkillAgentLoopProducedEvidenceKind;
-  throw invalidPackage(`agentloop.producesEvidenceKinds contains unsupported evidence kind ${normalized}`);
 }
 
 function normalizeAgentLoopSkillName(value: string): string {

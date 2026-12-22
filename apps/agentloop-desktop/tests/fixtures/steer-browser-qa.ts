@@ -18,7 +18,7 @@ const model: ModelAdapter = { ...base,
   async complete(input, signal) {
     if (input.tools.some(tool => tool.name === 'submit_run_input_decision')) return {
       content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'progress', name: 'submit_run_input_decision', arguments: {
-        kind: 'progress_question', explanation: '当前执行已保存，正在等待生成最终回复。', effectiveGoal: null, userConstraints: null, taskIntent: null,
+        kind: 'progress_question', explanation: '当前执行已保存，正在等待生成最终回复。',
       } }],
     };
     const response = await base.complete(input, signal);

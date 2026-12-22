@@ -510,7 +510,7 @@ test("the provider registry routes GPT5.6 through the Responses protocol", async
       authorization: "Bearer openai-secret",
       body: {
         model: "gpt-5.6",
-        instructions: "System\n\n如果你是要调用工具就不要输出正文，直接调用就可以。",
+        instructions: "System",
         input: [{ type: "message", role: "user", content: [{ type: "input_text", text: "Check" }] }],
         tools: [{
           type: "function",

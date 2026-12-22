@@ -1,3 +1,4 @@
+import { roundProgressKey } from "./round-evidence.ts";
 import { parsePlanStorageMetadata } from "../planning/plan-storage-metadata.ts";
 import type { PlanAdmissionMetadata, RunPlanningState } from "../planning/progressive-plan.ts";
 import type { RoundScope } from "../planning/contracts.ts";
@@ -114,11 +115,7 @@ export class RunRoundRepository {
     if (previous === undefined) return;
     const result = JSON.parse(previous.result_json) as RoundResult;
     if (result.decision.kind !== "next_round") return;
-    const previousKey = JSON.stringify({
-      openGapIds: [...(result.decision.openGapIds ?? [])].sort(),
-      openTargetIds: [...(result.decision.openTargetIds ?? [])].sort(),
-      evidenceFingerprints: [...(result.evidenceFingerprints ?? [])].sort(),
-    });
+    const previousKey = roundProgressKey(result.decision, result.evidenceFingerprints ?? []);
     if (previousKey === input.progressKey) {
       throw new AppError("ROUND_NO_PROGRESS", "The next Round would repeat the same unresolved state", 422, {
         roundNumber: input.roundNumber,

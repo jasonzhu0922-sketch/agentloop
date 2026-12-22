@@ -279,7 +279,7 @@ try {
           };
           if (view.runId.startsWith("conversation-turn:")) return call("resolve_conversation_turn", {
             mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
-            taskIntent: { deliverables: [{ purpose: goal, expectedArtifactCount: settlement ? 3 : 1, kind: exportList ? "spreadsheet" : "document", format: settlement || advisory ? "html" : exportList ? "xlsx" : "docx" }] },
+            taskIntent: { fileRequests: [{ purpose: goal, expectedArtifactCount: settlement ? 3 : 1, kind: exportList ? "spreadsheet" : "document", format: settlement || advisory ? "html" : exportList ? "xlsx" : "docx" }] },
             evidenceStrategy: "source_grounded", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [], timeRequirements: [{ kind: "interval", expression: "2026年9月份", period: "2026-09" }],
           });
           if (view.phase === "planning") {

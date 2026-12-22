@@ -1,8 +1,7 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testPlanner } from "./fixtures/in-memory-decisions.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
-import { readLoopStepFrame } from "./fixtures/prompt-context.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -89,7 +88,7 @@ for (const goal of ["生成一份有中文标题的 HTML。", "生成 HTML，必
       schema: "agentloop.planDraft/v2",
       leaves: [{ key: "produce", objective: goal, role: "produce", targetIds: ["report"],
         execution: { kind: "capabilities", capabilityIds: ["workspace_artifact_write", "artifact_acceptance"] },
-        resultRequirements: [{ id: "title", description: "中文标题符合请求", targetIds: ["report"], checks: ["html_document_boundary"], blocking: true,
+        resultRequirements: [{ id: "title", description: "中文标题符合请求", targetIds: ["report"], checks: ["html_document_boundary"], checksRequired: explicit, blocking: true,
           basis: { kind: "user_requirement", targetIds: ["report"], rationale: "用户要求中文标题" } }] }] } }] };
   } }).plan({ runId: state.runId, canonicalState: state, availableSkills: [], availableTools: tools, availableToolNames: tools.map(tool => tool.name) });
   const property = result.steps[0]!.successCriteria.find(c => c.id.includes("result_requirement:"))!;
@@ -131,13 +130,13 @@ test("delivery selection preserves observed file provenance and cannot create or
   assert.deepEqual(derive([observed, deleted, selection]).knownArtifacts, [], "A stale selection cannot resurrect a deleted file");
 });
 
-test("RunService commits delivery after acceptance, explicit binding and a reused check, with semantic assessment", () => workspace(async root => {
+test("RunService commits delivery after production, registration and a reused check, with semantic assessment", () => workspace(async root => {
   const database = new AppDatabase(join(root, "repeated-check.db"));
   let executionTurns = 0;
   let verificationCalls = 0;
   const goal = "Create report.html and deliver it after checking its format.";
   try {
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, workspaceRoot: root,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, workspaceRoot: root,
       skills: new SkillService(database), maxSteps: 8,
       compiledPlan: () => ({ plan: async () => ({ goal, selectedSkillIds: [], steps: [{ id: "produce", objective: goal,
         dependencies: [], role: "produce", skillIds: [], targetIds: ["report"], requiredCapabilities: ["workspace_artifact_write", "artifact_acceptance"],
@@ -147,22 +146,13 @@ test("RunService commits delivery after acceptance, explicit binding and a reuse
         if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
           mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal, evidenceStrategy: "none",
           userConstraints: [], memoryAction: "none", memoryIntents: [],
-          requiredCapabilityReferences: [], taskIntent: { deliverables: [{ targetId: "report", purpose: goal, kind: "html", format: "html" }] },
+          requiredCapabilityReferences: [], taskIntent: { fileRequests: [{ targetId: "report", purpose: goal, requestQuote: goal, kind: "html", format: "html" }] },
         } }] };
         executionTurns += 1;
         if (executionTurns === 1) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "write-report", name: "computer_write_file", arguments: {
           path: "report.html", mode: "create", deliveryTargetId: "report", content: html,
         } }] };
-        if (executionTurns === 3) {
-          const frame = readLoopStepFrame(request.runtimeContext?.content);
-          assert.ok(frame);
-          const object = frame.currentDecisionView.workProducts.currentObjects.find((object: { path: string }) => object.path === "report.html");
-          assert.ok(object?.currentVersionId);
-          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "bind-report", name: "bind_delivery_target", arguments: {
-            targetId: "report", artifacts: [{ path: object.path, versionId: object.currentVersionId }],
-          } }] };
-        }
-        if (executionTurns === 2 || executionTurns === 4) {
+        if (executionTurns === 2 || executionTurns === 3) {
           verificationCalls += 1;
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `check-report-${executionTurns}`, name: "verify_artifact_acceptance", arguments: {
             artifactPath: "report.html", profileId: "html",
@@ -175,7 +165,7 @@ test("RunService commits delivery after acceptance, explicit binding and a reuse
     const events = await runs.events("owner", run.id);
     assert.equal(run.status, "completed", JSON.stringify(events.filter(event => /failed|rejected/.test(event.type))));
     assert.equal(verificationCalls, 2, "The model requested the verifier twice, but only the first request executed");
-    assert.equal(events.filter(event => event.type === "tool.completed" && event.data.toolName === "bind_delivery_target").length, 1);
+    assert.equal(events.filter(event => event.type === "tool.completed" && event.data.toolName === "bind_delivery_target").length, 0);
     const acceptanceResults = events.filter(event => event.type === "tool.completed" && event.data.toolName === "verify_artifact_acceptance")
       .map(event => JSON.parse(String(event.data.result)));
     assert.equal(acceptanceResults.filter(result => result.schema === "agentloop.artifactAcceptance/v1").length, 1);
@@ -277,7 +267,7 @@ for (const rejectUnreadInput of [false, true]) test(`feedback reuses the publish
   let skippedInput = false;
   const content = (text: string) => `<!doctype html><html><head><title>收入报告</title></head><body><table><tr><td>销售</td><td>300</td></tr><tr><td>研发</td><td>300</td></tr></table><p>${text}</p></body></html>`;
   try {
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, workspaceRoot: root, skills: new SkillService(database), maxSteps: 6,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, workspaceRoot: root, skills: new SkillService(database), maxSteps: 6,
       assessorFactory: () => approvingTestAssessor(),
       recoveryPlannerFactory: () => ({ decide: async () => { throw new Error("Feedback should execute the new request directly"); } }),
       compiledPlan: () => ({ plan: async task => {
@@ -296,7 +286,7 @@ for (const rejectUnreadInput of [false, true]) test(`feedback reuses the publish
             mode: "execute", relation: followup ? "refine_prior" : "new_goal", inputs: candidate ? [{ id: candidate.id }] : [],
             effectiveGoal: followup ? feedback : initial,
             evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-            taskIntent: { deliverables: [{ targetId: "report", purpose: followup ? feedback : initial, kind: "html", format: "html" }] },
+            taskIntent: { fileRequests: [{ targetId: "report", purpose: followup ? feedback : initial, requestQuote: followup ? feedback : initial, kind: "html", format: "html" }] },
           } }] };
         }
         if (followup && !request.messages.some(m => m.role === "tool" && m.name === "read_result")) {
@@ -350,7 +340,7 @@ test("bounded argument repair records the current contract before canonical Reco
   let calls = 0, recoveries = 0;
   const goal = "Generate report.html for review.";
   try {
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, assessmentMode: "advisory", workspaceRoot: root, skills: new SkillService(database),
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, assessmentMode: "advisory", workspaceRoot: root, skills: new SkillService(database),
       compiledPlan: () => ({ plan: async () => ({ goal, selectedSkillIds: [], steps: [{ id: "produce", objective: goal,
         dependencies: [], role: "produce", skillIds: [], targetIds: ["report"], requiredCapabilities: ["workspace_artifact_write", "artifact_acceptance"],
         successCriteria: [{ id: "content", description: goal, source: "task", verification: "model_judged" }] }] }) }),
@@ -364,7 +354,7 @@ test("bounded argument repair records the current contract before canonical Reco
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
           mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal, evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-          taskIntent: { deliverables: [{ targetId: "report", purpose: goal, kind: "html", format: "html" }] },
+          taskIntent: { fileRequests: [{ targetId: "report", purpose: goal, requestQuote: goal, kind: "html", format: "html" }] },
         } }] };
         if (request.tools.length === 0 && request.runtimeContext?.content.includes("<runtime_failure_report>")) return { content: "File creation did not execute because its arguments were invalid.", finishReason: "stop", toolCalls: [] };
         calls++;
@@ -402,7 +392,7 @@ for (const scenario of [{ format: "html", failed: false }, { format: "csv", fail
       return { providerId: "browser-down", checks: [{ id: "rendered_open", status: "failed" as const, message: "Optional rendering observation failed" }] };
     } }];
   try {
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, assessmentMode: "advisory", workspaceRoot: root, skills: new SkillService(database), acceptanceProviders: providers, maxSteps: 5,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, assessmentMode: "advisory", workspaceRoot: root, skills: new SkillService(database), acceptanceProviders: providers, maxSteps: 5,
       compiledPlan: () => ({ plan: async () => ({ goal, selectedSkillIds: [], steps: [{ id: "produce", objective: goal, dependencies: [], role: "produce", skillIds: [], targetIds: ["report"],
         requiredCapabilities: ["workspace_artifact_write", "artifact_acceptance"], successCriteria: [
           { id: "content", description: goal, source: "task", verification: "model_judged", ...(failed ? { targetId: "report", checks: ["rendered_open"] } : {}) },
@@ -418,7 +408,7 @@ for (const scenario of [{ format: "html", failed: false }, { format: "csv", fail
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
           mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal, evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-          taskIntent: { deliverables: [{ targetId: "report", purpose: goal, format: null, kind: format === "html" ? "html" : format === "csv" ? "spreadsheet" : "document" }] },
+          taskIntent: { fileRequests: [{ targetId: "report", purpose: goal, requestQuote: goal, format: null, kind: format === "html" ? "html" : format === "csv" ? "spreadsheet" : "document" }] },
         } }] };
         if (!wrote) { wrote = true; writes++; return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "write", name: "computer_write_file", arguments: { path, content: format === "html" ? html : "收入,成本\n800,520\n", deliveryTargetId: "report" } }] }; }
         return { content: `Here is ${path}. ${failed ? "The optional browser rendering check failed." : "Browser rendering has not been checked."}`, finishReason: "stop", toolCalls: [] };

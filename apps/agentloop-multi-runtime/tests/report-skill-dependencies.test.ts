@@ -33,7 +33,7 @@ for (const via of ["planning", "transition", "no-observation", "denied"] as cons
     const names = input.tools.map(tool => tool.name);
     const resolver = names.find(name => ["submit_first_decision", "resolve_conversation_turn"].includes(name));
     if (resolver) return call(resolver, { mode: "reply", relation: "new_goal", inputs: [], effectiveGoal: goal,
-      taskIntent: { operation: "composite", deliverables: [] }, evidenceStrategy: via === "no-observation" ? "none" : "source_grounded",
+      taskIntent: { operation: "composite", fileRequests: [] }, evidenceStrategy: via === "no-observation" ? "none" : "source_grounded",
       userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [] });
     if (names.includes("select_methods")) {
       offered = !!input.runtimeContext?.content.includes(skillId);
@@ -90,16 +90,19 @@ for (const via of ["planning", "transition", "no-observation", "denied"] as cons
     assert.match(String(rejected[0]?.data.reason), /report_data\.call/);
     assert.ok(events.some(e => e.type === "runtime.review_snapshot.created"), diagnostic);
     assert.deepEqual(operations, []);
-    assert.ok(catalogs.every(names => !names.includes("materialize_result_json")));
+    assert.ok(catalogs.every(names => !names.some(name => name.startsWith("skill_") || name === "mcp_registered_report_data_call")));
     return;
   }
   assert.ok(offered, diagnostic);
   assert.equal(events.filter(e => e.type === "planning.started").length, 1, diagnostic);
   assert.equal(catalogs.length, via === "transition" ? 3 : 2, diagnostic);
   assert.equal(events.filter(e => /failed|rejected/.test(e.type)).length, 0, diagnostic);
-  if (via === "transition") assert.ok(!catalogs[0]?.includes("materialize_result_json"));
+  if (via === "transition") assert.ok(!catalogs[0]?.some(name => name.startsWith("skill_") || name === "mcp_registered_report_data_call"));
   assert.ok(catalogs.some(names => names.includes("materialize_result_json") && names.includes("mcp_registered_report_data_call")), diagnostic);
-  assert.ok(catalogs.every(names => !names.some(name => ["computer_run_command", "computer_write_file", "computer_patch_file"].includes(name))));
+  // The package action has a command delegate. It does not expose the shell.
+  const prepared = catalogs.filter(names => names.includes(prepareName));
+  assert.ok(prepared.length > 0 && prepared.every(names => !names.includes("computer_run_command")));
+  assert.ok(catalogs.every(names => !names.includes("register_artifacts")));
   assert.deepEqual(operations.sort(), ["JR_RPT01", "JR_RPT02"], diagnostic);
   const completed = events.filter(e => e.type === "tool.completed").map(e => e.data.invokedToolName ?? e.data.toolName);
   assert.equal(completed.filter(name => name === "load_skill").length, 1, diagnostic);

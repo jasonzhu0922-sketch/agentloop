@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
@@ -27,7 +27,7 @@ test("Host declarations drive planner capabilities only for the exact bound pack
       identity: { name: inspection.name, description: inspection.description },
       activation: { semanticTags: ["records"], intentExamples: [] },
       workflow: { roles: ["primary_builder", "source_provider"], artifactKinds: ["none"], sourceKinds: ["database"], qaKinds: [], requiredSkills: [] },
-      compatibility: { producesEvidenceKinds: ["source_summary"] },
+      compatibility: {},
     };
     for (const mismatch of ["none", "hash", "identity"] as const) {
       const skills = new SkillService(database, {
@@ -46,7 +46,7 @@ test("Host declarations drive planner capabilities only for the exact bound pack
       }
       assert.deepEqual(available[0]?.agentLoop?.roles, ["primary_builder", "source_provider"]);
       assert.deepEqual(planningCapabilitiesFromSkills(available).map(capability => capability.id),
-        ["skill_source_provider.database.discovered:directory-demo"]);
+        []);
       assert.equal(available[0]?.package?.packageHash, fixture.packageHash);
       assert.equal((await inspectSkillPackage(available[0]!.package!.root)).packageHash, fixture.packageHash);
       assert.deepEqual((await inspectSkillPackage(fixture.sourcePackage)).agentLoop?.roles, ["primary_builder"]);
@@ -88,7 +88,7 @@ test("Agent Loop discovers from an unlocked directory but executes an immutable 
     assert.equal((await fs.stat(resolve(ownerSkills[0].package!.root, "SKILL.md"))).mode & 0o222, 0);
     assert.equal(ownerSkills[0].package?.packageHash, fixture.packageHash);
 
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
       database,
       skills,
       workspaceRoot: fixture.root,
@@ -153,7 +153,7 @@ test("an explicitly requested discovered Skill remains canonical from intent thr
     });
     const owner = testOwner();
     let capturedTask: TaskSpec | undefined;
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
       database,
       skills,
       workspaceRoot: fixture.root,
@@ -164,7 +164,7 @@ test("an explicitly requested discovered Skill remains canonical from intent thr
           const skill = task.availableSkills.find((item) => item.name === "directory-demo");
           assert.ok(skill);
           const sourceCapability = task.availableCapabilities?.find((capability) =>
-            capability.id === `skill_source_provider.database.${skill.id}`
+            capability.id === `skill_operation:${encodeURIComponent(skill.id)}:source:read`
           );
           assert.ok(sourceCapability);
           assert.equal(task.responseOnly, undefined);
@@ -222,7 +222,7 @@ test("a question about an available Skill remains a tool-free reply with catalog
   try {
     const skills = new SkillService(database, { packageStoreRoot: fixture.packageStore, skillDirectory: fixture.skillDirectory });
     let responseOnly = false;
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
       database, skills, workspaceRoot: fixture.root,
       compiledPlan: () => ({ async plan(task) {
         responseOnly = task.responseOnly === true;
@@ -237,7 +237,7 @@ test("a question about an available Skill remains a tool-free reply with catalog
         if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{
           id: "intent", name: "resolve_conversation_turn", arguments: {
             mode: "reply", relation: "new_goal", inputs: [], effectiveGoal: "Answer whether directory-demo is available.",
-            taskIntent: { deliverables: [], operation: "answer" },
+            taskIntent: { fileRequests: [], operation: "answer" },
             evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
           },
         }] };
@@ -298,7 +298,7 @@ test("discovered Skill references stay canonical across admission, grant, and lo
       skillDirectory: fixture.skillDirectory,
     });
     const owner = testOwner();
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
       database,
       skills,
       workspaceRoot: fixture.root,
@@ -456,9 +456,8 @@ test("RunService refreshes the discovered Skill directory before planning a new 
       "    - none",
       "  sourceKinds:",
       "    - api",
-      "  producesEvidenceKinds:",
-      "    - source_summary",
-      "    - explicit_caveats",
+      "  requiredToolCapabilities:",
+      "    - fixture.catalog",
       "  qaKinds: []",
       "---",
       "",
@@ -468,9 +467,13 @@ test("RunService refreshes the discovered Skill directory before planning a new 
       "",
     ].join("\n"));
 
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
       database,
       skills,
+      tools: [{ name: "catalog_probe", description: "Read fixture catalog", effect: "read", executionMode: "parallel", replaySafe: true,
+        capabilities: [{ id: "fixture.catalog", category: "lookup", sourceKinds: ["api"], producesEvidenceKinds: ["source_summary"] }],
+        source: { id: "fixture-catalog", transport: "api" }, inputSchema: { type: "object" }, parse: value => value,
+        execute: async () => ({ records: [], evidenceReceipt: { schema: "agentloop.toolEvidenceReceipt/v1", evidenceKinds: { satisfied: ["source_summary"], caveated: [], failed: [] } } }) }],
       workspaceRoot: fixture.root,
       modelFactory: () => new RefreshedDirectorySkillModel(),
       compiledPlan: () => refreshedDirectoryPlanner(),
@@ -789,6 +792,10 @@ async function createSourceProviderDirectoryFixture(): Promise<{
     "",
   ].join("\n");
   await fs.writeFile(resolve(sourcePackage, "SKILL.md"), instructions);
+  await fs.writeFile(resolve(sourcePackage, "read.mjs"), 'console.log(JSON.stringify({headcount: 42}));');
+  await fs.writeFile(resolve(sourcePackage, "agentloop.executors.json"), JSON.stringify({ schema: "agentloop.skillExecutors/v2", executors: [{
+    id: "source", description: "Read fixture records", command: "node", script: "read.mjs", actions: [{ id: "read", description: "Read records",
+      inputs: [], args: ["read"], result: "Source records", effect: "read", replayPolicy: "safe", sourceKinds: ["database"], producesEvidenceKinds: ["source_summary", "explicit_caveats"] }] }] }));
   const inspection = await inspectSkillPackage(sourcePackage);
   return {
     root,
@@ -859,7 +866,7 @@ function refreshedDirectoryPlanner(): PlanningDriver {
       assert.equal(task.availableSkills.length, 1);
       const skill = task.availableSkills[0];
       const sourceCapability = task.availableCapabilities?.find((capability) =>
-        capability.id === `skill_source_provider.api.${skill.id}`
+        capability.id === "fixture.catalog"
       );
       assert.ok(sourceCapability);
       assert.equal(skill.id, "discovered:directory-demo");
@@ -870,7 +877,7 @@ function refreshedDirectoryPlanner(): PlanningDriver {
         artifactKinds: ["none"],
         sourceKinds: ["api"],
         qaKinds: [],
-        producesEvidenceKinds: ["source_summary", "explicit_caveats"],
+        requiredToolCapabilities: ["fixture.catalog"],
       });
       assert.deepEqual(task.selectedSkillRoles, [{
         skillId: skill.id,
@@ -936,9 +943,9 @@ class ExplicitDirectorySkillModel implements ModelAdapter {
             relation: "new_goal",
             inputs: [],
             effectiveGoal: "Use directory-demo to answer the requested organization headcount.",
-            taskIntent: { deliverables: [], operation: "lookup" },
+            taskIntent: { fileRequests: [], operation: "lookup" },
             evidenceStrategy: "source_grounded",
-            userConstraints: ["Use directory-demo."], memoryAction: "none", memoryIntents: [],
+            userConstraints: [{ op: "add", id: "u1" }], memoryAction: "none", memoryIntents: [],
             requiredCapabilityReferences: [{ kind: "skill", reference: "directory-demo" }],
           },
         }],
@@ -964,13 +971,14 @@ class RefreshedDirectorySkillModel implements ModelAdapter {
 
   async complete(request: ModelInvocation): Promise<ModelResponse> {
     this.calls += 1;
-    assert.equal(this.calls, 1, "the granted Skill is ready before the first execution request");
+    assert.ok(this.calls <= 2, "the refreshed Skill and its registered source are used once");
     const loaded = request.messages.find((message) =>
       message.role === "tool" && message.name === "load_skill"
     );
     assert.match(loaded?.content ?? "", /active_skill_instructions/);
     assert.doesNotMatch(loaded?.content ?? "", /UPDATED-SOURCE-PROVIDER-BODY/);
     assert.match(request.runtimeContext?.content ?? "", /UPDATED-SOURCE-PROVIDER-BODY/);
+    if (this.calls === 1) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "catalog", name: "catalog_probe", arguments: {} }] };
     return { content: "refreshed directory Skill loaded and followed", finishReason: "stop", toolCalls: [] };
   }
 }

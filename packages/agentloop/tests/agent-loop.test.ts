@@ -689,8 +689,8 @@ test("model-authored task intent remains authoritative over lexical task classif
     objective: "节奏更欢快一些，音色更丰富一些",
     resolvedTaskIntent: taskIntent,
   });
-  assert.equal(classified.artifactKind, "audio");
-  assert.equal(classified.artifactAction, "create");
+  assert.equal(classified.artifactKind, "generic_file");
+  assert.equal(classified.artifactAction, "none");
   assert.equal(classified.deliverySurface, "workspace_artifact");
   assert.equal(classified.wantsArtifact, true);
   const understood = understandTask({
@@ -698,8 +698,8 @@ test("model-authored task intent remains authoritative over lexical task classif
     resolvedTaskIntent: taskIntent,
   });
   assert.equal(understood.operation, "composite");
-  assert.equal(understood.deliverable.kind, "audio");
-  assert.equal(understood.format, "wav");
+  assert.equal(understood.deliverable.kind, "generic_file");
+  assert.equal(understood.format, undefined);
   assert.deepEqual(understood.deliverables?.map((item) => item.kind), ["code", "audio"]);
 });
 
@@ -1841,7 +1841,7 @@ test("automatic artifact acceptance derives a Word profile from the final path i
     step: 2,
     toolCallId: scheduled?.data.toolCallId,
     artifactPath: "risk-report.docx",
-    reason: "deliverable_available_missing_artifact_acceptance",
+    reason: "declared_artifact_check",
   });
 });
 
@@ -3597,7 +3597,7 @@ test("repeated output-truncated Tool calls stop instead of consuming the whole R
   );
 });
 
-test("modify-artifact writes overwrite a same-Run read target without another model turn", async () => {
+for (const mode of [undefined, "create", "overwrite", "append"] as const) test(`file write preserves the submitted mode after a same-Run read (${mode ?? "default"})`, async () => {
   const writeModes: string[] = [];
   const events: RuntimeEvent[] = [];
   let calls = 0;
@@ -3640,7 +3640,7 @@ test("modify-artifact writes overwrite a same-Run read target without another mo
           toolCalls: [{
             id: "replace-existing",
             name: "computer_write_file",
-            arguments: { path: "report.html", content: "new report", mode: "create" },
+            arguments: { path: "report.html", content: "new report", ...(mode === undefined ? {} : { mode }) },
           }],
         };
       }
@@ -3656,22 +3656,13 @@ test("modify-artifact writes overwrite a same-Run read target without another mo
     tools: new ToolRegistry([read, write]),
     grant,
     maxSteps: 3,
-    artifactWritePolicy: "overwrite_observed_existing",
     emit: (event) => { events.push(event); },
   });
 
   assert.equal(result.output, "report replaced");
   assert.equal(calls, 3);
-  assert.deepEqual(writeModes, ["overwrite"]);
-  assert.deepEqual(events.filter((event) => event.type === "tool.arguments.normalized").map((event) => event.data), [{
-    step: 2,
-    toolCallId: "replace-existing",
-    toolName: "computer_write_file",
-    path: "report.html",
-    originalMode: "create",
-    effectiveMode: "overwrite",
-    reason: "modify_artifact_overwrite_observed_existing",
-  }]);
+  assert.deepEqual(writeModes, [mode ?? "create"]);
+  assert.equal(events.some(event => event.type === "tool.arguments.normalized"), false);
 });
 
 test("computer_search_text prepare rejection preserves structured argument diagnostics in tool.rejected", async () => {

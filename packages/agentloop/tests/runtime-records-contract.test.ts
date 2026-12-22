@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import { createRunPlanningState } from "../src/planning/progressive-plan.ts";
 import { executionPlanningOptions } from "../src/planning/goal-execution.ts";
 import { promisify } from "node:util";
@@ -100,7 +100,7 @@ for (const backend of ["sqlite", "redis"] as const) {
     const catalogue = new AppDatabase(join(directory, `${id}-catalogue.sqlite`));
     await mkdir(join(directory, id));
     let effects = 0, turns = 0, batchComplete = false;
-    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database: db, skills: new SkillService(catalogue), workspaceRoot: join(directory, id),
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database: db, skills: new SkillService(catalogue), workspaceRoot: join(directory, id),
       compiledPlan: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
       tools: [{ name: "echo", description: "Read a fixture value", inputSchema: { type: "object" }, executionMode: "parallel", replaySafe: true,
         parse: value => value, execute: async () => { assert.equal(batchComplete, true); effects++; return { value: 42 }; } }],
@@ -150,7 +150,7 @@ for (const backend of ["sqlite", "redis"] as const) {
     const id = randomUUID(), db = await open(backend, id);
     const catalogue = new AppDatabase(join(directory, `${id}-catalogue.sqlite`));
     await mkdir(join(directory, id));
-    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database: db, skills: new SkillService(catalogue), workspaceRoot: join(directory, id),
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database: db, skills: new SkillService(catalogue), workspaceRoot: join(directory, id),
       compiledPlan: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS,
         complete: async () => ({ content: "Streamed answer.", finishReason: "stop", toolCalls: [] }),
@@ -216,7 +216,7 @@ for (const backend of ["sqlite", "redis"] as const) {
   test(`${backend}: full HIL Run pauses, reopens, resumes and finishes without replaying old tool effects`, async () => {
     const id = randomUUID(); let db = await open(backend, id); let calls = 0;
     const catalogue = new AppDatabase(join(directory, `${id}-catalogue.sqlite`)); await mkdir(join(directory, id));
-    const create = () => withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database: db, skills: new SkillService(catalogue), workspaceRoot: join(directory, id),
+    const create = () => withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database: db, skills: new SkillService(catalogue), workspaceRoot: join(directory, id),
       compiledPlan: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => ++calls === 1 ?
         { content: "", finishReason: "tool_calls", toolCalls: [{ id: "choose", name: HUMAN_LOOP_TOOL_NAME, arguments: {
@@ -258,7 +258,7 @@ for (const backend of ["sqlite", "redis"] as const) {
     await mkdir(join(directory, id));
     const catalogue = new AppDatabase(join(directory, `${id}-catalogue.sqlite`));
     try {
-      const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database: db, skills: new SkillService(catalogue), workspaceRoot: join(directory, id),
+      const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database: db, skills: new SkillService(catalogue), workspaceRoot: join(directory, id),
         compiledPlan: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
         modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => ({ content: "The verified answer.", finishReason: "stop", toolCalls: [] }) }) });
       const run = await service.execute("owner", "Explain this statement.");
@@ -298,7 +298,7 @@ for (const backend of ["sqlite", "redis"] as const) {
     const catalogue = new AppDatabase(join(directory, `${id}-catalogue.sqlite`));
     await mkdir(join(directory, id));
     try {
-      const services = [db, other].map(state => withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database: state, skills: new SkillService(catalogue), workspaceRoot: join(directory, id),
+      const services = [db, other].map(state => withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database: state, skills: new SkillService(catalogue), workspaceRoot: join(directory, id),
         compiledPlan: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
         modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => ({ content: "Concurrent answer.", finishReason: "stop", toolCalls: [] }) }) }));
       const results = await Promise.all(Array.from({ length: 4 }, (_, index) => services[index % 2].execute("owner", `Explain statement ${index}.`)));

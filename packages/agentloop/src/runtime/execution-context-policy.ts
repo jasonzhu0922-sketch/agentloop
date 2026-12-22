@@ -6,7 +6,7 @@ import { renderPromptBlocks } from "./prompt-sections.ts";
 import { contextValueSource } from "./context-presentation.ts";
 import { projectUserAuthorityForPrompt } from "./user-authority.ts";
 import type { ConversationWorkingSet, ExecutionPlan, EvidenceKind, StepEvidence } from "../planning/contracts.ts";
-import { stepHasSourceKind, stepResolvedToolNames, stepUsesTool } from "../planning/step-execution-binding.ts";
+import { stepHasSourceKind, stepResolvedToolNames } from "../planning/step-execution-binding.ts";
 import { formatAvailableSkills } from "../skills/skill-context.ts";
 import type { PrivateSkill } from "../skills/skill-service.ts";
 import { skillExecutionRootEnvName } from "../tools/skill-loader.ts";
@@ -467,16 +467,6 @@ function requiredInputsFromCurrentStep(
   for (const kind of currentKinds) {
     if (nextKinds.has(kind) || isReusableEvidenceKind(kind)) result.add(kind);
   }
-  if (stepUsesTool(next, (name) => /(?:write|create|export|verify|artifact)/iu.test(name))) {
-    for (const kind of ["artifact_path", "artifact_non_empty", "artifact_acceptance", "artifact_openable", "format_matches_request"] as const) {
-      if (currentKinds.has(kind)) result.add(kind);
-    }
-  }
-  if (stepUsesTool(next, (name) => /(?:read|source|visible|web|search|fetch)/iu.test(name))) {
-    for (const kind of ["source_summary", "source_urls", "schema_summary", "record_counts", "structured_extraction_artifact", "explicit_caveats"] as const) {
-      if (currentKinds.has(kind)) result.add(kind);
-    }
-  }
   return [...result].slice(0, STEP_HANDOFF_INPUT_LIMIT);
 }
 
@@ -605,7 +595,6 @@ function skillArtifactWorkflowDiscipline(
       "Named-action-only roots require their named tools; local_script is internal transport. A command admitted for a workspace, visible directory or auxiliary-script root does not authorize direct execution of another package's protected scripts.",
       "For a root admitting direct scripts, use its provided cwd and relative script path. Pass writable task paths as @workspace/<relative-path>; Runtime resolves this to the current workspace. Never create outputs relative to a read-only package root.",
       "After the required Skill entrypoint and generated brief/readiness file are read, move to authoring or building the artifact. Do not continue listing, searching, or reading Skill references unless a validator, build, render, or acceptance diagnostic identifies a concrete missing field or contract.",
-      "Do not add optional strict QA or fail-on-warning command flags merely because a Skill supports them. Use strict QA gates only when the currentPlanStep evidenceContract, the user request, or a concrete Skill delivery rubric requires that QA evidence; otherwise surface warnings and complete only the declared evidenceContract. Runtime still records current-version file evidence; verifier availability must not add acceptance, openability, or format-check obligations.",
       "Completion still requires the currentPlanStep evidenceContract; Skill instructions, command success, and fileChanges are inputs to that evidence, not terminal completion by themselves.",
     ],
   };

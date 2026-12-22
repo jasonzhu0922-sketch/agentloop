@@ -10,7 +10,6 @@ import {
 } from "../src/runtime/decision-ledger.ts";
 import { ModelResultReviewer } from "../src/planning/assessor.ts";
 import type { ModelAdapter } from "../src/runtime/contracts.ts";
-import { completionCaveatReasonCode } from "../src/runtime/run-service.ts";
 import { isCaveatedStepResult } from "../src/runtime/step-result-committer.ts";
 import type { StepAssessmentInput } from "../src/planning/contracts.ts";
 import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
@@ -131,32 +130,7 @@ test("a non-blocking Runtime evidence caveat remains terminally caveatable when 
     }],
     evidenceDigest: "digest", feedback: "Deliver the non-blocking caveat.", createdAt: 1,
   };
-  const plan = {
-    runId: "run-1",
-    steps: [{ id: "step-1", kind: "leaf", status: "completed", dependencies: [], evidence: {} }],
-  } as any;
-
   assert.equal(isCaveatedStepResult(assessment, {}), true);
-  assert.equal(completionCaveatReasonCode(plan, [assessment]), "completed_with_unverified_quality");
-});
-
-test("completion ignores caveats belonging to a retired repair boundary", () => {
-  const plan = {
-    runId: "run-1",
-    steps: [
-      { id: "old", kind: "leaf", status: "failed", dependencies: [], retiredAt: 1,
-        evidence: { completionCaveat: { reason: "repair_limit" } } },
-      { id: "replacement", kind: "leaf", status: "completed", dependencies: [], evidence: {} },
-    ],
-  } as any;
-  const retiredAssessment = {
-    id: "old-assessment", planId: "plan-1", stepId: "old", attempt: 1, approved: true,
-    criteria: [{ criterionId: "quality", satisfied: false, status: "unverified" as const, blocking: false,
-      rationale: "Not verified in the old step.", evidenceRefs: [] }],
-    skills: [], evidenceDigest: "digest", feedback: "", createdAt: 1,
-  };
-
-  assert.equal(completionCaveatReasonCode(plan, [retiredAssessment]), undefined);
 });
 
 test("a non-blocking model-judged criterion is retained as unverified without rejecting delivery", async () => {

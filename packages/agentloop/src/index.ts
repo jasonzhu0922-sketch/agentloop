@@ -404,7 +404,6 @@ export type {
 } from "./storage/stores/skill-store.ts";
 export { SqlSkillStore, SqliteSkillStore } from "./storage/stores/sqlite-skill-store.ts";
 export { BatchRepository } from "./storage/repositories/batch-repository.ts";
-export { RunOutcomeRepository } from "./storage/repositories/outcome-repository.ts";
 export { RunRepository } from "./storage/repositories/run-repository.ts";
 export { SkillRepository } from "./storage/repositories/skill-repository.ts";
 export { sourceSummary, SourceRepository } from "./storage/repositories/source-repository.ts";
@@ -488,7 +487,6 @@ export * from "./storage/runtime-history-view.ts";
 
 export type { TableSourceRef, TableSelection, TableDataDocument } from "./tools/table-tools.ts";
 
-export { DELIVERY_BINDING_CAPABILITY } from "./tools/delivery-binding-tool.ts";
 export type { RuntimeToolCapability } from "./runtime/run-service.ts";
 
 export type { BoundResultPreparation } from "./runtime/bound-result-preparation.ts";
@@ -511,7 +509,7 @@ export type { ToolInvocationDiagnostic } from "./tools/tool-invocation-diagnosti
 
 export { RuntimeHistorySearch } from "./runtime/runtime-history-search.ts";
 
-export { OPEN_WORK_POLICY, HOST_WORK_POLICY, type WorkPolicy } from "./runtime/work-policy.ts";
+export { OPEN_WORK_POLICY, type WorkPolicy } from "./runtime/work-policy.ts";
 export { type ExecutionLimits } from "./planning/goal-execution.ts";
 
 export type { WorkTransitionRequest } from "./planning/work-transition.ts";

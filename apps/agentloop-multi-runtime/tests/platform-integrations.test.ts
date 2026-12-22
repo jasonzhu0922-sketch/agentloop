@@ -1,5 +1,5 @@
 import { PlanningRuntime } from "../../../packages/agentloop/dist/planning/goal-execution.js";
-import { HOST_WORK_POLICY } from "@zhujun/agentloop";
+import { RESOLVER_ONLY_TEST_POLICY } from "../../../packages/agentloop/tests/fixtures/resolver-only-policy.ts";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:http";
@@ -246,7 +246,7 @@ test("public Agent factory preserves module tools alongside platform MCP/search 
   const observed = { ...model, complete: async (input: Parameters<typeof model.complete>[0]) => { layouts.push(input.promptLayout); return model.complete(input); } };
   const tool = (name: string): import("@zhujun/agentloop").RuntimeTool => ({ name, description: "Synthetic capability", inputSchema: { type: "object" }, executionMode: "parallel", replaySafe: true, parse: value => value, execute: async () => ({ ok: true }) });
   const runtime = await createAgentRuntime({ runtimeId: "host", state: runtimePersistence(db), catalogue: db, namespace: "fixture", workspaceRoot: join(root, "workspace"), archiveRoot: join(root, "archive"),
-    skillOptions: { skillDirectories: [] }, runOptions: { modelFactory: () => observed, promptLayout: "stable-prefix-v1" }, workPolicy: HOST_WORK_POLICY,
+    skillOptions: { skillDirectories: [] }, runOptions: { modelFactory: () => observed, promptLayout: "stable-prefix-v1" }, workPolicy: RESOLVER_ONLY_TEST_POLICY,
     platformTools: [{ ...tool("mcp_amap_maps"), capabilities: [routeCapability], source: { id: mcp.key, displayName: mcp.displayName, aliases: mcpMetadata.aliases, transport: "mcp" } }, tool("websearch")],
     module: { manifest: { schema: "agentloop.agentManifest/v1", agentId: "example", displayName: "Example", description: "Fixture", capabilities: [] }, prepare: () => ({ tools: [tool("module_business")],
       planningKnowledge: { name: "example-knowledge", forSkills: () => ({ schema: "agentloop.planningExtensionContext/v1", extensionName: "example-knowledge", kind: "domain_knowledge", content: { rule: "Use current MCP facts." } }) } }) },
@@ -267,11 +267,12 @@ test("public Agent factory preserves module tools alongside platform MCP/search 
 });
 
 
-for (const [sample, origin, destination, withKnowledge, hostPlanning, revokeAt] of [
-  ["revoked-resolver", "A", "B", true, true, "resolver"],
-  ["revoked-planner", "A", "B", true, true, "planner"],
-  ["7e4f6bef", "人民广场", "西溪湿地", false, false], ["df267ce7", "宝山黄金广场", "杭州千岛湖", true, true],
-  ["knowledge-only", "A", "B", true, false], ["host-policy-only", "A", "B", false, true],
+for (const [sample, origin, destination, withKnowledge, revokeAt] of [
+  ["revoked-resolver", "A", "B", true, "resolver"],
+  ["revoked-planner", "A", "B", true, "planner"],
+  ["revoked-first-decision", "A", "B", true, "first_decision"],
+  ["7e4f6bef", "人民广场", "西溪湿地", false], ["df267ce7", "宝山黄金广场", "杭州千岛湖", true],
+  ["knowledge-only", "A", "B", true],
 ] as const) test(`${sample}: deployed Host uses kernel method selection before route execution without a named provider`, async t => {
   const { createAgentRuntime } = await import("../src/platform/runtime-factory.ts");
   const { runtimePersistence } = await import("@zhujun/agentloop");
@@ -296,13 +297,13 @@ for (const [sample, origin, destination, withKnowledge, hostPlanning, revokeAt] 
     workspaceRoot: join(root, "workspace"), archiveRoot: join(root, "archive"), skillOptions: { skillDirectories: [] },
     platformTools: [operation(geo), operation(driving), operation(weather, { id: "weather.current", category: "weather", label: "Weather", description: "Current weather" })],
     module: { manifest: { schema: "agentloop.agentManifest/v1", agentId: "example", displayName: "Example", description: "Fixture", capabilities: [] },
-      requirements: hostPlanning ? { hostPlanning: true } : {},
       prepare: () => withKnowledge ? { planningKnowledge: { name: "route-knowledge", forSkills: () => ({
         schema: "agentloop.planningExtensionContext/v1", extensionName: "route-knowledge", kind: "domain_knowledge",
         content: { rule: "Use current MCP facts." },
       }) } } : {} },
     deployment: { ...binding, endpoint: "http://fixture", serviceTokenEnv: "HOST_TOKEN", modelKeys: ["fixture"], capabilities: [] },
     release: { schema: "agentloop.agentRelease/v1", agentId: "example", releaseId: "r1", module: { specifier: "fixture", sha256: "1".repeat(64) }, kernel: "fixture", skills: "fixture", python: "none", executionConfig: "fixture", modelKeys: ["fixture"] },
+    ...(revokeAt === "resolver" || revokeAt === "planner" ? { workPolicy: RESOLVER_ONLY_TEST_POLICY } : {}),
     authorize: async () => { if (revoked) throw Error("fixture authorization revoked"); },
     resourceImporter: () => ({ importForRun: async () => [] }), maxConcurrentRuns: 1, attachmentToken: "unused",
     runOptions: { assessmentMode: "auto_approve", promptLayout: "history-prefix-v1", modelFactory: () => ({
@@ -311,17 +312,17 @@ for (const [sample, origin, destination, withKnowledge, hostPlanning, revokeAt] 
         const call = (name: string, args: Record<string, unknown>) => ({ content: "", finishReason: "tool_calls" as const,
           toolCalls: [{ id: name, name, arguments: args }] });
         if (names.includes("submit_first_decision")) {
-          assert.equal(hostPlanning, false);
+          if (revokeAt) revoked = true;
           plans++;
           const choice = (request.tools[0]!.inputSchema as any).oneOf.find((branch: any) => branch.title === "methods");
           assert.ok(choice.properties.capabilityIds.items.enum.includes(routeCapability.id));
           assert.equal(choice.properties.skillIds, undefined);
-          return call("submit_first_decision", { taskIntent: { deliverables: [] }, evidenceStrategy: "source_grounded", capabilityIds: [routeCapability.id] });
+          return call("submit_first_decision", { taskIntent: { fileRequests: [] }, evidenceStrategy: "source_grounded", capabilityIds: [routeCapability.id] });
         }
         if (names.includes("resolve_conversation_turn") && revokeAt === "resolver") revoked = true;
         if (names.includes("resolve_conversation_turn")) return call("resolve_conversation_turn", {
           mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
-          taskIntent: { deliverables: [], operation: "analysis" },
+          taskIntent: { fileRequests: [], operation: "analysis" },
           evidenceStrategy: "source_grounded", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         });
         if (request.phase === "planning") {
@@ -332,7 +333,6 @@ for (const [sample, origin, destination, withKnowledge, hostPlanning, revokeAt] 
           assert.equal(context.split(routeCapability.id).length, 2);
           assert.ok(context.includes(routeCapability.description) && context.includes("weather.current"));
           assert.ok(!context.includes(geo) && !context.includes(driving));
-          assert.equal(hostPlanning, true);
           assert.deepEqual((request.tools[0]!.inputSchema as any).required, ["capabilityIds"]);
           if (revokeAt === "planner") revoked = true;
           return call("select_methods", { capabilityIds: [routeCapability.id] });

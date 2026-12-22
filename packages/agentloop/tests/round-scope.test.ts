@@ -1,7 +1,8 @@
+import { runtimePersistence } from "../src/storage/runtime-records.ts";
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testPlanner } from "./fixtures/in-memory-decisions.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import { registeredTestTools } from "./registered-runtime-tools.ts";
 import { planningCapabilitiesFromTools } from "../src/planning/step-execution-binding.ts";
 import assert from 'node:assert/strict';
@@ -100,8 +101,27 @@ test('a single-target Run researches in Round one and reads its committed result
   const database = new AppDatabase(':memory:');
   let planningCalls = 0, reads = 0, readPrior = false;
   let priorId = '';
+  let lateAssessmentId: string | undefined;
+  const storage = runtimePersistence(database);
+  const plans = new PlanRepository(storage);
+  const update = storage.records.update.bind(storage.records);
+  storage.records.update = async (table, where, patch) => {
+    const changed = await update(table, where, patch);
+    if (table === "plan_steps" && planningCalls === 1 && changed === 1 && !lateAssessmentId) {
+      const { plan_id, step_id } = where as { plan_id: string; step_id: string };
+      const key = { plan_id, step_id };
+      const row = (await storage.records.find("plan_steps", key))[0];
+      if (row?.status === "completed") {
+        const assessment = (await plans.assessments(key.plan_id)).find(item => item.stepId === key.step_id)!;
+        lateAssessmentId = assessment.id + ":unpublished";
+        await plans.saveAssessment({ ...assessment, id: lateAssessmentId, attempt: assessment.attempt + 1,
+          approved: false, assessmentMethod: "model" });
+      }
+    }
+    return changed;
+  };
   try {
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), assessorFactory: () => approvingTestAssessor(),
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database: storage, skills: new SkillService(database), assessorFactory: () => approvingTestAssessor(),
       tools: [{ name: 'read_records', description: 'Read input records', inputSchema: { type: 'object' }, executionMode: 'parallel', replaySafe: true,
         capabilities: [{ id: 'records.lookup', category: 'source_acquisition', sourceKinds: ['api'], producesEvidenceKinds: ['source_summary'] }], source: { id: 'records', transport: 'api',  },
         parse: value => value, execute: async () => { reads++; return { value: { problem: 'Duplicate processing', total: 42 }, evidenceReceipt: {
@@ -118,7 +138,7 @@ test('a single-target Run researches in Round one and reads its committed result
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith('conversation-turn:')) return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'intent', name: 'resolve_conversation_turn', arguments: {
           mode: 'execute', relation: 'new_goal', inputs: [], effectiveGoal: goal,
-          taskIntent: { deliverables: [], operation: 'analysis' },
+          taskIntent: { fileRequests: [], operation: 'analysis' },
           evidenceStrategy: 'none', userConstraints: [], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
         } }] };
         if (planningCalls === 1 && reads === 0) return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'source', name: 'read_records', arguments: {} }] };
@@ -131,7 +151,10 @@ test('a single-target Run researches in Round one and reads its committed result
     const finished = await runs.get('owner', start.id);
     assert.equal(finished.status, 'completed', JSON.stringify((await runs.events('owner', start.id)).filter(event => /fail|waiting|plan.proposed/.test(event.type))));
     assert.equal(planningCalls, 2); assert.equal(reads, 1); assert.equal(readPrior, true);
-    assert.deepEqual((await runs.roundHistory('owner', start.id)).map(round => round.result?.decision.kind), ['next_round', 'complete_goal']);
+    const history = await runs.roundHistory('owner', start.id);
+    assert.deepEqual(history.map(round => round.result?.decision.kind), ['next_round', 'complete_goal']);
+    assert.ok(lateAssessmentId);
+    assert.equal(history[0]?.result?.steps[0]?.assessmentId, lateAssessmentId.slice(0, -':unpublished'.length));
     const events = await runs.events('owner', start.id);
     assert.ok(events.some(event => event.type === 'tool.completed' && event.data.toolName === 'read_result'));
   } finally { await database.close(); }

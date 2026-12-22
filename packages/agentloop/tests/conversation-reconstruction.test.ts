@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import { createRuntimeClock, compileResolverTemporalScope } from "../src/runtime/runtime-clock.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -23,7 +23,7 @@ function intent(goal: string, mode = "execute", kind = "none") {
   return {
     mode, relation: "new_goal", inputs: [], effectiveGoal: goal,
     evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-    taskIntent: kind === "html" ? { deliverables: [{ targetId: "summary", purpose: goal, kind: "html", format: "html" }] } : { deliverables: [], operation: "analysis" },
+    taskIntent: kind === "html" ? { fileRequests: [{ targetId: "summary", purpose: goal, requestQuote: goal, kind: "html", format: "html" }] } : { fileRequests: [], operation: "analysis" },
   };
 }
 
@@ -50,7 +50,7 @@ for (const goal of [
           "---", "Analyze supplied data and produce the requested report.",
         ].join("\n"),
       });
-      const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+      const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
         database, skills, workspaceRoot: root,
         modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
           if (request.runId.startsWith("conversation-turn:")) {
@@ -111,17 +111,17 @@ for (const format of ["chart", "dashboard", "pdf"]) test(`unsatisfiable image fo
   let planned = false;
   const goal = "绘制折线图，缺失值留空。";
   try {
-    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database),
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
         attempts += 1;
         if (attempts > 1) {
           const correction = request.runtimeContext!.promptSections!.sections.find(item => item.key === "resolver.correction")!;
           assert.match(correction.content, /cannot be satisfied by a physical image artifact/);
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "format", name: "submit_conversation_turn_correction",
-            arguments: { edits: [{ pointer: "/taskIntent/deliverables/0/format", value: null }] } }] };
+            arguments: { edits: [{ pointer: "/taskIntent/fileRequests/0/format", value: null }] } }] };
         }
         const args = intent(goal);
-        return resolve({ ...args, taskIntent: { ...args.taskIntent, deliverables: [{ targetId: "trend", purpose: goal, kind: "image", format }] } });
+        return resolve({ ...args, taskIntent: { ...args.taskIntent, fileRequests: [{ targetId: "trend", purpose: goal, requestQuote: goal, kind: "image", format }] } });
       } }),
       compiledPlan: () => ({ plan: async (task) => {
         planned = true;
@@ -145,7 +145,7 @@ test("one calendar-month scope survives resolver admission, planning, execution 
   let executed = false;
   const bounds = { startInclusive: "2025-12-31T16:00:00.000Z", endExclusive: "2026-12-31T16:00:00.000Z" };
   try {
-    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: root,
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), workspaceRoot: root,
       clock: () => Date.parse(bounds.endExclusive), timeZone: "Asia/Shanghai",
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) return resolve({ ...intent(goal),
@@ -173,7 +173,7 @@ test("one calendar-month scope survives resolver admission, planning, execution 
 for (const kind of ["none", "html"]) test(`history selection carries the latest output and exact prior Result to a new Plan (${kind})`, async () => {
   const root = await mkdtemp(join(tmpdir(), "agentloop-history-reconstruction-"));
   const database = new AppDatabase(":memory:");
-  const priorInput = "整理我2026年10月收到的邮件，邮件内容已提供。";
+  const priorInput = "整理我2026年10月收到的邮件，邮件内容已提供。保留邮件编号。";
   const latest = kind === "html" ? "根据邮件内容生成一份 html 格式的信息汇总" : priorInput;
   const priorContent = "已提供邮件列表。" + "这是历史邮件的正文内容。".repeat(180) + "最后一封邮件编号 INV-38。";
   let phase: "failed" | "seed" | "followup" = "failed";
@@ -182,12 +182,12 @@ for (const kind of ["none", "html"]) test(`history selection carries the latest 
   let resultId: string | undefined;
   let captured: TaskSpec | undefined;
   try {
-    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: root,
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), workspaceRoot: root,
       clock: () => now, timeZone: "Asia/Shanghai",
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
         if (phase === "failed") throw new AppError("MODEL_ERROR", "fixture provider outage before planning", 502);
         if (request.runId.startsWith("conversation-turn:")) {
-          if (phase === "seed") return resolve({ ...intent(priorInput), userConstraints: ["保留邮件编号"],
+          if (phase === "seed") return resolve({ ...intent(priorInput), userConstraints: [{ op: "add", id: "u2" }],
             timeRequirements: [{ kind: 'interval', expression: "2026年10月", period: "2026-10" }] });
           attempts++;
           const context = JSON.parse(request.runtimeContext!.content.split("\n")[1]);
@@ -198,11 +198,10 @@ for (const kind of ["none", "html"]) test(`history selection carries the latest 
             assert.match(JSON.stringify(schema.properties.inputs), /result_candidate_/);
             if (kind === "none") {
               const result = context.inputCandidates.filter((item: any) => item.kind === "run_reply" || item.kind === "step_result")[0];
-              return resolve({ ...intent(latest), relation: "new_goal", inputs: [{ id: result.id }],
-                userConstraints: ["保留邮件编号"] });
+              return resolve({ ...intent(latest), relation: "new_goal", inputs: [{ id: result.id }], userConstraints: [{ op: "add", id: "u2" }] });
             }
             return resolve({ ...intent(latest, "execute", kind), relation: "refine_prior", inputs: [{ id: "not-issued" }], targetGoalCandidateId: context.inputCandidates.find((i: any) => i.kind === "run_reply").goal,
-              userConstraints: ["保留邮件编号"] });
+            });
           }
           assert.equal(kind, "html");
           assert.equal(request.tools[0].name, "submit_conversation_turn_correction");
@@ -289,7 +288,7 @@ for (const outcome of ["model_clarifies", "binding_unresolved", "invalid_shape"]
   let attempts = 0;
   let plannerCalls = 0;
   try {
-    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: root,
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), workspaceRoot: root,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
         if (request.runId.startsWith("conversation-turn:")) {
           attempts++;
@@ -341,14 +340,14 @@ for (const repeatScope of (change === "reuse" ? [false, true, "unselected"] as c
   const latest = { reuse: "重做，帮我生成 Excel", period: "改成2026年9月，重新统计", "period-implicit": "昨天呢？", subject: "改为另一个主体，重新统计", definition: "改用净额口径，重新统计", refresh: "刷新来源，重新统计2026年10月" }[change];
   let phase = "query", attempts = 0, now = Date.parse("2026-11-04T10:00:00Z");
   let seedScope: unknown, seedResult: unknown, captured: TaskSpec | undefined;
-  const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: root, promptLayout,
+  const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), workspaceRoot: root, promptLayout,
     clock: () => now, timeZone: "Asia/Shanghai",
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       if (!request.runId.startsWith("conversation-turn:")) return { content: "Total: 37.", finishReason: "stop", toolCalls: [] };
       if (phase === "query") return resolve({ ...intent(query), timeRequirements: [{ kind: 'interval', expression: "2026年10月", period: "2026-10" }] });
       const context = JSON.parse(request.runtimeContext!.content.split("\n")[1]);
       const goals = context.priorGoalCandidates;
-      if (phase === "export") return resolve({ ...intent(exportInput), taskIntent: { deliverables: [{ purpose: exportInput, kind: "spreadsheet", format: "xlsx" }] }, relation: "refine_prior", inputs: [{ id: context.inputCandidates.filter((item: any) => item.kind === "run_reply" || item.kind === "step_result")[0].id }] });
+      if (phase === "export") return resolve({ ...intent(exportInput), taskIntent: { fileRequests: [{ purpose: exportInput, requestQuote: exportInput, kind: "spreadsheet", format: "xlsx" }] }, relation: "refine_prior", inputs: [{ id: context.inputCandidates.filter((item: any) => item.kind === "run_reply" || item.kind === "step_result")[0].id }] });
       if (phase === "retry-change") {
         const failed = goals.find((goal: any) => goal.input === latest);
         return resolve({ ...intent("重做本轮任务"), relation: "continue_prior", targetGoalCandidateId: failed.candidateId });
@@ -368,7 +367,7 @@ for (const repeatScope of (change === "reuse" ? [false, true, "unselected"] as c
         scopeChanges: [change === "period" ? { dimension: "temporal" } : { dimension: change, sourceQuote: latest }],
         ...(change === "period" || change === "refresh" ? { timeRequirements: [{ kind: 'interval', expression: change === "period" ? "2026年9月" : "2026年10月", period: change === "period" ? "2026-09" : "2026-10" }] } : {}),
       };
-      return resolve({ ...intent(latest), ...(change === "reuse" ? { taskIntent: { deliverables: [{ purpose: latest, kind: "spreadsheet", format: "xlsx" }] } } : {}), relation: "refine_prior", targetGoalCandidateId: failed.candidateId,
+      return resolve({ ...intent(latest), ...(change === "reuse" ? { taskIntent: { fileRequests: [{ purpose: latest, requestQuote: latest, kind: "spreadsheet", format: "xlsx" }] } } : {}), relation: "refine_prior", targetGoalCandidateId: failed.candidateId,
         ...selectedResult, ...unchangedScope, ...changedScope });
     } }),
     compiledPlan: () => ({ plan: async task => {
@@ -438,7 +437,7 @@ for (const relation of ["refine_prior", "new_goal"] as const) {
     const seed = "统计 2026 年 10 月甲站点的记录";
     const latest = "再把所有站点的记录导出到一个工作簿";
     let attempts = 0, captured: TaskSpec | undefined;
-    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: root,
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), workspaceRoot: root,
       timeZone: "Asia/Shanghai", modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (!request.runId.startsWith("conversation-turn:")) return { content: "甲站点 12 条", finishReason: "stop", toolCalls: [] };
         if (++attempts === 1) return resolve({ ...intent(seed), timeRequirements: [{ kind: "interval", expression: "2026-10", period: "2026-10" }] });
@@ -453,7 +452,7 @@ for (const relation of ["refine_prior", "new_goal"] as const) {
         return resolve({ mode: "execute", relation, effectiveGoal: latest, inputs: [],
           evidenceStrategy: "source_grounded", requiredCapabilityReferences: [],
           scopeChanges: [{ dimension: "subject", sourceQuote: "所有站点" }],
-          taskIntent: { deliverables: [{ purpose: latest, kind: "spreadsheet", format: "xlsx", expectedArtifactCount: 1 }] } });
+          taskIntent: { fileRequests: [{ purpose: latest, requestQuote: latest, kind: "spreadsheet", format: "xlsx", expectedArtifactCount: 1 }] } });
       } }), compiledPlan: () => ({ plan: async task => {
         if (task.canonicalState.intent.userInput === seed) return singleStepTestPlanner().plan(task);
         captured = task;

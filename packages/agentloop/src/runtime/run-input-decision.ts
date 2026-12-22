@@ -1,9 +1,12 @@
+import { completeWithRequestTelemetry } from "./model-streaming.ts";
+import { bindUserConstraints, currentUserClauses, inheritedConstraintClauses } from "./resolver-constraints.ts";
+import { planDiagnosticAt } from "../planning/plan-diagnostics.ts";
 import { inputUseKeys } from "../planning/selected-inputs.ts";
 import { selectedTurnResults } from "./runtime-result.ts";
 import { isDeepStrictEqual } from "node:util";
 import { bindHistory, historyChoices, resolverInputs, priorGoalView } from "./resolver-history.ts";
 import { parseResolverTimeRequirements, prepareResolverTimeRequirements } from "./resolver-time-requirements.ts";
-import type { ConversationWorkingSet, ConversationTurnResolution } from "../planning/contracts.ts";
+import type { ConversationWorkingSet, ConversationTurnResolution, RequiredCapabilityReference } from "../planning/contracts.ts";
 import { uploadChoices, type TurnUploadCatalog } from "./turn-uploads.ts";
 import { prepareResolver, type ResolverDecisions } from "./resolver-module.ts";
 import { checkDecisionCancellation, requestDecision } from "./decision-request.ts";
@@ -12,7 +15,8 @@ import type { CanonicalRunState } from "./canonical-run-state.ts";
 import type { RunInputMessage } from "./run-input-repository.ts";
 import { AppError } from "../shared/errors.ts";
 import { runInputControl } from "./run-input-control.ts";
-import { groundDeliveryFormats, resolveTaskIntent } from "./conversation-task-intent.ts";
+import { methodGroundingDiagnostics } from "./resolver-methods.ts";
+import { resolveTaskIntent } from "./conversation-task-intent.ts";
 import { assembleStageContext } from "./stage-context-assembly.ts";
 import { bindNativeContextSources } from "./context-presentation.ts";
 import { renderPromptBlocks } from "./prompt-sections.ts";
@@ -25,6 +29,7 @@ export interface RunInputDecision {
   readonly userConstraints?: readonly string[];
   readonly taskIntent?: unknown;
   readonly detachPriorGoal?: true;
+  readonly requiredCapabilityReferences?: readonly RequiredCapabilityReference[];
   readonly selection?: Pick<ConversationTurnResolution, "inputs">;
   readonly time?: ReturnType<typeof prepareResolverTimeRequirements>;
 }
@@ -50,15 +55,17 @@ export async function decideRunInput(input: {
   const { text: _text, ...messageIdentity } = input.message;
   const state = input.state;
   const previous = state?.intent.turnResolution;
+  const currentClauses = currentUserClauses([input.message.text]);
+  const inheritedClauses = inheritedConstraintClauses("current", previous?.userConstraints);
   // Preserve user authority and all progress (including closed gaps). The
   // interpretation is replaceable. Do not repeat it via task understanding,
   // planning policy and the derived execution graph.
   const facts = state ? {
     revision: state.revision, phase: state.phase,
     priorUserMessages: state.intent.userInput,
-    previousInterpretation: previous && {
-      effectiveGoal: previous.effectiveGoal, userConstraints: previous.userConstraints,
-      taskIntent: previous.taskIntent, inputs: previous.inputs, temporalScope: previous.temporalScope,
+    currentTask: previous && {
+      effectiveGoal: previous.effectiveGoal, inheritedConstraintClauses: inheritedClauses,
+      deliveryInventory: previous.taskIntent?.deliverables, operation: previous.taskIntent?.operation, requiresExecution: previous.taskIntent?.requiresExecution, inputs: previous.inputs, temporalScope: previous.temporalScope,
       temporalRoles: previous.temporalRoles, requiredCapabilityReferences: previous.requiredCapabilityReferences,
       requiredToolSourceIds: state.intent.requiredToolSourceIds,
     },
@@ -70,11 +77,12 @@ export async function decideRunInput(input: {
   const { files, goals, results, workspace } = historyChoices(input.workset);
   const control = runInputControl(choices, { files: new Set(files.keys()), goals: new Set(goals.keys()),
     results: new Set(results.keys()), workspace: new Set(workspace.keys()) }, directories.map(d => d.id), !!previous?.targetRunId,
-    uploadChoices(uploads.filter(s => s.attachedToThisRun)));
+    uploadChoices(uploads.filter(s => s.attachedToThisRun)), currentClauses.map(clause => clause.id));
   const currentUserMessage: ModelMessage = { role: "user", content: input.message.text };
   const declarations = assembleStageContext({ scope: { runId: input.message.runId, messageId: input.message.id,
     messageSeq: input.message.seq, canonicalRevision: input.state?.revision, phase: "run_input" }, required: [
     { key: "messageText", sourceId: "run-input:exact-user-message", role: "input", carrier: "native", value: input.message.text },
+    { key: "currentUserClauses", sourceId: "run-input:currentUserClauses", role: "constraints", value: currentClauses },
     { key: "priorGoalCandidates", sourceId: "run-input:priorGoalCandidates", role: "input",
       value: priorGoalView(input.workset, uploads, input.submissionRunIds ?? {}, directories) },
     { key: "inputCandidates", sourceId: "run-input:inputCandidates", role: "candidate", value: resolverInputs(input.workset, uploads, directories) },
@@ -94,16 +102,20 @@ export async function decideRunInput(input: {
     const steeringInstructions = renderPromptBlocks([{ key: "resolver.steer", stability: "stable", content: prepared.prompt.instructions }]);
     const response = await requestDecision(input.signal, input.emit, input.started ??
       { type: "run.input.decision_attempt_started", data: { messageId: input.message.id, requestId: input.requestId } },
-      () => input.model.complete({
-        runId: input.message.runId,
-        phase: "planning",
-        systemPrompt: steeringInstructions.content, systemPromptSections: steeringInstructions.promptSections,
-        runtimeContext: { id: input.requestId ?? `${input.message.runId}:input:${input.message.seq}`, phase: "planning",
-          ...renderPromptBlocks([{ key: "runtime.base", content: JSON.stringify(encodeSelectedContext(selected, declarations.primaryKeys).view),
-            contextNeeds: declarations.needs, contextSources: declarations.sources }]) },
-        messages: [currentUserMessage],
-        tools: [control.tool], toolChoice: { name: control.tool.name },
-      }, input.signal));
+      () => completeWithRequestTelemetry({
+        model: input.model, emit: input.emit ?? (() => {}), signal: input.signal,
+        base: { phase: "planning", purpose: "run_input", requestId: input.requestId, messageId: input.message.id },
+        invocation: {
+          runId: input.message.runId,
+          phase: "planning",
+          systemPrompt: steeringInstructions.content, systemPromptSections: steeringInstructions.promptSections,
+          runtimeContext: { id: input.requestId ?? `${input.message.runId}:input:${input.message.seq}`, phase: "planning",
+            ...renderPromptBlocks([{ key: "runtime.base", content: JSON.stringify(encodeSelectedContext(selected, declarations.primaryKeys).view),
+              contextNeeds: declarations.needs, contextSources: declarations.sources }]) },
+          messages: [currentUserMessage],
+          tools: [control.tool], toolChoice: { name: control.tool.name },
+        },
+      }));
     const call = response.toolCalls[0];
     if (response.finishReason === "length" || response.finishReason === "error" || response.toolCalls.length !== 1 || call?.name !== control.tool.name)
       throw new AppError("PLANNING_ERROR", "Input decision must be one complete structured response", 422);
@@ -113,13 +125,36 @@ export async function decideRunInput(input: {
   checkDecisionCancellation(input.signal);
   const draft = control.parse(candidate);
   if (draft.kind !== "amend") return { kind: draft.kind === "progress_question" ? "answer" : draft.kind, explanation: draft.explanation };
-  const { inputs, timeRequirements, ...value } = draft;
-  const { intent: proposal, diagnostics } = value.taskIntent === null
-    ? { intent: previous?.taskIntent, diagnostics: [] }
-    : resolveTaskIntent(value.taskIntent, "execute", value.effectiveGoal);
-  const intent = proposal && (value.taskIntent === null ? proposal
-    : groundDeliveryFormats(proposal, [input.message.text], previous?.taskIntent));
-  if (!intent) throw new AppError("PLANNING_ERROR",
+  const { inputs, timeRequirements, userConstraints, goalChange, ...changes } = draft;
+  const { constraints, diagnostics: unsupportedConstraints } = bindUserConstraints(userConstraints, currentClauses, inheritedClauses);
+  const value = { ...changes, effectiveGoal: goalChange?.outcome.trim() ?? previous?.effectiveGoal ?? state?.intent.understanding?.task ?? "",
+    userConstraints: constraints };
+  if (unsupportedConstraints.length) throw new AppError("PLANNING_ERROR", unsupportedConstraints[0]!.expected, 422,
+    { decision: draft, planDiagnostics: unsupportedConstraints });
+  if (goalChange) {
+    const added = new Set(Array.isArray(userConstraints) ? userConstraints.filter(edit => edit.op === "add").map(edit => edit.id) : []);
+    const index = goalChange.clauseIds.findIndex(id => added.has(id) || !currentClauses.some(clause => clause.id === id));
+    if (index >= 0) {
+      const issue = planDiagnosticAt(["goalChange", "clauseIds", index], goalChange.clauseIds[index],
+        "Use the clause for the outcome change or for the constraint edit. If it only changes presentation or execution conditions, omit goalChange.");
+      throw new AppError("PLANNING_ERROR", issue.expected, 422, { decision: draft, planDiagnostics: [issue] });
+    }
+  }
+  const understanding = state?.intent.understanding;
+  const existingIntent = previous?.taskIntent ?? (understanding?.deliverables?.length ? {
+    schema: "agentloop.conversationTaskIntent/v1" as const, operation: understanding.operation,
+    requiresExecution: true, deliverables: understanding.deliverables,
+  } : understanding?.deliverable.surface === "conversation" ? resolveTaskIntent({ fileRequests: [],
+    operation: understanding.operation }, "execute", understanding.task).intent : undefined);
+  const needsExecution = existingIntent?.requiresExecution || value.taskIntent !== undefined || !!value.requiredCapabilityReferences?.length
+    || (inputs !== undefined && inputs !== "keep");
+  const { intent, diagnostics } = resolveTaskIntent(value.taskIntent, needsExecution ? "execute" : "reply", value.effectiveGoal, {
+    prior: existingIntent, userTexts: [input.message.text], inheritOmitted: true,
+  });
+  if (intent && value.requiredCapabilityReferences !== undefined) diagnostics.push(...methodGroundingDiagnostics(
+    value.requiredCapabilityReferences, intent, [input.message.text], previous?.requiredCapabilityReferences ?? [],
+    value.requiredCapabilityReferences.map(method => ({ ...method })), value.taskIntent));
+  if (!intent || diagnostics.length) throw new AppError("PLANNING_ERROR",
     diagnostics.map(diagnostic => diagnostic.expected).join("\n") || "An amendment must preserve or replace the delivery inventory.",
     422, { decision: draft, planDiagnostics: diagnostics });
   let time: RunInputDecision["time"];
@@ -133,7 +168,7 @@ export async function decideRunInput(input: {
   let selection: RunInputDecision["selection"];
   if (inputs && inputs !== "keep") {
     const edits = intent.deliverables.filter(file => file.action === "modify" || file.action === "transform").map(file => file.targetId);
-    const bound = bindHistory(input.workset, "new_goal", undefined, inputs, uploads, directories.map(d => d.id), [input.message.text], edits);
+    const bound = bindHistory(input.workset, "new_goal", undefined, inputs, uploads, directories.map(d => d.id), [input.message.text], () => edits);
     if (bound.diagnostics.length || edits.length && !bound.originalAvailable)
       throw new AppError("PLANNING_ERROR", bound.diagnostics[0]?.expected ?? "Select a verifiable original.", 422,
         { planDiagnostics: bound.diagnostics });
@@ -148,12 +183,12 @@ export async function decideRunInput(input: {
     }) };
   }
   const sameGoal = previous && value.effectiveGoal.trim() === previous.effectiveGoal.trim();
-  if (previous && !value.detachPriorGoal && !time && sameGoal && isDeepStrictEqual(value.userConstraints, previous.userConstraints) && isDeepStrictEqual(intent, previous.taskIntent)
+  if (previous && !value.detachPriorGoal && !time
+      && (value.requiredCapabilityReferences === undefined || isDeepStrictEqual(value.requiredCapabilityReferences, previous.requiredCapabilityReferences)) && sameGoal && isDeepStrictEqual(value.userConstraints, previous.userConstraints) && isDeepStrictEqual(intent, previous.taskIntent)
       && (!selection || isDeepStrictEqual(inputUseKeys(selection.inputs), inputUseKeys(previous.inputs))))
     throw new AppError("PLANNING_ERROR", "This amendment changes nothing. Update the affected decision.", 422);
-  if (selection && selectedTurnResults(previous).length && !selectedTurnResults(selection).length && sameGoal)
-    throw new AppError("PLANNING_ERROR", "The previous goal still describes the old input. State the operation on the replacement.", 422);
   const delivery = selection && intent.deliverables.length === 1 && intent.deliverables[0].surface === "conversation"
     ? { ...intent, deliverables: [{ ...intent.deliverables[0], purpose: value.effectiveGoal }] } : intent;
-  return { ...value, selection, time, taskIntent: delivery };
+  return { ...value, ...(value.requiredCapabilityReferences !== undefined && { requiredCapabilityReferences:
+    value.requiredCapabilityReferences.map(({ kind, reference }) => ({ kind, reference })) }), selection, time, taskIntent: delivery };
 }

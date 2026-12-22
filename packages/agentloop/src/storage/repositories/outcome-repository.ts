@@ -11,22 +11,8 @@ export class RunOutcomeRepository {
     this.connection = runtimePersistence(connection);
   }
 
-  /** Commit a successfully assessed Plan: mark plan/run completed and record the outcome, atomically. */
-  async commitCompleted(input: { runId: string; planId: string; result: RuntimeResultRecord }): Promise<void> {
-    await this.commitCompletedWithReason({ ...input, reasonCode: "plan_assessed_and_completed" });
-  }
-
-  /** Commit a completed run whose output carries explicit unresolved validation caveats. */
-  async commitCompletedWithDeferredValidation(input: { runId: string; planId: string; result: RuntimeResultRecord }): Promise<void> {
-    await this.commitCompletedWithReason({ ...input, reasonCode: "completed_with_deferred_validation" });
-  }
-
-  /** Commit a completed run whose output carries explicit unresolved quality or process caveats. */
-  async commitCompletedWithCaveats(input: { runId: string; planId: string; result: RuntimeResultRecord; reasonCode: string }): Promise<void> {
-    await this.commitCompletedWithReason(input);
-  }
-
-  private async commitCompletedWithReason(input: { runId: string; planId: string; result: RuntimeResultRecord; reasonCode: string }): Promise<void> {
+  /** Persist the terminal projection of a published Run Result. */
+  async commitCompleted(input: { runId: string; planId: string; result: RuntimeResultRecord; reasonCode: string }): Promise<void> {
     const now = Date.now();
     if (
       input.result.kind !== "run"

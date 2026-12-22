@@ -128,6 +128,10 @@ export function commitPlanningAdmission(state: CanonicalRunState, plan: Pick<Exe
   return { ...planning, revision: metadata.planningStateRevision, obligations, currentAdmission: metadata };
 }
 export function assertPlanningExecution(state: CanonicalRunState, plan: ExecutionPlan): void {
+  if (plan.steps.some(step => step.retiredAt === undefined && step.requiredCapabilities.some(capability => capability.startsWith("skill_source_provider."))))
+    throw new AppError("CONFLICT", "Aggregated Skill source bindings have retired. Preserve these Results and re-admit work from current operation declarations; do not infer a producer or replay its action.", 409,
+      { reason: "retired_execution_protocol", requiredProtocol: "skill_operation" });
+
   if (!state.planningState) { if (plan.admission || plan.roundScope?.kind === "exploration") fail("Progressive Plan has no Run planning authority"); return; }
   assertRunPlanningState(state.planningState);
   if (!plan.admission || JSON.stringify(plan.admission) !== JSON.stringify(state.planningState.currentAdmission)) fail("Plan admission does not match current planning state");

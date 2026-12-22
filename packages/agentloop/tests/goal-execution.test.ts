@@ -2,7 +2,7 @@ import { affectedInputConsumers, inputUseKeys, selectedFiles } from "../src/plan
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testPlanner } from "./fixtures/in-memory-decisions.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import { conversationDecisionToolName } from "./runtime-test-helpers.ts";
 import { createWebTools } from "../src/tools/web-tools.ts";
 import { registeredTestTools } from "./registered-runtime-tools.ts";
@@ -113,9 +113,7 @@ async function currentPlan(input = task()) {
 test("current work admits a required generic MCP without preselecting a capability or fabricating an observation", async () => {
   const input = task(), plan = await currentPlan(input), step = plan.steps[0]!;
   assert.equal(step.executionBinding.schema, "agentloop.stepExecutionBinding/v2");
-  assert.deepEqual(step.successCriteria.filter(c => c.id.startsWith("analysis_")).map(c => [
-    c.id, c.blocking, c.verification,
-  ]), [["analysis_consistency", true, "model_judged"], ["analysis_support", true, "model_judged"]]);
+  assert.deepEqual(step.successCriteria.filter(c => c.id.startsWith("analysis_")), []);
   assert.deepEqual(step.executionBinding.requiredToolSourceIds, ["finance"]);
   assert.deepEqual(step.executionBinding.resolvedToolNames, ["finance_query"]);
   assert.deepEqual(step.executionBinding.evidenceProducers.find(item => item.evidenceKind === "source_summary")?.resolvedToolNames, ["finance_query"]);
@@ -179,7 +177,7 @@ test("RunService goes from resolver directly to MCP, persists the selected actio
         if (request.tools.some(tool => tool.name === "submit_outcome_plan")) { modelPlanning++; throw new Error("No model Plan expected"); }
         if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: conversationDecisionToolName(request), arguments: {
           mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
-          taskIntent: { deliverables: [], operation: "analysis" },
+          taskIntent: { fileRequests: [], operation: "analysis" },
           evidenceStrategy: "source_grounded", userConstraints: [],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [{ kind: "tool_source", reference: "finance" }],
         } }] };
@@ -211,7 +209,7 @@ for (const grounded of [false, true]) test(`an assessed local Round hands its ex
   let planning = 0, trialExecutions = 0, sourceReads = 0, finalSawExactTrial = false;
   const objective = `${grounded ? "Use finance. " : ""}Compare two candidate schedules, then select one using the observed comparison.`;
   try {
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database: db, executionLimits: options, assessmentMode: "advisory", skills: new SkillService(db),
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database: db, executionLimits: options, assessmentMode: "advisory", skills: new SkillService(db),
       assessorFactory: () => approvingTestAssessor(), tools: grounded ? [queryTool(() => sourceReads++)] : [],
       compiledPlan: () => ({ plan: async task => {
         planning++;
@@ -232,7 +230,7 @@ for (const grounded of [false, true]) test(`an assessed local Round hands its ex
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: conversationDecisionToolName(request), arguments: {
           mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: objective,
-          taskIntent: { deliverables: [], operation: "analysis" },
+          taskIntent: { fileRequests: [], operation: "analysis" },
           evidenceStrategy: grounded ? "source_grounded" : "none", userConstraints: [],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: grounded ? [{ kind: "tool_source", reference: "finance" }] : [],
         } }] };
@@ -294,8 +292,6 @@ test("initial methods are a Plan choice, never implied by a sole candidate or pr
     return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "method", name: "select_methods", arguments: { skillIds: ids, capabilityIds: [] } }] };
   } });
   for (const skip of [task(), { ...input, responseOnly: true },
-    { ...input, selectedSkillRoles: [], availableSkills: input.availableSkills.map(skill => ({ ...skill,
-      agentLoop: { roles: ["qa" as const], sourceKinds: [], artifactKinds: ["document" as const], qaKinds: [] } })) },
     { ...input, availableSkills: input.availableSkills.map(skill => ({ ...skill,
       agentLoop: { roles: [], sourceKinds: [], artifactKinds: [], qaKinds: [], requiredToolCapabilities: ["missing.method"] } })) }]) {
     assert.deepEqual((await planner.plan(skip)).selectedSkillIds, []);
@@ -304,6 +300,10 @@ test("initial methods are a Plan choice, never implied by a sole candidate or pr
   assert.equal(calls, 0);
   assert.deepEqual((await planner.plan(input)).steps[0].skillIds, []);
   assert.equal(calls, 1);
+  const unranked = { ...input, selectedSkillRoles: [], availableSkills: input.availableSkills.map(skill => ({ ...skill,
+    agentLoop: { roles: ["qa" as const], sourceKinds: [], artifactKinds: ["document" as const], qaKinds: [] } })) };
+  assert.deepEqual((await planner.plan({ ...unranked, proposedMethods: { skillIds: ["suggested"], capabilityIds: [] } })).selectedSkillIds, ["suggested"]);
+  assert.equal(calls, 1, "a valid submitted method is inherited without another model decision");
   ids = ["suggested"];
   const plan = await planner.plan(input);
   assert.deepEqual(plan.selectedSkillIds, ["suggested"]);
@@ -585,7 +585,7 @@ for (const grounded of [false, true]) test("stopped method selection preserves o
       const name = request.tools[0].name;
       if (name === "submit_first_decision") {
         const args = { skillIds: [skill.id, "bad-" + ++selections],
-          ...(selections === 1 ? { evidenceStrategy: "source_grounded", taskIntent: { deliverables: [] },
+          ...(selections === 1 ? { evidenceStrategy: "source_grounded", taskIntent: { fileRequests: [] },
             capabilityIds: grounded ? ["amount.read"] : [] } : {}) };
         return { content: "", finishReason: "tool_calls", toolCalls: [{ name, id: name, arguments: args }] };
       }
@@ -633,7 +633,7 @@ test("method protocol failures leave no human confirmation or public draft on th
   const runs = new RunService({ decisions: testDecisions, database, skills, modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
     const name = request.tools[0].name;
     const args = name === "select_methods" ? { skillIds: ["PRIVATE-UNKNOWN-" + ++selections] } :
-      { mode: "execute", effectiveGoal: input, taskIntent: { deliverables: [{ purpose: "报告", format: "docx" }] },
+      { mode: "execute", effectiveGoal: input, taskIntent: { fileRequests: [{ purpose: "报告", requestQuote: input, format: "docx" }] },
         evidenceStrategy: "none", requiredCapabilityReferences: [] };
     return { content: "", finishReason: "tool_calls", toolCalls: [{ name, id: name, arguments: args }] };
   } }) });

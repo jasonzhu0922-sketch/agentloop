@@ -1,4 +1,4 @@
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "../tests/fixtures/resolver-only-policy.ts";
 import { fixturePlanner } from "../scripts/fixture-planner.ts";
 import { createDefaultResolver } from "@zhujun/agentloop-resolver-default";
 /** Real-model acceptance with isolated storage and explicit fault injection.
@@ -83,7 +83,7 @@ const report: Record<string, unknown> = { startedAt: new Date().toISOString(), m
   scope: "isolated Runtime with real recovery planning, independent revision assessment and repaired execution",
   faultInjection: ["Initial tool observation succeeds but initial candidate publishes only a status notice", "First real revision references an unavailable capability"],
   output, status: "running" };
-const runs = new RunService({ decisions: { resolver: createDefaultResolver(), planner: fixturePlanner(["sample.read"]), workPolicy: HOST_WORK_POLICY }, database, workspaceRoot: join(output, "workspace"), skills: new SkillService(database),
+const runs = new RunService({ decisions: { resolver: createDefaultResolver(), planner: fixturePlanner(["sample.read"]), workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, workspaceRoot: join(output, "workspace"), skills: new SkillService(database),
   maxSteps: 12, modelFactory: () => model,
   tools: [{ name: "read_sample", description: "Read the single sample of units, unitPrice and receipt exactly once.",
     source: { id: "acceptance-sample", transport: "api", capabilities: [{ id: "sample.read", category: "source_acquisition",

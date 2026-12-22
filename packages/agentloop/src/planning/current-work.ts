@@ -12,7 +12,7 @@ export function isGoalExecutionProposal(proposal: PlanProposal): boolean {
 
 /** Local work keys are deterministic. Only Runtime allocates persistent identities. */
 export function compileCurrentWork({ goal, targets, skillIds, capabilityIds, directories, sourceIds, uploads,
-  refs, executionContexts, dataAnalysis }: MethodSelection & {
+  refs, executionContexts }: MethodSelection & {
   readonly goal: string;
   readonly targets: readonly string[];
   readonly directories: readonly string[];
@@ -20,7 +20,6 @@ export function compileCurrentWork({ goal, targets, skillIds, capabilityIds, dir
   readonly uploads: readonly string[];
   readonly refs: readonly RuntimeResultRef[];
   readonly executionContexts?: readonly HostExecutionContext[];
-  readonly dataAnalysis: boolean;
 }): PlanProposal {
   return {
     [currentWorkProposal]: true,
@@ -36,14 +35,7 @@ export function compileCurrentWork({ goal, targets, skillIds, capabilityIds, dir
       } } : {}),
       ...(executionContexts?.length ? { executionContexts: executionContexts } : {}),
       successCriteria: [{ id: "current_goal", source: "planner", verification: "model_judged", blocking: true,
-        description: "Fulfill the current user requirements, including the requested deliverable and scope. Preserve unresolved conditions." },
-        ...(dataAnalysis ? [{
-          id: "analysis_consistency", source: "planner", verification: "model_judged", blocking: true,
-          description: "Check factual agreement of the headline, key comparisons and concrete examples against both the detailed result and the exact source records. A wrong comparison direction, value or source label in any of those places fails this criterion even if another part states it correctly.",
-        }, {
-          id: "analysis_support", source: "planner", verification: "model_judged", blocking: true,
-          description: "For every stated subtotal or denominator, reconcile the count with the actual subgroup and any enumerated items. Comparisons use compatible units and periods and disclose coverage differences. Interpretations stay within what the evidence can establish about causes or bias.",
-        }] : [])],
+        description: "Fulfill the current user requirements, including the requested deliverable and scope. Preserve unresolved conditions." }],
     }],
   } as PlanProposal;
 }

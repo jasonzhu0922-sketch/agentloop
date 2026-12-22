@@ -6,7 +6,7 @@ import { admitPlan } from "../src/planning/admission.ts";
 import {
   planningCapabilitiesFromSkills,
   planningCapabilitiesFromTools,
-  skillSourceProviderCapabilityId,
+  skillOperationCapabilityId,
   resolveTurnCapabilities,
   resolveToolNamesForCapabilities,
   unsatisfiedToolCapabilities,
@@ -45,16 +45,17 @@ test(`a local-script source contract executes independently of its ${declaredRol
     id: "discovered:company-registry",
     name: "company-registry",
     description: "Read company registration facts from a bounded API script.",
+    executionEntrypoints: [{ schemaVersion: "agentloop.skillExecutors/v2", id: "source", description: "Fixture acquisition operation", command: "node", script: "read.mjs", actions: [{ id: "read", description: "Read the fixture source", inputs: [], args: ["read"], result: "Source evidence", effect: "read", replayPolicy: "safe", sourceKinds: ["api"], producesEvidenceKinds: ["source_summary", "explicit_caveats"] }] }],
     agentLoop: {
       roles: [declaredRole],
       artifactKinds: ["none"],
       sourceKinds: ["api"],
       qaKinds: [],
       executionProfiles: ["local_script"],
-      producesEvidenceKinds: ["source_summary", "explicit_caveats"],
+
     },
   } as PrivateSkill;
-  const capabilityId = `skill_source_provider.api.${skill.id}`;
+  const capabilityId = `skill_operation:${encodeURIComponent(skill.id)}:source:read`;
   const localTools = [
     { capabilities: builtinToolCapabilities("skill_instruction_load"),  name: "load_skill", description: "Load the selected Skill" },
     { capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"),  name: "computer_run_command", description: "Run a selected Skill script" },
@@ -113,7 +114,7 @@ test(`a local-script source contract executes independently of its ${declaredRol
   assert.equal(plan.steps[0]?.executionBinding.resolvedToolNames.includes("computer_run_command"), true);
   assert.equal(plan.steps[0]?.executionBinding.sideEffect, "external_read");
   assert.deepEqual(plan.steps[0]?.executionBinding.evidenceProducers.filter((producer) => producer.evidenceKind === "source_summary"), [{
-    evidenceKind: "source_summary", capabilityId, resolvedToolNames: ["computer_run_command"], skillId: skill.id,
+    evidenceKind: "source_summary", capabilityId, resolvedToolNames: ["computer_run_command"], skillId: skill.id, executorId: "source", actionId: "read",
   }]);
 });
 }
@@ -123,30 +124,32 @@ test("Admission rejects a Skill source capability whose declaring Skill is not b
     id: "discovered:selected-source",
     name: "selected-source",
     description: "Read the requested source records.",
+    executionEntrypoints: [{ schemaVersion: "agentloop.skillExecutors/v2", id: "source", description: "Fixture acquisition operation", command: "node", script: "read.mjs", actions: [{ id: "read", description: "Read the fixture source", inputs: [], args: ["read"], result: "Source evidence", effect: "read", replayPolicy: "safe", sourceKinds: ["database"], producesEvidenceKinds: ["source_summary"] }] }],
     agentLoop: {
       roles: ["source_provider"],
       artifactKinds: ["none"],
       sourceKinds: ["database"],
       qaKinds: [],
       executionProfiles: ["local_script"],
-      producesEvidenceKinds: ["source_summary"],
+
     },
   } as PrivateSkill;
   const unboundSource = {
     id: "discovered:unbound-source",
     name: "unbound-source",
     description: "Read a different source namespace.",
+    executionEntrypoints: [{ schemaVersion: "agentloop.skillExecutors/v2", id: "source", description: "Fixture acquisition operation", command: "node", script: "read.mjs", actions: [{ id: "read", description: "Read the fixture source", inputs: [], args: ["read"], result: "Source evidence", effect: "read", replayPolicy: "safe", sourceKinds: ["database"], producesEvidenceKinds: ["source_summary"] }] }],
     agentLoop: {
       roles: ["source_provider"],
       artifactKinds: ["none"],
       sourceKinds: ["database"],
       qaKinds: [],
       executionProfiles: ["local_script"],
-      producesEvidenceKinds: ["source_summary"],
+
     },
   } as PrivateSkill;
   const runId = "run-unbound-skill-source-capability";
-  const unboundCapability = skillSourceProviderCapabilityId(unboundSource.id, "database");
+  const unboundCapability = skillOperationCapabilityId(unboundSource.id, "source", "read");
 
   assert.throws(() => admitPlan({
     runId,

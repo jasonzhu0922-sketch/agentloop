@@ -31,6 +31,7 @@ export function reportPlanningExtensionContext(
       authority: "planner_guidance_only",
       sourceProviderSkillIds: sourceProviderIds,
       sharedRules: [
+        "按名称查账套时，若当前目录同时提供 company_accounts.lookup 与 company_accounts.list，一并选择以便在搜索无匹配时核对同月目录。清单读取独立于文件导出。",
         "A report Skill owns its acquisition and production workflow at execution time. Separate source-only Skills supply facts when needed.",
       ],
     },

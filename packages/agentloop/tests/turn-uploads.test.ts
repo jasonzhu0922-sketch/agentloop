@@ -49,7 +49,7 @@ for (const scenario of ["implicit", "repair", "steer", "steer-only", "explicit",
               mode: "reply", relation: explicit && current ? "refine_prior" : "new_goal",
               inputs: prior ? [{ id: "result_candidate_1", ...(explicit && { quote: "上一轮的绩效分析" }) }]
                 : [{ id: scenario === "foreign" && current && resolving === 1 ? "not_granted" : current || old }],
-              effectiveGoal: goal, taskIntent: { deliverables: [], operation: "answer" }, evidenceStrategy: "none",
+              effectiveGoal: goal, taskIntent: { fileRequests: [], operation: "answer" }, evidenceStrategy: "none",
               userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
             };
             if ((scenario === "repair" || scenario === "foreign") && resolving === 2)
@@ -63,17 +63,17 @@ for (const scenario of ["implicit", "repair", "steer", "steer-only", "explicit",
               if (decisions > 1) assert.match(context, /previous goal still describes the old input/);
               return call("submit_run_input_decision", {
                 kind: "amend", explanation: "更换输入。", detachPriorGoal: true, inputs: [{id:current}],
-                effectiveGoal: decisions === 1 ? "总结绩效分析" : "总结 report.pdf", userConstraints: [], taskIntent: null,
+                goalChange: { outcome: "总结选定材料", clauseIds: ["u1"] }, userConstraints: [],
               });
             }
-            if (decisions === 1) return call("submit_run_input_decision", { kind: "progress_question", explanation: "收到，继续。", taskIntent: null, effectiveGoal: "总结绩效分析", userConstraints: null, inputs: "keep" });
-            assert.ok(context.includes('"previousInterpretation"') && context.includes('"priorUserMessages"'));
+            if (decisions === 1) return call("submit_run_input_decision", { kind: "progress_question", explanation: "收到，继续。", effectiveGoal: "总结绩效分析", inputs: "keep" });
+            assert.ok(context.includes('"currentTask"') && context.includes('"priorUserMessages"'));
             if (decisions === 2) return call("submit_run_input_decision", { kind: "amend", explanation: "保持原任务。",
-              inputs: "keep", effectiveGoal: "总结绩效分析", userConstraints: [], taskIntent: null });
+              inputs: "keep", userConstraints: [],  });
             assert.match(context, /amendment changes nothing/);
             return call("submit_run_input_decision", { kind: "amend", explanation: "改为总结述职报告。",
-              detachPriorGoal: true, inputs: [{id:current}], effectiveGoal: "总结 report.pdf", userConstraints: [],
-              taskIntent: { deliverables: [], operation: "answer" } });
+              detachPriorGoal: true, inputs: [{id:current}], goalChange: { outcome: "总结 report.pdf", clauseIds: ["u1"] }, userConstraints: [],
+              taskIntent: { fileRequests: [], operation: "answer" } });
           }
           if (current && !explicit && request.tools.some(tool => tool.name === "read_source")) {
             const submitted = request.messages.findLast(message => message.role === "user" && message.content.includes(current));
@@ -137,11 +137,11 @@ for (const scenario of ["implicit", "repair", "steer", "steer-only", "explicit",
       }
       if (steering) {
         assert.ok(steerCatalog);
-        assert.equal(decisions, scenario === "steer-only" ? 2 : 3);
+        assert.equal(decisions, scenario === "steer-only" ? 1 : 3);
         assert.equal(state.intent.revision, 2);
-        assert.match(turn.effectiveGoal, /report.pdf/);
+        assert.match(turn.effectiveGoal, scenario === "steer-only" ? /选定材料/ : /report.pdf/);
         assert.match(state.intent.userInput, /是这份 pdf 啊/);
-        assert.match(turn.taskIntent.deliverables[0].purpose, /report.pdf/);
+        assert.match(turn.taskIntent.deliverables[0].purpose, scenario === "steer-only" ? /选定材料/ : /report.pdf/);
         assert.equal(plan.version, 2);
         assert.equal((await runs.inputMessages("owner", run.id))[0].status, "applied");
       }
@@ -164,7 +164,7 @@ test("selection keeps submitted inputs, prior references, corrections and exclus
     byteSize: 20, chunkCount: 1, truncated: false, extension: ".txt" })), ["one", "two"]);
   const quote = "last week's findings";
   const bind = (inputs: unknown, available = catalog) =>
-    bindHistory(undefined, "new_goal", undefined, inputs, available, [], ["Compare these with " + quote], []);
+    bindHistory(undefined, "new_goal", undefined, inputs, available, [], ["Compare these with " + quote], () => []);
   assert.deepEqual(bind([{id:"one"}, {id:"two"}]).inputs.flatMap(i => i.kind === "upload" ? [i.id] : []), ["one","two"]);
   assert.deepEqual(bind([]).inputs.flatMap(i => i.kind === "upload" ? [i.id] : []), []);
   assert.ok(bind([{id:"earlier"}]).diagnostics.length);
@@ -187,7 +187,7 @@ test("whole-table calculation and bounded follow-up / " + mode + " / " + propose
     const runs = new RunService({ decisions: testDecisions, database, workspaceRoot, skills: new SkillService(database), assessmentMode: mode,
       stepCandidateControl: true, modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) return call("resolve_conversation_turn", {
-          mode: proposedMode, relation: "new_goal", effectiveGoal: goal, taskIntent: { deliverables: [], operation: "analysis" },
+          mode: proposedMode, relation: "new_goal", effectiveGoal: goal, taskIntent: { fileRequests: [], operation: "analysis" },
           inputs: [{ id: upload.id, scopes: [{ kind: "grouped_aggregate", quote: goal }] }],
           userConstraints:[],memoryAction:"none",memoryIntents:[],requiredCapabilityReferences:[],
         });

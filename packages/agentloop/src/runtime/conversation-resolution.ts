@@ -1,3 +1,4 @@
+import { currentUserClauses } from "./resolver-constraints.ts";
 import { prepareResolver, resolverScope, type ResolverDecisions } from "./resolver-module.ts";
 import { checkDecisionCancellation, requestDecision } from "./decision-request.ts";
 import { resumeOpeningCorrection } from "./first-decision-checkpoint.ts";
@@ -59,9 +60,9 @@ export async function decideConversationWork(
   const runtimeContextId = `conversation-turn-context:${randomUUID()}`;
   // Authority, catalog, evidence and frozen clock all participate. Snapshot
   // capture time alone is bookkeeping, not a change to capability knowledge.
-  const openingEligible = context.openingPolicy && !context.historyDiscovery && !context.sources.length
+  const openingEligible = context.openingPolicy && !context.sources.length
     && !context.visibleDirectories.length && !context.humanLoopAnswers?.length
-    && !context.conversationWorkingSet?.runCount && !conversationHistory?.length && input.length <= 2_000;
+    && !context.conversationWorkingSet?.runCount && !context.historyDiscovery?.status().runCount && !conversationHistory?.length;
   const scope = resolverScope(resolver, openingEligible ? "first_decision" : "conversation");
   const computeResolverBasis = () => {
     const { runId: _requestScope, historyDiscovery: _historyProvider, ...resolverFacts } = context;
@@ -154,10 +155,10 @@ export async function decideConversationWork(
     const selectedTool = draft === undefined ? resolverTool : resolverCorrectionTool(draft, resolverTool.inputSchema);
     const openingOptions = openingEligible && !draft && !reconstructing && !historyReads
       ? firstDecisionOptions(openingCatalog!,
-          resolverTool, methodCorrection, context.openingPolicy) : undefined;
+          resolverTool, methodCorrection, context.openingPolicy, input) : undefined;
     // Discovery can only address an unresolved identity. A correction to a
     // grounded operation, method or delivery cannot spend history reads.
-    const canDiscover = !openingOptions && !methodCorrection && (!draft || draft.diagnostics.some(d =>
+    const canDiscover = !methodCorrection && (!draft || draft.diagnostics.some(d =>
       d.code === "DISPUTED_GOAL" || isHistoryDiagnostic(d) && d.code !== "UNAVAILABLE_GOAL_SELECTOR"));
     const inputDetailOnly = draft?.diagnostics.every(d => d.pointer.startsWith("/inputs/") && d.code !== "DISPUTED_INPUT_ROLE") === true;
     const historyReviewOnly = draft?.diagnostics.every(d => d.code === "DISPUTED_INPUT_ROLE" || d.code === "INPUT_COMBINATION"
@@ -472,12 +473,12 @@ function methodReviewCandidate(candidate: unknown, diagnostics: readonly PlanDia
       ? requiredCapabilityReferences.map((entry, i) => diagnostics.some(d => d.code === METHOD_ROLE_CONFLICT
         && d.pointer === "/requiredCapabilityReferences/" + i) ? { reference: optionalRecord(entry).reference } : entry)
       : requiredCapabilityReferences };
-  const { deliverables } = optionalRecord(taskIntent);
+  const { fileRequests } = optionalRecord(taskIntent);
   return {
     targetGoalCandidateId,
     requiredCapabilityReferences: Array.isArray(requiredCapabilityReferences)
       ? requiredCapabilityReferences.map(entry => ({ reference: optionalRecord(entry).reference })) : [],
-    taskIntent: { deliverables: Array.isArray(deliverables) ? deliverables.map(item => {
+    taskIntent: { fileRequests: Array.isArray(fileRequests) ? fileRequests.map(item => {
       const { format, recommendedFormat } = optionalRecord(item);
       return { format, recommendedFormat };
     }) : [] },
@@ -488,7 +489,7 @@ function conversationTurnResolutionAttemptSummary(response: ModelResponse, input
   const call = response.toolCalls.find((item) => item.name === CONVERSATION_TURN_TOOL_NAME);
   const value = optionalRecord(call?.arguments);
   const intent = optionalRecord(value.taskIntent);
-  const deliverables = Array.isArray(intent.deliverables) ? intent.deliverables : [];
+  const deliverables = Array.isArray(intent.fileRequests) ? intent.fileRequests : [];
   const references = value.requiredCapabilityReferences;
   return {
     toolCallCount: response.toolCalls.length,
@@ -529,10 +530,12 @@ function formatConversationTurnContext(context: ConversationIntentExternalContex
   const uploads = resolverSourceCatalog(context);
   const inputCandidates = resolverInputs(workset, uploads, context.visibleDirectories);
   const userTexts = [input, ...acceptedHumanLoopUserTexts(context.humanLoopAnswers ?? [])];
-  const priorGoalCandidates = priorGoalView(workset, uploads, context.submissionRunIds, context.visibleDirectories);
+  const priorGoalCandidates = priorGoalView(workset, uploads, context.submissionRunIds, context.visibleDirectories, true);
   const assembled = assembleStageContext({ scope, required: [
     { key: "userText", sourceId: "resolver:current-user-input", role: "input", carrier: "native", value: input },
     { key: "priorGoalCandidates", sourceId: "resolver:priorGoalCandidates", role: "input", value: priorGoalCandidates },
+    { key: "currentUserClauses", sourceId: "resolver:currentUserClauses", role: "constraints",
+      value: currentUserClauses(userTexts) },
 
     { key: "inputCandidates", sourceId: "resolver:inputCandidates", role: "candidate", value: inputCandidates },
     ...files.filter(item => item.role === "input").map(item => ({ ...item, carrier: "native" as const })) ,
@@ -545,6 +548,8 @@ function formatConversationTurnContext(context: ConversationIntentExternalContex
       { key: "availableTools", sourceId: "resolver:availableTools", role: "capabilities" as const,
         value: (context.availableTools ?? []).map(tool => ({ ...resolverToolView(tool, userTexts),
           ...(opening ? { methods: tool.capabilities?.filter(c => opening.capabilityIds.has(c.id)).map(c => ({ id: c.id, description: c.description })) } : {}) })) },
+      ...(opening?.skillOperations.length ? [{ key: "availableSkillOperations", sourceId: "resolver:skillOperations",
+        role: "capabilities" as const, value: opening.skillOperations }] : []),
       { key: "runtimeCapabilityInventories", sourceId: "resolver:runtimeCapabilityInventories", role: "capabilities" as const, value: (context.runtimeCapabilitySnapshots ?? []).map(capabilityInventoryView) },
     ]),
   ], advisoryKeys: ["priorPreferences", "resolverKnowledge"], historicalKeys: ["conversationWorkingSet", "historyReconstruction"], supporting: {

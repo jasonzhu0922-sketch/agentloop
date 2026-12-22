@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -39,14 +39,14 @@ test("a rejected semantic proposal can replace its uncommitted dependent decisio
   let plannerCalls = 0;
   let rejectedRunId: string | undefined;
   try {
-    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, workspaceRoot: root, skills: new SkillService(database),
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, workspaceRoot: root, skills: new SkillService(database),
       timeZone: "UTC", clock: () => Date.parse("2026-12-15T12:00:00Z"),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (!request.runId.startsWith("conversation-turn:")) return { content: "10 observations.", finishReason: "stop", toolCalls: [] };
         resolverCalls++;
         if (phase === "seed") return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "seed", name: "resolve_conversation_turn", arguments: {
           mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: seedGoal,
-          taskIntent: { deliverables: [], operation: "lookup" },
+          taskIntent: { fileRequests: [], operation: "lookup" },
           evidenceStrategy: "none", userConstraints: [],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
           timeRequirements: [{ kind: 'interval', expression: "2025-01-02", period: "2025-01-02" }],
@@ -57,7 +57,7 @@ test("a rejected semantic proposal can replace its uncommitted dependent decisio
         if (resolverCalls === 2) {
           const base = {
             mode: "reply", relation: "new_goal", inputs: [], effectiveGoal: "Count device A observations for the selected observation period.",
-            taskIntent: { deliverables: [], operation: "lookup" },
+            taskIntent: { fileRequests: [], operation: "lookup" },
             evidenceStrategy: "none", userConstraints: [],
             memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
             timeRequirements: "invalid",

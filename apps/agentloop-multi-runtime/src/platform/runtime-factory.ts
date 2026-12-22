@@ -5,7 +5,7 @@ import { realpathSync } from "node:fs";
 import { relative, resolve, isAbsolute } from "node:path";
 import { bundledSkillDirectories } from "@zhujun/agentloop-skills";
 import type { AgentCapabilityCatalog, AgentCapabilityEntry } from "../shared/agent-capability-contracts.ts";
-import { HOST_WORK_POLICY, OPEN_WORK_POLICY, RunService, SkillService, FileRuntimeArchiveStore, RuntimeHistoryView, RuntimeRecordMaintenance, createRuntimeHistory, prepareRuntimeExecutor, verifyRuntimeExecutor, type SqlConnection, type RuntimePersistence, type RuntimeHistoryConfig } from "@zhujun/agentloop";
+import { OPEN_WORK_POLICY, RunService, SkillService, FileRuntimeArchiveStore, RuntimeHistoryView, RuntimeRecordMaintenance, createRuntimeHistory, prepareRuntimeExecutor, verifyRuntimeExecutor, type SqlConnection, type RuntimePersistence, type RuntimeHistoryConfig } from "@zhujun/agentloop";
 import { HostDispatchStore } from "../runtime-host/persistence/host-dispatch-store.ts";
 import { AgentLoopRuntimeRunPort } from "../runtime-host/infrastructure/agentloop-runtime-run-port.ts";
 import { RuntimeHostService, type ResourceImporter } from "../runtime-host/service/runtime-host-service.ts";
@@ -36,10 +36,7 @@ export async function createAgentRuntime(input: {
   resourceImporter?(runs: RunService): ResourceImporter;
 }) {
   const module = input.module ?? generalAgentModule;
-  const policy = input.workPolicy ?? OPEN_WORK_POLICY;
-  // Declared workflow requirements may narrow the host policy, never broaden it.
-  const workPolicy = module.requirements?.hostPlanning === true
-    ? { ...HOST_WORK_POLICY, allowReplan: policy.allowReplan } : policy;
+  const workPolicy = input.workPolicy ?? OPEN_WORK_POLICY;
   if (input.deployment && (!input.release || !input.authorize || module.manifest.agentId !== input.deployment.agentId || input.release.releaseId !== input.deployment.releaseId)) throw new PlatformError("module_deployment_mismatch", 503);
   assertRequiredRuntimeCommands(module.requirements?.commands ?? []);
 
@@ -72,9 +69,18 @@ export async function createAgentRuntime(input: {
   });
   const skillSync = await skills.syncSkillDirectories();
   for (const skill of skills.discovered()) skillSources.set(`discovered:${skill.name}`, { packageHash: skill.packageHash, origin: skillOrigin(skill.sourceDirectory) });
+  const skillInvocationBindings = [...(input.runOptions.skillInvocationBindings ?? [])];
   for (const selection of contributions.skillSelection ?? []) {
-    if (!skills.discovered().some(skill => skill.name === selection.name && skillOrigin(skill.sourceDirectory) === selection.origin)) {
+    const skillId = `discovered:${selection.name}`;
+    const source = skillSources.get(skillId);
+    if (!source || source.origin !== selection.origin) {
       throw new PlatformError(`selected_agent_skill_unavailable:${selection.origin}:${selection.name}`, 503);
+    }
+    if (selection.invocationMode) {
+      const configured = skillInvocationBindings.find(binding => binding.skillId === skillId);
+      if (configured && (configured.mode !== selection.invocationMode || configured.packageHash !== source.packageHash))
+        throw new PlatformError(`selected_agent_skill_binding_conflict:${selection.name}`, 503);
+      if (!configured) skillInvocationBindings.push({ skillId, packageHash: source.packageHash, mode: selection.invocationMode });
     }
   }
   const domainOptions: NonNullable<AgentContributions["runOptions"]> = contributions.runOptions ?? {};
@@ -101,7 +107,7 @@ export async function createAgentRuntime(input: {
     pythonModules: input.executorRequirements?.pythonModules ?? module.requirements?.pythonModules,
     nodeModules: input.executorRequirements?.nodeModules,
     commandProbes: requiredCommands.map(command => ({ command, args: runtimeCommandProbeArguments(command) })) });
-  const runs = new RunService({ ...baseRunOptions, ...domainRunOptions, runtimeExecutor: executor, database: input.state, skills,
+  const runs = new RunService({ ...baseRunOptions, ...domainRunOptions, skillInvocationBindings, runtimeExecutor: executor, database: input.state, skills,
     domainContextMode: domainContext.mode,
     domainContextProvider: domainContext.provider,
     tools: mergeAgentTools(input.runOptions.tools, contributions.tools, input.platformTools),

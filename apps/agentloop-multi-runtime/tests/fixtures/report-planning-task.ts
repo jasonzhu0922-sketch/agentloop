@@ -1,5 +1,6 @@
 import { reportPlanningTools } from "./report-planning-tools.ts";
 import { resolve } from 'node:path';
+import { readSkillExecutionManifest } from "../../../../packages/agentloop/dist/skills/skill-execution-manifest.js";
 import { inspectSkillPackage } from '../../../../packages/agentloop/dist/skills/skill-package.js';
 import { selectPlanningSkills, selectPlanningSkillRoles } from '../../../../packages/agentloop/dist/runtime/run-service.js';
 import { createCanonicalRunState } from '@zhujun/agentloop';
@@ -18,7 +19,7 @@ export async function reportPlanningTask(runId = 'report-method-replay', evidenc
     const s = await inspectSkillPackage(resolve(root, name));
     return { id: `discovered:${name}`, name, description: s.description, instructions: s.instructions,
       ownerUserId: 'verification', version: 1, sourceKind: 'package', contentHash: s.packageHash, updatedAt: 1,
-      agentLoop: s.agentLoop, package: { root: s.root, entrypointPath: s.entrypointPath, packageHash: s.packageHash,
+      executionEntrypoints: await readSkillExecutionManifest(s.root), agentLoop: s.agentLoop, package: { root: s.root, entrypointPath: s.entrypointPath, packageHash: s.packageHash,
         fileCount: s.fileCount, totalBytes: s.totalBytes } };
   }));
   const taskIntent = { schema: 'agentloop.conversationTaskIntent/v1', operation: 'create_artifact', requiresExecution: true,

@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import { promises as fs } from "node:fs";
 import { registeredTestTools } from "./registered-runtime-tools.ts";
 import { readLoopStepFrame } from "./fixtures/prompt-context.ts";
@@ -624,7 +624,7 @@ test("RunService gives every successful Tool Action a persisted ref and emits it
       execute: async () => ({ schema: "example.values/v1", values: [3, 5, 8] }),
     };
     let calls = 0;
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
       database,
       skills,
       tools: [tool],
@@ -707,7 +707,7 @@ test("authority-loss reconciliation aborts the active Tool executor", async () =
         });
       },
     };
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
       database,
       skills,
       tools: [tool],
@@ -768,7 +768,7 @@ test("checkpoint continuation preserves the parent Run's connector selections", 
         });
       },
     };
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
       database,
       skills,
       tools: [tool],
@@ -834,7 +834,7 @@ test("RunService records read_result as an audited observation without publishin
       execute: async () => ({ schema: "example.values/v1", values: [3, 5, 8] }),
     };
     let calls = 0;
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
       database,
       skills,
       tools: [sourceTool],
@@ -990,7 +990,7 @@ test("an assessed Step result becomes the next Step's formal readable input", as
     let dependencyResultId = "";
     let consumed = false;
     let fabricatedDependencyCandidateRejected = false;
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
       database,
       skills,
       assessmentMode: "advisory",
@@ -1103,7 +1103,7 @@ test("original command rows flow through assessed fact Result and ResultBinding 
     const scopes: string[] = [];
     let commandResultId = "";
     let dependencyResultId = "";
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: workspace,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), workspaceRoot: workspace,
       computerExecutableAliases: { "trusted-node": process.execPath }, maxSteps: 5, assessmentMode: "advisory",
       compiledPlan: () => ({ async plan(task) { return {
         schema: "agentloop.outcomePlan/v2", shape: "fact_then_produce", goal: task.canonicalState.intent.userInput,

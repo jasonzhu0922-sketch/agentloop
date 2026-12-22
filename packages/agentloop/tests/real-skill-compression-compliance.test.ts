@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import { promises as fs } from "node:fs";
 import { readActiveSkillBodies } from "./fixtures/prompt-context.ts";
 import { testOwner, TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
@@ -77,7 +77,7 @@ test("real frontend-design retains exact instructions during result repair witho
       mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: scenario.task, evidenceStrategy: "none",
       userConstraints: [], memoryAction: "none", memoryIntents: [],
       requiredCapabilityReferences: [],
-      taskIntent: { deliverables: [{ targetId: "page", purpose: scenario.task, kind: "html", format: "html" }] },
+      taskIntent: { fileRequests: [{ targetId: "page", purpose: scenario.task, requestQuote: scenario.task, kind: "html", format: "html" }] },
     });
     if (request.phase === "assessment") {
       assessments++;
@@ -99,7 +99,7 @@ test("real frontend-design retains exact instructions during result repair witho
     if (turns === 2) return toolResponse("register", "register_artifacts", { files: [{ path: scenario.deliveryFiles[0]!.path }] });
     return { content: turns === 3 ? "UNVERIFIED DRAFT" : scenario.finalOutput, finishReason: "stop", toolCalls: [] };
   } };
-  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills, workspaceRoot: workspace, assessmentMode: "advisory", modelFactory: () => model,
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills, workspaceRoot: workspace, assessmentMode: "advisory", modelFactory: () => model,
     compiledPlan: () => ({ plan: async task => compilePlanDraft({ schema: "agentloop.planDraft/v2", leaves: [{ key: "page", objective: scenario.task,
       targetIds: ["page"], execution: { kind: "skills", bindings: [{ skillId: skill.id, role: "primary_builder", reason: "Design the requested page." }], additionalCapabilityIds: ["workspace_artifact_write"] } }] }, task) }),
   });

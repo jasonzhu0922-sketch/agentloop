@@ -3,7 +3,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { AppDatabase, HOST_WORK_POLICY, RunService, SkillService } from "@zhujun/agentloop";
+import { AppDatabase, RunService, SkillService } from "@zhujun/agentloop";
+import { RESOLVER_ONLY_TEST_POLICY } from "../../agentloop/tests/fixtures/resolver-only-policy.ts";
 import { createPlanTemplatePlugin, createTemplatePlanner } from "../src/index.ts";
 
 for (const valid of [true, false]) test(`fixed template goes through graph compilation and Admission (valid=${valid})`, async t => {
@@ -37,7 +38,7 @@ for (const valid of [true, false]) test(`fixed template goes through graph compi
   const service = new RunService({
     database, workspaceRoot, skills: new SkillService(database), assessmentMode: "auto_approve",
     planningExtensions: [plugin.extension()],
-    decisions: { workPolicy: HOST_WORK_POLICY, planner: createTemplatePlanner(),
+    decisions: { workPolicy: RESOLVER_ONLY_TEST_POLICY, planner: createTemplatePlanner(),
       resolver: { descriptor: { id: "test.resolver", version: "1", contract: "resolver/v4",
         purposes: ["conversation", "run_input"], kind: "deterministic" },
         prepare() { throw new Error("execute() supplies a resolved task"); } },

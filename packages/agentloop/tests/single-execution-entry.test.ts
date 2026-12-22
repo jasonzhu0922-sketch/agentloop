@@ -39,7 +39,7 @@ for (const repair of [false, "resume", "replace", "redirect"]) test(`single defa
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) return call(conversationDecisionToolName(request), {
           mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: "Read the finance amount and answer.",
-          taskIntent: { deliverables: [], operation: "lookup" },
+          taskIntent: { fileRequests: [], operation: "lookup" },
           evidenceStrategy: "lookup_lite", userConstraints: [],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [{ kind: "tool_source", reference: "finance" }],
         });

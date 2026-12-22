@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -309,7 +309,7 @@ test("a denied Runtime load keeps its failure receipt and never activates or ret
   const { RunService } = await import("../src/runtime/run-service.ts");
   const options = await admittedFixture(t);
   const requests: ModelInvocation[] = [];
-  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, ...options,
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, ...options,
     toolExecutionPlugins: [{ id: "deny-load", version: "1", evaluate: ({ tool }) => tool.name === "load_skill"
       ? { decision: "deny", code: "SKILL_REVOKED", reason: "Fixture Skill access revoked" } : { decision: "allow" } }],
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
@@ -344,7 +344,7 @@ for (const Model of [OpenAICompatibleModel, ResponsesModel]) {
     });
     const provider = new Model({ baseUrl: "https://fixture.invalid/v1", apiKey: "fixture-only-key", model: "fixture-model",
       maxAttempts: 1, contextWindowTokens: 128000, maxOutputTokens: 4096 });
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, ...options, promptLayout: "history-prefix-v1",
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, ...options, promptLayout: "history-prefix-v1",
       modelFactory: () => ({ limits: provider.limits, complete: (request, signal) => provider.complete(request, signal) }) });
     const run = await runs.execute(scope.actorUserId, "Use fixture-reader", { allowDangerousTools: true });
     assert.equal(run.status, "completed");
@@ -366,7 +366,7 @@ test("RunService grants, persisted events and a recreated host use the explicit 
   const options = await admittedFixture(t);
   for (let host = 0; host < 2; host++) {
     let turn = 0;
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, ...options, modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, ...options, modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       turn++;
       assert.ok(!request.tools.some(tool => tool.name === "computer_run_command"));
       if (turn === 1) assert.ok(request.messages.some(m => m.role === "tool" && m.name === "load_skill"));
@@ -646,4 +646,105 @@ test("a proven spawn failure carries a launch diagnostic while retaining the ori
     assert.equal((error.details?.executionReceipt as any).effectScope, "none");
     return true;
   });
+});
+
+test("a named action expands a selected output slot only from matching physical command observations", async t => {
+  const f = await fixture(t);
+  const manifest = (await readSkillExecutionManifest(f.pkg))[0]!;
+  const action = { ...manifest.actions[0]!, deliveryOutputs: [{ id: "report", pathInputs: ["input"] }] };
+  const paths = ["primary.docx", "attachment.docx"];
+  const artifacts = paths.map((path, index) => ({ path, sha256: String(index + 1).repeat(64), bytes: 100 + index }));
+  const delegate: RuntimeTool = { ...f.registry.getTool("computer_run_command")!,
+    preflight: undefined, parse: value => value, execute: async (_ctx, args) => ({
+      stdout: JSON.stringify(artifacts), exitCode: 0, fileChanges: artifacts.map(file => ({ ...file, changeType: "created" })),
+      outputBindings: (args as { outputBindings?: readonly unknown[] }).outputBindings,
+      outputArtifacts: [{ ...artifacts[0], targetId: "report" }],
+      deliveryBinding: { status: "partial", observedPaths: paths },
+    }),
+  };
+  let wrongVersion = false;
+  const [tool] = createSkillActionTools({ commandTool: delegate, skills: [f.skill],
+    manifests: new Map([[f.skill.id, [{ ...manifest, actions: [action] }]]]), scope,
+    deliveryTargets: [{ id: "report", kind: "document", format: "docx" }],
+    continuation: Object.assign(() => undefined, { deliverySet: () => ({ outputId: "report", packageRoot: f.pkg,
+      members: artifacts.map((file,index) => ({ ...file, path: join(f.workspace, file.path),
+        ...(wrongVersion && index === 1 ? { sha256: "f".repeat(64) } : {}) })) }) }),
+  });
+  const grant = { ...f.grant, artifactTargetIds: ["report"] };
+  const input = tool!.parse({ input: paths[0], deliveryBindings: [{ targetId: "report", outputId: "report" }] });
+  const receipt = await tool!.execute({ grant }, input) as any;
+  assert.deepEqual(receipt.skillAction.deliveryOutputs, [{ id: "report", paths }]);
+  assert.deepEqual(receipt.outputArtifacts, artifacts.map(file => ({ ...file, targetId: "report" })));
+  assert.equal(receipt.deliveryBinding.status, "explicit");
+  wrongVersion = true;
+  const rejected = await tool!.execute({ grant }, input) as any;
+  assert.equal(rejected.toolOutput.error.code, "invalid_skill_delivery_receipt");
+  assert.equal(rejected.toolOutput.operation.status, "failed");
+  assert.deepEqual(rejected.fileChanges.map(file => file.path), paths);
+});
+
+test("the same committed named-action output set drives automatic registration, publication and reopened download", async t => {
+  const f = await fixture(t);
+  const manifest = JSON.parse(await fs.readFile(join(f.pkg, "agentloop.executors.json"), "utf8"));
+  manifest.executors[0].actions[0].effect = "write";
+  manifest.executors[0].actions[0].deliveryOutputs = [{ id: "report", pathInputs: ["input"] }];
+  await fs.writeFile(join(f.pkg, "agentloop.executors.json"), JSON.stringify(manifest));
+  await fs.writeFile(join(f.pkg, "scripts", "reader.mjs"), [
+    'import fs from "node:fs"; import { join } from "node:path"; import { createHash } from "node:crypto";',
+    'const output = [process.argv.at(-1), "appendix.txt"].map((name, index) => {',
+    'const path = join(process.env.AGENTLOOP_WORKSPACE_ROOT, name);',
+    'const content = "Synthetic " + (index ? "appendix" : "report"); fs.writeFileSync(path, content);',
+    'return { path, bytes: Buffer.byteLength(content), sha256: createHash("sha256").update(content).digest("hex") }; });',
+    'console.log(JSON.stringify(output));',
+  ].join("\n"));
+  const dbPath = join(f.root, "group.sqlite");
+  let database = new AppDatabase(dbPath);
+  const user = scope.actorUserId;
+  const goal = "交付含正文和附录的文本报告。";
+  const owner = async () => {
+    const skills = new SkillService(database, { skillPackageRoots: [f.pkg] });
+    await skills.refreshSkillDirectory();
+    const [skill] = await skills.resolveForConversation(user);
+    return withPlanFixture({
+      database, skills, workspaceRoot: f.workspace, decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
+      computerExecutableAliases: { "fixture-node": process.execPath }, compiledPlan: () => singleStepTestPlanner(),
+      skillInvocationBindings: [{ skillId: skill!.id, packageHash: skill!.package!.packageHash, mode: "named-actions" }],
+      skillActionContinuation: Object.assign(() => undefined, {
+        deliverySet: ({ stdout }: { stdout: string }) => ({ packageRoot: f.pkg, outputId: "report", members: JSON.parse(stdout) }),
+      }),
+      assessmentMode: "auto_approve", stepCandidateControl: true,
+      modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+        if (request.runId.startsWith("conversation-turn:")) return invoke("intent", "resolve_conversation_turn", {
+          mode: "execute", effectiveGoal: goal, evidenceStrategy: "none", requiredCapabilityReferences: [],
+          taskIntent: { fileRequests: [{ targetId: "report", purpose: "含正文和附录的文本报告", format: "txt", requestQuote: goal }] },
+        });
+        const registration = request.messages.findLast(message => message.role === "tool" && message.name === "register_artifacts");
+        if (!registration) {
+          const action = request.tools.find(tool => tool.name.startsWith("skill_"))!;
+          return invoke("generate", action.name, { input: "main.txt", deliveryBindings: [{ targetId: "report", outputId: "report" }] });
+        }
+        const receipt = JSON.parse(registration.content);
+        assert.equal(receipt.artifacts.length, 2);
+        return invoke("deliver", "submit_step_candidate", { output: "正文和附录已交付。" });
+      } }),
+    });
+  };
+  let runs = await owner();
+  t.after(async () => { await runs.closeRunEvents(); await database.close(); });
+  const run = await runs.executeConversation(user, goal, { allowDangerousTools: true });
+  const events = await runs.events(user, run.id);
+  assert.equal(run.status, "completed", JSON.stringify(events.filter(event => /fail|rejected/.test(event.type))));
+  assert.equal(events.filter(event => event.type === "tool.completed" && event.data.toolCallId === "generate").length, 1);
+  assert.equal(events.filter(event => event.type === "tool.completed" && event.data.toolName === "register_artifacts").length, 1);
+  assert.equal(events.filter(event => event.type === "terminal.delivery_committed").length, 1);
+  await runs.closeRunEvents();
+  await database.close();
+  database = new AppDatabase(dbPath);
+  runs = await owner();
+  const delivered = (await runs.processArtifacts(user, run.id)).filter(artifact => artifact.role === "final");
+  assert.deepEqual(delivered.map(artifact => artifact.path).sort(), ["appendix.txt", "main.txt"]);
+  for (const artifact of delivered) {
+    const file = await runs.readProcessArtifact(user, run.id, artifact.id);
+    assert.equal(file.content.toString(), artifact.path === "main.txt" ? "Synthetic report" : "Synthetic appendix");
+  }
 });

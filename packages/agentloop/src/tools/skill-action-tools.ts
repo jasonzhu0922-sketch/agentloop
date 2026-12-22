@@ -1,9 +1,10 @@
+import { skillOperationCapabilityId } from "../planning/step-execution-binding.ts";
 import { inspectToolOutput, type ToolOutput } from "../runtime/tool-output-protocol.ts";
 import { createHash } from "node:crypto";
 import { isAbsolute, relative } from "node:path";
 import type { CapabilityGrant, JsonSchema } from "../runtime/contracts.ts";
 import type { PrivateSkill } from "../skills/skill-service.ts";
-import type { SkillExecutionAction, SkillExecutionEntrypoint } from "../skills/skill-execution-manifest.ts";
+import { canBindSkillDeliveryOutputs, skillDeliveryOutputTargets, type SkillExecutionAction, type SkillExecutionEntrypoint } from "../skills/skill-execution-manifest.ts";
 import { inspectSkillPackage } from "../skills/skill-package.ts";
 import { materializeSkillInputSchema, validateSkillInput } from "../skills/skill-input-schema.ts";
 import { AppError, badRequest, forbidden } from "../shared/errors.ts";
@@ -24,17 +25,10 @@ export type SkillActionContinuation = ((input: {
    * producer and every selected member against the registered versions. */
   readonly deliverySet?: (input: {
     skillName: string; executorId: string; actionId: string; stdout: string; userText: string;
-  }) => { packageRoot: string; members: readonly { path: string; sha256: string; bytes: number }[] } | undefined;
+  }) => { packageRoot: string; outputId: string; members: readonly { path: string; sha256: string; bytes: number }[] } | undefined;
   /** Application-owned assessment projection for the committed named action. */
   readonly assessmentResult?: (method: {skillName: string; executorId: string; actionId: string}) =>
     import("../runtime/result-assessment.ts").ResultAssessmentDefinition | undefined;
-  /** Interpret a named action only after commit. Supply the application's
-   * original installation for verification and the exact consumed sources. */
-  readonly emptyResult?: (input: {
-    skillName: string; executorId: string; actionId: string; stdout: string;
-    evidence: readonly import("../runtime/contracts.ts").AgentLoopToolEvidence[];
-    target: import("../runtime/task-intent.ts").ConversationTaskIntent["deliverables"][number];
-  }) => { packageRoot: string; sourceResultIds: readonly string[] } | undefined;
   /** Only a host-owned method may declare ALL advised reads mandatory.
    * The package identity, invocation and normalized output are rechecked. */
   readonly requiredInput?: (input: {
@@ -47,11 +41,12 @@ export type SkillActionContinuation = ((input: {
 export function createSkillActionTools(input: {
   readonly commandTool: RuntimeTool<unknown> | undefined;
   readonly continuation?: SkillActionContinuation;
+  readonly userText?: () => string;
   readonly admittedTools?: readonly RuntimeTool[];
   readonly skills: readonly PrivateSkill[];
   readonly manifests: ReadonlyMap<string, readonly SkillExecutionEntrypoint[]>;
   readonly scope: Pick<CapabilityGrant, "actorUserId" | "runId" | "planId" | "stepId">;
-  readonly deliveryTargetIds?: readonly string[];
+  readonly deliveryTargets?: readonly import("../planning/contracts.ts").ArtifactTarget[];
 }): RuntimeTool<unknown>[] {
   const commandTool = input.commandTool;
   if (commandTool === undefined) return [];
@@ -64,6 +59,14 @@ export function createSkillActionTools(input: {
     const packageRoot = skill.package.root;
     const packageHash = skill.package.packageHash;
     for (const executor of input.manifests.get(skill.id) ?? []) for (const action of executor.actions) {
+      const targets = input.deliveryTargets ?? [];
+      if (!canBindSkillDeliveryOutputs(action, targets)) continue;
+      const outputTargets = new Map(action.deliveryOutputs?.map(slot => {
+        const matches = new Set(skillDeliveryOutputTargets(slot, targets));
+        return [slot.id, new Set(targets.filter(target => matches.has(target.id)).flatMap(target =>
+          [target.id, target.deliveryTargetId ?? target.id]))];
+      }));
+      const allTargetIds = [...new Set([...outputTargets.values()].flatMap(ids => [...ids]))];
       const identity = Object.freeze({ skillId: skill.id, packageHash, executorId: executor.id, actionId: action.id });
       const name = skillActionToolName(skill, executor.id, action.id);
       const observationParameters = new WeakMap<object, Readonly<Record<string, unknown>>>();
@@ -75,12 +78,13 @@ export function createSkillActionTools(input: {
             type: "array", maxItems: action.deliveryOutputs.length,
             description: `Select an admitted target and formal output slot before execution. Slot IDs and their complete file path inputs: ${JSON.stringify(action.deliveryOutputs.map(slot => ({ outputId: slot.id, pathInputs: slot.pathInputs })))}. Runtime can register a fully determined selection after commit. Registration does not approve delivery. Omit or use [] for support-only execution.`,
             items: { type: "object", additionalProperties: false, required: ["targetId", "outputId"], properties: {
-              targetId: { type: "string", ...(input.deliveryTargetIds?.length ? { enum: input.deliveryTargetIds } : {}) },
+              targetId: { type: "string", ...(allTargetIds.length ? { enum: allTargetIds } : {}) },
               outputId: { type: "string", enum: action.deliveryOutputs.map(slot => slot.id) },
             } },
           } }),
         },
-        required: action.inputs.filter(entry => entry.required).map(entry => entry.name),
+        required: [...action.inputs.filter(entry => entry.required).map(entry => entry.name),
+          ...(action.deliveryOutputs?.some(slot => slot.required) ? ["deliveryBindings"] : [])],
       };
       const isBound = (grant: CapabilityGrant): boolean => grant.actorUserId === scope.actorUserId && grant.runId === scope.runId
           && grant.planId === scope.planId && grant.stepId === scope.stepId
@@ -170,7 +174,7 @@ export function createSkillActionTools(input: {
         skillActionIdentity: identity,
         schemaVersion: executor.schemaVersion,
         description: `${skill.name}/${executor.id}/${action.id}: ${action.description} Result: ${action.result}`,
-        capabilities: commandTool.capabilities,
+        capabilities: [{ id: skillOperationCapabilityId(skill.id, executor.id, action.id), category: "skill_operation", description: action.description, producesEvidenceKinds: action.producesEvidenceKinds, sourceKinds: action.sourceKinds }],
         source: { id: `skill:${skill.id}:${packageHash}`, toolName: action.id, transport: "command" },
         inputSchema: schema,
         // A package cannot weaken the command transport's audited effect or replay boundary.
@@ -187,6 +191,10 @@ export function createSkillActionTools(input: {
             const selections = (parameters.deliveryBindings ?? []) as { targetId: string; outputId: string }[];
             if (new Set(selections.map(item => item.targetId)).size !== selections.length
               || new Set(selections.map(item => item.outputId)).size !== selections.length) throw badRequest("Select each target and complete output slot at most once");
+            if ((action.deliveryOutputs ?? []).some(slot => slot.required && !selections.some(selection => selection.outputId === slot.id)))
+              throw badRequest("This operation requires an admitted output binding. Select an existing target or change method; do not invent a file obligation.");
+            if (input.deliveryTargets !== undefined && selections.some(selection => !outputTargets.get(selection.outputId)?.has(selection.targetId)))
+              throw badRequest("The selected target does not satisfy this operation's output kind or format.");
             const outputBindings = selections.flatMap(selection => action.deliveryOutputs!.find(slot => slot.id === selection.outputId)!.pathInputs.map(name => {
               const relative = workspaceFilePath(parameters[name] as string, name);
               return { targetId: selection.targetId, path: relative };
@@ -217,11 +225,9 @@ export function createSkillActionTools(input: {
             throw badRequest(error.message, {
               code: "invalid_tool_argument", phase: "prepare", ...identity,
               schemaVersion: executor.schemaVersion,
-        capabilities: commandTool.capabilities,
               actionInputDiagnostic: {
                 schema: "agentloop.actionInputDiagnostic/v1", stage: "prepare", action: identity,
                 schemaVersion: executor.schemaVersion,
-        capabilities: commandTool.capabilities,
                 ...(inputDigest(value) === undefined ? {} : { inputDigest: inputDigest(value) }),
                 jsonPointer: typeof error.details?.path === "string" && error.details.path.startsWith("/") ? error.details.path : "/",
                 category: typeof error.details?.keyword === "string" ? error.details.keyword : "contract_validation",
@@ -246,8 +252,48 @@ export function createSkillActionTools(input: {
         execute: async (context, value) => {
           assertScope(context);
           const result = await commandTool.execute(context, value);
-          const outputs = (value as { skillActionBinding?: { deliveryOutputs?: { id: string; paths: string[] }[] } }).skillActionBinding?.deliveryOutputs ?? [];
-          const record = result as Record<string, unknown>;
+          let outputs = (value as { skillActionBinding?: { deliveryOutputs?: { id: string; paths: string[] }[] } }).skillActionBinding?.deliveryOutputs ?? [];
+          let record = result as Record<string, unknown>;
+          if (input.continuation?.deliverySet && record.exitCode === 0 && !record.signal && !record.timedOut
+            && !record.cancelled && !record.workflowEvidenceError && typeof record.stdout === "string") {
+            try {
+              const set = input.continuation.deliverySet({ ...identity, skillName: skill.name, stdout: record.stdout, userText: input.userText?.() ?? "" });
+              if (set) {
+                if (!context.grant.workspaceRoot || (await inspectSkillPackage(set.packageRoot)).packageHash !== packageHash
+                  || (await inspectSkillPackage(packageRoot)).packageHash !== packageHash) throw new Error("delivery_producer_changed");
+                const slot = outputs.find(slot => slot.id === set.outputId);
+                if (!slot) throw new Error("unknown_delivery_output_slot");
+                const observed = [...(Array.isArray(record.fileChanges) ? record.fileChanges : []),
+                  ...(Array.isArray(record.outputArtifacts) ? record.outputArtifacts : [])] as
+                  { path: string; sha256?: string; bytes?: number; changeType?: string }[];
+                const members = set.members.map(member => {
+                  if (!isAbsolute(member.path)) throw new Error("delivery_member_requires_workspace_path");
+                  const path = workspaceFilePath(relative(context.grant.workspaceRoot!, member.path), "deliveryOutputs");
+                  const file = observed.find(file => file.path === path && file.changeType !== "deleted"
+                    && file.sha256 === member.sha256 && file.bytes === member.bytes);
+                  if (!file?.sha256 || !file.bytes) throw new Error("delivery_member_has_no_matching_file_observation");
+                  return { path, bytes: file.bytes, sha256: file.sha256 };
+                });
+                const paths = members.map(member => member.path);
+                if (!members.length || members.length > 64 || new Set(paths).size !== members.length
+                  || slot.paths.some(path => !paths.includes(path))) throw new Error("delivery_members_do_not_match_output_slot");
+                outputs = outputs.map(output => output.id === slot.id ? { ...output, paths } : output);
+                const previous = Array.isArray(record.outputBindings) ? record.outputBindings as { targetId: string; path: string }[] : [];
+                const selected = previous.find(binding => slot.paths.includes(binding.path));
+                if (selected) {
+                  const others = previous.filter(binding => !slot.paths.includes(binding.path));
+                  if (others.some(binding => paths.includes(binding.path))) throw new Error("overlapping_delivery_output_slots");
+                  const resolved = members.map(member => ({ ...member, targetId: selected.targetId }));
+                  record = { ...record, outputBindings: [...others, ...resolved.map(({ path, targetId }) => ({ path, targetId }))],
+                    outputArtifacts: [...(Array.isArray(record.outputArtifacts) ? record.outputArtifacts.filter(file => !paths.includes(file.path)) : []), ...resolved] };
+                }
+              }
+            } catch (error) {
+              // The command may already have written files. Preserve observed effects and return the rejected receipt.
+              record = { ...record, toolOutput: { schema: "agentloop.toolOutput/v1", operation: { status: "failed" },
+                error: { code: "invalid_skill_delivery_receipt", message: error instanceof Error ? error.message : "Invalid delivery receipt.", retry: "never" } } };
+            }
+          }
           const repairProgress = await bindSkillRepairProgress(commandTool, context, record, identity);
           const binding = record.deliveryBinding as Record<string, unknown> | undefined;
           // Only the package contract distinguishes formal slots from support
@@ -255,7 +301,7 @@ export function createSkillActionTools(input: {
           // because the generator also wrote input data or intermediates.
           const formalPaths = new Set(outputs.flatMap(slot => slot.paths));
           const observedPaths = Array.isArray(binding?.observedPaths) ? binding.observedPaths as string[] : [];
-          const declared = (value as { outputBindings?: { targetId: string; path: string }[] }).outputBindings;
+          const declared = Array.isArray(record.outputBindings) ? record.outputBindings as { targetId: string; path: string }[] : undefined;
           const complete = declared !== undefined && declared.length > 0
             && (record.outputArtifacts as { path: string; sha256?: string; bytes?: number }[] | undefined)?.length === declared.length
             && (record.outputArtifacts as { sha256?: string; bytes?: number }[]).every(file => file.sha256 && (file.bytes ?? 0) > 0);

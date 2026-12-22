@@ -31,7 +31,7 @@ test("saved uploaded Skill declarations reach the Runtime catalog after restart 
     identity: { name: "regional-analysis", description: "Analyze regional records" },
     activation: { semanticTags: ["regional-analysis"], intentExamples: [] },
     workflow: { roles: ["primary_builder"], artifactKinds: ["none"], sourceKinds: ["database"], qaKinds: [], requiredSkills: [] },
-    compatibility: { producesEvidenceKinds: ["source_summary", "record_counts"] },
+    compatibility: {},
   };
   const sidecar = JSON.stringify(original);
   const [skill] = await manager.importSkills({ files: [

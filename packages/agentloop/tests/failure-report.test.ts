@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { runAgentLoop } from "../src/runtime/agent-loop.ts";
@@ -237,7 +237,7 @@ test("failed Run persists its report in both snapshot and Outcome, never a deliv
   try {
     const owner = testOwner();
     let reports = 0;
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
       database, skills: new SkillService(database), compiledPlan: singleStepTestPlanner,
       recoveryPlannerFactory: () => ({ decide: async ({ action }) => ({
         actionId: action.id, expectedActionRevision: action.revision, decision: "fail",
@@ -281,7 +281,7 @@ test("budget failure persists a goal-oriented summary without changing the origi
   try {
     const owner = testOwner();
     let reports = 0;
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
       database, skills: new SkillService(database), maxSteps: 1,
       compiledPlan: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
@@ -314,7 +314,7 @@ test("terminal recovery feedback uses the latest technical boundary and retained
   const database = new AppDatabase(":memory:");
   let executions = 0, reports = 0;
   try {
-    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), compiledPlan: singleStepTestPlanner,
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), compiledPlan: singleStepTestPlanner,
       assessmentMode: "advisory", maxSteps: 3,
       tools: [{ name: "read_memo", description: "Read a neutral fixture memo", inputSchema: { type: "object" }, executionMode: "parallel", replaySafe: true,
         parse: value => value, execute: async () => { executions++; return { memoNumber: 42, author: "Ada" }; } }],

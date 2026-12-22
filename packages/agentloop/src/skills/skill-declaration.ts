@@ -8,7 +8,6 @@ import type {
 import {
   SKILL_AGENT_LOOP_ARTIFACT_KIND_VALUES,
   SKILL_AGENT_LOOP_EXECUTION_PROFILE_VALUES,
-  SKILL_AGENT_LOOP_PRODUCED_EVIDENCE_KIND_VALUES,
   SKILL_AGENT_LOOP_QA_KIND_VALUES,
   SKILL_AGENT_LOOP_ROLE_VALUES,
   SKILL_AGENT_LOOP_SOURCE_KIND_VALUES,
@@ -59,7 +58,6 @@ export const SKILL_DECLARATION_EDITOR_SCHEMA = {
     { id: "execution", fields: [
       { path: "execution.manifest", type: "text", readOnly: true },
       { path: "compatibility.executionProfiles", type: "choices", values: SKILL_AGENT_LOOP_EXECUTION_PROFILE_VALUES, readOnly: true },
-      { path: "compatibility.producesEvidenceKinds", type: "choices", values: SKILL_AGENT_LOOP_PRODUCED_EVIDENCE_KIND_VALUES, readOnly: true },
     ] },
   ],
 } as const;
@@ -90,7 +88,6 @@ export interface SkillDeclaration {
   /** Temporary migration projection for consumers not yet on ResolvedSkillContract. */
   readonly compatibility?: {
     readonly executionProfiles?: readonly (typeof SKILL_AGENT_LOOP_EXECUTION_PROFILE_VALUES[number])[];
-    readonly producesEvidenceKinds?: readonly (typeof SKILL_AGENT_LOOP_PRODUCED_EVIDENCE_KIND_VALUES[number])[];
   };
 }
 
@@ -103,7 +100,6 @@ const ARTIFACT_VALUES = new Set<string>(SKILL_AGENT_LOOP_ARTIFACT_KIND_VALUES);
 const SOURCE_VALUES = new Set<string>(SKILL_AGENT_LOOP_SOURCE_KIND_VALUES);
 const QA_VALUES = new Set<string>(SKILL_AGENT_LOOP_QA_KIND_VALUES);
 const EXECUTION_PROFILE_VALUES = new Set<string>(SKILL_AGENT_LOOP_EXECUTION_PROFILE_VALUES);
-const EVIDENCE_VALUES = new Set<string>(SKILL_AGENT_LOOP_PRODUCED_EVIDENCE_KIND_VALUES);
 
 export function parseSkillDeclaration(value: unknown): SkillDeclaration {
   const root = record(value, "Skill declaration");
@@ -132,8 +128,8 @@ export function parseSkillDeclaration(value: unknown): SkillDeclaration {
   const execution = root.execution === undefined ? undefined : record(root.execution, "Skill declaration execution");
   if (execution !== undefined && execution.manifest !== "agentloop.executors.json") throw invalid("skill_declaration_manifest_invalid");
   const compatibility = root.compatibility === undefined ? undefined : record(root.compatibility, "Skill declaration compatibility");
+  if (compatibility && Object.hasOwn(compatibility, "producesEvidenceKinds")) throw invalid("skill_declaration_operation_evidence_migration_required");
   const executionProfiles = compatibility?.executionProfiles === undefined ? [] : enumList(compatibility.executionProfiles, "skill_declaration_execution_profiles", EXECUTION_PROFILE_VALUES) as typeof SKILL_AGENT_LOOP_EXECUTION_PROFILE_VALUES[number][];
-  const producesEvidenceKinds = compatibility?.producesEvidenceKinds === undefined ? [] : enumList(compatibility.producesEvidenceKinds, "skill_declaration_evidence_kinds", EVIDENCE_VALUES) as typeof SKILL_AGENT_LOOP_PRODUCED_EVIDENCE_KIND_VALUES[number][];
   const requirements = root.requirements === undefined ? undefined : parseSkillRequirements(root.requirements);
   return {
     schema: SKILL_DECLARATION_SCHEMA,
@@ -144,10 +140,9 @@ export function parseSkillDeclaration(value: unknown): SkillDeclaration {
       ...(optionalToolCapabilities.length ? { optionalToolCapabilities } : {}) },
     ...(requirements === undefined ? {} : { requirements }),
     ...(execution === undefined ? {} : { execution: { manifest: "agentloop.executors.json" as const } }),
-    ...(compatibility === undefined || (executionProfiles.length === 0 && producesEvidenceKinds.length === 0) ? {} : {
+    ...(compatibility === undefined || executionProfiles.length === 0 ? {} : {
       compatibility: {
         ...(executionProfiles.length === 0 ? {} : { executionProfiles }),
-        ...(producesEvidenceKinds.length === 0 ? {} : { producesEvidenceKinds }),
       },
     }),
   };
@@ -213,7 +208,6 @@ export function declarationFromLegacyMetadata(
     ...(hasExecutorManifest ? { execution: { manifest: "agentloop.executors.json" } } : {}),
     compatibility: {
       ...(metadata.executionProfiles === undefined ? {} : { executionProfiles: metadata.executionProfiles }),
-      ...(metadata.producesEvidenceKinds === undefined ? {} : { producesEvidenceKinds: metadata.producesEvidenceKinds }),
     },
   });
 }
@@ -260,7 +254,6 @@ export function projectSkillAgentLoopMetadata(declaration: SkillDeclaration): Sk
     ...(declaration.workflow.requiredToolCapabilities?.length ? { requiredToolCapabilities: declaration.workflow.requiredToolCapabilities } : {}),
     ...(declaration.workflow.optionalToolCapabilities?.length ? { optionalToolCapabilities: declaration.workflow.optionalToolCapabilities } : {}),
     ...(declaration.compatibility?.executionProfiles === undefined ? {} : { executionProfiles: declaration.compatibility.executionProfiles }),
-    ...(declaration.compatibility?.producesEvidenceKinds === undefined ? {} : { producesEvidenceKinds: declaration.compatibility.producesEvidenceKinds }),
   };
 }
 

@@ -1,6 +1,6 @@
 import { createDefaultPlanner } from "@zhujun/agentloop-planner-default";
 import { createDefaultResolver } from "@zhujun/agentloop-resolver-default";
-import { HOST_WORK_POLICY } from "@zhujun/agentloop";
+import { RESOLVER_ONLY_TEST_POLICY } from "../../agentloop/tests/fixtures/resolver-only-policy.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { AppDatabase, RunService, SkillService } from "@zhujun/agentloop";
@@ -30,7 +30,7 @@ test("an incomplete Memory commit is repaired before an unseen preference is com
     },
   });
   try {
-    runs = new RunService({ decisions: { resolver: createDefaultResolver(), planner: createDefaultPlanner(), workPolicy: HOST_WORK_POLICY },
+    runs = new RunService({ decisions: { resolver: createDefaultResolver(), planner: createDefaultPlanner(), workPolicy: RESOLVER_ONLY_TEST_POLICY },
       database, skills, memory,
 
       assessorFactory: approvingTestAssessor,
@@ -44,8 +44,8 @@ test("an incomplete Memory commit is repaired before an unseen preference is com
             return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve-omitted-memory", name: "resolve_conversation_turn", arguments: {
               mode: "reply", relation: "new_goal", inputs: [],
               effectiveGoal: "确认用户今后以玄武称呼助手，助手应将其视为自己的名字。",
-              taskIntent: { deliverables: [] }, memoryAction: "commit", memoryIntents: [],
-              evidenceStrategy: "none", userConstraints: ["助手的名字是玄武"], requiredCapabilityReferences: [],
+              taskIntent: { fileRequests: [] }, memoryAction: "commit", memoryIntents: [],
+              evidenceStrategy: "none", userConstraints: [], requiredCapabilityReferences: [],
             } }] };
           }
           if (!establishing) {
@@ -56,7 +56,7 @@ test("an incomplete Memory commit is repaired before an unseen preference is com
           const replyOnly = establishing || queryingName || renaming;
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
             mode: replyOnly ? "reply" : "execute", relation: "new_goal", inputs: [], effectiveGoal: latest,
-            taskIntent: { operation: replyOnly ? "answer" : "analysis", deliverables: [] },
+            taskIntent: { operation: replyOnly ? "answer" : "analysis", fileRequests: [] },
             evidenceStrategy: "none", userConstraints: [], requiredCapabilityReferences: [],
             memoryAction: establishing || renaming ? "commit" : "none",
             memoryIntents: establishing || renaming ? [{

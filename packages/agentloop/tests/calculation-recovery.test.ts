@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile, mkdtemp, rm } from "node:fs/promises";
@@ -31,7 +31,7 @@ for (const sample of cases) {
       let reads = 0, calculations = 0, recoveries = 0, assessments = 0, selectedResultId = "";
       const unbounded = boundary === "recorded-unbounded";
       const goal = "Compare the supplied group totals and explain their difference using the existing observation.";
-      const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, workspaceRoot: root, skills: new SkillService(database), assessmentMode: "advisory", maxSteps: 16,
+      const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, workspaceRoot: root, skills: new SkillService(database), assessmentMode: "advisory", maxSteps: 16,
         compiledPlan: () => ({ plan: async task => {
           const plan = await singleStepTestPlanner().plan(task);
           return { ...plan, steps: plan.steps.map(step => ({ ...step, requiredCapabilities: ["comparison", "conversation_delivery"] })) };
@@ -111,7 +111,7 @@ for (const sample of cases) test(`${sample.runPrefix}: missing business inputs s
   const database = new AppDatabase(":memory:"); t.after(() => database.close());
   let calculations = 0, recoveries = 0, assessments = 0;
   const missing = "Cannot calculate the requested subgroup minimum: no numeric observations are available for that subgroup. Supply subgroup records or change the requested comparison scope.";
-  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, workspaceRoot: root, skills: new SkillService(database), assessmentMode: "advisory", maxSteps: 12,
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, workspaceRoot: root, skills: new SkillService(database), assessmentMode: "advisory", maxSteps: 12,
     compiledPlan: () => ({ plan: async task => {
       const plan = await singleStepTestPlanner().plan(task);
       return { ...plan, steps: plan.steps.map(step => ({ ...step, requiredCapabilities: ["subgroup_calculation", "conversation_delivery"] })) };

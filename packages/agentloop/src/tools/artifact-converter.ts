@@ -296,7 +296,7 @@ export function createArtifactConverterTools(executor: ComputerExecutor): Runtim
     capabilities: builtinToolCapabilities("workspace_artifact_write"),
     name: "convert_artifact",
     effect: "write",
-    description: "Convert an existing artifact between declared document formats; requires dangerous-tool consent. PPTX sources currently support PDF output only. Materialize generated Markdown as a .md file first. Returns artifactReceipt; delivery requires verify_artifact_acceptance and register_artifacts, with required Skill checks remaining independent.",
+    description: "Convert an existing artifact between declared document formats; requires dangerous-tool consent. PPTX sources currently support PDF output only. Materialize generated Markdown as a .md file first. Returns an artifactReceipt. Register the selected output for delivery and perform any declared checks for its current version.",
     inputSchema,
     bindInputs(_inputs, grant) {
       const files = grant.selectedFiles ?? [];

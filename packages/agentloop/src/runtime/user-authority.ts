@@ -76,16 +76,19 @@ export interface RuntimeUserAuthorityContext {
 
 /** Only the phase that actually supplies the exact fixed rule may omit its
  * dynamic copy. Custom host instructions and legacy standalone callers retain
- * their complete input; user text, answers and decisions are never removed. */
-export function projectUserAuthorityForPrompt(authority: RuntimeUserAuthorityContext, providedInstruction?: string) {
-  const { instruction, currentUserInput, ...facts } = authority;
+ * their complete input. Exact user text already sent natively keeps that role;
+ * amendments, accepted answers and decisions remain independently represented. */
+export function projectUserAuthorityForPrompt(authority: RuntimeUserAuthorityContext, providedInstruction?: string, nativeUserText?: string) {
+  const { instruction, currentUserInput, originalUserInput, ...facts } = authority;
   const chronological = [authority.originalUserInput, ...authority.amendments.map(item => `User steer ${item.seq}:\n${item.text}`)].join("\n\n");
   const removeRule = providedInstruction === USER_AUTHORITY_INSTRUCTION && instruction === providedInstruction;
-  const removeAggregate = authority.amendments.length > 0 && currentUserInput === chronological;
-  if (!removeRule && !removeAggregate) return authority;
+  const removeAggregate = currentUserInput === nativeUserText || currentUserInput === chronological && (removeRule || authority.amendments.length > 0);
+  const originalIsNative = originalUserInput === nativeUserText;
+  if (!removeRule && !removeAggregate && !originalIsNative) return authority;
   return { ...facts,
-    ...(authority.amendments.length && currentUserInput === chronological ? {} : { currentUserInput }),
-    ...(providedInstruction === USER_AUTHORITY_INSTRUCTION && instruction === providedInstruction ? {} : { instruction }),
+    ...(!originalIsNative && { originalUserInput }),
+    ...(!removeAggregate && { currentUserInput }),
+    ...(!removeRule && { instruction }),
   };
 }
 

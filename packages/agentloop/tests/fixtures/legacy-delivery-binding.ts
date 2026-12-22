@@ -1,11 +1,12 @@
-import { ComputerExecutor } from "../computer/computer-executor.ts";
-import type { CapabilityGrant } from "../runtime/contracts.ts";
-import type { WorkProductContext } from "../runtime/work-product-context.ts";
-import { artifactMatchesExpectedTarget } from "../runtime/tool-progress-policy.ts";
-import { resolveDeliveryTargetFileSet } from "../runtime/delivery-target-selection.ts";
-import { validateSkillInput } from "../skills/skill-input-schema.ts";
-import { badRequest, forbidden } from "../shared/errors.ts";
-import type { RuntimeTool } from "./tool-registry.ts";
+// Constructs historical receipts for replay regressions. This tool is retired in production.
+import { ComputerExecutor } from "../../src/computer/computer-executor.ts";
+import type { CapabilityGrant } from "../../src/runtime/contracts.ts";
+import type { WorkProductContext } from "../../src/runtime/work-product-context.ts";
+import { artifactMatchesExpectedTarget } from "../../src/runtime/tool-progress-policy.ts";
+import { resolveDeliveryTargetFileSet } from "../../src/runtime/delivery-target-selection.ts";
+import { validateSkillInput } from "../../src/skills/skill-input-schema.ts";
+import { badRequest, forbidden } from "../../src/shared/errors.ts";
+import type { RuntimeTool } from "../../src/tools/tool-registry.ts";
 
 export const DELIVERY_BINDING_CAPABILITY = Object.freeze({
   name: "bind_delivery_target", dangerous: false, effect: "read" as const,

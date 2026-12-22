@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
@@ -116,7 +116,7 @@ test("a complete Run drains observations before publishing its terminal result",
   const database = new AppDatabase(":memory:");
   const directory = await mkdtemp(join(tmpdir(), "event-batching-execute-"));
   const outbox = new MemoryOutbox();
-  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: directory,
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), workspaceRoot: directory,
     compiledPlan: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
     eventBatching: { outbox, maxDelayMs: 60000 },
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => ({ content: "Confirmed answer.", finishReason: "stop", toolCalls: [] }) }),

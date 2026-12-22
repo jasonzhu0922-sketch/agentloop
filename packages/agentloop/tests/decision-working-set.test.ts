@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import { readDecisionWorkingSet } from "./fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -308,7 +308,8 @@ test("recovery planning retains authority and operation failures without a paral
   await new ModelRecoveryPlanner({...model,complete:async request=>{
     const context=JSON.parse(request.runtimeContext!.content);
     assert.equal(context.decisionWorkingSet, undefined);
-    assert.equal(context.currentGoal.originalUserInput,"HIL: inspect only A");
+    assert.equal(context.currentGoal.originalUserInput, undefined);
+      assert.ok(request.messages.some(message => message.role === "user" && message.content === "HIL: inspect only A"));
     assert.equal(context.unresolvedActionEffects,undefined);
     assert.equal(Object.hasOwn(context.recoveryAction,"replayPolicy"),false);
     assert.match(context.instruction, /No admitted Plan/);
@@ -321,7 +322,7 @@ test("RunService preserves provider release capability through action and interr
   const database = new AppDatabase(":memory:");
   let turns = 0;
   try {
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database),
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database),
       assessmentMode: "advisory",
       tools: [{ name: "inspect", effect: "read", description: "Observe a synthetic source", inputSchema: { type: "object" },
         parse: value => value, execute: async () => ({ value: 42 }) }],
@@ -365,7 +366,7 @@ test("RunService pins the presented native item revision and reconstructs a same
   const database = new AppDatabase(":memory:");
   let turns = 0, presentedRevision: string | undefined;
   try {
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database),
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database),
       tools: [{ name: "inspect", effect: "read", description: "Observe a synthetic source", inputSchema: { type: "object" },
         parse: value => { assert.equal((value as any)._agentloopContext, undefined); return value; }, execute: async () => ({ value: 42 }) }],
       compiledPlan: singleStepTestPlanner, assessorFactory: approvingTestAssessor,

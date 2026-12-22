@@ -135,7 +135,10 @@
               "id": "report",
               "pathInputs": [
                 "output"
-              ]
+              ],
+              "required": true,
+              "kind": "spreadsheet",
+              "format": "xlsx"
             }
           ]
         }

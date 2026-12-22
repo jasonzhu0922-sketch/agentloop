@@ -116,6 +116,12 @@ for (const responses of [false, true]) for (const promptLayout of ['stable-prefi
     for (const body of sent) {
       assert.equal(JSON.stringify(body).split("Independently review").length - 1, 1,
         'one semantic instruction at the final HTTP boundary');
+      const items = responses ? body.input : body.messages;
+      assert.ok(items.some((item: any) => item.role === "user" && JSON.stringify(item).includes("Return the supplied JSON values unchanged.")));
+      const context = items.find((item: any) => JSON.stringify(item).includes("assessment_context")) ?? body.instructions;
+      assert.doesNotMatch(JSON.stringify(context), /originalUserInput|currentUserInput/);
+      assert.ok(JSON.stringify(context).includes("zero"));
+
     }
     assert.deepEqual(sent[0].tools, sent[1].tools, 'internal ID changes cannot change the tool schema');
     assert.equal(JSON.stringify(sent[0].tools).includes('criterionId'), false);
@@ -135,7 +141,7 @@ test('publication pins the assessed candidate identity and rejects replacement b
   let writes = 0;
   const assessment = { id: 'assessment', stepId: f.step.id, approved: true, skills: [], criteria: [], publicationIdentityDigest: stepPublicationIdentityDigest(f.evidence) };
   const plans: any = { get: async () => plan, assessments: async () => [assessment],
-    completeStep: async (_plan: string, _step: string, _output: string, evidence: any) => { writes++; return { ...plan, steps: [{ ...step, evidence }] }; } };
+    completeStep: async (_plan: string, _version: number, _step: string, _output: string, evidence: any) => { writes++; return { ...plan, steps: [{ ...step, evidence }] }; } };
   const committer = new StepResultCommitter(plans);
   await assert.rejects(committer.commit({ runId: 'run', plan, step: step as any, evidence: { ...f.evidence, candidateOutput: 'replacement' } }),
     (error: any) => error.details.reason === 'assessment_publication_identity_mismatch');
@@ -153,7 +159,7 @@ for (const reopen of [false, true]) test(`RunService result context closes regis
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, async complete(request: any) {
       if (request.runId.startsWith('conversation-turn:')) return call(conversationDecisionToolName(request), {
         mode: 'execute', relation: 'new_goal', inputs: [], effectiveGoal: goal, evidenceStrategy: 'none', userConstraints: [], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
-        taskIntent: { deliverables: [{ targetId: 'json', purpose: 'JSON result', kind: 'code', format: 'json' }] },
+        taskIntent: { fileRequests: [{ targetId: 'json', purpose: 'JSON result', requestQuote: goal, kind: 'code', format: 'json' }] },
       });
       if (request.phase === 'assessment') {
         assessments++;
@@ -174,8 +180,10 @@ for (const reopen of [false, true]) test(`RunService result context closes regis
       const row: any = await db.prepare('SELECT descriptor_json FROM registered_artifacts WHERE run_id=?').get(request.runId);
       assert.ok(row, 'registration must have committed before candidate submission');
       const registered = JSON.parse(row.descriptor_json);
-      // Exercise the previous identity handoff fix through the real registration receipt.
-      return call('submit_step_candidate', { output: 'Delivered result.json', deliveries: [{ targetId: 'json', artifactRefs: [registered.id] }] });
+      const receipt = request.messages.findLast((message: any) => message.role === 'tool' && message.name === 'register_artifacts');
+      const artifactRef = JSON.parse(receipt.content).artifacts[0].artifactRef;
+      assert.ok(artifactRef && artifactRef !== registered.id, 'public selection references and internal access IDs stay distinct');
+      return call('submit_step_candidate', { output: 'Delivered result.json', deliveries: [{ targetId: 'json', artifactRefs: [artifactRef] }] });
     } }),
   });
   try {

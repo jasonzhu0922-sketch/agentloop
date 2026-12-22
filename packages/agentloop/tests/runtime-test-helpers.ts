@@ -149,3 +149,13 @@ export function fixtureObservation(value: Record<string, unknown>, args: unknown
     arguments: effective, dependencies, sourceScope: { fixtureSource: capability } }, value,
     Object.keys(value).filter(key => key !== "resultRef").map(key => ({ role: "value" as const, pointer: `/${key.replace(/~/g, "~0").replace(/\//g, "~1")}` })));
 }
+
+/** Mock Resolver selection of the exact native user request, never a Runtime default. */
+export function userRequestQuote(request: { messages: readonly { role: string; content: string }[] }): string {
+  const text = request.messages.filter(message => {
+    if (message.role !== "user") return false;
+    try { return JSON.parse(message.content)?.schema !== "agentloop.resolverRejection/v1"; } catch { return true; }
+  }).at(-1)?.content ?? "";
+  try { const value = JSON.parse(text); if (Array.isArray(value.currentUserAttachments) && typeof value.userText === "string") return value.userText; } catch {}
+  return text;
+}

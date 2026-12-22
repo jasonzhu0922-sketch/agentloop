@@ -12,7 +12,7 @@ import { parseSkillDeclaration, projectSkillAgentLoopMetadata } from '../src/ski
 test('a declared runtime tool workflow derives only the currently authorized tools at admission', () => {
   const declaration = parseSkillDeclaration({ schema: 'agentloop.skillDeclaration/v1', identity: { name: 'sample-report', description: 'Report' },
     activation: { semanticTags: [], intentExamples: [] }, workflow: { roles: ['primary_builder'], artifactKinds: ['document'], sourceKinds: ['api'], qaKinds: [], requiredSkills: [] },
-    execution: { manifest: 'agentloop.executors.json' }, compatibility: { executionProfiles: ['local_script', 'runtime_tool_use'], producesEvidenceKinds: ['source_summary'] } });
+    execution: { manifest: 'agentloop.executors.json' }, compatibility: { executionProfiles: ['local_script', 'runtime_tool_use'] } });
   const skill: any = { id: 'discovered:sample-report', name: 'sample-report', description: 'Report', instructions: '', sourceKind: 'package',
     version: 1, contentHash: 'fixture', updatedAt: 1, agentLoop: projectSkillAgentLoopMetadata(declaration) };
   const goal = 'Generate a report from an authorized source.';

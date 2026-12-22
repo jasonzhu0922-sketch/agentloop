@@ -1,7 +1,7 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testPlanner } from "./fixtures/in-memory-decisions.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import assert from "node:assert/strict";
 import { readFile, mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -55,7 +55,7 @@ for (const fixture of fixtures) {
         "  artifactKinds:", "    - document", "    - spreadsheet", "---",
         "Produce the requested configured documents from authorized records.",
       ].join("\n") });
-      const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills, workspaceRoot: root,
+      const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills, workspaceRoot: root,
         modelFactory: () => model,
         compiledPlan: plannerModel => ({ async plan(task, signal, emit) {
           capturedTask = task;

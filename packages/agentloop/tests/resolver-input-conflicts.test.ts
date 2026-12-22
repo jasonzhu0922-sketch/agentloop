@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
@@ -28,7 +28,7 @@ for (const scenario of ["reuse", "refresh", "invalid", "retired", "combine"]) te
   const { prior, conversationId } = await seedDirectory(database, workspaceRoot, artifactArchiveStore);
   const input = combine ? "结合上次的答复，把新附件转换为 html 文件" : refresh ? "用新附件更新数据，生成 html 文件" : "这个布局不好看，你用 html 格式来展现吧";
   const requests: ModelInvocation[] = [];
-  const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, workspaceRoot, artifactArchiveStore, skills: new SkillService(database),
+  const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, workspaceRoot, artifactArchiveStore, skills: new SkillService(database),
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       requests.push(request);
       const view = combine ? JSON.parse(request.runtimeContext!.content.split("\n")[1]) : undefined;
@@ -41,7 +41,7 @@ for (const scenario of ["reuse", "refresh", "invalid", "retired", "combine"]) te
       }
       const args = {
         mode: "execute", relation: "refine_prior", targetGoalCandidateId: "goal_candidate_2",
-        effectiveGoal: input, taskIntent: { deliverables: [{ purpose: "展示路线", format: "html", action: combine ? "transform" : "create" }] },
+        effectiveGoal: input, taskIntent: { fileRequests: [{ purpose: "展示路线", requestQuote: input, format: "html", action: combine ? "transform" : "create" }] },
         evidenceStrategy: "none", requiredCapabilityReferences: [],
         inputs: combine ? [{ id: reply.id, quote: input }, { id }] : refresh ? [{ id }] : [{ id: "directory_candidate_1", quote: input }],
         ...(refresh ? { scopeChanges: [{ dimension: "refresh", sourceQuote: input }] } : {}),

@@ -27,17 +27,17 @@ const evidenceAt = (seq: number): AgentLoopToolEvidence[] => fixture.events.filt
   resultRef: e.data.resultRef,
 }));
 
-test("production first generation checks the existing file, then first accepted permits independent assessment with the original diagnostic", () => {
-  for (const [seq, ready] of [[128, false], [157, true]] as const) {
+test("historical file checks remain evidence without adding a new assessment prerequisite", () => {
+  for (const seq of [128, 157]) {
     const evidence = evidenceAt(seq), before = structuredClone(evidence);
     const state = deriveRuntimeStepEvidenceState({ policy, evidence })!;
-    assert.equal(requiresArtifactCheck(state), !ready);
+    assert.equal(requiresArtifactCheck(state), false);
     assert.equal(state.pendingComputation, undefined);
     assert.equal(state.recentActionableDiagnostic, false, "an unauthenticated declaration does not diagnose bad file bytes");
     const view = projectCurrentDecisionView(deriveCurrentDecisionView({ runId: fixture.sourceRunId, evidence: state, toolEvidence: evidence }));
     assert.equal(Object.hasOwn(view, "nextAction"), false);
-    assert.equal(view.candidateReadiness.readyForAssessment, ready);
-    assert.match(state.instruction, seq === 128 ? /verification is outstanding/i : /Work product status/i);
+    assert.equal(view.candidateReadiness.readyForAssessment, true);
+    assert.doesNotMatch(state.instruction, /verification is outstanding/i);
     assert.doesNotMatch(state.instruction, /rerun the same command|prefer patching/i);
     assert.match(JSON.stringify(view), /missing_inputs/);
     assert.match(JSON.stringify(view), /unverified/);
@@ -82,7 +82,13 @@ test("additional goals, newer versions and partial evidence keep their own unmet
   const newer = deriveRuntimeStepEvidenceState({ policy, evidence: [...before, { toolCallId: "new-version", toolName: "computer_run_command",
     isError: false, result: JSON.stringify(changed) }] })!;
   assert.notEqual(newer.workProduct.status, "accepted");
-  assert.equal(requiresArtifactCheck(newer!), true);
+  assert.equal(requiresArtifactCheck(newer), false);
+  const checkedPolicy = { ...policy, requiredEvidenceKinds: [...policy.requiredEvidenceKinds, "artifact_acceptance"] };
+  assert.equal(requiresArtifactCheck(deriveRuntimeStepEvidenceState({ policy: checkedPolicy, evidence: before })!), false);
+  const pendingCheck = deriveRuntimeStepEvidenceState({ policy: checkedPolicy, evidence: [...before, {
+    toolCallId: "new-version", toolName: "computer_run_command", isError: false, result: JSON.stringify(changed),
+  }] })!;
+  assert.equal(requiresArtifactCheck(pendingCheck), true, "a declared check still needs evidence for the new version");
   assert.equal(newer.evidenceDecision?.diagnostics.length, 2, "old diagnostic remains an audit fact, never a new obligation");
   const otherStep = deriveRuntimeStepEvidenceState({ policy, evidence: [] })!;
   assert.equal(otherStep.evidenceDecision, undefined);

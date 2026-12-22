@@ -1,6 +1,7 @@
+import { userRequestQuote } from "./runtime-test-helpers.ts";
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import { conversationDecisionToolName } from "./runtime-test-helpers.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -37,7 +38,7 @@ function resolution(mode: "execute" | "reply" | "clarify", goal: string, control
     content: "", finishReason: "tool_calls" as const,
     toolCalls: [{ id: "resolve", name: controlName, arguments: {
       mode, relation: "new_goal", inputs: [], effectiveGoal: goal,
-      taskIntent: { deliverables: [], operation: mode === "reply" ? "answer" : "lookup" },
+      taskIntent: { fileRequests: [], operation: mode === "reply" ? "answer" : "lookup" },
       evidenceStrategy: mode === "execute" ? "source_grounded" : "none",
       userConstraints: [], requiredCapabilityReferences: [],
       memoryAction: "none", memoryIntents: [],
@@ -127,7 +128,7 @@ test("mandatory instruction Skill invocation cannot be misclassified as a reply 
     const skill = await skills.create("owner", { name: "instruction-workflow", description: "Follow the packaged workflow", instructions: "Use the three instruction steps." });
     let calls = 0;
     const input = "请使用 instruction-workflow 执行包内流程，并在对话中回复结果。";
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills, workspaceRoot: root,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills, workspaceRoot: root,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         calls += 1;
         if (calls > 1) assert.match(request.runtimeContext!.content, /mode=reply cannot invoke a Skill workflow/);
@@ -157,7 +158,7 @@ test("an unresolved target uses the current input control after seeing authorize
     await skills.create("owner", { name: "archive-search", description: "Search private catalog metadata", instructions: "PRIVATE SKILL BODY" });
     let calls = 0;
     const goal = "帮我查找一些东西，但我还没有确定主题";
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills, workspaceRoot: root,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills, workspaceRoot: root,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
         assert.ok(request.runId.startsWith("conversation-turn:"));
         calls += 1;
@@ -212,7 +213,7 @@ test("intent resolution sees the authorized Run capability catalog before decidi
   const order: string[] = [];
   const goal = "Search my authorized archive for a specific topic and summarize up to five matching items.";
   try {
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
       database, skills: new SkillService(database), workspaceRoot: root, tools: [core],
       runToolProvider: { resolve: async (request) => {
         order.push("discover");
@@ -566,7 +567,7 @@ for (const suffix of ["", " Additional operational details remain execution-only
   const goal = "Create exactly one JSON file containing the supplied values.";
   let resolverSeen = false, plannerSeen = false;
   try {
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: root, tools: [tool],
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), workspaceRoot: root, tools: [tool],
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         assert.ok(request.runId.startsWith("conversation-turn:"));
         const entry = contextPayload(request.runtimeContext!.content).availableTools.find((item: any) => item.source?.id === tool.source?.id);
@@ -574,7 +575,7 @@ for (const suffix of ["", " Additional operational details remain execution-only
         assert.deepEqual(entry.source, original.source); resolverSeen = true;
         return { ...resolution("execute", goal, conversationDecisionToolName(request)), toolCalls: [{ id: "resolve-summary", name: conversationDecisionToolName(request), arguments: {
           ...resolution("execute", goal, conversationDecisionToolName(request)).toolCalls[0].arguments, evidenceStrategy: "none",
-          taskIntent: { deliverables: [{ targetId: "json", purpose: "JSON result", kind: "code", format: "json" }] },
+          taskIntent: { fileRequests: [{ targetId: "json", purpose: "JSON result", requestQuote: userRequestQuote(request), kind: "code", format: "json" }] },
         } }] };
       } }),
       compiledPlan: () => ({ plan: async task => {

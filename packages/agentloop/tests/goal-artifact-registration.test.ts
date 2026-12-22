@@ -1,3 +1,4 @@
+import { userRequestQuote } from "./runtime-test-helpers.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
 import { conversationDecisionToolName } from "./runtime-test-helpers.ts";
 import assert from "node:assert/strict";
@@ -23,14 +24,13 @@ for (const premature of [false, true]) test(`two files retain their own delivery
   const database = new AppDatabase(":memory:");
   const input = "交付 SVG 插图和 Markdown 说明文件";
   let turn = 0;
-  const deliveries: {targetId: string; artifactRefs: string[]}[] = [];
   const runs = new RunService({ decisions: testDecisions, database, workspaceRoot: root, skills: new SkillService(database),
     assessmentMode: "auto_approve", stepCandidateControl: true, maxSteps: 9,
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       if (request.runId.startsWith("conversation-turn:")) return call(conversationDecisionToolName(request), {
         mode: "execute", effectiveGoal: input, evidenceStrategy: "none", requiredCapabilityReferences: [],
-        taskIntent: { deliverables: [{ targetId: "art", purpose: "插图", format: "svg" },
-          { targetId: "notes", purpose: "说明文件", format: "md" }] },
+        taskIntent: { fileRequests: [{ targetId: "art", purpose: "插图", requestQuote: userRequestQuote(request), format: "svg" },
+          { targetId: "notes", purpose: "说明文件", requestQuote: userRequestQuote(request), format: "md" }] },
       });
       if (request.tools[0]?.name === "select_methods") return call("select_methods",
         Object.fromEntries(Object.keys((request.tools[0].inputSchema as any).properties).map(key => [key, []])));
@@ -38,13 +38,9 @@ for (const premature of [false, true]) test(`two files retain their own delivery
       if (turn === 1) return call("computer_write_file", { path: "sample.svg", content: svg, deliveryTargetId: "art" });
       const context = request.runtimeContext!.content;
       const writeNotes = premature ? 4 : 3;
-      if (turn === 2 || turn === writeNotes + 1) {
+      if (turn === 2) {
         assert.match(context, /register_selected_versions/);
-        return call("register_artifacts", { files: [{ path: turn === 2 ? "sample.svg" : "notes.md" }] });
-      }
-      if (turn === 3 || turn === writeNotes + 2) {
-        const receipt = request.messages.findLast(m => m.role === "tool" && m.name === "register_artifacts")!;
-        deliveries.push({ targetId: turn === 3 ? "art" : "notes", artifactRefs: [JSON.parse(receipt.content).artifacts[0].artifactRef] });
+        return call("register_artifacts", { files: [{ path: "sample.svg" }] });
       }
       if (turn === 3) {
         assert.match(context, /"fileWork":\[\{"targetId":"notes","action":"locate_or_produce_file"\}\]/);
@@ -54,16 +50,21 @@ for (const premature of [false, true]) test(`two files retain their own delivery
         if (premature) assert.match(context, /Locate or produce the missing file/);
         return call("computer_write_file", { path: "notes.md", content: "# 说明\n蓝色线段", deliveryTargetId: "notes" });
       }
-      assert.ok(turn === 3 || turn === writeNotes + 2);
-      if (turn !== 3) assert.doesNotMatch(context, /"fileWork":/);
-      return call("submit_step_candidate", { output: "插图为蓝色线段。", deliveries: [...deliveries] });
+      if (turn === writeNotes + 1) {
+        assert.doesNotMatch(context, /"fileWork":/);
+        assert.ok(request.messages.some(m => m.role === "tool" && m.name === "register_artifacts" && m.content.includes("notes.md")));
+      }
+      return call("submit_step_candidate", { output: "插图为蓝色线段。" });
+
     } }),
   });
   t.after(async () => { await runs.closeRunEvents(); await database.close(); await rm(root, {recursive:true,force:true}); });
-  const run = await runs.executeConversation("owner", input, { allowDangerousTools: true });
+  const start = await runs.startConversation("owner", input, { allowDangerousTools: true });
+  await runs.whenRunIdle(start.id);
+  const run = await runs.get("owner", start.id);
   const events = await runs.events("owner", run.id);
-  assert.equal(run.status, "completed");
-  assert.equal(turn, premature ? 6 : 5);
+  assert.equal(run.status, "completed", JSON.stringify(events.filter(e => /failed|rejected/.test(e.type)).slice(-8)));
+  assert.equal(turn, premature ? 5 : 4);
   assert.equal(events.filter(e => e.type === "candidate.rejected").length, premature ? 1 : 0);
   assert.equal(events.filter(e => e.type === "candidate.submitted").length, premature ? 2 : 1);
   assert.equal(events.filter(e => e.type === "tool.completed" && e.data.toolName === "register_artifacts").length, 2);
@@ -89,7 +90,7 @@ for (const stepCandidateControl of [false, true]) test(`accepted file offer surv
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       if (request.runId.startsWith("conversation-turn:")) {
         if (!accepted) return call(conversationDecisionToolName(request), { mode: "reply", relation: "new_goal", inputs: [],
-          effectiveGoal: "在对话中说明路线", taskIntent: { deliverables: [] }, evidenceStrategy: "none", requiredCapabilityReferences: [] });
+          effectiveGoal: "在对话中说明路线", taskIntent: { fileRequests: [] }, evidenceStrategy: "none", requiredCapabilityReferences: [] });
         resolutions++;
         if (resolutions === 1) {
           assert.match(JSON.stringify(request), /SVG/);
@@ -100,7 +101,7 @@ for (const stepCandidateControl of [false, true]) test(`accepted file offer surv
         assert.equal(resolutions, 2);
         assert.equal(request.tools[0].name, "submit_conversation_turn_correction");
         return call("submit_conversation_turn_correction", { edits: [
-          { pointer: "/taskIntent/deliverables", value: files },
+          { pointer: "/taskIntent/fileRequests", value: files.map(file => ({ ...file, requestQuote: "需要的", acceptedOfferQuote: offer })) },
         ] });
       }
       if (!accepted) return { content: offer, finishReason: "stop", toolCalls: [] };
@@ -151,7 +152,7 @@ for (const assessmentMode of ["auto_approve", "advisory"] as const) test(`a veri
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       if (request.runId.startsWith("conversation-turn:")) return call(conversationDecisionToolName(request), {
         mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal, evidenceStrategy: "none", requiredCapabilityReferences: [],
-        taskIntent: { operation: "answer", deliverables: files },
+        taskIntent: { operation: "answer", fileRequests: files.map(file => ({ ...file, requestQuote: userRequestQuote(request) })) },
       });
       const methods = request.tools.find(t => t.name === "select_methods");
       if (methods) return call("select_methods", Object.fromEntries(Object.keys((methods.inputSchema as any).properties).map(key => [key, []])));
@@ -169,7 +170,7 @@ for (const assessmentMode of ["auto_approve", "advisory"] as const) test(`a veri
     const run = await runs.executeConversation("owner", "生成 SVG 路线图", { allowDangerousTools: true });
     const events = await runs.events("owner", run.id);
     assert.equal(run.status, "completed");
-    assert.equal(events.filter(e => e.type === "candidate.rejected").length, 1);
+    assert.equal(events.filter(e => e.type === "candidate.rejected").length, 0, "Runtime registers the verified current version before candidate review");
     assert.equal(events.filter(e => e.type === "tool.completed" && e.data.toolName === "computer_write_file").length, 2);
     assert.equal(events.filter(e => e.type === "tool.completed" && e.data.toolName === "register_artifacts").length, 1);
     const saved = (await runs.processArtifacts("owner", run.id)).find(a => a.registration)!;

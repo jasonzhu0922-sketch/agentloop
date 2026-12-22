@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -95,7 +95,7 @@ test(`production-shaped repair publishes bounded authorized evidence (contradict
   const database = new AppDatabase(":memory:");
   let repairTurns = 0, assessmentCalls = 0, sourceCalls = 0;
   const base = singleStepTestPlanner();
-  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), maxSteps: 8,
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), maxSteps: 8,
     compiledPlan: () => base,
     tools: [{ name: "source_probe", capabilities: builtinToolCapabilities("custom_tool_call"), description: "read neutral facts", effect: "read", assessmentResult: { kind: "result", selections: [{ role: "value", pointer: "" }] }, inputSchema: { type: "object" }, replaySafe: true, executionMode: "parallel", parse: v => v,
       execute: async () => ++sourceCalls === 1 ? "actual-source=42" : JSON.stringify({ value: 42, version: "current", retainedHistory: "x".repeat(90_000), scope: "confirmed" }) },
@@ -144,8 +144,8 @@ test(`production-shaped repair publishes bounded authorized evidence (contradict
         assert.match(JSON.stringify(inputs), /actual-source=42/);
         assert.ok(inputs.entries.every((e: any) => e.integrity === "verified"));
         assert.ok(inputs.entries.some((e: any) => !e.complete), "execution context must record the large payload as partial");
-        if (repairTurns <= 3) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `other-${repairTurns}`, name: "inspect_probe", arguments: {} }] };
-        return { content: contradictoryCandidate && repairTurns === 4 ? "fabricated=99" : assessmentReadsTail ? "grounded=42;scope=confirmed" : "grounded=42", finishReason: "stop", toolCalls: [] };
+        if (repairTurns <= 1) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `other-${repairTurns}`, name: "inspect_probe", arguments: {} }] };
+        return { content: contradictoryCandidate && repairTurns === 2 ? "fabricated=99" : assessmentReadsTail ? "grounded=42;scope=confirmed" : "grounded=42", finishReason: "stop", toolCalls: [] };
       }
       if (sourceCalls < 2) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `source-${sourceCalls}`, name: "source_probe", arguments: {} }] };
       return { content: "unresolved", finishReason: "stop", toolCalls: [] };
@@ -153,7 +153,7 @@ test(`production-shaped repair publishes bounded authorized evidence (contradict
   });
   try {
     const run = await runs.execute("owner", "Explain the supplied source facts");
-    assert.equal(run.status, "completed", JSON.stringify((await runs.events("owner", run.id)).filter(event => /failed|rejected/.test(event.type)))); assert.equal(repairTurns, contradictoryCandidate ? 5 : 4); assert.equal(assessmentCalls, contradictoryCandidate ? 2 : 1);
+    assert.equal(run.status, "completed", JSON.stringify((await runs.events("owner", run.id)).filter(event => /failed|rejected/.test(event.type)))); assert.equal(repairTurns, contradictoryCandidate ? 3 : 2); assert.equal(assessmentCalls, contradictoryCandidate ? 2 : 1);
     const events = await runs.events("owner", run.id);
     const repaired = (await new PlanRepository(database).getByRun(run.id)).steps.find(s => s.id !== "test-step" && s.retiredAt === undefined && s.status === "completed")!;
     for (const ref of repaired.executionBinding.inputResultRefs!) assert.ok(repaired.evidence!.publishedResult!.inputs.some(r => r.resultId === ref.resultId));

@@ -328,7 +328,7 @@ test("identical built-in file checks reuse one identity across profile labels wh
     artifactAcceptanceIdentity({ observations, configuration: provider, arguments: { artifactPath: "report.docx", artifactKind: "word" } }));
 });
 
-test("only matching registered versions discharge implicit file checks, never explicit QA or source gaps", () => {
+test("ordinary file progress adds no implicit check and preserves explicit QA and source gaps", () => {
   const build = command(1, ["final.md", "support.md"], { bind: false });
   const file = { path: "final.md", bytes: 12, sha256: hash("1:final.md"), artifactRef: "ar_file", registration: { status: "registered" } };
   const registration: WorkProductToolEvent = { runId, workspaceId, seq: 2, evidence: {
@@ -337,15 +337,18 @@ test("only matching registered versions discharge implicit file checks, never ex
   } };
   const targets = deliveryTargetView(derive([build, registration]));
   assert.equal(targets[0]!.registeredArtifactRef, file.artifactRef);
-  const progress = (required: string[], deliveryTargets = targets) => {
+  const progress = (required: string[], registered = true) => {
     const policy = artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", ...required],
       [{ id: "report", kind: "document", format: "markdown", terminalRequired: true }]);
     return deriveRuntimeStepEvidenceState({ policy: { ...policy!, artifactDeliveryRequired: true },
-      evidence: [build.evidence, registration.evidence], deliveryTargets })!;
+      evidence: registered ? [build.evidence, registration.evidence] : [build.evidence] })!;
   };
-  assert.equal(Object.hasOwn(progress([])!, "nextAction"), false);
-  assert.equal(requiresArtifactCheck(progress([], [{ ...targets[0]!, sha256: hash("other") }])!), true);
-  assert.equal(requiresArtifactCheck(progress([], [{ ...targets[0]!, registeredArtifactRef: undefined }])!), true);
+  for (const registered of [true, false]) {
+    const evidence = progress([], registered);
+    assert.ok(evidence.workProduct.deliverableArtifacts.length > 0);
+    assert.equal(requiresArtifactCheck(evidence), false);
+    assert.deepEqual(evidence.missingToolEvidenceKinds, []);
+  }
   for (const kind of ["artifact_acceptance", "source_summary"]) {
     const evidence = progress([kind]);
     assert.ok(evidence.missingToolEvidenceKinds.includes(kind));

@@ -1879,7 +1879,8 @@ test("Runtime Host imports resources once and reuses its dispatch key", async ()
     async ensureConversation(ownerUserId, conversationId, input) {
       ensured = { ownerUserId, conversationId, input };
     },
-    async startConversation() {
+    async startConversation(_owner, _input, options) {
+      assert.equal(options?.allowDangerousTools, false, "the Host preserves trusted dispatch policy");
       starts += 1;
       return { id: "remote-run-1" } as never;
     },

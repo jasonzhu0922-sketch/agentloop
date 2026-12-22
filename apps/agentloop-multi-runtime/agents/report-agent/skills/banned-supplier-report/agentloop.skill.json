@@ -28,8 +28,15 @@
     ],
     "qaKinds": [],
     "requiredSkills": [],
-    "requiredToolCapabilities": ["report_data.call", "runtime_result_json_materialization"],
-    "optionalToolCapabilities": ["report_data.read", "company_accounts.lookup", "company_accounts.list"]
+    "requiredToolCapabilities": [
+      "report_data.call",
+      "runtime_result_json_materialization"
+    ],
+    "optionalToolCapabilities": [
+      "report_data.read",
+      "company_accounts.lookup",
+      "company_accounts.list"
+    ]
   },
   "execution": {
     "manifest": "agentloop.executors.json"
@@ -38,10 +45,6 @@
     "executionProfiles": [
       "local_script",
       "runtime_tool_use"
-    ],
-    "producesEvidenceKinds": [
-      "source_summary",
-      "record_counts"
     ]
   }
 }

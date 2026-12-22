@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import { conversationDecisionToolName } from "./runtime-test-helpers.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -69,7 +69,7 @@ test("Run resolves a structured preference before committing Local Memory", asyn
   };
   const input = "你以后回复我都称呼我为俊爷";
   try {
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
       database,
       skills,
       memory,
@@ -81,7 +81,7 @@ test("Run resolves a structured preference before committing Local Memory", asyn
           finishReason: "tool_calls",
           toolCalls: [{ id: "intent", name: conversationDecisionToolName(request), arguments: {
             mode: "reply", relation: "new_goal", inputs: [], effectiveGoal: input,
-            taskIntent: { deliverables: [], operation: "answer" },
+            taskIntent: { fileRequests: [], operation: "answer" },
             evidenceStrategy: "none", userConstraints: [],
             memoryAction: "commit",
             memoryIntents: [{ schema: "agentloop.memoryIntentCandidate/v1", kind: "preference", subtype: "interaction.address", canonicalKey: "interaction.address",
@@ -116,7 +116,7 @@ test("a response cannot pass assessment with a false Memory receipt when the com
     enqueueSettlement: async () => ({ kind: "enqueued", settlementJobId: "settlement", enqueuedAt: 1 }),
   };
   try {
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
       assessmentMode: "advisory", // This fixture asserts independent rejection, not automatic approval.
       database,
       skills: new SkillService(database),
@@ -149,7 +149,7 @@ test("a response cannot pass assessment with a false Memory receipt when the com
         if (request.runId.startsWith("conversation-turn:")) {
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: conversationDecisionToolName(request), arguments: {
             mode: "reply", relation: "new_goal", inputs: [], effectiveGoal: input,
-            taskIntent: { deliverables: [], operation: "answer" },
+            taskIntent: { fileRequests: [], operation: "answer" },
             evidenceStrategy: "none", userConstraints: [],
             memoryAction: "commit", memoryIntents: [{
               schema: "agentloop.memoryIntentCandidate/v1", kind: "preference", subtype: "interaction.assistant_name", canonicalKey: "interaction.assistant_name",
@@ -226,7 +226,7 @@ test("response assessment receives confirmed local Memory facts used by the repl
                 name: conversationDecisionToolName(request),
                 arguments: {
                   mode: "reply", relation: "new_goal", inputs: [], effectiveGoal: input,
-                  taskIntent: { deliverables: [], operation: "answer" },
+                  taskIntent: { fileRequests: [], operation: "answer" },
                   evidenceStrategy: "none", userConstraints: [],
                   memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
                 },
@@ -303,22 +303,24 @@ test("source-grounded lookup does not nominate every no-artifact primary builder
     id: "discovered:company-registry",
     name: "company-registry",
     description: "Query company registration, legal representative, shareholding, and operating scope.",
+    executionEntrypoints: [{ schemaVersion: "agentloop.skillExecutors/v2", id: "source", description: "Fixture acquisition operation", command: "node", script: "read.mjs", actions: [{ id: "read", description: "Read the fixture source", inputs: [], args: ["read"], result: "Source evidence", effect: "read", replayPolicy: "safe", sourceKinds: ["api"], producesEvidenceKinds: ["source_summary", "explicit_caveats"] }] }],
     agentLoop: {
       roles: ["source_provider"], artifactKinds: ["none"], sourceKinds: ["api"], qaKinds: [],
       semanticTags: ["enterprise-registration", "company-profile", "operating-scope"],
       intentExamples: ["某家公司是一家什么样的企业，说明公司性质、主营业务和经营范围"],
-      producesEvidenceKinds: ["source_summary", "explicit_caveats"],
+
     },
   } as PrivateSkill;
   const workforceData = {
     id: "discovered:workforce-data",
     name: "workforce-data",
     description: "Read employee headcount and workforce records from the HR database.",
+    executionEntrypoints: [{ schemaVersion: "agentloop.skillExecutors/v2", id: "source", description: "Fixture acquisition operation", command: "node", script: "read.mjs", actions: [{ id: "read", description: "Read the fixture source", inputs: [], args: ["read"], result: "Source evidence", effect: "read", replayPolicy: "safe", sourceKinds: ["database"], producesEvidenceKinds: ["source_summary", "explicit_caveats"] }] }],
     agentLoop: {
       roles: ["source_provider"], artifactKinds: ["none"], sourceKinds: ["database"], qaKinds: [],
       semanticTags: ["workforce-metrics", "employee-data", "human-resources"],
       intentExamples: ["查询某公司员工人数、学历或岗位构成"],
-      producesEvidenceKinds: ["source_summary", "explicit_caveats"],
+
     },
   } as PrivateSkill;
   const workforceAnalysis = {
@@ -345,11 +347,12 @@ test("source-grounded lookup does not nominate every no-artifact primary builder
     id: "discovered:mysql-steel-data",
     name: "mysql-steel-data",
     description: "Read raw steel indicator time-series records from a database.",
+    executionEntrypoints: [{ schemaVersion: "agentloop.skillExecutors/v2", id: "source", description: "Fixture acquisition operation", command: "node", script: "read.mjs", actions: [{ id: "read", description: "Read the fixture source", inputs: [], args: ["read"], result: "Source evidence", effect: "read", replayPolicy: "safe", sourceKinds: ["database"], producesEvidenceKinds: ["source_summary", "explicit_caveats"] }] }],
     agentLoop: {
       roles: ["source_provider"], artifactKinds: ["none"], sourceKinds: ["database"], qaKinds: [],
       semanticTags: ["steel-data", "database-source", "time-series"],
       intentExamples: ["读取指定钢材指标在明确日期或日期范围内的原始时序记录"],
-      producesEvidenceKinds: ["source_summary", "explicit_caveats"],
+
     },
   } as PrivateSkill;
   const understanding = understandTask({
@@ -420,7 +423,7 @@ test("RunService makes Simplified Chinese the default user-facing execution lang
         return { content: "已完成。", finishReason: "stop", toolCalls: [] };
       },
     };
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
       database,
       skills: new SkillService(database),
       modelFactory: () => model,
@@ -466,7 +469,7 @@ test("RunService enforces the configured model-turn budget for each Plan step", 
         return { content: "", finishReason: "length", toolCalls: [] };
       },
     };
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
       database,
       skills: new SkillService(database),
       modelFactory: () => model,
@@ -540,7 +543,7 @@ test("hidden reasoning is absent from public Run events but retained for recover
         reasoningContent: "opaque-provider-continuation-state",
       }),
     };
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
       database,
       skills: new SkillService(database),
       modelFactory: () => model,

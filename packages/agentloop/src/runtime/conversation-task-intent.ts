@@ -40,65 +40,119 @@ function resolverFileKind(kind: unknown, format: unknown) {
 /** Use the same physical encoding contract for incomplete proposals. A
  * generic extension alone does not establish an encoding ambiguity. */
 export function unresolvedFormatSlots(proposal: unknown, reference: string): number[] {
-  if (!isRecord(proposal) || !Array.isArray(proposal.deliverables)) return [];
+  if (!isRecord(proposal) || !Array.isArray(proposal.fileRequests)) return [];
   const inferred = resolverFileKind(undefined, reference);
   if (!inferred || inferred === "generic_file") return [];
-  return proposal.deliverables.flatMap((file, index) =>
+  return proposal.fileRequests.flatMap((file, index) =>
     isRecord(file) && file.format == null && (file.kind === undefined || file.kind === inferred)
       ? [index] : []);
 }
 
-/** Only user-owned text and the selected prior output can make an encoding
- * binding. A model's paraphrase, a catalog default or the purpose it wrote
- * cannot supply that authority. Preserve the suggestion for inspection. */
-export function groundDeliveryFormats(intent: ConversationTaskIntent, userTexts: readonly string[], prior?: ConversationTaskIntent): ConversationTaskIntent {
-  const named = new Set(userTexts.flatMap(text => (text.normalize("NFKC").match(/[a-z0-9][a-z0-9_+-]*/giu) ?? [])
-    .map(token => canonicalArtifactFormatFamily(token))));
+/** The Resolver selects an output-request clause. Runtime verifies its provenance;
+ * input mentions elsewhere in the message cannot establish output encodings. */
+function requestQuote(proposal: unknown, index: number, userTexts: readonly string[]): string | undefined {
+  if (!isRecord(proposal) || !Array.isArray(proposal.fileRequests)) return;
+  const quote = proposal.fileRequests[index]?.requestQuote;
+  return typeof quote === "string" && quote.trim() && quote.length <= resolverFileFields.requestQuote.maxLength
+    && userTexts.some(text => text.includes(quote)) ? quote : undefined;
+}
+
+export function mentionsDeliveryEncoding(clause: string, family: string): boolean {
   const aliases: Record<string, RegExp> = {
     html: /网页|页面|网站/u, xlsx: /工作簿|电子表格/u, txt: /纯文本/u, pptx: /\b(?:powerpoint|ppt)\b|幻灯片|演示文稿/iu,
   };
-  return { ...intent, deliverables: intent.deliverables.map(item => {
+  return (clause.normalize("NFKC").match(/[a-z0-9][a-z0-9_+-]*/giu) ?? [])
+    .some(token => canonicalArtifactFormatFamily(token) === family)
+    || (Object.hasOwn(aliases, family) && aliases[family]!.test(clause));
+}
+
+export function groundDeliveryFormats(intent: ConversationTaskIntent, userTexts: readonly string[], prior?: ConversationTaskIntent,
+  proposal?: unknown, acceptedOffers: readonly string[] = []): ConversationTaskIntent {
+  return { ...intent, deliverables: intent.deliverables.map((item, index) => {
     if (item.surface === "conversation") return item;
     const { format, recommendedFormat, ...base } = item;
     const proposed = format ?? recommendedFormat ?? (item.kind === "html" ? "html" : undefined);
     if (!proposed) return item;
     const family = canonicalArtifactFormatFamily(proposed);
     const inherited = prior?.deliverables.find(output => output.targetId === item.targetId && output.kind === item.kind);
-    const required = named.has(family) || (Object.hasOwn(aliases, family) && userTexts.some(text => aliases[family]!.test(text)))
+    const clause = requestQuote(proposal, index, userTexts) ?? "";
+    const offered = isRecord(proposal) && Array.isArray(proposal.fileRequests) ? proposal.fileRequests[index]?.acceptedOfferQuote : undefined;
+    const accepted = clause && typeof offered === "string" && offered.trim() && offered.length <= resolverFileFields.acceptedOfferQuote.maxLength
+      && acceptedOffers.some(text => text.includes(offered)) ? offered : "";
+    const required = mentionsDeliveryEncoding(clause, family) || mentionsDeliveryEncoding(accepted, family)
       || (inherited?.format && canonicalArtifactFormatFamily(inherited.format) === family);
     if (required && !recommendedFormat) return item;
-    // HTML is also a concrete encoding. Leaving it in kind would silently
-    // recreate the exact extension check after removing the suggestion.
     return { ...base, kind: item.kind === "html" ? "document" : item.kind, recommendedFormat: proposed };
   }) };
 }
 
-/** An open encoding leaves the file request itself as the source. Reuse
- * purpose for that clause instead of asking for a second attestation.
- * The Resolver owns the meaning of the clause, including accepted offers. */
-export function fileRequestDiagnostics(task: ConversationTaskIntent, proposal: unknown, userTexts: readonly string[], additionalCreationsOnly = false): PlanDiagnostic[] {
-  if (!isRecord(proposal) || !Array.isArray(proposal.deliverables)) return [];
-  const files = proposal.deliverables;
-  const issues: PlanDiagnostic[] = [];
-  const normalize = (text: string) => text.normalize("NFKC").toLowerCase().replace(/\s+/gu, " ").trim();
-  const sources = userTexts.map(normalize);
-  for (const [index, item] of task.deliverables.entries()) {
-    if (additionalCreationsOnly && item.action !== "create") continue;
-    if (item.surface === "conversation" || item.format || sources.some(text => text.includes(normalize(item.purpose)))) continue;
-    issues.push({ ...planDiagnosticAt(["taskIntent", "deliverables", index], files[index],
-      additionalCreationsOnly ? "Separate creations alongside a transformation require an independent user request. Remove helper files or identify the additional requested output."
-      : "No user clause identifies this file. Remove it for a conversational result. If the user requested a file without specifying its encoding, quote that request in purpose and use kind with format=null."),
-      code: "UNSUPPORTED_FILE_REQUEST", removable: true });
+/** Reserve explicit and retained identities before allocating IDs for new outputs. */
+function bindDeliveryIdentities(outputs: unknown[], prior: ConversationTaskIntent | undefined) {
+  const explicit = new Set(outputs.flatMap(item => isRecord(item) && validTargetId(item.targetId) ? [item.targetId] : []));
+  const occupied = new Set(explicit);
+  const retained = outputs.map(item => {
+    if (!isRecord(item) || item.targetId !== undefined) return item;
+    const matches = (prior?.deliverables ?? []).filter(old => !occupied.has(old.targetId) &&
+      old.surface === item.surface && old.purpose === (typeof item.purpose === "string" ? item.purpose.trim() : item.purpose)
+      && old.action === item.action && old.expectedArtifactCount === item.expectedArtifactCount);
+    if (matches.length !== 1) return item;
+    occupied.add(matches[0]!.targetId);
+    return { ...item, targetId: matches[0]!.targetId };
+  });
+  const unmatchedChat = retained.flatMap((item, index) =>
+    isRecord(item) && item.surface === "conversation" && item.targetId === undefined ? [index] : []);
+  const priorChat = prior?.deliverables.filter(item => item.surface === "conversation" && !occupied.has(item.targetId)) ?? [];
+  if (unmatchedChat.length === 1 && priorChat.length === 1) {
+    const index = unmatchedChat[0]!;
+    retained[index] = { ...retained[index] as Record<string, unknown>, targetId: priorChat[0]!.targetId };
   }
-  return issues;
+  // Removed IDs remain reserved so that a new output cannot inherit an old receipt.
+  const reserve = (id: string, count: unknown) => {
+    occupied.add(id);
+    if (validOutputCount(count)) for (let ordinal = 1; ordinal <= count; ordinal++)
+      occupied.add(artifactInstanceId(id, count, ordinal));
+  };
+  for (const item of [...prior?.deliverables ?? [], ...retained])
+    if (isRecord(item) && validTargetId(item.targetId)) reserve(item.targetId, item.expectedArtifactCount);
+  let file = 0, chat = 0;
+  return retained.map((item, index) => {
+    if (!isRecord(item) || item.targetId !== undefined) return item;
+    file = Math.max(file, index);
+    let targetId: string;
+    const count = validOutputCount(item.expectedArtifactCount) ? item.expectedArtifactCount : 1;
+    do {
+      targetId = item.surface === "conversation" ? (chat++ === 0 ? "answer" : "answer-" + (chat - 1)) : "output-" + ++file;
+    } while (occupied.has(targetId) || Array.from({ length: count }, (_, index) => artifactInstanceId(targetId, count, index + 1))
+      .some(id => occupied.has(id)));
+    reserve(targetId, count);
+    return { ...item, targetId };
+  });
+}
+
+/** A format is never authority for a file obligation. An unchanged formal
+ * output may be inherited; all new choices require the Resolver's user quote. */
+export function fileRequestDiagnostics(task: ConversationTaskIntent, proposal: unknown, userTexts: readonly string[],
+  prior?: ConversationTaskIntent): PlanDiagnostic[] {
+  if (!isRecord(proposal) || !Array.isArray(proposal.fileRequests)) return [];
+  const files = proposal.fileRequests;
+  return task.deliverables.flatMap((item, index) => {
+    if (item.surface === "conversation") return [];
+    const inherited = prior?.deliverables.some(output => output.surface === item.surface && output.targetId === item.targetId
+      && output.purpose === item.purpose && output.kind === item.kind && output.action === item.action
+      && output.expectedArtifactCount === item.expectedArtifactCount);
+    if (inherited || requestQuote(proposal, index, userTexts)) return [];
+    return [{ ...planDiagnosticAt(["taskIntent", "fileRequests", index], files[index],
+      "This new or changed output requires requestQuote containing the exact user clause requesting or accepting it. Input encodings and suggested formats do not establish an output request. Remove unrequested helper files."),
+      code: "UNSUPPORTED_FILE_REQUEST", removable: true }];
+  });
 }
 
 /** Generated IDs distinguish rows, not user requests. Compare normalized
  * file contracts before binding targets, retaining explicitly addressed
  * families (e.g. distinct time scopes) and the user's requested counts. */
 export function duplicateFileDiagnostics(task: ConversationTaskIntent, proposal: unknown): PlanDiagnostic[] {
-  if (!isRecord(proposal) || !Array.isArray(proposal.deliverables)) return [];
-  const requested = proposal.deliverables;
+  if (!isRecord(proposal) || !Array.isArray(proposal.fileRequests)) return [];
+  const requested = proposal.fileRequests;
   const seen = new Map<string, number>();
   return task.deliverables.flatMap((output, index) => {
     if (output.surface !== "workspace_artifact" || requested[index]?.targetId !== undefined) return [];
@@ -109,20 +163,29 @@ export function duplicateFileDiagnostics(task: ConversationTaskIntent, proposal:
       seen.set(key, index);
       return [];
     }
-    return [{ ...planDiagnosticAt(["taskIntent", "deliverables", index], requested[index],
+    return [{ ...planDiagnosticAt(["taskIntent", "fileRequests", index], requested[index],
       `This is the same file as entry ${first} after defaults. Remove the duplicate or distinguish the separately requested output by its actual purpose. Preserve the requested number of files.`),
       code: "DUPLICATE_OUTPUT", removable: true }];
   });
 }
 
-export function resolveTaskIntent(value: unknown, mode: unknown, effectiveGoal: string) {
+export function resolveTaskIntent(value: unknown, mode: unknown, effectiveGoal: string, authority?: {
+  readonly userTexts: readonly string[];
+  readonly prior?: ConversationTaskIntent;
+  readonly acceptedOffers?: readonly string[];
+  readonly inheritOmitted?: boolean;
+}) {
+  if (value === undefined && authority?.inheritOmitted && authority.prior)
+    return { intent: parseConversationTaskIntent({
+      ...authority.prior, requiresExecution: mode === "execute" || authority.prior.requiresExecution,
+    }), diagnostics: [] };
   const diagnostics: PlanDiagnostic[] = [];
   const invalid = reportInvalid(diagnostics);
   if (!isRecord(value)) {
-    invalid("taskIntent", value, "Declare the requested file inventory; use {deliverables:[]} when no file is required.", "INVALID_OUTPUT_TYPE");
+    invalid("taskIntent", value, "Declare the requested file inventory; use {fileRequests:[]} when no file is required.", "INVALID_OUTPUT_TYPE");
     return { diagnostics };
   }
-  const { deliverables: requested, conversationOutputs, operation } = value;
+  const { fileRequests: requested, conversationOutputs, operation } = value;
   const filesDeclared = Array.isArray(requested) && requested.length > 0;
   const rejectUnknownFields = (record: Record<string, unknown>, properties: object, path: readonly (string | number)[]) => {
     for (const key of Object.keys(record)) if (!Object.hasOwn(properties, key)) diagnostics.push({
@@ -132,14 +195,14 @@ export function resolveTaskIntent(value: unknown, mode: unknown, effectiveGoal: 
   };
   rejectUnknownFields(value, RESOLVER_TASK_INTENT_SCHEMA.properties, ["taskIntent"]);
   if (!Array.isArray(requested)) {
-    invalid("taskIntent.deliverables", requested, "Declare every requested or user-accepted file, independently of the work category. Use [] only when no file is required.", "INVALID_OUTPUT_TYPE");
+    invalid("taskIntent.fileRequests", requested, "Declare every requested or user-accepted file, independently of the work category. Use [] only when no file is required.", "INVALID_OUTPUT_TYPE");
   } else if (requested.length > inventory.maxItems) {
-    invalid("taskIntent.deliverables", requested,
+    invalid("taskIntent.fileRequests", requested,
       "Declare at most " + inventory.maxItems + " requested file families; use [] when no file is required.", "OUTPUT_COUNT_OUT_OF_RANGE");
   }
   if (member(fileOperations, operation)) {
     diagnostics.push({ ...planDiagnostic("taskIntent.operation", operation,
-      "Remove the file category. Declare each requested file and its action once in deliverables."),
+      "Remove the file category. Declare each requested file and its action once in fileRequests."),
       code: "OUTPUT_CONFLICT", removable: true });
   }
   if (conversationOutputs !== undefined) {
@@ -157,11 +220,15 @@ export function resolveTaskIntent(value: unknown, mode: unknown, effectiveGoal: 
   }
   if (Array.isArray(requested) && requested.length <= inventory.maxItems) for (const [index, item] of requested.entries()) {
     if (!isRecord(item)) continue; // canonical item validator owns this shape error
-    const path = "taskIntent.deliverables[" + index + "]";
-    rejectUnknownFields(item, resolverFileFields, ["taskIntent", "deliverables", index]);
+    const path = "taskIntent.fileRequests[" + index + "]";
+    if (item.surface === "conversation" || item.kind === "none" || item.action === "none") {
+      invalid(path, item, "fileRequests accepts files only. Omit taskIntent when delivery is unchanged; use fileRequests=[] for a user-requested chat-only replacement.", "OUTPUT_CONFLICT");
+      continue;
+    }
+    rejectUnknownFields(item, resolverFileFields, ["taskIntent", "fileRequests", index]);
     if (item.format === undefined || item.format === null && item.kind === undefined) invalid(path, item,
       "Preserve this file and specify its requested encoding in format. For an open encoding provide format=null and kind.", "MISSING_OUTPUT_FIELD");
-    if (item.kind === "none") invalid(path + ".kind", item.kind, "Choose a physical file family. Only requested files belong in deliverables.", "OUTPUT_CONFLICT");
+    if (item.kind === "none") invalid(path + ".kind", item.kind, "Choose a physical file family. Only requested files belong in fileRequests.", "OUTPUT_CONFLICT");
     if (item.action === "none") invalid(path + ".action", item.action, "Choose a file action or omit it for a new file.", "OUTPUT_CONFLICT");
   }
   // Work classification never removes a declared delivery obligation.
@@ -170,9 +237,9 @@ export function resolveTaskIntent(value: unknown, mode: unknown, effectiveGoal: 
     invalid("taskIntent", value, "Declare a file only if the user asked to receive one.", "OUTPUT_CONFLICT");
     return { diagnostics: diagnostics.filter(d => d.pointer === "/mode" || d.pointer === "/taskIntent") };
   }
-  if (diagnostics.some(d => d.pointer === "/taskIntent/operation" || d.pointer === "/taskIntent/deliverables" || d.pointer.startsWith("/taskIntent/conversationOutputs"))) return { diagnostics };
-  const files = Array.isArray(requested) ? requested.map((item, index) => isRecord(item) ? ({
-    targetId: item.targetId === undefined ? "output-" + (index + 1) : item.targetId,
+  if (diagnostics.some(d => d.pointer === "/taskIntent/operation" || d.pointer === "/taskIntent/fileRequests" || d.pointer.startsWith("/taskIntent/conversationOutputs"))) return { diagnostics };
+  const files = Array.isArray(requested) ? requested.map(item => isRecord(item) ? ({
+    ...(item.targetId === undefined ? {} : { targetId: item.targetId }),
     kind: resolverFileKind(item.kind, item.format), purpose: item.purpose,
     ...(item.format == null ? {} : { format: item.format }),
     expectedArtifactCount: item.expectedArtifactCount === undefined ? 1 : item.expectedArtifactCount,
@@ -183,17 +250,41 @@ export function resolveTaskIntent(value: unknown, mode: unknown, effectiveGoal: 
   const chatPurposes: string[] = Array.isArray(conversationOutputs) && conversationOutputs.length ? conversationOutputs : filesDeclared ? [] :
     [purpose && purpose.length <= fields.purpose.maxLength ? purpose : "Answer the current user request."];
   const inline = chatPurposes.map((text, index) => ({
-    targetId: chatPurposes.length === 1 ? "answer" : "answer-" + index, purpose: text,
+    ...(!authority?.prior && chatPurposes.length > 1 ? { targetId: "answer-" + index } : {}), purpose: text,
     expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation",
   }));
   const inferred = !filesDeclared ? "answer"
     : inline.length || files.some(item => item?.action === "create") && files.some(item => item?.action === "modify" || item?.action === "transform") ? "composite"
     : files.some(item => item?.action === "modify" || item?.action === "transform") ? "transform_artifact" : "create_artifact";
-  const normalized = parseConversationTaskIntent({ schema: contract.schema.enum[0],
+  let normalized = parseConversationTaskIntent({ schema: contract.schema.enum[0],
     operation: operation === undefined ? inferred : operation, requiresExecution: mode === "execute",
-    deliverables: [...files, ...inline] }, undefined, diagnostics);
+    deliverables: bindDeliveryIdentities([...files, ...inline], authority?.prior) }, undefined, diagnostics);
+  if (normalized && authority) {
+    normalized = parseConversationTaskIntent(groundDeliveryFormats(normalized, authority.userTexts, authority.prior,
+      value, authority.acceptedOffers), undefined, diagnostics);
+    if (normalized) {
+      const requests = fileRequestDiagnostics(normalized, value, authority.userTexts, authority.prior);
+      diagnostics.push(...requests, ...duplicateFileDiagnostics(normalized, value)
+        .filter(issue => !requests.some(other => other.pointer === issue.pointer)));
+      const removedFiles = authority.inheritOmitted && authority.prior?.deliverables.some(old =>
+        old.surface === "workspace_artifact" && !normalized!.deliverables.some(item => item.targetId === old.targetId));
+      const deliveryQuote = value.deliveryChangeQuote;
+      if (removedFiles && !(typeof deliveryQuote === "string" && deliveryQuote.trim() && deliveryQuote.length <= 500
+          && authority.userTexts.some(text => text.includes(deliveryQuote)))) diagnostics.push(
+        planDiagnostic("taskIntent.deliveryChangeQuote", deliveryQuote, "Quote the current user clause replacing or removing the prior files."));
+    }
+  }
   // Canonical projection can also detect a downstream conflict for the same
   // field. Present each editable path only once, and never alongside its parent.
+  for (const diagnostic of diagnostics) {
+    // Diagnostics point to the writable proposal, never to Canonical's read-only inventory.
+    if (diagnostic.pointer.startsWith("/taskIntent/deliverables")) {
+      Object.assign(diagnostic, { pointer: diagnostic.pointer.replace("/taskIntent/deliverables", "/taskIntent/fileRequests"),
+        expected: diagnostic.expected.replaceAll("taskIntent.deliverables", "taskIntent.fileRequests"),
+        path: diagnostic.path.replace("taskIntent.deliverables", "taskIntent.fileRequests"),
+        allowedPaths: diagnostic.allowedPaths.map(path => path.replace("taskIntent.deliverables", "taskIntent.fileRequests")) });
+    }
+  }
   const unique = diagnostics.filter((d, i) => diagnostics.findIndex(first => first.pointer === d.pointer) === i
     && !diagnostics.some(other => d.pointer.startsWith(other.pointer + "/")));
   return { intent: normalized, diagnostics: unique };

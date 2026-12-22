@@ -37,7 +37,7 @@ for (const repair of [false, true]) test(`conversation result reaches assessment
         if (request.runId.startsWith('conversation-turn:')) return call(conversationDecisionToolName(request), {
           mode: 'execute', relation: 'new_goal', inputs: [], effectiveGoal: goal, evidenceStrategy: 'none',
           userConstraints: [], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: ['computer_write_file', 'register_artifacts'].map(reference => ({ kind: 'tool', reference })),
-          taskIntent: { deliverables: [], operation: 'answer' },
+          taskIntent: { fileRequests: [], operation: 'answer' },
         });
         if (++turns === 1) return call('computer_write_file', { path: 'result.json', content: JSON.stringify(result) });
         if (turns === 2) return call('register_artifacts', { files: [{ path: 'result.json' }] });

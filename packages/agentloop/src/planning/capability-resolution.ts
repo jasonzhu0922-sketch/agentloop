@@ -1,7 +1,6 @@
 import type { PrivateSkill } from "../skills/skill-service.ts";
-import { hasSkillSourceContract } from "../skills/agentloop-metadata.ts";
-import type { CapabilityRecoveryCatalog, EvidenceKind, PlanProposal, PlanningCapability, SourceConstraint } from "./contracts.ts";
-import { skillSourceProviderCapabilityId } from "./step-execution-binding.ts";
+import type { TaskSpec, EvidenceKind, PlanProposal, PlanningCapability, SourceConstraint } from "./contracts.ts";
+import { planningCapabilitiesFromSkills } from "./step-execution-binding.ts";
 
 const TOOL_PRODUCED_EVIDENCE_KINDS = new Set<EvidenceKind>([
   "schema_summary",
@@ -39,7 +38,7 @@ export function resolveCapabilityGaps(input: {
   readonly proposal: PlanProposal;
   readonly currentSkills: readonly PrivateSkill[];
   readonly currentCapabilities: readonly PlanningCapability[];
-  readonly catalog: CapabilityRecoveryCatalog;
+  readonly catalog: Required<Pick<TaskSpec, "availableSkills" | "availableCapabilities">>;
 }): readonly CapabilityGap[] {
   const currentById = new Map(input.currentCapabilities.map((capability) => [capability.id, capability]));
   const catalogById = new Map(input.catalog.availableCapabilities.map((capability) => [capability.id, capability]));
@@ -85,7 +84,7 @@ export function resolveCapabilityGaps(input: {
  * planning defect, not evidence that the capability is unavailable.
  */
 export function resolveSourceGroundingGap(input: {
-  readonly catalog: CapabilityRecoveryCatalog;
+  readonly catalog: Required<Pick<TaskSpec, "availableSkills" | "availableCapabilities">>;
   readonly evidenceDemand: "lookup_lite" | "source_grounded" | "strict_user_source";
   readonly proposal: PlanProposal;
   readonly currentSkills: readonly PrivateSkill[];
@@ -187,20 +186,11 @@ function boundSourceProviderKinds(
   skills: readonly PrivateSkill[],
   currentById: ReadonlyMap<string, PlanningCapability>,
 ): ReadonlySet<string> {
-  const selectedSkillIds = new Set(step.skillIds);
+  const available = new Map([...planningCapabilitiesFromSkills(skills), ...currentById.values()].map(operation => [operation.id, operation]));
   const kinds = new Set<string>();
-  for (const skill of skills) {
-    if (!selectedSkillIds.has(skill.id)) continue;
-    const metadata = skill.agentLoop;
-    if (!hasSkillSourceContract(metadata)) continue;
-    for (const kind of metadata.sourceKinds) kinds.add(kind);
-  }
-  // Recovery callers may not carry a resolved Skill object, but the bound
-  // source-provider capability is still authoritative enough to preserve its
-  // namespace.
   for (const capabilityId of step.requiredCapabilities) {
-    if (!capabilityId.startsWith("skill_source_provider.")) continue;
-    for (const kind of currentById.get(capabilityId)?.sourceKinds ?? []) kinds.add(kind);
+    const operation = available.get(capabilityId);
+    if (operation?.category === "skill_operation") for (const kind of operation.sourceKinds) kinds.add(kind);
   }
   return kinds;
 }
@@ -214,7 +204,5 @@ function sourceProviderSkillsByCapability(skills: readonly PrivateSkill[]): Read
 }
 
 function sourceProviderCapabilityIds(skill: PrivateSkill): readonly string[] {
-  const metadata = skill.agentLoop;
-  if (!hasSkillSourceContract(metadata)) return [];
-  return metadata.sourceKinds.map((sourceKind) => skillSourceProviderCapabilityId(skill.id, sourceKind));
+  return planningCapabilitiesFromSkills([skill]).map(operation => operation.id);
 }

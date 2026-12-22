@@ -11,6 +11,7 @@ export interface WorkProductContextOptions {
   readonly workspaceId: string;
   /** Immutable user-delivery descriptions admitted for this leaf. */
   readonly deliveryTargets?: readonly WorkProductDeliveryTarget[];
+  readonly candidateOwnsSelection?: boolean;
   readonly storeSnapshot: (content: string) => Promise<ContentReference>;
 }
 
@@ -19,8 +20,6 @@ const DECLARATION_INSTRUCTION = [
   "事实来自 Runtime；role/issue 是有来源的模型判断，不证明完成或交付。未声明用途保持 unknown，不按扩展名猜测。",
   "仅在需要记录用途或问题变化时，可在正常 tool_calls 回合的 content 中附加 <work_product_progress>{\"updates\":[...]}</work_product_progress>；不要另开回合，不要放入最终回答。",
   '用途项：{"kind":"role","path":"已有路径","versionId":"当前 versionId","role":"input|generator|experiment|candidate|unknown"}。',
-  '生产工具的明确输出选择可用于自动登记，声明本身不授予发布权限。需要消除已有目标歧义时，可使用声明项（多个文件可增加 artifacts:[{path,versionId},...]，含主文件，整体替换该目标的选择）：{"kind":"delivery_target","targetId":"已准入 targetId","path":"已有路径","versionId":"带 sha256/bytes 的当前版本"}。targetId 的 purpose/kind/format 由 Runtime 固定，不能在声明中改写；同一物理版本只能绑定一项用户交付。',
-  '旧命令评估绑定可在 computer_run_command 的 outputBindings 中逐项声明 {targetId,path}；同一 targetId 可有多个文件，构成完整原子文件集，后续成功绑定会替换该 targetId 的整个旧集合，必须列全成员；Runtime 会在命令结果提交后用 fileChanges 的当前 bytes/sha256 校验并绑定。不要按扩展名、文件名排序或 stdout 猜测 target。',
   '问题项：{"kind":"issue","issueId":"自定稳定ID","path":"已有路径","versionId":"当前版本","symptom":"现象","diagnosis":"判断，可省略","evidenceToolCallIds":["依据调用"],"attemptedToolCallIds":[],"pendingActions":["尚未执行的动作"],"claimedStatus":"open|resolved","resolutionToolCallIds":[]}。',
   "修订同一路径用途或同一 issueId 必须增加 replaces=旧 declarationId（问题为 id）；只修改明确声明项。查清原因不等于已修复，写脚本不等于已执行，操作成功不等于任务完成。",
 ].join("\n");
@@ -47,6 +46,7 @@ export class WorkProductContext {
       facts: observations,
       goalId: this.options.goalId,
       declarations: this.declarations,
+      ignoreDeliveryDeclarations: this.options.candidateOwnsSelection,
       ...(this.options.deliveryTargets === undefined ? {} : { deliveryTargets: this.options.deliveryTargets }),
     });
     const diagnostics = observations.operations

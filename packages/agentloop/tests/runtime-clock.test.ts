@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import { applyPlanFieldEdits } from "../src/planning/plan-diagnostics.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -99,7 +99,7 @@ for (const fixture of [
     let reachedPlanner = false;
     let priorRunId: string | undefined;
     try {
-      const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: root,
+      const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), workspaceRoot: root,
         timeZone: "Asia/Shanghai", clock: () => Date.parse("2026-11-04T10:46:08Z"),
         modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
           if (!request.runId.startsWith("conversation-turn:")) return { content: "已有邮件内容。", finishReason: "stop", toolCalls: [] };
@@ -120,7 +120,7 @@ for (const fixture of [
           }
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `intent-${attempts}`, name: "resolve_conversation_turn", arguments: {
             mode: "execute", relation, inputs: [], effectiveGoal: followup,
-            taskIntent: { deliverables: [{ targetId: "mail-summary", purpose: followup, kind: "html", format: "html" }] },
+            taskIntent: { fileRequests: [{ targetId: "mail-summary", purpose: followup, requestQuote: followup, kind: "html", format: "html" }] },
             evidenceStrategy: "source_grounded", userConstraints: [],
             memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
             timeRequirements: [{ kind: 'interval', expression: "昨天", window: { kind: "calendar", unit: "day", count: invalidQuote ? 0 : 1, offset: -1, end: "period_end" } }],
@@ -282,7 +282,7 @@ test("all model phases use one persisted clock across midnight; derived bounds r
   const calls: ModelInvocation[] = [];
   const goal = "解释昨天这个时间范围";
   try {
-    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: root,
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), workspaceRoot: root,
       clock: () => now, timeZone: "Asia/Shanghai", assessmentMode: "advisory",
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
         calls.push(request);
@@ -292,8 +292,8 @@ test("all model phases use one persisted clock across midnight; derived bounds r
           now = anchor + 120_000; // cross midnight before planning/execution
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
             mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
-            taskIntent: { deliverables: [], operation: "answer" },
-            evidenceStrategy: "none", userConstraints: ["昨天"],
+            taskIntent: { fileRequests: [], operation: "answer" },
+            evidenceStrategy: "none", userConstraints: [{ op: "add", id: "u1" }],
             memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
             timeRequirements: [{ kind: 'interval', expression: "昨天", window: { kind: "calendar", unit: "day", count: 1, offset: -1, end: "period_end" } }],
           } }] };
@@ -301,7 +301,7 @@ test("all model phases use one persisted clock across midnight; derived bounds r
         return { content: "按本轮开始时的日期解释，范围包含今天这个尚未结束的自然日。", finishReason: "stop", toolCalls: [] };
       } }),
       compiledPlan: (model) => ({ plan: async (task) => {
-        assert.deepEqual(task.canonicalState.intent.turnResolution?.userConstraints, ["昨天"]);
+        assert.deepEqual(task.canonicalState.intent.turnResolution?.userConstraints, [goal]);
         assert.equal(task.canonicalState.intent.turnResolution?.temporalScope?.startInclusive, "2026-10-29T16:00:00.000Z");
         await model.complete({ runId: "clock-planner-probe", phase: "planning", systemPrompt: "planner", messages: [], tools: [] });
         return singleStepTestPlanner().plan(task);
@@ -343,7 +343,7 @@ for (const withDateRange of [false, true]) test(`recurring condition survives re
   let attempts = 0;
   const calls: ModelInvocation[] = [];
   try {
-    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: root,
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), workspaceRoot: root,
       clock: () => Date.parse("2026-11-01T04:00:00Z"), timeZone: "Asia/Shanghai",
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
         calls.push(request);
@@ -357,7 +357,7 @@ for (const withDateRange of [false, true]) test(`recurring condition survives re
         }
         return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `intent-${attempts}`, name: "resolve_conversation_turn", arguments: {
           mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
-          taskIntent: { deliverables: [], operation: "lookup" },
+          taskIntent: { fileRequests: [], operation: "lookup" },
           evidenceStrategy: "none", userConstraints: [],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
           timeRequirements: [{ kind: "none", expression: "半夜" },
@@ -395,13 +395,13 @@ for (const simultaneous of [false, true]) test(`bounded resolver repair preserve
   const goal = "解释昨天这个时间范围";
   const value = (validCapabilities: boolean, validTime: boolean, validConstraints = true) => ({
     mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
-    taskIntent: { deliverables: [], operation: "answer" },
-    evidenceStrategy: "none", userConstraints: [validConstraints ? "昨天" : "昨天是2026-11-09"], memoryAction: "none", memoryIntents: [],
+    taskIntent: { fileRequests: [], operation: "answer" },
+    evidenceStrategy: "none", userConstraints: [{ op: "add", id: validConstraints ? "u1" : "u99" }], memoryAction: "none", memoryIntents: [],
     requiredCapabilityReferences: validCapabilities ? [] : [{ kind: "tool", reference: "invented-tool" }],
     timeRequirements: [{ kind: validTime ? "interval" : "invalid", expression: "昨天", window: { kind: "calendar", unit: "day", count: 1, offset: -1, end: "period_end" } }],
   });
   try {
-    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: root,
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), workspaceRoot: root,
       timeZone: "Asia/Shanghai", clock: () => Date.parse("2026-11-01T04:00:00Z"),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (!request.runId.startsWith("conversation-turn:")) return { content: "已解释昨天的自然日范围。", finishReason: "stop", toolCalls: [] };

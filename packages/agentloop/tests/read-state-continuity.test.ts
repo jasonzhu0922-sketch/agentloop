@@ -114,7 +114,8 @@ for (const layout of ["stable-prefix-v1", "history-prefix-v1"] as const) test(`r
     await new ModelRecoveryPlanner({ limits: TEST_MODEL_LIMITS, complete: async request => {
       const context = JSON.parse(request.runtimeContext!.content);
       assert.equal(context.decisionWorkingSet, undefined, "Recovery does not duplicate the execution read frontier");
-      assert.equal(context.currentGoal.originalUserInput, state.intent.userInput);
+      assert.equal(context.currentGoal.originalUserInput, undefined);
+      assert.ok(request.messages.some(message => message.role === "user" && message.content === state.intent.userInput));
       assert.match(context.instruction, /No admitted Plan/);
       sawRecovery = true;
       return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "stop", name: "submit_recovery_decision", arguments: { decision: "fail", rationale: "Missing task prerequisites remain unresolved; preparation is not evidence sufficiency.", evidenceRefs: [] } }] };

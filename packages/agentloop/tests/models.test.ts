@@ -845,8 +845,6 @@ test("OpenAI-compatible adapter renders prior tool execution as non-replayable s
           "<runtime_context source=\"server\" encoding=\"json\" phase=\"execution\">",
           "{\"schema\":\"agentloop.runtimeContext/v1\",\"phase\":\"execution\",\"content\":\"\\u003cexecution_context source=\\\"server\\\"\\u003e{\\\"step\\\":\\\"build\\\"}\\u003c/execution_context\\u003e\",\"snapshotId\":\"run-1:execution:context:2:0\",\"supersedesId\":\"run-1:execution:context:1:0\"}",
           "</runtime_context>",
-          "",
-          "如果你是要调用工具就不要输出正文，直接调用就可以。",
         ].join("\n"),
       },
       { role: "user", content: "Build a weather dashboard." },
@@ -953,7 +951,7 @@ test("OpenAI-compatible adapter can use a server-labelled user envelope only whe
     });
 
     assert.deepEqual(capturedBody?.messages, [
-      { role: "system", content: "Stable system instructions.\n\n如果你是要调用工具就不要输出正文，直接调用就可以。" },
+      { role: "system", content: "Stable system instructions." },
       { role: "user", content: "Plan a release." },
       {
         role: "user",

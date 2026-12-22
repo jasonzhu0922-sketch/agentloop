@@ -458,7 +458,6 @@ export function createComputerTools(
       },
     },
     {
-      scopeRole: "delivery",
       capabilities: builtinToolCapabilities("artifact_acceptance"),
       name: "verify_artifact_acceptance",
       artifactVerification: acceptanceService.capabilities(),

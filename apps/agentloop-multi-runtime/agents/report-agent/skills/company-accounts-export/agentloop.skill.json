@@ -39,10 +39,6 @@
     "executionProfiles": [
       "local_script",
       "runtime_tool_use"
-    ],
-    "producesEvidenceKinds": [
-      "source_summary",
-      "record_counts"
     ]
   }
 }

@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -66,7 +66,7 @@ for (const scenario of [
     const database = new AppDatabase(":memory:");
     const owner = testOwner().user.id;
     try {
-      const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+      const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
         database,
         skills: new SkillService(database),
         compiledPlan: singleStepTestPlanner,
@@ -93,9 +93,9 @@ test("resolver-added disclosure wording stays subordinate to the original user r
   const owner = testOwner().user.id;
   const input = "已知1月2日采购价格为2240元/吨，告诉我这天的价格。";
   const output = "1月2日的采购价格为2240元/吨。";
-  let executionObserved = false;
+  let executionObserved = false, constraintRejected = false;
   try {
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
       database,
       skills: new SkillService(database),
       compiledPlan: singleStepTestPlanner,
@@ -103,12 +103,18 @@ test("resolver-added disclosure wording stays subordinate to the original user r
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
         assert.ok(request.systemPrompt.includes(USER_DELIVERY_SCOPE_INSTRUCTION));
         if (request.runId.startsWith("conversation-turn:")) {
+          if (request.tools[0]?.name === "submit_conversation_turn_correction") {
+            constraintRejected = true;
+            assert.match(request.runtimeContext!.content, /UNSUPPORTED_USER_CONSTRAINT/);
+            return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "repair",
+              name: "submit_conversation_turn_correction", arguments: { edits: [{ pointer: "/userConstraints/0", remove: true }] } }] };
+          }
           return { content: "", finishReason: "tool_calls", toolCalls: [{
             id: "resolve", name: "resolve_conversation_turn", arguments: {
               mode: "reply", relation: "new_goal", inputs: [],
               effectiveGoal: "给出当日采购价格，并注明计价口径、来源数据口径及查询证据链。",
-              taskIntent: { deliverables: [], operation: "answer" },
-              evidenceStrategy: "none", userConstraints: ["需给出价格数值并注明计价口径与来源证据链"],
+              taskIntent: { fileRequests: [], operation: "answer" },
+              evidenceStrategy: "none", userConstraints: [{ op: "add", id: "u99" }],
               memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
             },
           }] };
@@ -123,6 +129,7 @@ test("resolver-added disclosure wording stays subordinate to the original user r
       } }),
     });
     const run = await runs.executeConversation(owner, input);
+    assert.ok(constraintRejected);
     assert.equal(executionObserved, true);
     assert.equal(run.status, "completed");
     assert.equal(run.output, output);
@@ -137,7 +144,7 @@ test("final delivery considers rich expression and terminal commit preserves the
   const prompts: string[] = [];
   const owner = testOwner().user.id;
   try {
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
       database,
       skills: new SkillService(database),
       compiledPlan: singleStepTestPlanner,
@@ -169,7 +176,7 @@ test("final delivery commits an inline chart with more than six series without a
   const invalid = '结论。\n\n```chart\n{"type":"line","labels":["一月"],"series":[{"name":"1","values":[1]},{"name":"2","values":[2]},{"name":"3","values":[3]},{"name":"4","values":[4]},{"name":"5","values":[5]},{"name":"6","values":[6]},{"name":"7","values":[7]}]}\n```';
   let calls = 0;
   try {
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot, compiledPlan: singleStepTestPlanner,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), workspaceRoot, compiledPlan: singleStepTestPlanner,
       assessorFactory: approvingTestAssessor,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => {
         calls += 1;

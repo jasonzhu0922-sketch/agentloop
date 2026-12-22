@@ -24,7 +24,7 @@ test("Factory records file facts and persists unavailable Skill checks without b
       mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
       evidenceStrategy: "none", userConstraints: [],
       memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-      taskIntent: { operation: "analysis", deliverables: deliverables.map(({ targetId, purpose, kind, format }) => ({ targetId, purpose, kind, format })) },
+      taskIntent: { operation: "analysis", fileRequests: deliverables.map(({ targetId, purpose, kind, format }) => ({ targetId, purpose, kind, format, requestQuote: goal })) },
     });
     if (input.tools.some(tool => tool.name === "submit_outcome_plan")) {
       assert.doesNotMatch(input.runtimeContext!.content, /playwright\.(?:html|browser)/);
@@ -98,8 +98,8 @@ for (const prematureCandidate of [true, false]) test(`automatic approval deliver
       return call(intentControl.name, {
       mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal, evidenceStrategy: "none",
       userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-      taskIntent: { deliverables: [
-        { purpose: goal, expectedArtifactCount: 1, kind: "html", format: "html" },
+      taskIntent: { fileRequests: [
+        { purpose: goal, requestQuote: goal, expectedArtifactCount: 1, kind: "html", format: "html" },
       ] },
       });
     }
@@ -118,7 +118,7 @@ for (const prematureCandidate of [true, false]) test(`automatic approval deliver
       return call("computer_write_file", { path, content: "<!doctype html><title>Weekly report</title><h1>Data team progress</h1>",
         ...(prematureCandidate ? { deliveryTargetId: "output-1" } : {}) });
     }
-    if (turn === 3) return call("register_artifacts", { files: [{ path }] });
+    if (turn === 3 && !prematureCandidate) return call("register_artifacts", { files: [{ path }] });
     if (!prematureCandidate) {
       assert.ok(input.tools.some(tool => tool.name === "computer_write_file"), "registration retains the writer for local correction");
       assert.match(input.runtimeContext!.content, /"registeredFiles":\[\{"targetId":"output-1","path":"weekly.html","artifactRef":"ar_/);

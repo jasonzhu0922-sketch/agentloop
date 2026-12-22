@@ -1,4 +1,4 @@
-import { HOST_WORK_POLICY } from "@zhujun/agentloop";
+import { RESOLVER_ONLY_TEST_POLICY } from "../../../../packages/agentloop/tests/fixtures/resolver-only-policy.ts";
 import { AppDatabase, runtimePersistence } from "@zhujun/agentloop";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -30,7 +30,7 @@ process.on("message", async (message: any) => {
     runtime = await createAgentRuntime({ runtimeId: deployment.runtimeId, deployment, release, module, catalogue: database, state: runtimePersistence(database), namespace: deployment.runtimeId,
       workspaceRoot: join(root, "workspace"), archiveRoot: join(root, "archive"), skillOptions: { skillDirectories: [], packageStoreRoot: join(root, "skills") }, maxConcurrentRuns: 2, attachmentToken: token, attachmentBaseUrl: routerUrl,
       runOptions: { modelFactory: () => domain?.createModel?.(message.scenario) ?? syntheticModel, modelKeys: ["fixture"], requireExplicitModel: true, maxSteps: 15, promptLayout: "history-prefix-v1" },
-      ...(domain?.planner ? { workPolicy: HOST_WORK_POLICY, planner: domain.planner } : {}),
+      ...(domain?.planner ? { workPolicy: RESOLVER_ONLY_TEST_POLICY, planner: domain.planner } : {}),
       moduleConfig: message.moduleConfig,
       authorize: envelope => authorize("/v1/internal/agent-authorization", envelope).then(() => {}),
       moduleAccess: subject => authorize("/v1/internal/module-access", { runtimeId: deployment.runtimeId, subject }),

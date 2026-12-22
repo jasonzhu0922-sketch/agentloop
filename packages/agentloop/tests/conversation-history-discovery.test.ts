@@ -164,7 +164,7 @@ for (const change of ["scope", "version"]) test("history changes during resoluti
     else f.store.set(source.ref.resultId, result("prior", "replacement"));
     return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "submit", name: "resolve_conversation_turn",
       arguments: { mode: "reply", relation: "refine_prior", inputs: [{ id: "result_candidate_1" }],
-        effectiveGoal: "Explain the earlier reply", taskIntent: { deliverables: [] }, evidenceStrategy: "none",
+        effectiveGoal: "Explain the earlier reply", taskIntent: { fileRequests: [] }, evidenceStrategy: "none",
         requiredCapabilityReferences: [], userConstraints: [],
         memoryAction: "none", memoryIntents: [] } }] };
   } }, async e => { events.push(e.type); }, "Explain the earlier reply", [], {

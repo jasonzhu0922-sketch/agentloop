@@ -1,6 +1,7 @@
+import { userRequestQuote } from "./runtime-test-helpers.ts";
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import { registeredTestTools } from "./registered-runtime-tools.ts";
 import { readLoopStepFrame } from "./fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
@@ -125,7 +126,7 @@ for (const { repair, sequential } of [
     const writtenSteps = new Set<string>();
     let acceptedBefore: CanonicalDeliveryTarget | undefined;
     try {
-      const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, workspaceRoot: root, skills: new SkillService(database), maxSteps: 5,
+      const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, workspaceRoot: root, skills: new SkillService(database), maxSteps: 5,
         compiledPlan: () => ({ plan: async () => ({ goal, selectedSkillIds: [], steps: sequential ? [
           { id: "figure-producer", objective: "Produce the HTML figure.", dependencies: [], skillIds: [],
             requiredCapabilities: fileCapabilities, targetIds: ["figure"],
@@ -174,7 +175,7 @@ for (const { repair, sequential } of [
           if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{
             id: "resolve", name: "resolve_conversation_turn", arguments: { mode: "execute", relation: "new_goal", inputs: [],
               effectiveGoal: goal, evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [], taskIntent: {
-                deliverables: [{ targetId: "figure", purpose: deliverables[0].purpose, kind: "html", format: "html" }], conversationOutputs: [deliverables[1].purpose],
+                fileRequests: [{ targetId: "figure", purpose: deliverables[0].purpose, requestQuote: userRequestQuote(request), kind: "html", format: "html" }], conversationOutputs: [deliverables[1].purpose],
               } },
           }] };
           const frame = readLoopStepFrame(request.runtimeContext?.content)!;
@@ -253,7 +254,7 @@ test("Plan with one logical report delivers its execution-selected main file and
   const files = ["main.html", "attachment-one.html", "attachment-two.html"];
   let writes = 0, selected = false;
   try {
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, workspaceRoot: root, skills: new SkillService(database), maxSteps: 8,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, workspaceRoot: root, skills: new SkillService(database), maxSteps: 8,
       compiledPlan: () => ({ plan: async () => ({ goal: "Deliver report with attachments", selectedSkillIds: [], steps: [{
         id: "produce", objective: "Create the complete report with attachments", dependencies: [], skillIds: [],
         targetIds: ["report"], requiredCapabilities: fileCapabilities,
@@ -267,7 +268,7 @@ test("Plan with one logical report delivers its execution-selected main file and
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.tools[0]?.name === "resolve_conversation_turn") return { content: "", finishReason: "tool_calls", toolCalls: [{
           id: "resolve-bundle", name: "resolve_conversation_turn", arguments: { mode: "execute", relation: "new_goal", inputs: [],
-            effectiveGoal: "Deliver the report and its complete supporting attachments", evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [], taskIntent: { deliverables: [{ targetId: "report", purpose: "Complete report", kind: "html", format: "html" }] } },
+            effectiveGoal: "Deliver the report and its complete supporting attachments", evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [], taskIntent: { fileRequests: [{ targetId: "report", purpose: "Complete report", requestQuote: userRequestQuote(request), kind: "html", format: "html" }] } },
         }] };
         if (writes < files.length) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `write-${writes}`, name: "computer_write_file",
           arguments: { path: files[writes++], content: html } }] };

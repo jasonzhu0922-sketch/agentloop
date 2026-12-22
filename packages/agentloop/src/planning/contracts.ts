@@ -1,3 +1,5 @@
+import type { RequiredCapabilityReference } from "./capability-references.ts";
+export type { RequiredCapabilityReference } from "./capability-references.ts";
 import type { PrivateSkill } from "../skills/skill-service.ts";
 import type { RuntimeDeliveryCandidate, RuntimeEventSink, UploadedSourceSummary } from "../runtime/contracts.ts";
 import type { SourceNeed } from "../runtime/dynamic-prompt.ts";
@@ -133,6 +135,8 @@ export interface StepEvidenceProducerBinding {
   readonly resolvedToolNames: readonly string[];
   /** A command-backed provider must publish the declaring Skill's authenticated workflow receipt. */
   readonly skillId?: string;
+  readonly executorId?: string;
+  readonly actionId?: string;
 }
 
 export interface TaskSpec {
@@ -194,7 +198,6 @@ export interface TaskSpec {
    * proves that the first proposal lacks a producer for required evidence.
    * These entries are not part of the first-round relevance recommendation.
    */
-  readonly capabilityRecovery?: CapabilityRecoveryCatalog;
   /** Planner-only projection compiled by an optional Local Agent Memory plugin. */
   readonly memoryProjection?: MemoryProjection;
   /** Server-owned Results handed from the immediately completed Round. */
@@ -226,12 +229,6 @@ export interface RoundResultCard {
   readonly resultRefs: readonly RuntimeResultRef[];
 }
 
-export interface CapabilityRecoveryCatalog {
-  /** The complete Skill catalog already authorized by the Run grant. */
-  readonly availableSkills: readonly PrivateSkill[];
-  /** Capabilities declared by the authorized Tools and Skills. */
-  readonly availableCapabilities: readonly PlanningCapability[];
-}
 
 export type ConversationTurnMode = "reply" | "execute" | "clarify";
 export type ConversationTurnRelation = keyof typeof import("../runtime/resolver-control.ts").turnRelations;
@@ -263,11 +260,6 @@ export interface ConversationSourceBinding {
   readonly visibleDirectoryIds: readonly string[];
 }
 
-export interface RequiredCapabilityReference {
-  readonly kind: "skill" | "tool_source" | "tool";
-  /** User-requested identity, retained even when absent from the catalog. */
-  readonly reference: string;
-}
 
 /** A user-requested semantic requirement, kept separate from the execution Plan. */
 export interface StructuredUserRequirement {
@@ -401,6 +393,8 @@ export interface ConversationWorkingSet {
     readonly position?: number;
     /** Producer proof for the entire published Result membership, never a read grant. */
     readonly resultCatalogVersion?: string;
+    /** Derived from an interrupted first resolution. Missing history is not proof. */
+    readonly unresolvedRequest?: true;
     readonly runId: string;
     readonly input: string;
     readonly status: "running" | "completed" | "failed" | "cancelled";
@@ -717,6 +711,9 @@ export interface ExecutionPlan {
 }
 
 export interface ToolEvidence {
+  readonly toolReceipt?: import("../runtime/tool-output-protocol.ts").ToolReceipt;
+  readonly runtimeObservation?: import("../runtime/observation-identity.ts").RuntimeObservation;
+  readonly invokedToolName?: string;
   readonly toolCallId: string;
   readonly toolName: string;
   readonly resultRef?: RuntimeResultRef;

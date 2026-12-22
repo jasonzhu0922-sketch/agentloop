@@ -25,12 +25,14 @@ export class StepResultCommitter {
     readonly plan: ExecutionPlan;
     readonly step: PlanStep;
     readonly evidence: StepEvidence;
+    readonly commitState?: (result: RuntimeResultRecord) => Promise<void>;
   }): Promise<{ readonly plan: ExecutionPlan; readonly result: RuntimeResultRecord }> {
     const persistedPlan = await this.plans.get(input.plan.id);
     const step = persistedPlan.steps.find((candidate) => candidate.id === input.step.id);
     if (
       input.plan.runId !== input.runId
       || persistedPlan.runId !== input.runId
+      || persistedPlan.version !== input.plan.version
       || step === undefined
       || step.status !== "running"
       || step.retiredAt !== undefined
@@ -123,9 +125,11 @@ export class StepResultCommitter {
     });
     const plan = await this.plans.completeStep(
       persistedPlan.id,
+      persistedPlan.version,
       step.id,
       result.payload.content,
       { ...input.evidence, publishedResult: result },
+      input.commitState === undefined ? undefined : () => input.commitState!(result),
     );
     if (plan.steps.find((candidate) => candidate.id === step.id)?.evidence?.publishedResult?.ref.resultId !== result.ref.resultId) {
       throw new AppError("CONFLICT", `Step result publication lost the running-step commit race: ${step.id}`, 409);

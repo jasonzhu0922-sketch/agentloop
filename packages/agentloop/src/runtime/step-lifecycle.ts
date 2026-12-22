@@ -34,7 +34,8 @@ export function executionStallBoundary(snapshot: StepReviewSnapshot, refs: reado
   return {
     stepId: snapshot.identity.stepId, missingEvidenceKinds: snapshot.gap.receipts.missingToolEvidenceKinds,
     violatedSkillRequirements: [], reusableEvidenceRefs: [...new Set(refs)],
-    suggestedRepairShape: "repair_leaf", repairPrerequisite: "existing_evidence",
+    suggestedRepairShape: snapshot.reason === "unchanged_observation_after_synthesis_request" ? "fail" : "repair_leaf",
+    repairPrerequisite: "existing_evidence",
     unmetCriteria: [{ criterionId: snapshot.reason === "repeated_prepare_rejection" ? "valid_tool_invocation" : "execution_progress", status: "unverified",
       evidenceRefs: snapshot.reason === "repeated_prepare_rejection" ? [...rejectedCallIds] : [...new Set(refs)],
       rationale: `Execution stalled (${snapshot.reason}). Review the current inputs, source binding and work before selecting a changed strategy.`,

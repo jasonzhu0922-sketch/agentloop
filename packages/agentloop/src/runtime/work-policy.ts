@@ -1,22 +1,15 @@
 import type { PlanningToolSummary, TaskSpec } from "../planning/contracts.ts";
 import type { MethodSelection } from "../planning/method-selection.ts";
-import { isBaseOperation, isMethodCapability } from "../planning/capability-catalog.ts";
-import { planningCapabilitiesFromTools, skillToolRequirements, unsatisfiedToolCapabilities } from "../planning/step-execution-binding.ts";
+import { methodCapabilities, planningCapabilitiesFromSkills, skillToolRequirements, unsatisfiedToolCapabilities } from "../planning/step-execution-binding.ts";
 
 export interface WorkPolicy {
   readonly allowFirstAnswer: boolean;
   readonly allowFirstMethods: boolean;
-  readonly retainBoundMethods: boolean;
   readonly allowReplan: boolean;
 }
 
 export const OPEN_WORK_POLICY: WorkPolicy = Object.freeze({
-  allowFirstAnswer: true, allowFirstMethods: true, retainBoundMethods: false, allowReplan: true,
-});
-
-/** A host-owned planner must see the resolved task and retain its required bindings. */
-export const HOST_WORK_POLICY: WorkPolicy = Object.freeze({
-  allowFirstAnswer: false, allowFirstMethods: false, retainBoundMethods: true, allowReplan: true,
+  allowFirstAnswer: true, allowFirstMethods: true, allowReplan: true,
 });
 
 export function freezeWorkPolicy(policy: WorkPolicy): WorkPolicy {
@@ -28,12 +21,10 @@ export function freezeWorkPolicy(policy: WorkPolicy): WorkPolicy {
 }
 
 /** Selection candidates come only from live grants. A policy supplies no authority. */
-export function firstMethodCatalog(tools: readonly PlanningToolSummary[], skills: TaskSpec["availableSkills"]): MethodSelection {
-  const methods = tools.filter(tool => !isBaseOperation(tool));
+export function firstMethodCatalog(tools: readonly PlanningToolSummary[], skills: TaskSpec["availableSkills"]): MethodSelection & { skillOperations: ReturnType<typeof planningCapabilitiesFromSkills> } {
   const allowed = new Set(tools.map(tool => tool.name));
-  return {
-    capabilityIds: planningCapabilitiesFromTools(methods, []).filter(c => isMethodCapability(c.id)).map(c => c.id),
-    skillIds: skills.filter(skill => !unsatisfiedToolCapabilities(skillToolRequirements(skill),
-      allowed, tools, []).length).map(skill => skill.id),
-  };
+  const candidates = skills.filter(skill => !unsatisfiedToolCapabilities(skillToolRequirements(skill), allowed, tools, []).length);
+  const { methods, operations: skillOperations } = methodCapabilities(tools, candidates);
+  return { capabilityIds: [...new Set(methods.map(capability => capability.id))],
+    skillIds: candidates.map(skill => skill.id), skillOperations };
 }

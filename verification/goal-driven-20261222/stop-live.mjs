@@ -1,0 +1,6 @@
+import fs from'node:fs/promises';import{join}from'node:path';import{pathToFileURL}from'node:url';
+const root=(await fs.readFile('verification/goal-driven-20261222/candidate-path.txt','utf8')).trim();const kernel=await import(pathToFileURL(join(root,'packages/agentloop/dist/index.js')));
+const{createDefaultResolver}=await import(pathToFileURL(join(root,'packages/agentloop-resolver-default/dist/index.js')));const{createDefaultPlanner}=await import(pathToFileURL(join(root,'packages/agentloop-planner-default/dist/index.js')));
+const db=new kernel.AppDatabase('verification/goal-driven-20261222/live/account-query/runtime.sqlite');
+const runs=new kernel.RunService({database:db,workspaceRoot:join(process.cwd(),'verification/goal-driven-20261222/live/account-query/workspace'),skills:new kernel.SkillService(db),decisions:{workPolicy:kernel.OPEN_WORK_POLICY,resolver:createDefaultResolver(),planner:createDefaultPlanner()},modelFactory:()=>{throw Error('Cancellation never invokes a model');}});
+try{for(const row of await db.prepare("SELECT id FROM runs WHERE status='running'").all()){await runs.cancelRun('verification',row.id);console.log(JSON.stringify({cancelledIsolatedVerification:row.id}));}}finally{await runs.closeRunEvents();await db.close();}

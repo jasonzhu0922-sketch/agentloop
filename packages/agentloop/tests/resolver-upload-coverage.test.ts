@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { AppDatabase } from "../src/storage/database.ts";
@@ -21,7 +21,7 @@ const extent = { kind: "grouped_aggregate", quote: "每组全部记录" };
 const method = { kind: "tool_source", reference: "docx" };
 const goal = "把分析结果生成一份分析报告文件，docx 格式";
 const proposal = { mode: "execute", effectiveGoal: goal, evidenceStrategy: "none",
-  taskIntent: { deliverables: [{ purpose: "分析报告", format: "docx" }] }, requiredCapabilityReferences: [method] };
+  taskIntent: { fileRequests: [{ purpose: "分析报告", requestQuote: goal, format: "docx" }] }, requiredCapabilityReferences: [method] };
 
 for (const scenario of ["optional", "mandatory", "quoted_none", "uploads_only"] as const)
 test("92b4f475: decide history, uploads and same-name method together / " + scenario, async t => {
@@ -30,7 +30,7 @@ test("92b4f475: decide history, uploads and same-name method together / " + scen
   const onlyUpload = scenario === "uploads_only";
   const database = new AppDatabase(":memory:");
   const skills = new SkillService(database);
-  const seed = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills, assessmentMode: "auto_approve", compiledPlan: singleStepTestPlanner,
+  const seed = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills, assessmentMode: "auto_approve", compiledPlan: singleStepTestPlanner,
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => ({ content: "甲组 3 人，乙组 7 人。", finishReason: "stop", toolCalls: [] }) }) });
   t.after(async () => { await seed.closeRunEvents(); await database.close(); });
   const file = await seed.uploadSource("owner", { originalName: "counts.csv", content: Buffer.from("group,count\nA,3\nB,7\n") });
@@ -41,7 +41,7 @@ test("92b4f475: decide history, uploads and same-name method together / " + scen
   const input = mandatory ? instructionQuote + "，" + goal : goal;
   const ref = { kind: "skill", reference: "docx" };
   let calls = 0;
-  const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills, modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+  const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills, modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
     const schema = request.tools[0].inputSchema as any;
     if (++calls === 1) assert.ok(schema.required.includes("inputs"));
     else {
@@ -89,7 +89,7 @@ test("only the ungrounded inherited role can change from original to published p
     resultCards: [{ producer: { runId: "prior" }, result: { resultId: "verified" } }] };
   const catalog = [{ id: "a", name: "table", extension: ".csv", attachedToThisRun: false, status: "ready" as const, chunkCount: 1, truncated: false }];
   const candidate = { inputs: [{ id: "a", scopes: [extent] }] };
-  const bind = (draft: unknown) => bindHistory(context, "refine_prior", undefined, draft, catalog, [], ["Publish the analysis"], []);
+  const bind = (draft: unknown) => bindHistory(context, "refine_prior", undefined, draft, catalog, [], ["Publish the analysis"], () => []);
   const diagnostics = bind(candidate.inputs).diagnostics;
   assert.deepEqual(diagnostics.map(d => d.pointer), ["/inputs/0"]);
   const checkpoint = { candidate, diagnostics, basis: "test", revision: 1 };
@@ -106,7 +106,7 @@ for (const selected of [false, true]) test("6ae22d1f: coverage and method repair
   const database = new AppDatabase(":memory:");
   t.after(() => database.close());
   const requests: ModelInvocation[] = [];
-  const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database),
+  const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database),
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       requests.push(request);
       const args = requests.length === 1 ? { ...proposal, inputs: [{ id: selected ? id : "unissued", scopes: [extent] }] }
@@ -158,9 +158,9 @@ for (const mandated of [true, false]) test("continuation reviews an omitted ambi
   const instructionQuote = "必须通过 docx 服务";
   const input = instructionQuote + "生成 docx 文件";
   const requests: ModelInvocation[] = [];
-  const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills, modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+  const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills, modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
     requests.push(request);
-    const args = requests.length === 1 ? { ...proposal, effectiveGoal: input }
+    const args = requests.length === 1 ? { ...proposal, effectiveGoal: input, taskIntent: { fileRequests: [{ ...proposal.taskIntent.fileRequests[0], requestQuote: "生成 docx 文件" }] } }
       : requests.length === 3 ? { ...proposal, relation: "continue_prior", requiredCapabilityReferences: [] }
       : { edits: [{ pointer: "/requiredCapabilityReferences/0", ...(requests.length === 2 || mandated
         ? { value: { ...method, instructionQuote } } : { remove: true }) }] };
@@ -212,7 +212,7 @@ for (const [domain, current, earlier] of [
   await seed.closeRunEvents();
   const source = files[reverse ? 1 : 0]!;
   const requests: ModelInvocation[] = [];
-  const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills,
+  const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills,
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       requests.push(request);
       if (requests.length === 1) {
@@ -225,7 +225,7 @@ for (const [domain, current, earlier] of [
         assert.ok(!request.messages.some(m => m.content === earlier));
         assert.ok(!request.runtimeContext!.content.includes(files[reverse ? 0 : 1]!.id));
       }
-      const args = requests.length === 1 ? { mode: "execute", relation: "new_goal", effectiveGoal: current, taskIntent: { deliverables: [] },
+      const args = requests.length === 1 ? { mode: "execute", relation: "new_goal", effectiveGoal: current, taskIntent: { fileRequests: [] },
         inputs: [{ id: source.id, scopes: [{ kind: "all_text", quote: earlier }] }] }
         : { edits: [{ pointer: "/inputs/0/scopes/0", value: { kind: "all_text", quote: current } }] };
       return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolution", name: request.tools[0].name, arguments: args }] };

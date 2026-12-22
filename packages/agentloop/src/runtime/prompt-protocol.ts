@@ -34,8 +34,11 @@ export function encodeOpenAICompatiblePrompt(
     : placement === "system" && context !== undefined
     ? `${invocation.systemPrompt}\n\n${context}`
     : invocation.systemPrompt;
-  const systemContent = isHistoryPromptLayout(adopted) ? baseSystemContent
-    : appendToolCallOnlyInstruction(baseSystemContent);
+  // A structured decision already requires a tool. Keep adapter text out of
+  // the authoritative state tail where it can be mistaken for a user amendment.
+  const hint = invocation.tools.length && (!invocation.toolChoice || invocation.toolChoice === "auto")
+    ? appendToolCallOnlyInstruction : (content: string) => content;
+  const systemContent = isHistoryPromptLayout(adopted) ? baseSystemContent : hint(baseSystemContent);
   // A convergence turn deliberately exposes no callable tools. Replaying the
   // provider-native function protocol from earlier execution turns can make a
   // provider continue that protocol as plain text, even though the Runtime has
@@ -61,7 +64,7 @@ export function encodeOpenAICompatiblePrompt(
   if (isHistoryPromptLayout(adopted)) {
     // A provider-native high-priority message, never a synthetic user turn.
     // Canonical messages and current state are not persisted in this wire order.
-    messages.push({ role: "system", content: appendToolCallOnlyInstruction(dynamicSystem(invocation, adopted)) });
+    messages.push({ role: "system", content: hint(dynamicSystem(invocation, adopted)) });
   }
   return { messages, promptLayout: adopted };
 }

@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -81,7 +81,7 @@ for (const corrected of [false, true]) for (const partial of [false, true]) test
   const decision = { kind: 'interval', expression, window: { kind: 'calendar', unit: 'year', count: 1, offset: 0,
     end: partial ? 'instant' : 'period_end' } };
   let calls = 0, plans = 0;
-  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot,
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), workspaceRoot,
     timeZone: clock.timeZone, clock: () => Date.parse(clock.anchorDateTimeIso), promptLayout: 'history-prefix-v1',
     compiledPlan: () => ({ plan: async task => {
       plans++;
@@ -94,7 +94,7 @@ for (const corrected of [false, true]) for (const partial of [false, true]) test
       captured.push(request); calls++;
       if (calls === 1) return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'candidate', name: request.tools[0].name, arguments: {
         mode: 'execute', relation: 'new_goal', inputs: [], effectiveGoal: goal,
-        taskIntent: { deliverables: [], operation: 'lookup' },
+        taskIntent: { fileRequests: [], operation: 'lookup' },
         evidenceStrategy: 'none', userConstraints: [], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
         timeRequirements: [corrected ? { ...decision, window: {} } : decision],
       } }] };

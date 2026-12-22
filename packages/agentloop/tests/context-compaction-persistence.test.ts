@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
@@ -54,14 +54,14 @@ test("RunService persists complete compaction attempts before validation and exp
         },
       }),
     };
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, ...options });
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, ...options });
     const owner = testOwner().user.id;
     const run = await runs.execute(owner, "Collect evidence and summarize it briefly.");
     assert.equal(run.status, "completed");
     assert.equal(compactionCalls, 2);
 
     // A new service reads the same durable ledger rather than an in-memory trace.
-    const events = await withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, ...options }).events(owner, run.id);
+    const events = await withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, ...options }).events(owner, run.id);
     const attempts = events.filter((event) => event.type === "context.compaction.model.requested" || event.type === "context.compaction.model.completed");
     assert.equal(attempts.length, 4);
     assert.doesNotMatch(JSON.stringify(events), /private-compaction-continuation|invalid summary response/);

@@ -62,7 +62,7 @@ test("module tools extend Host tools and reject ambiguous replacement", async t 
 });
 
 test("missing selected packages and sandbox weakening fail at assembly", async t => {
-  for (const selection of ["docx", [null], [{ name: "docx", origin: "invented" }]]) {
+  for (const selection of ["docx", [null], [{ name: "test", origin: "agent", invocationMode: "mixed" }], [{ name: "docx", origin: "invented" }]]) {
     const malformed = await fixture(t, { skillSelection: selection } as never);
     await assert.rejects(createAgentRuntime(malformed.options), /invalid_agent_skill_selection/);
   }
@@ -72,14 +72,14 @@ test("missing selected packages and sandbox weakening fail at assembly", async t
   await assert.rejects(createAgentRuntime(unsafe.options), /agent_sandbox_required/);
 });
 
-for (const agentId of ["general-agent", "report-agent", "third-agent"]) test(`${agentId} uses sandbox commands without module authorization or Skill action binding`, async t => {
+for (const agentId of ["general-agent", "report-agent", "third-agent"]) for (const allowed of [true, false]) test(`${agentId} preserves trusted command policy (${allowed}) without module authorization or Skill action binding`, async t => {
   const call = (name: string, args: unknown): ModelResponse => ({ content: "", finishReason: "tool_calls", toolCalls: [{ id: name, name, arguments: args }] });
   const goal = "Create result.txt containing sandbox hello.";
   let turns = 0, commandHookCalls = 0;
   const adapter: ModelAdapter = { limits: model.limits, complete: async request => {
     if (request.tools.some(tool => tool.name === "submit_first_decision")) return call("submit_first_decision", {
       mode: "execute",
-      taskIntent: { deliverables: [{ targetId: "result", purpose: goal, kind: "document", format: "txt" }] },
+      taskIntent: { fileRequests: [{ targetId: "result", purpose: goal, requestQuote: goal, kind: "document", format: "txt" }] },
       evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
     });
     if (request.tools.some(tool => tool.name === "submit_outcome_plan")) return call("submit_outcome_plan", {
@@ -97,9 +97,16 @@ for (const agentId of ["general-agent", "report-agent", "third-agent"]) test(`${
   } } : {};
   const f = await fixture(t, contributions, adapter, agentId), runtime = await createAgentRuntime(f.options);
   try {
-    const envelope = { schema: "agentloop.runtimeDispatch/v2" as const, binding: f.binding, subject: { tenantId: "tenant", userId: "user" }, assignmentId: "command", dispatchKey: "command", conversationId: "command", input: goal, requestedModelKey: "fixture", allowDangerousTools: false, resourceRefs: [] };
+    const envelope = { schema: "agentloop.runtimeDispatch/v2" as const, binding: f.binding, subject: { tenantId: "tenant", userId: "user" }, assignmentId: "command", dispatchKey: "command", conversationId: "command", input: goal, requestedModelKey: "fixture", allowDangerousTools: allowed, resourceRefs: [] };
     const accepted = await runtime.host.dispatch(envelope); await runtime.runs.whenRunIdle(accepted.remoteRunId);
     const actor = await runtime.ledger.actorFor(envelope), events = await runtime.runs.events(actor, accepted.remoteRunId);
+    if (!allowed) {
+      assert.equal((await runtime.host.getRun(accepted.remoteRunId)).status, "failed");
+      assert.ok(!events.some(event => event.type === "tool.dispatched" && event.data.toolName === "computer_run_command"));
+      assert.ok((events.find(event => event.type === "conversation.turn.resolved")?.data.taskIntent as any)?.deliverables.some((file: { surface: string }) => file.surface === "workspace_artifact"));
+      assert.equal(commandHookCalls, 0);
+      return;
+    }
     assert.equal((await runtime.host.getRun(accepted.remoteRunId)).status, "completed", JSON.stringify(events.filter(event => /failed|error/.test(event.type))));
     assert.ok(events.some(event => event.type === "tool.completed" && event.data.toolName === "computer_run_command" && event.data.isError !== true));
     assert.ok((await runtime.host.artifacts(accepted.remoteRunId)).some(artifact => artifact.path === "result.txt" && artifact.bytes > 0));

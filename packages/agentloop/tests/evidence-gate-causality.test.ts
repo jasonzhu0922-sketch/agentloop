@@ -60,7 +60,7 @@ test("a command-backed source requires the bound Skill's authenticated workflow 
 test("typed Skill receipts preserve each admitted evidence status without trusting a different action", () => {
   const policy = runtimeStepToolProgressPolicy(["source_summary", "record_counts", "explicit_caveats"], {
     evidenceProducers: ["source_summary", "record_counts", "explicit_caveats"].map(evidenceKind => ({
-      evidenceKind: evidenceKind as EvidenceKind, capabilityId: "skill_source_provider.api.records", skillId: "records",
+      evidenceKind: evidenceKind as EvidenceKind, capabilityId: "skill_operation:records:records:query", skillId: "records", executorId: "records", actionId: "query",
       resolvedToolNames: ["computer_run_command"],
     })),
   });
@@ -71,7 +71,9 @@ test("typed Skill receipts preserve each admitted evidence status without trusti
     result: JSON.stringify({ exitCode: 0, timedOut: false, truncated: false,
       executionReceipt: { schema: "agentloop.commandExecutionReceipt/v1", startState: "started", completionState: "exited" },
       skillAction: { schema: "agentloop.skillActionInvocation/v1", tool: "skill_records_query", skillId: "records",
-        packageHash: "immutable-package-hash", executorId: "records", actionId: "query" }, evidenceReceipt: receipt }) };
+        packageHash: "immutable-package-hash", executorId: "records", actionId: "query" }, evidenceReceipt: receipt,
+      workflowEvidenceReceipt: { schema: "agentloop.skillWorkflowEvidenceReceipt/v1",
+        skill: { skillId: "records", executorId: "records", actionId: "query" }, evidenceKinds: receipt.evidenceKinds } }) };
   const state = deriveRuntimeStepEvidenceState({ policy, evidence: [typed] })!;
   assert.ok(state.satisfiedEvidenceKinds.includes("source_summary"));
   assert.ok(state.caveatedEvidenceKinds.includes("explicit_caveats"));
@@ -80,6 +82,11 @@ test("typed Skill receipts preserve each admitted evidence status without trusti
 
   for (const result of [
     { ...typed, invokedToolName: "skill_unrelated_query" },
+    { ...typed, result: JSON.stringify({ ...JSON.parse(typed.result), workflowEvidenceReceipt: undefined }) },
+    { ...typed, result: JSON.stringify({ ...JSON.parse(typed.result), workflowEvidenceFailure: { kind: "input_changed" } }) },
+    { ...typed, result: JSON.stringify({ ...JSON.parse(typed.result), workflowEvidenceReceipt: {
+      ...JSON.parse(typed.result).workflowEvidenceReceipt, skill: { skillId: "records", executorId: "records", actionId: "another" },
+    } }) },
     { ...typed, result: JSON.stringify({ ...JSON.parse(typed.result), skillAction: { ...JSON.parse(typed.result).skillAction, skillId: "other" } }) },
     { ...typed, result: JSON.stringify({ ...JSON.parse(typed.result), executionReceipt: { schema: "agentloop.commandExecutionReceipt/v1", startState: "not_started", completionState: "not_started" } }) },
   ]) {

@@ -37,8 +37,10 @@ test("completion guidance uses the offered submission protocol only for ready re
     const stage = projectLoopStepFrameForPrompt(decision, protocol).currentStage;
     assert.equal(stage.registeredFiles?.[0]?.artifactRef, "ar_file");
     assert.match(stage.submission!, protocol === "text" ? /assistant text without tool calls/ : /submit_step_candidate/);
-    assert.match(stage.submission!, /do not register unchanged files again/);
-    assert.equal(stage.submission!.includes("artifactRefs"), protocol === "deliveries");
+    if (protocol === "deliveries") {
+      assert.match(stage.submission!, /omit their targets from deliveries/);
+      assert.doesNotMatch(stage.submission!, /Map targetIds/);
+    } else assert.match(stage.submission!, /do not register unchanged files again/);
   }
   const blocked = strategy.prepareModelStep({ ...input, currentDecisionView: { ...ready,
     candidateReadiness: { readyForAssessment: false, blockedBy: ["unread_results"] } } });

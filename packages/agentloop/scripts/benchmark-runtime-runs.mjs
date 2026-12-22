@@ -1,4 +1,4 @@
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "../tests/fixtures/resolver-only-policy.ts";
 import { fixturePlanner } from "../scripts/fixture-planner.ts";
 import { createDefaultResolver } from "@zhujun/agentloop-resolver-default";
 import { spawn } from "node:child_process";
@@ -50,7 +50,7 @@ try {
       await sql.ready(); state = runtimePersistence(sql); other = state;
     }
     const catalogue = new AppDatabase(join(directory, `${randomUUID()}-catalogue.sqlite`));
-    const services = [state, other].map(database => new RunService({ decisions: { resolver: createDefaultResolver(), planner: fixturePlanner(), workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(catalogue), workspaceRoot: directory,
+    const services = [state, other].map(database => new RunService({ decisions: { resolver: createDefaultResolver(), planner: fixturePlanner(), workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(catalogue), workspaceRoot: directory,
       assessorFactory: approvingTestAssessor,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => ({ content: "Verified benchmark answer.", finishReason: "stop", toolCalls: [] }) }) }));
     try {

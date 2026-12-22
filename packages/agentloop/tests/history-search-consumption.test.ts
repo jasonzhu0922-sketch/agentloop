@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
@@ -13,14 +13,14 @@ import { approvingTestAssessor, singleStepTestPlanner, TEST_MODEL_LIMITS } from 
 const call = (name: string, args: any, id = name) => ({ content: '', finishReason: 'tool_calls', reasoningContent: 'reasoning-test', toolCalls: [{ id, name, arguments: args }] });
 const intent = (goal: string) => ({ mode: 'execute', relation: 'new_goal', inputs: [], effectiveGoal: goal,
   evidenceStrategy: 'none', userConstraints: [], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
-  taskIntent: { deliverables: [], operation: 'analysis' } });
+  taskIntent: { fileRequests: [], operation: 'analysis' } });
 for (const sourceKind of ['result', 'file'] as const) for (const promptLayout of ['legacy', 'stable-prefix-v1', 'history-prefix-v1'] as const)
 test(`indexed ${sourceKind} search reaches actual downstream consumption (${promptLayout})`, async () => {
   const root = await mkdtemp(join(tmpdir(), 'search-consumption-')), database = new AppDatabase(':memory:');
   let phase = 'seed', seedContent = '', now = Date.now() - 5000, turns = 0, consumed = false, resultId: string | undefined, file: any;
   const goal = '总结华东 INV_38 的原始统计值，保留零值。';
   try {
-    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: root, promptLayout, clock: () => now++, modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), workspaceRoot: root, promptLayout, clock: () => now++, modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (phase === 'seed') return { content: seedContent, finishReason: 'stop', toolCalls: [] };
         if (request.runId.startsWith('conversation-turn:')) {
           turns++;

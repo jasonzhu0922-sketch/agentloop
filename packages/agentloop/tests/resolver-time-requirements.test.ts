@@ -1,6 +1,7 @@
+import { currentUserClauses } from "../src/runtime/resolver-constraints.ts";
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import assert from "node:assert/strict";
 import { conversationDecisionToolName } from "./runtime-test-helpers.ts";
 import test from "node:test";
@@ -24,8 +25,8 @@ const quote = (expression: string, kind = "interval") => ({ kind, expression, ..
     : expression === "上月" ? { window: calendar("month", -1) } : { period: "2026-10" }) });
 const candidate = (extra = {}) => ({
   mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: input,
-  taskIntent: { deliverables: [], operation: "analysis" },
-  evidenceStrategy: "none", userConstraints: ["注意分组打分差异"],
+  taskIntent: { fileRequests: [], operation: "analysis" },
+  evidenceStrategy: "none", userConstraints: [{ op: "add", id: "u2" }],
   memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [], ...extra,
 });
 const response = (arguments_: unknown, name = "resolve_conversation_turn") => ({
@@ -99,13 +100,13 @@ for (const layout of ["stable-prefix-v1", "history-prefix-v1"] as const) for (co
     let calls = 0, plans = 0;
     const original = candidate({ effectiveGoal: '分析附件《2026年7月至11月绩效清单.xlsx》，比较分组打分差异',
       timeRequirements: invalid ? [quote("2026年7月至11月", "invalid"), {}] : [] });
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: workspace, promptLayout: layout,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), workspaceRoot: workspace, promptLayout: layout,
       timeZone: "Asia/Shanghai", clock: () => Date.parse(clock.anchorDateTimeIso), assessorFactory: approvingTestAssessor,
       compiledPlan: () => ({ plan: async task => {
         plans++;
         assert.equal(task.canonicalState.intent.turnResolution?.temporalScope, undefined);
         assert.equal(task.canonicalState.intent.turnResolution?.recurringTime, undefined);
-        assert.deepEqual(task.canonicalState.intent.turnResolution?.userConstraints, original.userConstraints);
+        assert.deepEqual(task.canonicalState.intent.turnResolution?.userConstraints, ["要注意分组打分差异"]);
         return singleStepTestPlanner().plan(task);
       } }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
@@ -115,7 +116,7 @@ for (const layout of ["stable-prefix-v1", "history-prefix-v1"] as const) for (co
         if (calls === 1) {
           assert.match(schema.properties.timeRequirements.items.properties.expression.description, /selecting a dated file does not request filtering/i);
           const intent = schema.properties.taskIntent;
-          assert.deepEqual(intent.required, ["deliverables"]);
+          assert.deepEqual(intent.required, ["fileRequests"]);
           assert.equal(intent.properties.schema, undefined);
           assert.equal(intent.properties.requiresExecution, undefined);
           for (const field of ["temporalScope", "recurringTime", "pendingTemporalRequirements"]) assert.equal(schema.properties[field], undefined);
@@ -140,7 +141,7 @@ test("retired resolver fields are diagnosed together and can be withdrawn withou
   const database = new AppDatabase(":memory:");
   t.after(async () => { await database.close(); await rm(workspace, { recursive: true, force: true }); });
   let calls = 0;
-  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: workspace,
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), workspaceRoot: workspace,
     compiledPlan: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       if (!request.runId.startsWith("conversation-turn:")) return { content: "完成", finishReason: "stop", toolCalls: [] };
@@ -160,7 +161,7 @@ test("an unchanged field correction stops after the first ineffective edit", asy
   t.after(async () => { await database.close(); await rm(workspace, { recursive: true, force: true }); });
   let calls = 0, plans = 0;
   const original = candidate({ timeRequirements: [quote("invented date", "invalid")] });
-  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: workspace,
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), workspaceRoot: workspace,
     compiledPlan: () => ({ plan: async task => { plans++; return singleStepTestPlanner().plan(task); } }), assessorFactory: approvingTestAssessor,
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       calls++;
@@ -182,8 +183,9 @@ for (const scenario of ["direct", "repair", "stalled"]) test("inline transformat
   const database = new AppDatabase(":memory:");
   t.after(async () => { await database.close(); await rm(workspace, { recursive: true, force: true }); });
   const narrative = "2026年12月1日从甲城赴乙城，12月3日晚离开乙城，12月4日返回甲城";
+  const conditions = "未提供的信息置空，不抄模板，不用工具，直接交付";
   const source = '模板为{"departDate":"示例","leaveDate":"示例","returnDate":"示例","amount":"999"}。将以下事实提取为JSON：'
-    + narrative + "。未提供的信息置空，不抄模板，不用工具，直接交付。";
+    + narrative + "。" + conditions + "。";
   const expected = { departDate: "2026-12-01", leaveDate: "2026-12-03", returnDate: "2026-12-04", amount: "" };
   let assessed = 0, resolverCalls = 0;
   const runs = new RunService({ decisions: testDecisions, database, skills: new SkillService(database), workspaceRoot: workspace,
@@ -195,8 +197,8 @@ for (const scenario of ["direct", "repair", "stalled"]) test("inline transformat
           return response({ output: JSON.stringify(expected) }, request.tools[0].name);
         }
         if (resolverCalls === 1) return response(candidate({ mode: "reply", effectiveGoal: "按模板提取已给定事实",
-          taskIntent: { deliverables: [], operation: "transform_artifact", conversationOutputs: ["在对话中返回提取结果"] },
-          userConstraints: ["不用工具", "未知字段置空，不照抄模板"],
+          taskIntent: { fileRequests: [], operation: "transform_artifact", conversationOutputs: ["在对话中返回提取结果"] },
+          userConstraints: [{ op: "add", id: currentUserClauses([source]).find(clause => clause.text === conditions)!.id }],
           timeRequirements: [{ kind: "interval", expression: narrative, role: "行程" }],
         }), conversationDecisionToolName(request));
         const tool = request.tools[0];
@@ -204,7 +206,7 @@ for (const scenario of ["direct", "repair", "stalled"]) test("inline transformat
         const schema = z.fromJSONSchema(tool.inputSchema as any);
         const edits = [{ pointer: "/taskIntent/operation", remove: true }, { pointer: "/timeRequirements/0", remove: true }];
         assert.ok(schema.safeParse({ edits }).success);
-        for (const pointer of ["/taskIntent/deliverables", "/userConstraints", "/effectiveGoal"]) {
+        for (const pointer of ["/taskIntent/fileRequests", "/userConstraints", "/effectiveGoal"]) {
           assert.equal(schema.safeParse({ edits: [{ pointer, remove: true }] }).success, false);
         }
         return response({ edits: scenario === "repair" ? edits : [
@@ -219,7 +221,7 @@ for (const scenario of ["direct", "repair", "stalled"]) test("inline transformat
       assert.equal(intent.taskIntent.operation, "answer");
       assert.equal(intent.taskIntent.requiresExecution, false);
       assert.deepEqual(intent.taskIntent.deliverables.map(item => item.surface), ["conversation"]);
-      if (scenario === "repair") assert.deepEqual(intent.userConstraints, ["不用工具", "未知字段置空，不照抄模板"]);
+      if (scenario === "repair") assert.deepEqual(intent.userConstraints, [conditions]);
       assert.ok(input.canonicalState.intent.userInput.includes(narrative));
       assert.equal(input.canonicalState.intent.turnResolution.temporalScope, undefined);
       assert.deepEqual(JSON.parse(input.evidence.candidateOutput), expected);
@@ -274,10 +276,10 @@ for (const layout of ["stable-prefix-v1", "history-prefix-v1"] as const) {
     const database = new AppDatabase(":memory:");
     t.after(async () => { await database.close(); await rm(workspace, { recursive: true, force: true }); });
     let calls = 0, plans = 0;
-    const original = candidate({ effectiveGoal: goal, userConstraints: ["公司：宝武资源", "期间：2026 年10月"],
+    const original = candidate({ effectiveGoal: goal, userConstraints: [{ op: "add", id: "u1" }],
       timeRequirements: [quote("宝武资源 2026年10月", "invalid")],
       requiredCapabilityReferences: [{ kind: "tool_source", reference: "宝武帐套查询" }] });
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: workspace,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), workspaceRoot: workspace,
       promptLayout: layout, timeZone: "Asia/Shanghai", clock: () => Date.parse(clock.anchorDateTimeIso),
       compiledPlan: () => ({ plan: async task => {
         plans++;
@@ -286,7 +288,7 @@ for (const layout of ["stable-prefix-v1", "history-prefix-v1"] as const) {
         assert.equal(resolved.temporalScope?.expression, "2026 年10月");
         assert.equal(resolved.temporalScope?.startInclusive, "2026-09-30T16:00:00.000Z");
         assert.equal(resolved.temporalScope?.endExclusive, "2026-10-31T16:00:00.000Z");
-        assert.deepEqual(resolved.userConstraints, original.userConstraints);
+        assert.deepEqual(resolved.userConstraints, [goal]);
         return singleStepTestPlanner().plan(task);
       } }), assessorFactory: approvingTestAssessor,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
@@ -320,7 +322,7 @@ for (const layout of ["stable-prefix-v1", "history-prefix-v1"] as const) {
     const database = new AppDatabase(":memory:");
     t.after(async () => { await database.close(); await rm(workspace, { recursive: true, force: true }); });
     let calls = 0, plans = 0;
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: workspace,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), workspaceRoot: workspace,
       promptLayout: layout, timeZone: "Asia/Shanghai", clock: () => Date.parse(clock.anchorDateTimeIso),
       compiledPlan: () => ({ plan: async task => {
         plans++;
@@ -331,7 +333,7 @@ for (const layout of ["stable-prefix-v1", "history-prefix-v1"] as const) {
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (!request.runId.startsWith("conversation-turn:")) return { content: "测试结果", finishReason: "stop", toolCalls: [] };
         calls++;
-        return response(candidate({ effectiveGoal: goal, timeRequirements: [{ kind: "interval", expression, period: "2026-10", role: "账套" }] }), conversationDecisionToolName(request));
+        return response(candidate({ effectiveGoal: goal, userConstraints: [], timeRequirements: [{ kind: "interval", expression, period: "2026-10", role: "账套" }] }), conversationDecisionToolName(request));
       } }),
     });
     const run = await runs.executeConversation("owner", goal);

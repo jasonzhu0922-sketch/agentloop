@@ -5,7 +5,7 @@ export const model: ModelAdapter = {
     const intentControl = input.tools.find(tool => tool.name === "submit_first_decision" || tool.name === "resolve_conversation_turn");
     if (intentControl) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: intentControl.name, arguments: {
       mode: "reply", relation: "new_goal", inputs: [], effectiveGoal: "Reply with a greeting.",
-      taskIntent: { deliverables: [] },
+      taskIntent: { fileRequests: [] },
       evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
     } }] };
     if (input.tools.some(tool => tool.name === "submit_review")) {

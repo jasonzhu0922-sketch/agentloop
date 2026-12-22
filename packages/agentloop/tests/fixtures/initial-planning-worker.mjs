@@ -1,3 +1,4 @@
+import { RESOLVER_ONLY_TEST_POLICY } from "./resolver-only-policy.ts";
 import { mock } from "node:test";
 import { testDecisions } from "./in-memory-decisions.ts";
 import { approvingTestAssessor } from "../runtime-test-helpers.ts";
@@ -14,14 +15,14 @@ const db = new api.AppDatabase(path.join(root, 'state.sqlite'));
 const goal = 'Explain the supplied observation 42 for 2026年11月; preserve instrument A and source S.';
 const skills = new api.SkillService(db);
 let planned = 0, corrected = 0, executed = 0;
-const service = new api.RunService({ decisions: { ...testDecisions, workPolicy: api.HOST_WORK_POLICY }, database: db, skills, assessmentMode: "advisory", assessorFactory: approvingTestAssessor, workspaceRoot: path.join(root, 'workspace'),
+const service = new api.RunService({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database: db, skills, assessmentMode: "advisory", assessorFactory: approvingTestAssessor, workspaceRoot: path.join(root, 'workspace'),
   clock: () => Date.parse('2026-12-06T12:00:00Z'), timeZone: 'Asia/Shanghai', promptLayout: 'history-prefix-v1',
   modelFactory: () => ({ limits: { contextWindowTokens: 1000000, maxOutputTokens: 8192 }, complete: async request => {
     if (request.tools[0]?.name === 'resolve_conversation_turn') return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'resolve', name: 'resolve_conversation_turn', arguments: {
       mode: 'execute', relation: 'new_goal', inputs: [], effectiveGoal: goal, evidenceStrategy: 'none',
-      userConstraints: ['instrument A', 'source S'], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
+      userConstraints: [{ op: "add", id: "u2" }], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
       timeRequirements: [{ kind: 'interval', expression: '2026年11月', period: '2026-11' }],
-      taskIntent: { deliverables: [] },
+      taskIntent: { fileRequests: [] },
     } }] };
     assert.ok(!request.tools.some(t => t.name.startsWith('submit_recovery')), 'pre-admission failures never enter Plan revision');
     executed++;
@@ -42,7 +43,7 @@ mock.method(service, "planningRuntime", () => ({ identity: { id: 'fixture.model-
       assert.equal(task.canonicalState.intent.userInput, goal);
       assert.equal(task.canonicalState.intent.turnResolution.temporalScope.expression, '2026年11月');
       assert.equal(task.executionContexts[0].content.scope, 'instrument-A');
-      assert.deepEqual(task.canonicalState.intent.turnResolution.userConstraints, ['instrument A', 'source S']);
+      assert.deepEqual(task.canonicalState.intent.turnResolution.userConstraints, ['preserve instrument A and source S']);
       assert.deepEqual(failure.diagnostics.map(d => d.pointer), ['/leaves/0/inputs/0']);
       assert.ok(task.availableToolNames.includes('computer_read_file'));
       if (phase === 'interrupt') {

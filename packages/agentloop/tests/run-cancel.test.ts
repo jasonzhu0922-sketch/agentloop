@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ModelAdapter, ModelInvocation, ModelResponse } from "../src/runtime/contracts.ts";
@@ -18,7 +18,7 @@ test("RunService cancels an active async model turn", async () => {
     const skills = new SkillService(database);
     const owner = testOwner();
     const model = new AbortAwareBlockingModel();
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
       database,
       skills,
       modelFactory: () => model,
@@ -51,7 +51,7 @@ test("RunService cancels an active async model turn", async () => {
   }
 });
 
-for (const source of ["button", "steer", "failed commit"] as const) test(`HIL continuation cancellation follows the committed outcome: ${source}`, { timeout: 5000 }, async () => {
+for (const source of ["button", "steer", "failed commit", "failed event"] as const) test(`HIL continuation cancellation follows the committed outcome: ${source}`, { timeout: 5000 }, async () => {
   const database = new AppDatabase(":memory:");
   let release!: () => void;
   let started!: () => void;
@@ -61,7 +61,7 @@ for (const source of ["button", "steer", "failed commit"] as const) test(`HIL co
   let calls = 0, abortObserved = false;
   const owner = testOwner();
   try {
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database),
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database),
       compiledPlan: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (invocation, signal) => {
         if (invocation.tools.some(tool => tool.name === "submit_run_input_decision")) {
@@ -89,6 +89,9 @@ for (const source of ["button", "steer", "failed commit"] as const) test(`HIL co
     if (source === "failed commit") {
       await database.exec("CREATE TRIGGER deny_cancel BEFORE INSERT ON run_outcomes BEGIN SELECT RAISE(ABORT, 'test write failure'); END");
     }
+    if (source === "failed event") {
+      await database.exec("CREATE TRIGGER deny_cancel_event BEFORE INSERT ON run_events WHEN NEW.type = 'run.cancelled' BEGIN SELECT RAISE(ABORT, 'test event write failure'); END");
+    }
     if (source !== "button") {
       await runs.submitInput(owner.user.id, run.id, { requestId: "stop-once", text: "那算了，你提前结束吧" });
     } else {
@@ -101,13 +104,14 @@ for (const source of ["button", "steer", "failed commit"] as const) test(`HIL co
     const cancelled = await runs.get(owner.user.id, run.id);
     const events = await runs.events(owner.user.id, run.id);
     const state = await new CanonicalRunStateRepository(database).get(run.id);
-    if (source === "failed commit") {
+    if (source === "failed commit" || source === "failed event") {
       assert.equal(cancelled.status, "running");
       assert.equal(state.terminal, undefined);
       assert.equal((await runs.inputMessages(owner.user.id, run.id))[0].status, "accepted");
       assert.equal((await runs.recoveryForRun(owner.user.id, run.id)).state?.state, "waiting_recovery");
       assert.ok(events.some(event => event.type === "human_loop.resume_failed"));
-      assert.ok(!events.some(event => event.type === "run.cancelled" || event.type === "run.input.decided"));
+      assert.ok(!events.some(event => ["run.cancelled", "run.cancellation_requested", "run.input.decided"].includes(event.type)));
+      assert.equal(await database.prepare("SELECT status FROM run_outcomes WHERE run_id = ?").get(run.id), undefined);
       return;
     }
     assert.equal(state.terminal?.status, "cancelled");
@@ -138,7 +142,7 @@ for (const resumed of [false, true]) test(`Steer during a tool batch preserves t
   let executions = 0, turns = 0;
   const observed: string[] = [];
   try {
-    const runs: RunService = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+    const runs: RunService = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
       database, skills: new SkillService(database), compiledPlan: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
       planningExtensions: [{ name: "observer", beforePlanning: async () => ({ kind: "none" }),
         afterOutcome: async outcome => { observed.push(outcome.status); } }],

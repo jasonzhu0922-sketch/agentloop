@@ -1,4 +1,5 @@
-import { HOST_WORK_POLICY, OPEN_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { OPEN_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "../tests/fixtures/resolver-only-policy.ts";
 import { createDefaultPlanner } from "@zhujun/agentloop-planner-default";
 import { fixturePlanner } from "../scripts/fixture-planner.ts";
 import { createDefaultResolver } from "@zhujun/agentloop-resolver-default";
@@ -105,7 +106,7 @@ for (const scenario of scenarios) {
     let producer, originalVersion;
     if (history) {
       let answer = "";
-      const seed = new RunService({ decisions: { resolver: createDefaultResolver(), planner: fixturePlanner(), workPolicy: HOST_WORK_POLICY }, database, workspaceRoot: root, skills: new SkillService(database), artifactArchiveStore,
+      const seed = new RunService({ decisions: { resolver: createDefaultResolver(), planner: fixturePlanner(), workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, workspaceRoot: root, skills: new SkillService(database), artifactArchiveStore,
         assessmentMode: "auto_approve", modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () =>
           ({ content: answer, finishReason: "stop", toolCalls: [] }) }) });
       const old = methods && await seed.uploadSource(actor, { originalName: "sales.csv", content: Buffer.from("area,count\n北区,3172\n南区,4263\n") });
@@ -129,7 +130,7 @@ for (const scenario of scenarios) {
           const control = (name, args) => ({ content: "", finishReason: "tool_calls",
             toolCalls: [{ id: name, name, arguments: args }] });
           if (request.phase === "planning") return control(request.tools.find(tool => tool.name === "submit_first_decision" || tool.name === "resolve_conversation_turn").name, {
-            mode: "execute", taskIntent: { deliverables: [{ targetId: "report", purpose: "区域销售报告", format: originalDocx ? "docx" : "md" }] },
+            mode: "execute", taskIntent: { fileRequests: [{ targetId: "report", purpose: "区域销售报告", format: originalDocx ? "docx" : "md" }] },
             evidenceStrategy: "none", requiredCapabilityReferences: [],
           });
           if (!wrote) {

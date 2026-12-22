@@ -906,7 +906,7 @@ async function submit() {
   $("input").value = "";
   resetComposerInput($("input"));
   try {
-    render();
+    render({ followLatest: true });
     setStatus("正在分配 Runtime…", "running");
     if (attachments.some(attachment => attachment.dataPlane === "local_runtime")) throw new Error("旧本机附件不能上传或派发到云端，请重新选择云端附件");
     const payload = {
@@ -1320,13 +1320,13 @@ function renderPendingLiveAssistantMessages() {
   conversationScroll.scrollTop = nextScrollTop(conversationScroll, followConversation, previousConversationTop);
 }
 
-function render() {
+function render({ followLatest = false } = {}) {
   runState.pendingLiveAssistantIds.clear();
   const conversation = activeConversation(); if (!conversation) return;
   applyArtifactPanelWidth();
   $("workspace")?.classList.toggle("artifact-open", artifactPanelOpen && inlineArtifactPreview !== undefined);
   const conversationScroll = $("conversation-scroll");
-  const followConversation = renderedConversationId !== conversation.id || isNearBottom(conversationScroll);
+  const followConversation = renderedConversationId !== conversation.id || isNearBottom(conversationScroll) || followLatest;
   const previousReasoning = document.querySelector(".reasoning-body");
   const followReasoning = previousReasoning === null || isNearBottom(previousReasoning);
   const previousReasoningTop = previousReasoning?.scrollTop ?? 0;

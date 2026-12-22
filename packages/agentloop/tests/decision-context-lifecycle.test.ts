@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import { readDecisionWorkingSet } from "./fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -242,7 +242,7 @@ test("RunService binds only cited visible references before execution; normal bu
   const database = new AppDatabase(":memory:");
   let calls = 0, effects = 0, presentedResultId: string | undefined;
   try {
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database),
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database),
       tools: [{ name: "inspect", effect: "read", description: "Compare two source observations, then verify scope", inputSchema: { type: "object" },
         parse: value => { assert.equal((value as any)._agentloopContext, undefined); return value; }, execute: async () => { effects++; return { value: 42, scope: "A" }; } }],
       compiledPlan: singleStepTestPlanner, assessorFactory: approvingTestAssessor,

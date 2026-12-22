@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import assert from "node:assert/strict";
 import { conversationDecisionToolName } from "./runtime-test-helpers.ts";
 import test from "node:test";
@@ -15,7 +15,7 @@ import type { ModelInvocation } from "../src/runtime/contracts.ts";
 import { TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
 
 const goal = "把结果生成一份分析报告文件，docx 格式";
-const file = { deliverables: [{ purpose: "分析报告", kind: "document", format: "docx" }] };
+const file = { fileRequests: [{ purpose: "分析报告", requestQuote: goal, kind: "document", format: "docx" }] };
 const source = { kind: "tool_source", reference: "docx" } as const;
 const selection = { mode: "execute", effectiveGoal: goal, evidenceStrategy: "source_grounded", taskIntent: file };
 
@@ -26,16 +26,16 @@ for (const explicit of [false, true]) test("8ffeda78: a catalog method and its o
   await skills.create("owner", { name: "itinerary", description: "行程规划，可提供手册和矢量图", instructions: "规划行程" });
   const input = "我想从上海去甘肃兰州自驾，你帮我规划路线" + (explicit ? "，另交付 PDF 路书" : "");
   const requests: ModelInvocation[] = [];
-  const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills,
+  const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills,
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       requests.push(request);
       const args = requests.length === 1 ? { ...selection, effectiveGoal: input + "，生成手册和矢量图",
         requiredCapabilityReferences: [{ kind: "skill", reference: "itinerary" }],
-        taskIntent: { operation: "composite", deliverables: [
-          { purpose: "行程手册", format: "markdown" }, { purpose: "矢量图", format: "svg" },
-          ...(explicit ? [{ purpose: "路书", format: "pdf" }] : [])] } }
+        taskIntent: { operation: "composite", fileRequests: [
+          { purpose: "行程手册", requestQuote: input + "，生成手册和矢量图", format: "markdown" }, { purpose: "矢量图", requestQuote: input + "，生成手册和矢量图", format: "svg" },
+          ...(explicit ? [{ purpose: "路书", requestQuote: "另交付 PDF 路书", format: "pdf" }] : [])] } }
         : requests.length === 2 ? { edits: [{ pointer: "/requiredCapabilityReferences/0", remove: true }] }
-        : { edits: [{ pointer: "/effectiveGoal", value: input }, ...[0, 1].map(i => ({ pointer: "/taskIntent/deliverables/" + i, remove: true }))] };
+        : { edits: [{ pointer: "/effectiveGoal", value: input }, ...[0, 1].map(i => ({ pointer: "/taskIntent/fileRequests/" + i, remove: true }))] };
       return { content: "", finishReason: "tool_calls", toolCalls: [{ id: String(requests.length), name: request.tools[0].name, arguments: args }] };
     } }),
     compiledPlan: () => ({ plan: async task => {
@@ -50,8 +50,8 @@ for (const explicit of [false, true]) test("8ffeda78: a catalog method and its o
   for (const repair of requests.slice(1)) {
     assert.doesNotMatch(repair.runtimeContext!.content, /"availableSkills"|"availableTools"/);
     const schema = JSON.stringify(repair.tools[0].inputSchema);
-    assert.match(schema, /\/taskIntent\/deliverables\/0/);
-    assert.doesNotMatch(schema, /\/taskIntent\/deliverables\/2/);
+    assert.match(schema, /\/taskIntent\/fileRequests\/0/);
+    assert.doesNotMatch(schema, /\/taskIntent\/fileRequests\/2/);
   }
 });
 
@@ -61,7 +61,7 @@ test("24493dde: repair only the mistaken provider before canonical state, leavin
   const skills = new SkillService(database);
   const candidate = await skills.create("owner", { name: "docx", description: "文档生成", instructions: "制作文档" });
   const requests: ModelInvocation[] = [];
-  const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills,
+  const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills,
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       requests.push(request);
       const args = requests.length === 1 ? { ...selection, requiredCapabilityReferences: [source] }
@@ -86,7 +86,7 @@ test("24493dde: repair only the mistaken provider before canonical state, leavin
   const correction = requests[1].runtimeContext!.promptSections!.sections.find(s => s.key === "resolver.correction")!;
   const { candidate: review } = JSON.parse(correction.content);
   assert.deepEqual(review.requiredCapabilityReferences, [{ reference: "docx" }]);
-  assert.equal(review.taskIntent.deliverables[0].format, "docx");
+  assert.equal(review.taskIntent.fileRequests[0].format, "docx");
   assert.equal(review.effectiveGoal, undefined);
   const bodies: any[] = [];
   t.mock.method(globalThis, "fetch", async (url: unknown, init: RequestInit) => {
@@ -112,12 +112,12 @@ test("normalized duplicate deliveries and the mistaken method are corrected toge
   const database = new AppDatabase(":memory:");
   t.after(() => database.close());
   let calls = 0;
-  const taskIntent = { deliverables: [{ purpose: "分析报告", format: "docx" }, ...file.deliverables] };
-  const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database),
+  const taskIntent = { fileRequests: [{ purpose: "分析报告", requestQuote: goal, format: "docx" }, ...file.fileRequests] };
+  const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database),
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       calls++;
       const args = calls === 1 ? { ...selection, taskIntent, requiredCapabilityReferences: [source] }
-        : { edits: ["/taskIntent/deliverables/1", "/requiredCapabilityReferences/0"].map(pointer => ({ pointer, remove: true })) };
+        : { edits: ["/taskIntent/fileRequests/1", "/requiredCapabilityReferences/0"].map(pointer => ({ pointer, remove: true })) };
       return { content: "", finishReason: "tool_calls", toolCalls: [{ id: String(calls), name: request.tools[0].name, arguments: args }] };
     } }),
     compiledPlan: () => ({ plan: async task => {
@@ -129,7 +129,7 @@ test("normalized duplicate deliveries and the mistaken method are corrected toge
   await assert.rejects(service.executeConversation("owner", goal), /verified single report/);
   assert.equal(calls, 2);
   for (const extra of [{ purpose: "附件" }, { format: "pdf" }, { expectedArtifactCount: 2 }, { targetId: "other-period" }]) {
-    const proposal = { deliverables: [...file.deliverables, { ...file.deliverables[0], ...extra }] };
+    const proposal = { fileRequests: [...file.fileRequests, { ...file.fileRequests[0], ...extra }] };
     const task = resolveTaskIntent(proposal, "execute", goal).intent!;
     assert.deepEqual(duplicateFileDiagnostics(task, proposal), []);
   }
@@ -145,7 +145,7 @@ test("a user-mandated unavailable source remains mandatory even when a namesake 
   let calls = 0;
   const service = new RunService({ decisions: testDecisions, database, skills, modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => ({
     content: "", finishReason: "tool_calls", toolCalls: [++calls === 1
-      ? { id: "1", name: conversationDecisionToolName(request), arguments: { ...selection, effectiveGoal: input, requiredCapabilityReferences: [{ ...source, kind: "skill" }] } }
+      ? { id: "1", name: conversationDecisionToolName(request), arguments: { ...selection, effectiveGoal: input, taskIntent: { fileRequests: [{ ...file.fileRequests[0], requestQuote: "生成 docx 文件" }] }, requiredCapabilityReferences: [{ ...source, kind: "skill" }] } }
       : { id: "2", name: "submit_conversation_turn_correction", arguments: {
           edits: [{ pointer: "/requiredCapabilityReferences/0", value: { ...source, instructionQuote } }],
         } }],
@@ -167,9 +167,9 @@ test("a confirmed method survives a later repair of the file entry", async t => 
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       calls++;
       const args = calls === 1 ? { ...selection, effectiveGoal: input, requiredCapabilityReferences: [source],
-        taskIntent: { deliverables: [{ purpose: "分析报告" }] } }
+        taskIntent: { fileRequests: [{ purpose: "分析报告" }] } }
         : { edits: [calls === 2 ? { pointer: "/requiredCapabilityReferences/0", value: { ...source, instructionQuote } }
-          : { pointer: "/taskIntent/deliverables/0", value: file.deliverables[0] }] };
+          : { pointer: "/taskIntent/fileRequests/0", value: { ...file.fileRequests[0], requestQuote: "创建 docx 文件" } }] };
       return { content: "", finishReason: "tool_calls", toolCalls: [{ id: String(calls), name: request.tools[0].name, arguments: args }] };
     } }),
   });
@@ -193,12 +193,12 @@ test("92b4f475: repeating the only format mention cannot establish a separate wo
 test("one occurrence cannot authorize two decisions, regardless of name, language or role words", () => {
   for (const [format, instructionQuote] of [["docx", "必须使用 docx Skill"], ["svg", "Employer svg"], ["md", "Use the md service"]]) {
     const ref = { kind: "skill", reference: format } as const;
-    const proposal = { deliverables: [{ purpose: "report", format }] };
+    const proposal = { fileRequests: [{ purpose: "report", format }] };
     const intent = resolveTaskIntent(proposal, "execute", instructionQuote).intent!;
     const confirmation = [{ ...ref, instructionQuote }];
     const issues = methodGroundingDiagnostics([ref], intent, [instructionQuote], [], confirmation, proposal);
-    assert.deepEqual(issues.map(d => d.pointer), ["/taskIntent/deliverables/0", "/requiredCapabilityReferences/0"]);
-    const open = { deliverables: [{ purpose: "report", kind: intent.deliverables[0].kind, format: null }] };
+    assert.deepEqual(issues.map(d => d.pointer), ["/taskIntent/fileRequests/0", "/requiredCapabilityReferences/0"]);
+    const open = { fileRequests: [{ purpose: "report", kind: intent.deliverables[0].kind, format: null }] };
     const revised = resolveTaskIntent(open, "execute", instructionQuote).intent!;
     assert.ok(revised);
     assert.deepEqual(methodGroundingDiagnostics([ref], revised, [instructionQuote], [], confirmation, open), []);
@@ -208,10 +208,10 @@ test("one occurrence cannot authorize two decisions, regardless of name, languag
 
 test("an encoding proposed only as a method can be moved back to the file in one edit", () => {
   for (const file of [{ purpose: "报告" }, { purpose: "报告", kind: "document" }]) {
-    const proposal = { deliverables: [file] };
+    const proposal = { fileRequests: [file] };
     const { intent, diagnostics } = resolveTaskIntent(proposal, "execute", goal);
     const issues = methodGroundingDiagnostics([source], intent, [goal], [], [], proposal);
-    assert.deepEqual([...diagnostics, ...issues].map(d => d.pointer), ["/taskIntent/deliverables/0", "/requiredCapabilityReferences/0"]);
+    assert.deepEqual([...diagnostics, ...issues].map(d => d.pointer), ["/taskIntent/fileRequests/0", "/requiredCapabilityReferences/0"]);
     const other = { kind: "skill", reference: "writer-service" } as const;
     assert.deepEqual(methodGroundingDiagnostics([other], intent, ["Use writer-service"], [], [], proposal), []);
   }
@@ -229,7 +229,7 @@ test("a name in multiple method categories needs disambiguation even without a d
 
 test("grounding uses canonical format families, the selected goal and exact accepted user text, retaining raw indices", () => {
   for (const [format, reference] of [[".md", "Markdown"], ["svg", "SVG"], ["docx", "Word"]]) {
-    const intent = resolveTaskIntent({ deliverables: [{ purpose: "输出", format }] }, "execute", goal).intent!;
+    const intent = resolveTaskIntent({ fileRequests: [{ purpose: "输出", format }] }, "execute", goal).intent!;
     assert.ok(intent);
     for (const kind of ["tool_source", "skill", "tool"] as const) {
       const ref = { kind, reference };
@@ -253,15 +253,15 @@ for (const [subject, repair] of [["季度检测报告", false], ["月度设备�
     t.after(() => database.close());
     const input = "生成甲机构的" + subject;
     const goal = input + "（汇总）";
-    const file = { purpose: subject, kind: "document", format: null };
+    const file = { purpose: subject, requestQuote: input, kind: "document", format: null };
     let calls = 0;
-    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database),
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         calls++;
         if (calls === 2) assert.doesNotMatch(JSON.stringify(request.tools), /\/effectiveGoal/);
-        const args = calls === 1 ? { mode: "execute", effectiveGoal: goal, taskIntent: { deliverables: [
-          repair ? { ...file, format: "docx", expectedArtifactCount: 3, purpose: subject + "和两个附表" } : file] } }
-          : { edits: [{ pointer: "/taskIntent/deliverables/0", value: file }] };
+        const args = calls === 1 ? { mode: "execute", effectiveGoal: goal, taskIntent: { fileRequests: [
+          repair ? { ...file, format: "docx", expectedArtifactCount: 3, purpose: subject + "和两个附表", requestQuote: goal } : file] } }
+          : { edits: [{ pointer: "/taskIntent/fileRequests/0", value: file }] };
         return { content: "", finishReason: "tool_calls", toolCalls: [{ id: String(calls), name: request.tools[0].name, arguments: args }] };
       } }),
       compiledPlan: () => ({ plan: async task => {

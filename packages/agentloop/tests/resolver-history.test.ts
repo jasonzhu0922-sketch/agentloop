@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -16,12 +16,106 @@ import { z } from "zod";
 import { applyResolverFieldEdits, resolverCorrectionTool } from "../src/runtime/resolver-edits.ts";
 import { conversationTurnTool, bindConversationChoice, conversationTurnResolutionFromEvents } from "../src/runtime/resolver-binding.ts";
 import { createRuntimeClock } from "../src/runtime/runtime-clock.ts";
+import { AppError } from "../src/shared/errors.ts";
+import { reportPdf } from "./fixtures/turn-uploads.ts";
 import { OpenAICompatibleModel, ResponsesModel } from "../src/runtime/models.ts";
 import type { ModelInvocation, ModelResponse } from "../src/runtime/contracts.ts";
 import { singleStepTestPlanner, TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
 
 const call = (name: string, args: unknown): ModelResponse => ({
   content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolver", name, arguments: args }],
+});
+
+const splitRequest = "把 pdf 拆成三份";
+const splitDecision = {
+  relation: "continue_prior", mode: "execute", effectiveGoal: "将上传的 PDF 拆成三份 PDF 文件。",
+  taskIntent: { operation: "composite", fileRequests: [{ purpose: "将上传的 PDF 拆成三份 PDF 文件",
+    kind: "document", format: "pdf", expectedArtifactCount: 3, requestQuote: splitRequest }] },
+};
+
+test("a failed first Resolver leaves the original request available for a single continuation decision", async t => {
+  const database = new AppDatabase(":memory:");
+  const requests: ModelInvocation[] = [];
+  let upload = "";
+  const service = withPlanFixture({ database, skills: new SkillService(database),
+    decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
+    modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+      requests.push(request);
+      if (requests.length === 1) throw new AppError("MODEL_ERROR", "provider unavailable", 502);
+      return call("resolve_conversation_turn", { ...splitDecision, inputs: [{ id: upload }] });
+    } }),
+    compiledPlan: () => ({ plan: async task => {
+      const turn = task.canonicalState.intent.turnResolution!;
+      assert.equal(turn.targetRunId, first.id);
+      assert.equal(turn.relation, "continue_prior");
+      assert.equal(turn.inputs[0].kind, "upload");
+      assert.equal(turn.inputs[0].id, upload);
+      assert.equal(turn.taskIntent.deliverables[0].format, "pdf");
+      assert.equal(turn.taskIntent.deliverables[0].expectedArtifactCount, 3);
+      throw new AppError("PLANNING_ERROR", "verified continuation handoff", 422);
+    } }),
+  });
+  t.after(async () => { await service.closeRunEvents(); await database.close(); });
+  const file = await service.uploadSource("owner", { originalName: "sample.pdf", content: reportPdf() });
+  upload = file.id;
+  const first = await service.startConversation("owner", splitRequest, { sourceIds: [upload] });
+  await service.whenRunIdle(first.id);
+  assert.equal((await service.get("owner", first.id)).errorCode, "MODEL_ERROR");
+  await assert.rejects(service.executeConversation("owner", "继续", { conversationId: first.conversationId }),
+    /verified continuation handoff/);
+  assert.equal(requests.length, 2);
+  const view = JSON.parse(requests[1].runtimeContext!.content.split("\n")[1]);
+  assert.deepEqual(view.priorGoalCandidates[0].resumeClauses, [{ id: "r-goal_candidate_1-1", text: splitRequest }]);
+  assert.deepEqual(view.currentUserClauses, [{ id: "u1", text: "继续" }]);
+});
+
+test("resume grounds one undecided goal, its methods, clauses and original upload only", () => {
+  const original = splitRequest + "。必须使用分页助手。保留页码。读取全文。仅限2026年10月。";
+  const prior = { runId: "original", position: 1, status: "failed", input: original, unresolvedRequest: true };
+  const other = { ...prior, runId: "other", position: 2, input: "请生成演示文稿" };
+  const workset = { priorRuns: [prior, other], goalCandidateRunIds: [prior.runId, other.runId],
+    runCount: 2, planCursors: [], failedBoundaries: [],
+    resultCards: [], reusableArtifacts: [] };
+  const context: any = { runId: "now", visibleDirectories: [], runtimeClock: createRuntimeClock(0, "UTC"),
+    submissionRunIds: { a: ["original"], b: ["other"] }, conversationWorkingSet: workset,
+    sources: ["a", "b"].map(id => ({ id, status: "ready", originalName: id + ".pdf", sha256: id.repeat(64) })) };
+  const [first, second] = priorGoalView(context.conversationWorkingSet, [], {}, [], true);
+  const clause = first.resumeClauses!.find(c => c.text === "保留页码")!;
+  const scopes = [{ kind: "all_text", quote: "读取全文" }];
+  const choice = { ...splitDecision, targetGoalCandidateId: first.candidateId,
+    inputs: [{ id: "a", scopes }], userConstraints: [{ op: "add", id: clause.id }],
+    requiredCapabilityReferences: [{ kind: "skill", reference: "分页助手" }],
+    timeRequirements: [{ kind: "interval", expression: "2026年10月", period: "2026-10" }] };
+  const bind = (changes: Record<string, unknown> = {}, override = {}) =>
+    bindConversationChoice({ ...choice, ...changes }, { ...context, ...override }, "继续", false);
+  const accepted = bind();
+  assert.ok(accepted.valid, !accepted.valid ? accepted.feedback : "");
+  assert.equal(accepted.resolution.targetRunId, prior.runId);
+  assert.deepEqual(accepted.resolution.userConstraints, ["保留页码"]);
+  assert.deepEqual(accepted.resolution.requiredCapabilityReferences, choice.requiredCapabilityReferences);
+  assert.equal(accepted.resolution.temporalScope?.expression, "2026年10月");
+  assert.deepEqual(accepted.resolution.inputs, [{ kind: "upload", id: "a", sha256: "a".repeat(64), scopes }]);
+  const rejects = (changes: Record<string, unknown>, code: string, override = {}) => {
+    const result = bind(changes, override);
+    assert.ok(!result.valid && result.fieldDiagnostics?.some(d => d.code === code), JSON.stringify(result));
+  };
+  rejects({ targetGoalCandidateId: second.candidateId }, "UNSUPPORTED_FILE_REQUEST");
+  rejects({ userConstraints: [{ op: "add", id: second.resumeClauses![0].id }] }, "UNSUPPORTED_USER_CONSTRAINT");
+  rejects({ inputs: [{ id: "b", scopes }] }, "UNGROUNDED_UPLOAD_COVERAGE");
+  rejects({ inputs: [{ id: "a", quote: "读取全文" }] }, "INPUT_COMBINATION",
+    { submissionRunIds: { a: ["original"], b: ["now"] } });
+  assert.equal(bind({}, { sources: [] }).valid, false);
+  for (const relation of ["new_goal", "correct_prior", "refine_prior", "challenge_prior"])
+    rejects({ relation }, "UNSUPPORTED_FILE_REQUEST");
+  for (const changes of [
+    { priorRuns: [{ ...prior, unresolvedRequest: undefined }, other] },
+    { runCount: 3 },
+    { outcomeRelations: [{ targetRunId: prior.runId, state: "superseded" }] },
+    { outcomeRelations: [{ targetRunId: prior.runId, state: "disputed" }] },
+    { resolvedIntents: [{ runId: other.runId, resolution: accepted.resolution }] },
+    { resolvedIntents: [{ runId: prior.runId, resolution: { ...accepted.resolution,
+      taskIntent: { ...accepted.resolution.taskIntent, deliverables: [] } } }] },
+  ]) rejects({}, "UNSUPPORTED_FILE_REQUEST", { conversationWorkingSet: { ...workset, ...changes } });
 });
 
 test("goal aliases remain stable while the actual order, failures, materials and outputs stay distinct", () => {
@@ -63,7 +157,7 @@ test("one committed use per mixed input preserves quotes, versions, edit members
       reusableArtifacts: [{ runId: "before", path: "draft.md", sha256, reusable: true, deliveryRole: "final" }] } };
   const scopes = [{ kind: "all_text", quote: "all text" }];
   const decision = bindConversationChoice({ mode: "execute", relation: "refine_prior", effectiveGoal: input,
-    taskIntent: { deliverables: [{ targetId: "edited", action: "modify", kind: "document", format: "md", purpose: input }] },
+    taskIntent: { fileRequests: [{ targetId: "edited", action: "modify", kind: "document", format: "md", purpose: input, requestQuote: input }] },
     inputs: [{ id: "result_candidate_1", quote: "earlier answer" }, { id: "u", scopes },
       { id: "artifact_candidate_1", quote: "old file", editTargets: ["edited"] }] }, context, input, false);
   assert.ok(decision.valid, !decision.valid ? decision.feedback : "");
@@ -83,7 +177,7 @@ test("selection distinguishes peer Results, goal-only work, and ambiguous file v
   const workset: any = { goalCandidateRunIds: ["a", "b"], reusableArtifacts: ["a", "b"].map(runId =>
     ({ runId, path: "same.md", reusable: true })), resultCards: ["b", "a"].map(runId =>
     ({ producer: { runId }, result: { resultId: runId } })) };
-  const choose = (input: unknown, goal?: string) => bindHistory(workset, "refine_prior", goal, Array.isArray(input) ? input : [input], [], [], [], []);
+  const choose = (input: unknown, goal?: string) => bindHistory(workset, "refine_prior", goal, Array.isArray(input) ? input : [input], [], [], [], () => []);
   const source = { id: "result_candidate_1" };
   assert.equal(choose(source).targetRunId, "b");
   assert.equal(choose(source, "goal_candidate_1").targetRunId, "a");
@@ -91,12 +185,12 @@ test("selection distinguishes peer Results, goal-only work, and ambiguous file v
   assert.ok(choose([source, source]).diagnostics.length);
   assert.ok(choose([source, { id: "unknown" }]).diagnostics.length);
   assert.ok(choose({ path: "same.md" }).diagnostics.length);
-  assert.equal(choose({ id: "artifact_candidate_2" }, "goal_candidate_2").inputs.filter(i => i.kind === "prior_artifact" || i.kind === "workspace_file")?.[0]?.runId, "b");
+  assert.equal(choose({ id: "artifact_candidate_2" }, "goal_candidate_2").inputs.find(i => i.kind === "prior_artifact")?.runId, "b");
   assert.equal(choose([], "goal_candidate_2").inputs.flatMap(i => i.kind === "result" ? [i.result] : []).length, 0);
   assert.equal(choose([]).targetRunId, undefined);
-  assert.equal(choose({ id: "artifact_candidate_2" }, "goal_candidate_1").inputs.filter(i => i.kind === "prior_artifact" || i.kind === "workspace_file")?.[0]?.runId, "b");
+  assert.equal(choose({ id: "artifact_candidate_2" }, "goal_candidate_1").inputs.find(i => i.kind === "prior_artifact")?.runId, "b");
   assert.equal(choose(source).diagnostics.length, 0);
-  assert.equal(bindHistory(workset, "new_goal", undefined, [], [], [], [], []).diagnostics.length, 0);
+  assert.equal(bindHistory(workset, "new_goal", undefined, [], [], [], [], () => []).diagnostics.length, 0);
 });
 
 for (const scenario of ["repair", "repeated", "compare", "single-leaf"]) test("historical inputs across a long conversation: " + scenario, async t => {
@@ -106,7 +200,7 @@ for (const scenario of ["repair", "repeated", "compare", "single-leaf"]) test("h
   t.after(async () => { await database.close(); await rm(root, { recursive: true, force: true }); });
   const base = { database, workspaceRoot: root, assessmentMode: "auto_approve" as const, skills: new SkillService(database) };
   let answer = "";
-  const seed = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, ...base, compiledPlan: singleStepTestPlanner,
+  const seed = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, ...base, compiledPlan: singleStepTestPlanner,
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => ({ content: answer, finishReason: "stop", toolCalls: [] }) }) });
   const conversationId = "history";
   await seed.ensureConversation("owner", conversationId, "Measurements");
@@ -120,14 +214,14 @@ for (const scenario of ["repair", "repeated", "compare", "single-leaf"]) test("h
   const goal = comparing ? "Compare north and south" : "Restate the north result";
   const requests: ModelInvocation[] = [];
   let execution = "";
-  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, ...base, ...(scenario === "single-leaf" ? { compiledPlan: singleStepTestPlanner } : {}), modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, ...base, ...(scenario === "single-leaf" ? { compiledPlan: singleStepTestPlanner } : {}), modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
     if (request.runId.startsWith("conversation-turn:")) {
       requests.push(request);
       const view = JSON.parse(request.runtimeContext!.content.split("\n")[1]);
       const select = (term: string) => ({ id: view.inputCandidates.find((item: any) => item.summary?.includes(term)).id });
       if (requests.length === 1) return call("resolve_conversation_turn", {
         mode: "reply", relation: comparing ? "new_goal" : "refine_prior", ...(!comparing && { targetGoalCandidateId: view.priorGoalCandidates.find((g: any) => g.candidateId === view.inputCandidates.find((i: any) => i.id === select("north").id).goal).candidateId }), effectiveGoal: goal, evidenceStrategy: "none",
-        taskIntent: { deliverables: [] }, requiredCapabilityReferences: [],
+        taskIntent: { fileRequests: [] }, requiredCapabilityReferences: [],
         inputs: comparing ? [select("south"), select("north")] : [{ id: "invented" }],
       });
       assert.equal(request.tools[0].name, "submit_conversation_turn_correction");
@@ -149,8 +243,8 @@ for (const scenario of ["repair", "repeated", "compare", "single-leaf"]) test("h
     return;
   }
   assert.equal(final.status, "completed", JSON.stringify(events.filter(e => /failed|rejected/.test(e.type)).map(e => e.data.feedback ?? e.data.message)));
-  const turn = events.find(e => e.type === "conversation.turn.resolved")!.data;
-  const refs = turn.inputs.flatMap(i => i.kind === "result" ? [i.result] : []) as { resultId: string }[];
+  const turn = conversationTurnResolutionFromEvents(events)!;
+  const refs = turn.inputs.flatMap(i => i.kind === "result" ? [i.result] : []);
   assert.equal(refs.length, comparing ? 2 : 1);
   assert.equal(turn.targetRunId, comparing ? undefined : prior[0]);
   const { plan } = await runs.plan("owner", run.id);
@@ -198,19 +292,19 @@ test("a file-source correction cannot downgrade the output or silently reuse a r
     } };
   const control = conversationTurnTool(context);
   for (const action of ["transform", "modify"]) for (const malformed of [true, false]) {
-    const output = { action, purpose: input, kind: "document", format: "md" };
+    const output = { action, purpose: input, requestQuote: input, kind: "document", format: "md" };
     const candidate = { mode: "execute", relation: "refine_prior", requiredCapabilityReferences: [], effectiveGoal: input,
       inputs: [source], evidenceStrategy: "none",
-      taskIntent: { deliverables: [malformed ? { action, purpose: input, kind: "document" } : output] } };
+      taskIntent: { fileRequests: [malformed ? { action, purpose: input, kind: "document" } : output] } };
     const rejected = bindConversationChoice(candidate, context, input, false);
     assert.ok(!rejected.valid && rejected.fieldDiagnostics);
     const checkpoint = { revision: 1, basis: "test", candidate, diagnostics: rejected.fieldDiagnostics };
     const repair = z.fromJSONSchema(resolverCorrectionTool(checkpoint, control.inputSchema).inputSchema as any);
     const edits = [{ pointer: "/inputs", value: [file] },
-      ...(malformed ? [{ pointer: "/taskIntent/deliverables/0", value: output }] : [])];
+      ...(malformed ? [{ pointer: "/taskIntent/fileRequests/0", value: output }] : [])];
     assert.ok(repair.safeParse({ edits }).success);
-    for (const edit of [{ pointer: "/taskIntent/deliverables/0/action", value: "create" },
-        { pointer: "/taskIntent/deliverables/0", value: { ...output, action: "create" } },
+    for (const edit of [{ pointer: "/taskIntent/fileRequests/0/action", value: "create" },
+        { pointer: "/taskIntent/fileRequests/0", value: { ...output, action: "create" } },
         { pointer: "/taskIntent/operation", value: "create_artifact" }, { pointer: "/inputs", value: [source] }]) {
       assert.ok(!repair.safeParse({ edits: [edit] }).success);
       if (edit.pointer === "/inputs") {
@@ -226,7 +320,7 @@ test("a file-source correction cannot downgrade the output or silently reuse a r
     assert.equal(accepted.resolution.taskIntent.deliverables[0].action, action);
   }
   const textOnly = bindConversationChoice({ relation: "refine_prior", effectiveGoal: input, inputs: [source],
-    taskIntent: { deliverables: [{ purpose: input, format: "md", action: "transform" }] } },
+    taskIntent: { fileRequests: [{ purpose: input, requestQuote: input, format: "md", action: "transform" }] } },
     { ...context, conversationWorkingSet: { ...context.conversationWorkingSet, reusableArtifacts: [] } }, input, false);
   assert.ok(!textOnly.valid && textOnly.fieldDiagnostics?.some(issue => issue.pointer.endsWith("/action")));
 });
@@ -239,15 +333,15 @@ test("a disputed inherited edit and an unsupported creation can return to the go
         { runId: "p", path: "notes", sha256: "b".repeat(64), reusable: true, deliveryRole: "final" }] } };
   const input = "Write a new astronomy primer in PDF";
   const candidate = { relation: "refine_prior", targetGoalCandidateId: "goal_candidate_1",
-    effectiveGoal: "Update earlier work", inputs: [], taskIntent: { deliverables: [
-      { purpose: "Prior work", format: "html", action: "transform" },
-      { purpose: "Separate example", format: "html" }] } };
+    effectiveGoal: "Update earlier work", inputs: [], taskIntent: { fileRequests: [
+      { purpose: "Prior work", requestQuote: "Update earlier work", format: "html", action: "transform" },
+      { purpose: "Separate example", requestQuote: "Update earlier work", format: "html" }] } };
   const rejected = bindConversationChoice(candidate, context, input, false);
   assert.ok(!rejected.valid && rejected.fieldDiagnostics?.some(d => d.code === "DISPUTED_GOAL"));
   const checkpoint = { candidate, revision: 1, basis: "test", diagnostics: rejected.fieldDiagnostics! };
   const repair = resolverCorrectionTool(checkpoint, conversationTurnTool(context).inputSchema);
   const edits = [{ pointer: "/targetGoalCandidateId", remove: true }, { pointer: "/relation", value: "new_goal" },
-    { pointer: "/taskIntent", value: { deliverables: [{ purpose: "astronomy primer", format: "pdf" }] } },
+    { pointer: "/taskIntent", value: { fileRequests: [{ purpose: "astronomy primer", requestQuote: input, format: "pdf" }] } },
     { pointer: "/effectiveGoal", value: input }];
   assert.ok(z.fromJSONSchema(repair.inputSchema as any).safeParse({ edits }).success);
   assert.throws(() => applyResolverFieldEdits(checkpoint, { edits: [{ pointer: "/timeRequirements", value: [] }] }));
@@ -256,6 +350,6 @@ test("a disputed inherited edit and an unsupported creation can return to the go
   assert.ok(fixed.valid);
   assert.equal(fixed.resolution.targetRunId, undefined);
   assert.equal(fixed.resolution.taskIntent.deliverables[0].format, "pdf");
-  const missing = bindConversationChoice({ ...merged, taskIntent: { deliverables: [candidate.taskIntent.deliverables[0]] } }, context, input, true);
+  const missing = bindConversationChoice({ ...merged, taskIntent: { fileRequests: [candidate.taskIntent.fileRequests[0]] } }, context, input, true);
   assert.equal(missing.valid, false);
 });

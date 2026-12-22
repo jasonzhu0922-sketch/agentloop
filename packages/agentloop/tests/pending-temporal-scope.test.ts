@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -21,7 +21,7 @@ const goal = 'Explain observations for the operational reporting cycle.';
 const expression = 'operational reporting cycle';
 const scope = { expression, basis: 'user_explicit', startInclusive: '2026-11-01T00:00:00.000Z', endExclusive: '2026-12-01T00:00:00.000Z' };
 const resolution = (extra = {}) => ({ mode: 'execute', relation: 'new_goal', inputs: [], effectiveGoal: goal,
-  taskIntent: { deliverables: [], operation: 'lookup' },
+  taskIntent: { fileRequests: [], operation: 'lookup' },
   evidenceStrategy: 'none', userConstraints: [], memoryAction: 'none', memoryIntents: [],
   requiredCapabilityReferences: [], timeRequirements: [{ kind: 'business_calendar', expression }], ...extra });
 const call = (id: string, name: string, args: unknown) => ({ content: '', finishReason: 'tool_calls' as const, toolCalls: [{ id, name, arguments: args }] });
@@ -36,7 +36,7 @@ test('a missing business calendar can remain pending while the minimal Plan is a
   let resolverCalls = 0, plans = 0;
   const userInput = '查询本财年的营收、销售额、合同金额三个指标的具体数值';
   try {
-    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, deferLocalDecisions: true, database, skills: new SkillService(database), workspaceRoot: workspace,
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, deferLocalDecisions: true, database, skills: new SkillService(database), workspaceRoot: workspace,
       tools: [calendarSource], clock: () => Date.parse('2026-12-14T00:00:00Z'), timeZone: 'UTC',
       compiledPlan: () => ({ plan: async task => {
         plans++;
@@ -90,7 +90,7 @@ for (const layout of ['stable-prefix-v1', 'history-prefix-v1'] as const) for (co
       endExclusive: adoptedScope.endExclusive, timeZone: adoptedScope.timeZone, complete: true } };
   } };
   try {
-    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, deferLocalDecisions: true, database, skills: new SkillService(database), workspaceRoot: workspace,
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, deferLocalDecisions: true, database, skills: new SkillService(database), workspaceRoot: workspace,
       tools: [definitions, query], assessmentMode: "advisory", promptLayout: layout, clock: () => Date.parse('2026-12-14T00:00:00Z'), timeZone: 'UTC',
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith('conversation-turn:')) { resolverCalls++; return call('intent', 'resolve_conversation_turn', resolution({ timeRequirements: [{ kind: 'business_calendar', expression }] })); }
@@ -205,7 +205,7 @@ for (const malformed of [false, true]) test(`resolver preserves pending and defe
   const workspace = await mkdtemp(join(tmpdir(), 'pending-resolver-'));
   const database = new AppDatabase(':memory:'); let resolverCalls = 0, planningCalls = 0;
   try {
-    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, deferLocalDecisions: true, database, workspaceRoot: workspace, skills: new SkillService(database),
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, deferLocalDecisions: true, database, workspaceRoot: workspace, skills: new SkillService(database),
       tools: [calendarSource], modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         resolverCalls++;
         if (resolverCalls > 1) {
@@ -238,7 +238,7 @@ for (const pauseAfterAdoption of [false, true]) test(`HIL reopen retains tempora
       observed++; assert.equal(ctx.temporalContext!.pendingTemporalRequirements[0]!.expression, expression);
       return { status: 'succeeded', definition: scope };
     } };
-  const createService = () => withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, deferLocalDecisions: true, database, workspaceRoot: workspace, skills: new SkillService(database),
+  const createService = () => withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, deferLocalDecisions: true, database, workspaceRoot: workspace, skills: new SkillService(database),
     clock: () => Date.parse('2026-12-14T00:00:00Z'), timeZone: 'UTC',
     tools: [tool, { ...tool, name: 'query_observations', execute: async ctx => {
       queried++; assert.equal(ctx.temporalContext!.temporalScope!.startInclusive, scope.startInclusive);
@@ -289,7 +289,7 @@ test('ordinary Results cannot choose a period; a durable HIL answer binds the da
   const workspace = await mkdtemp(join(tmpdir(), 'pending-block-'));
   const path = join(workspace, 'reopen.db');
   let database = new AppDatabase(path), observed = 0, turns = 0;
-  const create = () => withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+  const create = () => withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
     database, workspaceRoot: workspace, skills: new SkillService(database), assessmentMode: 'auto_approve',
     compiledPlan: singleStepTestPlanner, timeZone: 'America/New_York',
     tools: [calendarSource, { name: 'geocode', description: 'Return the coordinates of a place', effect: 'read', replaySafe: true,
@@ -356,14 +356,14 @@ test('required-method routing view stays unknown when continuing a legacy intent
   const database = new AppDatabase(':memory:'); const views: unknown[] = [];
   const plainGoal = 'Explain a neutral definition.'; let turns = 0;
   try {
-    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, deferLocalDecisions: true, database, workspaceRoot: workspace, skills: new SkillService(database),
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, deferLocalDecisions: true, database, workspaceRoot: workspace, skills: new SkillService(database),
       compiledPlan: () => ({ plan: async task => { views.push(task.explicitlyRequiredSkillIds); return singleStepTestPlanner().plan(task); } }),
       assessorFactory: approvingTestAssessor,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (!request.runId.startsWith('conversation-turn:')) return { content: 'A neutral definition.', finishReason: 'stop', toolCalls: [] };
         turns++;
         return call(`intent-${turns}`, 'resolve_conversation_turn', resolution({ effectiveGoal: plainGoal, timeRequirements: [],
-          taskIntent: { deliverables: [], operation: 'answer' },
+          taskIntent: { fileRequests: [], operation: 'answer' },
           ...(turns > 1 ? { relation: 'continue_prior' } : {}),
         }));
       } }),
@@ -381,7 +381,7 @@ for (const legacy of [false, true]) test(`historical Result keeps its production
   const workspace = await mkdtemp(join(tmpdir(), 'historical-temporal-'));
   const database = new AppDatabase(':memory:'); let turns = 0, plans = 0;
   try {
-    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, deferLocalDecisions: true, database, workspaceRoot: workspace, skills: new SkillService(database),
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, deferLocalDecisions: true, database, workspaceRoot: workspace, skills: new SkillService(database),
       clock: () => Date.parse('2026-12-14T00:00:00Z'), timeZone: 'UTC',
       compiledPlan: () => ({ plan: async task => {
         plans++;

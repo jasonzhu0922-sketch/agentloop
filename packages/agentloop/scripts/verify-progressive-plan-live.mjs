@@ -1,7 +1,8 @@
 import { createDefaultPlanner } from "@zhujun/agentloop-planner-default";
 import { createDefaultResolver } from "@zhujun/agentloop-resolver-default";
 // Isolated supplied-data Run. Never installs a consumer or touches its database.
-import { HOST_WORK_POLICY, OPEN_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { OPEN_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "../tests/fixtures/resolver-only-policy.ts";
 import assert from 'node:assert/strict';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -44,7 +45,7 @@ try {
    '---', 'name: staged-trial', 'description: Trial calculation and comparison using supplied values.', 'agentloop:', '  roles:', '    - primary_builder', '  artifactKinds:', '    - none', '---',
    'Use only user supplied values. Calculate both candidate combinations and compare them. Preserve all requested final selection, rationale and difference requirements. Intermediate trial output is reusable evidence; do not claim it alone completes the final target. No external data and no files.',
  ].join('\n') });
- const runs = new RunService({ decisions: { resolver: createDefaultResolver(), planner: standard ? graphPlanner : { ...graphPlanner, descriptor: { ...graphPlanner.descriptor, purposes: ["work_graph"] } }, workPolicy: standard ? OPEN_WORK_POLICY : HOST_WORK_POLICY }, database: db, workspaceRoot: output, skills, assessmentMode, promptLayout: 'stable-prefix-v1',
+ const runs = new RunService({ decisions: { resolver: createDefaultResolver(), planner: standard ? graphPlanner : { ...graphPlanner, descriptor: { ...graphPlanner.descriptor, purposes: ["work_graph"] } }, workPolicy: standard ? OPEN_WORK_POLICY : RESOLVER_ONLY_TEST_POLICY }, database: db, workspaceRoot: output, skills, assessmentMode, promptLayout: 'stable-prefix-v1',
    ...(injectRecovery ? { assessorFactory: () => ({ assess: async (...args) => {
      const assessment = await new AutoApprovedStepAssessor().assess(args[0]);
      if (recoveryInjected || args[0].step.executionBinding.targetIds.length === 0) return assessment;

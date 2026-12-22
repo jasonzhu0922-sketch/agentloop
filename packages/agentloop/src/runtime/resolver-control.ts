@@ -1,3 +1,4 @@
+import { RESOLVER_CONSTRAINTS_SCHEMA } from "./resolver-constraints.ts";
 import type { ModelToolDefinition } from "../shared/model-tool-definition.ts";
 import { RESOLVER_METHODS_SCHEMA } from "./method-references.ts";
 import { RESOLVER_TASK_INTENT_SCHEMA } from "./resolver-delivery-schema.ts";
@@ -9,7 +10,7 @@ export const CONVERSATION_TURN_TOOL_NAME = "resolve_conversation_turn";
 
 export const turnRelations = {
   refine_prior: "Retain applicable prior requirements while changing scope, method or delivery. A wider query may retain the period without using any old data.",
-  continue_prior: "Resume the same work without changing its requirements.",
+  continue_prior: "Resume the same work without changing its requirements. For a goal with resumeClauses, use its original input as user instructions and its clause IDs to add applicable constraints.",
   correct_prior: "Replace the user's corrected details and retain the unaffected requirements.",
   challenge_prior: "Recheck a disputed earlier result.",
   new_goal: "Independent of all previous requests. No earlier subject, period or other constraint applies.",
@@ -85,7 +86,7 @@ export function resolverControl({ choices, visibleDirectoryIds, uploads, current
             type: "object", additionalProperties: false, required: ["id", "kind", "statement", "basis"],
             properties: {
               id: { type: "string", minLength: 1, maxLength: 64, pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$" },
-              kind: { type: "string", enum: ["scope", "constraint", "acceptance"] },
+              kind: { type: "string", enum: ["scope", "acceptance"] },
               statement: { type: "string", minLength: 1, maxLength: 500 },
               basis: { type: "string", enum: ["explicit", "inferred"], description: "Only explicit user messages or accepted choices may create blocking requirements; inferred professional advice is informational." },
             },
@@ -94,12 +95,7 @@ export function resolverControl({ choices, visibleDirectoryIds, uploads, current
         taskIntent: RESOLVER_TASK_INTENT_SCHEMA,
         evidenceStrategy: { type: "string", enum: ["none", "lookup_lite", "source_grounded", "strict_user_source"],
           description: "Additional observation beyond the selected materials. Omit when supplied facts suffice. Explicit source restrictions remain binding." },
-        userConstraints: {
-          type: "array",
-          description: "Complete currently valid constraints from user messages and accepted HIL choices, not an amendment list. Replace superseded values within the corrected scope and retain unrelated requirements. Do not add professional recommendations, internal checks or optional presentation details.",
-          maxItems: 8,
-          items: { type: "string", minLength: 1, maxLength: 240 },
-        },
+        userConstraints: RESOLVER_CONSTRAINTS_SCHEMA,
         memoryAction: CONVERSATION_MEMORY_ACTION_SCHEMA,
         memoryIntents: CONVERSATION_MEMORY_INTENTS_SCHEMA,
         scopeChanges: { type: "array", description: "Changes to the underlying data, definitions or time scope only. Changes to output format, presentation or packaging belong in taskIntent. Describe new time conditions in timeRequirements.", maxItems: 4, items: {

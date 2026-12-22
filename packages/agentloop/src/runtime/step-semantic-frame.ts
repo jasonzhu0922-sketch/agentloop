@@ -120,7 +120,7 @@ export function deriveStepSemanticFrame(input: {
   const evidenceMode = deriveEvidenceMode(input.step, evidenceSources, phaseRole, input.requiresFileOutput);
   const firstAction = deriveFirstAction(input.step, evidenceSources, evidenceMode, phaseRole, operation);
   const outcomePolicy = outcomePolicyForFrame(phaseRole, input.requiresFileOutput);
-  const toolSignals = toolSignalKinds(input.step.evidenceContract?.requiredKinds ?? [], input.step.successCriteria);
+  const toolSignals = toolSignalKinds(input.step.evidenceContract?.requiredKinds ?? []);
   const skillRubric = [...new Set(input.skills.flatMap((skill) => skill.agentLoop?.qaKinds ?? []))].sort();
   return {
     schema: "agentloop.stepSemanticFrame/v1",
@@ -222,15 +222,10 @@ function runtimeCoreEvidenceKinds(kinds: readonly EvidenceKind[]): EvidenceKind[
 
 function toolSignalKinds(
   requiredKinds: readonly EvidenceKind[],
-  criteria: readonly { readonly id: string; readonly description: string }[],
 ): string[] {
   const signals = new Set<string>();
   for (const kind of requiredKinds) {
     if (QA_TOOL_SIGNAL_KINDS.has(kind)) signals.add(kind);
-  }
-  const criteriaText = criteria.map((criterion) => `${criterion.id} ${criterion.description}`).join("\n");
-  if (/(?:basic[_\s-]?navigation|\bnavigation\b|导航|翻页|分页)/iu.test(criteriaText)) {
-    signals.add("basic_navigation");
   }
   return [...signals].sort();
 }

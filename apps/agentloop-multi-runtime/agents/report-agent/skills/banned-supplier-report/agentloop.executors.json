@@ -173,7 +173,7 @@
             "--input-file",
             "{{input-file}}"
           ],
-          "result": "包含真实状态、模式、计数和文件哈希的结构化回执",
+          "result": "包含真实状态、模式、计数和文件哈希的结构化回执。成功时 artifacts 是 report 产物槽的完整文件集合。",
           "producesEvidenceKinds": [
             "source_summary",
             "record_counts"

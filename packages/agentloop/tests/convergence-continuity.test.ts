@@ -1,7 +1,7 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testPlanner } from "./fixtures/in-memory-decisions.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import { registeredTestTools } from "./registered-runtime-tools.ts";
 import { ModelRecoveryPlanner } from "../src/runtime/recovery-planning.ts";
 import test from 'node:test';
@@ -182,7 +182,7 @@ test('a replacement continuation stream failure preserves the new Plan and pause
   const { singleStepTestPlanner, approvingTestAssessor } = await import('./runtime-test-helpers.ts');
   const database = new AppDatabase(':memory:'); let streams=0;
   try {
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), maxSteps: 3, assessmentMode: 'advisory', compiledPlan: singleStepTestPlanner,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), maxSteps: 3, assessmentMode: 'advisory', compiledPlan: singleStepTestPlanner,
       assessorFactory: () => ({ assess: async input => {
         const result=await approvingTestAssessor().assess(input);
         return {...result,approved:false,criteria:result.criteria.map(c=>({...c,satisfied:false})),feedback:'Explain the missing distinction.',

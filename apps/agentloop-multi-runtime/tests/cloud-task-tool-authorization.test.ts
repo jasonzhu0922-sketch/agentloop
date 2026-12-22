@@ -25,7 +25,7 @@ for (const scenario of ["ordinary", "on-demand planning", "on-demand receipt rep
       const control = request.tools.find(tool => tool.name === "submit_first_decision" || tool.name === "resolve_conversation_turn");
       if (control) return call("intent", control.name, {
         mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
-        taskIntent: { deliverables: [{ targetId: "weekly-report", purpose: goal, kind: "document", format: "md" }] },
+        taskIntent: { fileRequests: [{ targetId: "weekly-report", purpose: goal, requestQuote: goal, kind: "document", format: "md" }] },
         evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
       });
       if (request.tools.some(tool => tool.name === "submit_outcome_plan" || tool.name === "submit_plan_field_correction")) {
@@ -110,9 +110,9 @@ test("Host follow-up transforms a prior file into three targets in one leaf and 
     runOptions: { assessmentMode: "auto_approve", maxSteps: 12, modelFactory: () => ({ limits: { contextWindowTokens: 128000, maxOutputTokens: 4096 }, complete: async request => {
       const control = request.tools.find(tool => tool.name === "submit_first_decision" || tool.name === "resolve_conversation_turn");
       if (control) return call("resolve", control.name, {
-        mode: "execute", relation: splitting ? "refine_prior" : "new_goal", inputMode: splitting ? { fileCandidateId: "artifact_candidate_1" } : "none",
+        mode: "execute", relation: splitting ? "refine_prior" : "new_goal", inputs: splitting ? [{ id: "artifact_candidate_1", editTargets: parts }] : [],
         effectiveGoal: splitting ? "Split the prior merged.txt into three balanced contiguous text files, preserving all lines and their order." : "Create merged.txt with four lines.",
-        taskIntent: { deliverables: targets().map(({ surface: _surface, ...file }) => file) },
+        taskIntent: { fileRequests: targets().map(({ surface: _surface, ...file }) => ({ ...file, requestQuote: splitting ? "把合并好的文件平均拆成三份" : "Create merged.txt with four lines." })) },
         evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
       });
       if (request.tools.some(tool => tool.name === "submit_outcome_plan")) {

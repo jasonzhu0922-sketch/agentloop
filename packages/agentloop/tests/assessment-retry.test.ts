@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -41,7 +41,7 @@ for (const outcome of ["empty", "malformed", "transport_error", "old_vote"] as c
     } }),
   });
   try {
-    let runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, ...options() });
+    let runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, ...options() });
     const run = await runs.execute("owner", "Read and state the observed value");
     assert.equal(run.status, "completed");
     assert.equal(run.output, output);
@@ -51,7 +51,7 @@ for (const outcome of ["empty", "malformed", "transport_error", "old_vote"] as c
     assert.equal(events.some(e => e.type === "candidate.rejected" || e.type === "run.repairing"), false);
     assert.ok(!await new AssessmentCheckpoints(db).pending(run.id));
     await runs.closeRunEvents(); await db.close(); retry = true;
-    db = new AppDatabase(join(root, "state.sqlite")); runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, ...options() });
+    db = new AppDatabase(join(root, "state.sqlite")); runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, ...options() });
     assert.equal((await runs.get("owner", run.id)).output, output);
     await assert.rejects(runs.retryAssessment("owner", run.id), /retired/);
     assert.deepEqual([queries, executionTurns, assessmentTurns], [1, 2, 1]);

@@ -1,102 +1,69 @@
-# AgentLoop 应用层次结构图
+# AgentLoop 模块调用图
 
-本文描述当前 monorepo 的代码归属、包依赖和参考应用的运行时装配。它以实际入口与 `package.json` 依赖为准。
+本图按 2026-12-22 工作树中的当前入口整理。原参考应用目录已退出当前装配。与本次收口相关的反例和实测结果见[实施记录](single-owner-followup-20261222.md)。
 
-## 1. 代码归属与包边界
+## 1. 宿主与任务入口
 
 ```mermaid
 flowchart TB
-  subgraph Repo["agentloop-monorepo"]
-    Root["根 package.json\n构建、打包、开发启动脚本"]
-
-    subgraph Packages["packages/"]
-      Kernel["@zhujun/agentloop\nheadless 内核 npm 包"]
-      SkillPackage["@zhujun/agentloop-skills\n内置 Skill npm 包"]
-      KernelSource["src/\nruntime · planning · tools · skills\nstorage · computer · acceptance · batch"]
-      BundledSkills["skills/\n可发布的内置 Skill 目录"]
-      Kernel --> KernelSource
-      SkillPackage --> BundledSkills
-    end
-
-    subgraph Apps["apps/"]
-      subgraph ReferenceApp["agentloop-app：参考应用"]
-        AppMain["src/main.ts\n应用装配入口"]
-        Auth["src/auth/\n登录、会话、用户表"]
-        Http["src/http/\nREST、SSE、Host Protocol"]
-        Web["web/\nReact + Vite 前端"]
-        AppConfig[".env / runtime-config.ts\n应用级路径和配置"]
-      end
-    end
-  end
-
-  Host["外部业务应用\n未来的 npm 消费者"]
-
-  Root --> Kernel
-  Root --> SkillPackage
-  Root --> ReferenceApp
-  AppMain -->|包依赖| Kernel
-  AppMain -->|包依赖| SkillPackage
-  AppMain --> Auth
-  AppMain --> Http
-  AppMain --> AppConfig
-  Web <-->|REST + SSE| Http
-  Host -->|安装 dist 包| Kernel
-  Host -->|可选：内置 Skill 目录| SkillPackage
+  Desktop["Desktop"] --> Local["LocalRuntimeFactory"]
+  Multi["Multi Runtime"] --> Factory["platform/runtime-factory"]
+  Report["Report 模块与 Skill 声明"] --> Factory
+  Local --> Runs["RunService"]
+  Factory --> Runs
+  Data["data-agent 旧版应用"] -.->|固定 vendor 依赖，候选未适配| Vendor["已安装内核"]
+  Resolver["agentloop-resolver-default"] --> Runs
+  Planner["agentloop-planner-default"] --> Runs
+  Runs --> Decision["首次决定或运行中修订"]
+  Decision --> Bind["Runtime 绑定输入、约束和正式目标"]
+  Bind --> State[("CanonicalRunState")]
+  State --> Work{"当前工作是否已确定"}
+  Work -->|是| Admission["Admission"]
+  Work -->|需要方法或工作图| Propose["Planner 选择方法或 planDraft/v2"]
+  Propose --> Admission
+  Admission --> Step["当前 Step 与实时 grant"]
+  Step --> Loop["runAgentLoop"]
+  Loop --> Tool["ToolRegistry 与执行器"]
+  Tool --> Receipt[("Action、Result 和执行回执")]
+  Receipt --> Loop
 ```
 
-### 边界结论
+| 入口 | 生产者与消费方 |
+|---|---|
+| [Local](../packages/agentloop-local-runtime/src/service/local-runtime-factory.ts) | Desktop 经 Local Runtime 管理实例。Factory 注入决策模块、执行器、模型和注册工具 |
+| [Multi](../apps/agentloop-multi-runtime/src/platform/runtime-factory.ts) | 运行实例按宿主配置装配 RunService。应用可以声明固定工作、工具、专项核验和 Skill |
+| [Report](../apps/agentloop-multi-runtime/agents/report-agent/module.mjs) | 应用解释业务输出槽。执行器把实际成员与文件观察配对，通用内核消费回执 |
+| [内核](../packages/agentloop/src/runtime/run-service.ts) | RunService 管理当前工作和事务。默认 [Resolver](../packages/agentloop-resolver-default/src/index.ts) 与 [Planner](../packages/agentloop-planner-default/src/index.ts) 通过模块契约接入 |
+| [公共入口](../packages/agentloop/src/index.ts) | 外部应用通过发布包消费。模型配置、业务权限、UI 和部署由各宿主拥有 |
 
-| 层 | 负责内容 | 不负责内容 |
-|---|---|---|
-| `@zhujun/agentloop` | Agent Loop、计划、工具授权与执行、Skill 服务、运行态存储、产物与评估 | HTTP、登录、业务用户表、前端、环境变量解析 |
-| `@zhujun/agentloop-skills` | 随 npm 包发布的标准 Skill 目录和 `bundledSkillDirectories()` | Runtime、Tool、Skill 持久化、应用配置 |
-| `apps/agentloop-app` | 参考装配、认证、HTTP API、React 前端、应用扩展 Skill 配置 | 不能作为其他应用的内核依赖 |
-| 外部业务应用 | 自己的身份、权限、业务 Tool、配置和 UI；通过 npm 包装配内核 | 不应导入参考应用源码或 `packages/agentloop/src` |
-
-## 2. 参考应用启动与依赖注入
-
-`apps/agentloop-app/src/main.ts` 是唯一应用装配入口。它先解析应用配置，再创建内核实例，最后注入 HTTP Server。
+## 2. 文件选择、审阅与交付
 
 ```mermaid
-flowchart LR
-  Env[".env\nPORT · DATABASE_PATH\nWORKSPACE_ROOT · LLM_PROVIDER_CONFIG_PATH\nCUSTOM_SKILL_DIRECTORIES_JSON"] --> Config["resolveApplicationRuntimePaths()"]
-
-  Config --> DBPath["databasePath"]
-  Config --> Workspace["workspaceRoot"]
-  Config --> ProviderPath["providerConfigPath"]
-  Config --> ExtraSkillDirs["customSkillDirectories"]
-
-  DBPath --> Database["AppDatabase"]
-  ProviderPath --> Providers["LlmProviderRegistry"]
-
-  Builtins["@zhujun/agentloop-skills\nbundledSkillDirectories()"] --> SkillDirs["skillDirectories"]
-  ExtraSkillDirs --> SkillDirs
-  Workspace --> PackageStore["workspace/.agentloop/skill-packages"]
-  Database --> Skills["SkillService"]
-  PackageStore --> Skills
-  SkillDirs --> Skills
-  Skills --> Sync["syncSkillDirectories()\n发现、对账、刷新元数据"]
-
-  Database --> Auth["AuthService"]
-  Database --> Runs["RunService"]
-  Skills --> Runs
-  Providers -->|modelFactory| Runs
-  Workspace --> Runs
-  WebTools["createWebTools()\n可选 Web Search"] --> Runs
-  Acceptance["可选 Playwright 验收 Provider"] --> Runs
-  Runs --> Batches["BatchService"]
-
-  Auth --> Server["createAgentLoopServer()"]
-  Skills --> Server
-  Runs --> Server
-  Batches --> Server
-  Providers --> Server
-  Server <-->|HTTP / SSE| Frontend["apps/agentloop-app/web"]
-
-  Database --> Sqlite[("data/agentloop.db")]
-  Workspace --> ConversationFiles["workspace/conversations/"]
-  Workspace --> Uploads["workspace/uploads/"]
+flowchart TB
+  Producer["生产工具或命名动作"] --> Obs["WorkProductContext 按正式回执还原版本"]
+  Obs --> Sem["deriveReceiptSelections"]
+  Sem -->|完整且唯一| Bound["Runtime 绑定目标、成员和版本"]
+  Bound -->|待登记| Register["register_artifacts 核验并存档"]
+  Path["仅有路径的导出"] -->|Execution 选择要登记的文件| Register
+  Register -->|登记回执| Obs
+  Sem -->|多个合法候选| Choice["Execution 在 submit_step_candidate.deliveries 选择"]
+  Choice --> Resolve["resolveCandidateDeliveries 解析句柄，保留有效选择"]
+  Bound --> Candidate["buildRuntimeDeliveryCandidate"]
+  Resolve --> Candidate
+  Candidate --> Checks["文件集合、版本、当前授权、来源和应用检查"]
+  Checks -->|未通过| Gap["按缺口修正或恢复"]
+  Checks -->|可交付且符合审阅条件| Budget["RuntimeActionRepository.reviewBudget"]
+  Budget -->|有预算| Reviewer["ModelResultReviewer 只提供建议"]
+  Reviewer --> Author["Execution 定稿"]
+  Author --> Candidate
+  Checks -->|通过且无需再审阅| Commit["recordCanonicalAssessment"]
+  Budget -->|无建议或无需再审阅| Commit
+  Commit --> StepResult["StepResultCommitter 核验 Plan 版本和发布凭据"]
+  StepResult --> Terminal["TerminalCommitter 核验目标和实际登记快照"]
+  Terminal --> Download["授权查询及按版本下载"]
 ```
+
+普通文件的可读性和非空等基础事实来自登记回执。用户、应用或 Skill 指定的专项检查按契约执行。历史绑定工具的记录可读，当前工具目录不再暴露该工具。选定文件不代表内容通过检查，Step Result 与终态发布有各自的正式记录。
 
 ## 3. 内核内部关系
 
@@ -132,50 +99,31 @@ flowchart TB
   Sql["SQLite 或注入的 SqlConnection"] --> Storage
 ```
 
-## 4. 运行时数据流
+## 4. 修正与恢复
 
 ```mermaid
-sequenceDiagram
-  participant UI as React Web
-  participant API as HTTP Server
-  participant Auth as AuthService
-  participant Runs as RunService
-  participant Skills as SkillService
-  participant Model as LLM Provider
-  participant Tools as Tool Registry
-  participant Store as Database + Workspace
-
-  UI->>API: 启动 Run（modelKey、conversationId、输入）
-  API->>Auth: 认证并取得 app user.id
-  API->>Runs: start(user.id, input, options)
-  Runs->>Store: 创建 Run、Plan、事件记录
-  Runs->>Skills: 解析可见 Skill，按需 load_skill 激活
-  Runs->>Model: 规划或执行回合
-  Model->>Runs: Tool Call / 完成候选
-  Runs->>Tools: 授权、校验并执行 Tool
-  Tools->>Store: 写入证据、产物、命令输出
-  Runs->>Store: 评估、Terminal Commit、Outcome
-  Runs-->>API: Run Event
-  API-->>UI: SSE 实时投影
+flowchart LR
+  Candidate["候选拒绝"] --> Basis["候选缺口及已拒绝依据"]
+  Basis -->|局部可补| Exec["Execution 修正"]
+  Exec -->|确需变更| Transition["工作变更"]
+  Basis -->|越出当前工作或停滞| Recovery["Recovery 重建剩余工作"]
+  Transition --> Progress["requireNewRevisionBasis"]
+  Recovery --> Progress
+  Progress -->|相同图且无进展| Reject["记录拒绝依据，停止重复修订"]
+  Reject --> History[("Run 事件")]
+  History --> Basis
+  History --> Progress
+  Progress -->|新工作或实质证据| Commit["commitPlanRevision"]
+  Amend["已绑定的用户修订"] --> Commit
+  Commit --> Transfer["同一事务转移退役 Step 的开放 Gap，继承修正次数"]
+  Transfer --> New["当前 Plan、正式授权及 Result 承接"]
+  New --> Exec
+  Recovery -->|必须由用户决定| HIL["正式 HIL 请求"]
+  HIL -->|回答已提交| New
 ```
 
-## 5. Skill 目录的优先级和落点
+[进展判据](../packages/agentloop/src/runtime/plan-revision-progress.ts)只决定能否再提交相同修订。当前 grant、Skill 版本、Plan 版本与 Result 读取资格仍在使用边界核验。候选、工具失败、修订提案和正式停止保留各自的诊断。历史事件恢复不重放生产动作。
 
-参考应用将两个来源合并为一个 `skillDirectories` 列表，并在启动时统一同步：
+## 5. 模型请求
 
-1. `@zhujun/agentloop-skills` 的发布目录：随 Skills 包发布的通用 Skill。
-2. `CUSTOM_SKILL_DIRECTORIES_JSON`：应用或部署环境额外指定的 Skill 目录。
-
-发现的目录包仍保留在其原始目录；用户显式安装的包才会写入由 `WORKSPACE_ROOT` 派生的 `.agentloop/skill-packages/`。跨目录同名 Skill 会失败，不按目录顺序静默覆盖。
-
-## 6. 常用入口
-
-| 目的 | 入口 |
-|---|---|
-| 内核公共 API | `packages/agentloop/src/index.ts` → `@zhujun/agentloop` |
-| 内置 Skill 目录 | `packages/agentloop-skills/src/index.ts` → `bundledSkillDirectories()` |
-| 参考应用装配 | `apps/agentloop-app/src/main.ts` |
-| 应用路径配置 | `apps/agentloop-app/src/runtime-config.ts` |
-| HTTP 与 SSE API | `apps/agentloop-app/src/http/server.ts` |
-| Web 前端 | `apps/agentloop-app/web/src/` |
-| 根构建、打包、启动命令 | `package.json` |
+Resolver、Planner、Execution、审阅和 Recovery 分别选取当前正式事实。统一上下文维护来源和精度，Runtime 布局负责稳定前缀与动态内容，模型适配器负责编码。请求发送、收到响应、Action 提交和最终交付分别记录。详见[五阶段清单](single-owner-followup-20261222.md#五阶段发送清单)。

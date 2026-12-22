@@ -9,7 +9,8 @@ import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { AppDatabase, LlmProviderRegistry, RunService, SkillService, HOST_WORK_POLICY } from "@zhujun/agentloop";
+import { AppDatabase, LlmProviderRegistry, RunService, SkillService } from "@zhujun/agentloop";
+import { RESOLVER_ONLY_TEST_POLICY } from "../../../packages/agentloop/tests/fixtures/resolver-only-policy.ts";
 import type { ModelAdapter, ModelInvocation, ModelResponse, PlannerModule } from "@zhujun/agentloop";
 import { RuntimeHostService } from "../src/runtime-host/service/runtime-host-service.ts";
 import { createRuntimeHostHttpServer } from "../src/runtime-host/api/runtime-host-api.ts";
@@ -79,7 +80,7 @@ const planner: PlannerModule = {
     }] } };
   },
 };
-const runs = new RunService({ decisions: { resolver: createDefaultResolver(), planner, workPolicy: HOST_WORK_POLICY },
+const runs = new RunService({ decisions: { resolver: createDefaultResolver(), planner, workPolicy: RESOLVER_ONLY_TEST_POLICY },
   database, skills: new SkillService(database), workspaceRoot: workspace, modelFactory, maxSteps: 12 });
 const host = new RuntimeHostService(runs, { importForRun: async () => [] });
 const token = randomUUID();

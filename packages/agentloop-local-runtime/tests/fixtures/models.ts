@@ -12,7 +12,7 @@ export function greetingModel(onInvocation: (input: ModelInvocation) => void = (
       if (intentControl) return {
         content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: intentControl.name, arguments: {
           mode: "reply", relation: "new_goal", inputs: [], effectiveGoal: "Greet the user.",
-          taskIntent: { deliverables: [], operation: "answer" },
+          taskIntent: { fileRequests: [], operation: "answer" },
           evidenceStrategy: "none", userConstraints: [],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         } }],

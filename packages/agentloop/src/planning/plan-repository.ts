@@ -1,6 +1,7 @@
+import type { CanonicalRunState } from "../runtime/canonical-run-state.ts";
 import { parseHostExecutionContexts } from "./execution-context.ts";
 import { CanonicalRunStateRepository } from "../runtime/canonical-run-state-repository.ts";
-import { proposeTemporalScopeRevision, temporalReassessmentStepIds } from "../runtime/canonical-run-state.ts";
+import { canonicalRunStateRef, proposeTemporalScopeRevision, temporalReassessmentStepIds } from "../runtime/canonical-run-state.ts";
 import { RunInputRepository } from "../runtime/run-input-repository.ts";
 import { ascending, runtimePersistence, type RuntimePersistence, type RuntimePersistenceInput } from "../storage/runtime-records.ts";
 import { AppError, notFound } from "../shared/errors.ts";
@@ -14,12 +15,13 @@ import type {
   SkillComplianceAssessment,
   StepEvidence,
 } from "./contracts.ts";
-import { parseRuntimeResult, parseRuntimeResultBinding, parseRuntimeResultRef } from "../runtime/runtime-result.ts";
-import { assertGoalEvaluationContract } from "./evaluation-contract.ts";
+import { parseRuntimeResult, parseRuntimeResultBinding, parseRuntimeResultRef, type RuntimeResultRef } from "../runtime/runtime-result.ts";
+import { compileGoalEvaluationContract, assertGoalEvaluationContract } from "./evaluation-contract.ts";
+import { builtinArtifactVerificationCapabilities, type ArtifactVerificationCapability } from "../acceptance/verification-capabilities.ts";
 import type { RuntimeResultBinding } from "../runtime/runtime-result.ts";
 import type { CanonicalRunStateRef } from "../runtime/canonical-run-state.ts";
 import { encodePlanStorageMetadata, parsePlanStorageMetadata } from "./plan-storage-metadata.ts";
-import { assertPlanningExecution } from "./progressive-plan.ts";
+import { planningAdmission, assertPlanningExecution } from "./progressive-plan.ts";
 
 interface PlanRow {
   id: string;
@@ -72,6 +74,12 @@ interface PlanRevisionInput {
   readonly actionId: string;
   /** Explicit input decision may supersede a completed contract; its evidence stays archived. */
   readonly steerMessageId?: string;
+  /** Successful observations of retained Steps, selected by Runtime for the same work. */
+  readonly retainedWork?: {
+    readonly amendedState: CanonicalRunState;
+    readonly resultsByStep: ReadonlyMap<string, readonly RuntimeResultRef[]>;
+    readonly verificationCapabilities: readonly ArtifactVerificationCapability[];
+  };
 }
 
 export class PlanRepository {
@@ -130,7 +138,7 @@ export class PlanRepository {
     });
   }
 
-  async markPlan(planId: string, status: PlanStatus): Promise<ExecutionPlan> {
+  private async markPlan(planId: string, status: "running"): Promise<ExecutionPlan> {
     return await this.database.transaction(async () => {
       await this.database.records.update("plans", { id: planId }, () => ({ status: storedPlanStatus(status), updated_at: Date.now() }));
       return await this.get(planId);
@@ -158,14 +166,20 @@ export class PlanRepository {
     });
   }
 
-  async completeStep(planId: string, stepId: string, output: string, evidence: StepEvidence): Promise<ExecutionPlan> {
+  async completeStep(planId: string, expectedPlanVersion: number, stepId: string, output: string, evidence: StepEvidence, commitState?: () => Promise<void>): Promise<ExecutionPlan> {
     return await this.database.transaction(async () => {
       const now = Date.now(), plan = await this.get(planId);
       await new RunInputRepository(this.database).assertDrained(plan.runId);
       const run = (await this.database.records.find("runs", { id: plan.runId }))[0];
-      if (run?.status === "running") await this.database.records.update("plan_steps", { plan_id: planId, step_id: stepId, status: "running" as const },
+      if (run?.status !== "running") throw new AppError("CONFLICT", "Step completion requires a running Run", 409);
+      if (plan.version !== expectedPlanVersion) throw new AppError("CONFLICT", "Plan version changed before Step result publication", 409);
+      if (plan.steps.find(step => step.id === stepId)?.retiredAt !== undefined) throw new AppError("CONFLICT", "Retired Step cannot publish", 409);
+      const changed = await this.database.records.update("plan_steps", { plan_id: planId, step_id: stepId, status: "running" as const },
         () => ({ status: "completed" as const, output, evidence_json: JSON.stringify(evidence), finished_at: now }));
-      await this.database.records.update("plans", { id: planId }, () => ({ updated_at: now }));
+      if (changed !== 1) throw new AppError("CONFLICT", "Step changed before result publication", 409);
+      const current = await this.database.records.update("plans", { id: planId, version: expectedPlanVersion }, () => ({ updated_at: now }));
+      if (current !== 1) throw new AppError("CONFLICT", "Plan version changed before Step result publication", 409);
+      await commitState?.();
       return await this.get(planId);
     });
   }
@@ -184,7 +198,12 @@ export class PlanRepository {
   async failStep(planId: string, stepId: string, error: string): Promise<ExecutionPlan> {
     return await this.database.transaction(async () => {
       const now = Date.now();
-      await this.database.records.update("plan_steps", { plan_id: planId, step_id: stepId }, () => ({ status: "failed" as const, error, finished_at: now }));
+      const plan = await this.get(planId);
+      if (plan.steps.find(step => step.id === stepId)?.retiredAt !== undefined) throw new AppError("CONFLICT", "Retired Step cannot fail", 409);
+      const run = (await this.database.records.find("runs", { id: plan.runId }))[0];
+      if (run?.status !== "running") throw new AppError("CONFLICT", "Step failure requires a running Run", 409);
+      const changed = await this.database.records.update("plan_steps", { plan_id: planId, step_id: stepId, status: "running" }, () => ({ status: "failed" as const, error, finished_at: now }));
+      if (changed !== 1) throw new AppError("CONFLICT", "Completed or retired Step cannot be failed", 409);
       await this.database.records.update("plans", { id: planId }, () => ({ status: "failed" as const, updated_at: now }));
       return await this.get(planId);
     });
@@ -296,7 +315,9 @@ export class PlanRepository {
 
   async revise(input: PlanRevisionInput): Promise<ExecutionPlan> {
     return await this.database.transaction(async () => {
-      const current = await this.validateRevision(input), next = input.proposal, now = Date.now();
+      const current = await this.validateRevision(input), now = Date.now();
+      const next = input.retainedWork === undefined ? input.proposal
+        : await this.bindRetainedWork(current, input, input.retainedWork);
       const currentById = new Map(current.steps.map(step => [step.id, step]));
       await this.saveSnapshot(current, "before_revision", input.actionId, now);
       await this.database.records.update("plans", { id: current.id }, () => ({ version: current.version + 1, goal: next.goal,
@@ -306,6 +327,11 @@ export class PlanRepository {
       for (const step of next.steps) {
         const existing = currentById.get(step.id);
         if (existing) {
+          if (existing.executionBinding !== step.executionBinding && input.retainedWork?.resultsByStep.has(step.id)) {
+            await this.database.records.update("plan_steps", { plan_id: current.id, step_id: step.id }, () => ({
+              execution_binding_json: JSON.stringify(step.executionBinding),
+            }));
+          }
           if (JSON.stringify(existing.dependencies) !== JSON.stringify(step.dependencies)) {
             await this.database.records.update("plan_steps", { plan_id: current.id, step_id: step.id }, row =>
               row.status === "pending" || row.status === "failed" ? { dependencies_json: JSON.stringify(step.dependencies) } : undefined);
@@ -316,9 +342,48 @@ export class PlanRepository {
         plan_id: current.id, step_id: stepId, action_id: input.actionId, reason: input.reason, retired_at: now });
       await this.saveRoundScope({ ...next, ...(next.roundScope === undefined && current.roundScope !== undefined ? { roundScope: current.roundScope } : {}), id: current.id, version: current.version + 1 });
       const revised = await this.get(current.id);
-      await this.saveSnapshot(revised, "recovery_revision", input.actionId, now);
+      await this.saveSnapshot(revised, input.steerMessageId ? "steer_revision" : "recovery_revision", input.actionId, now);
       return revised;
     });
+  }
+
+  private async bindRetainedWork(current: ExecutionPlan, input: PlanRevisionInput, work: NonNullable<PlanRevisionInput["retainedWork"]>): Promise<ExecutionPlan> {
+    const live = await new CanonicalRunStateRepository(this.database).get(current.runId);
+    const state = work.amendedState;
+    if (!input.steerMessageId || live.plan?.id !== current.id || live.plan.version !== current.version
+      || state.runId !== live.runId || state.stateId !== live.stateId || state.revision !== live.revision + 1
+      || state.intent.id !== live.intent.id || state.intent.revision !== live.intent.revision + 1
+      || state.intent.amendments?.at(-1)?.messageId !== input.steerMessageId) {
+      throw invalidRevision("Retained work requires the pending amendment for the current Plan");
+    }
+    const retained = new Set(current.steps.filter(step => step.kind === "leaf" && step.retiredAt === undefined
+      && step.status !== "completed" && input.proposal.steps.some(next => samePlanStepDefinition(step, next) && step.id === next.id))
+      .map(step => step.id));
+    if ([...work.resultsByStep.keys()].some(id => !retained.has(id))) {
+      throw invalidRevision("Only unchanged unfinished leaf definitions can inherit their observations");
+    }
+    const resultBindings = new Map((input.proposal.resultBindings ?? []).map(binding => [binding.result.resultId, binding]));
+    const steps = input.proposal.steps.map(step => {
+      const carried = work.resultsByStep.get(step.id);
+      if (!carried) return step;
+      const binding = step.executionBinding;
+      const refs = new Map((binding.inputResultRefs ?? []).map(result => [result.resultId, result]));
+      for (const result of carried) {
+        refs.set(result.resultId, result);
+        if (!resultBindings.has(result.resultId)) resultBindings.set(result.resultId,
+          { schema: "agentloop.resultBinding/v1", result, relation: "continue_prior" });
+      }
+      const inputResultRefs = [...refs.values()];
+      return { ...step, executionBinding: { ...binding, ...(inputResultRefs.length ? { inputResultRefs } : {}),
+        ...(binding.schema === "agentloop.stepExecutionBinding/v2" && { methodSelection: {
+          ...binding.methodSelection, intentRevision: state.intent.revision,
+        } }), evaluationContract: compileGoalEvaluationContract({
+          state, criteria: step.successCriteria, targets: binding.artifactTargets ?? [], capabilities: [...builtinArtifactVerificationCapabilities(), ...work.verificationCapabilities],
+        }) } };
+    });
+    return { ...input.proposal, canonicalStateRef: canonicalRunStateRef(state), steps, resultBindings: [...resultBindings.values()],
+      admission: input.proposal.admission?.planningStateRevision === (state.planningState?.revision ?? 0) + 1
+        ? input.proposal.admission : planningAdmission(state, current.admission?.mode === "provisional", steps.filter(step => step.kind === "leaf").map(step => step.id)) };
   }
 
   private async hydrate(row: PlanRow): Promise<ExecutionPlan> {

@@ -25,12 +25,10 @@ import { USER_AUTHORITY_INSTRUCTION, USER_DELIVERY_SCOPE_INSTRUCTION } from "../
 import { taskEvidencePolicyForTaskUnderstanding, uploadedSourcePlanningContext } from "../runtime/task-intent.ts";
 import { buildDynamicSystemPromptRepresentation, formatPracticePromptAugmentation, buildTaskProfile, type PlanTopologyRequirement, type TaskProfile } from "../runtime/dynamic-prompt.ts";
 import { formatAvailableSkills } from "../skills/skill-context.ts";
-import { hasSkillSourceContract } from "../skills/agentloop-metadata.ts";
 import type { EvidenceKind, PlanProposal, PlanningCapability, PlanningDriver, SelectedSkillRole, TaskSpec } from "./contracts.ts";
 import { admitPlan } from "./admission.ts";
 import { WORKSPACE_ARTIFACT_DELIVERY_FACTS } from "./artifact-delivery-contract.ts";
-import { resolveCapabilityGaps, resolveSourceGroundingGap } from "./capability-resolution.ts";
-import { planningCapabilitiesForSelectedSkills, skillSourceProviderCapabilityId } from "./step-execution-binding.ts";
+import { planningCapabilitiesForSelectedSkills, planningCapabilitiesFromSkills } from "./step-execution-binding.ts";
 import { mergeRuntimeResultBindings, runtimeResultBindingsForConversationTurn, type RuntimeResultBinding } from "../runtime/runtime-result.ts";
 import { assertCanonicalDeliveryTargetInventory } from "../runtime/canonical-run-state.ts";
 import { PLANNING_INPUT_TOOL, requirePlanningInput } from "./planning-input.ts";
@@ -126,7 +124,6 @@ export class GraphDecisionRuntime implements PlanningDriver {
     ];
     let planningTask = task;
     let selectedSkillRoles = task.selectedSkillRoles ?? selectInitialSkillRoles(task.availableSkills, taskProfile);
-    let capabilityRecoveryCount = 0;
     const attemptedContractRepairs = new Set<string>();
     let lastPlanningError: AppError | undefined;
     await emit?.({
@@ -318,39 +315,6 @@ export class GraphDecisionRuntime implements PlanningDriver {
           },
         });
         const sourceProviderViolations = boundSourceProviderContractViolations(planningTask, diagnosticCandidate);
-        // Capability recovery is already bounded by the Planner's configured
-        // turn budget. A second gap can depend on the producer added for the
-        // first one, so a separate fixed retry ceiling can terminate a valid
-        // repair sequence before the Planner has a chance to combine them.
-        const resolution = capabilityRecoveryCount < this.maxPlanningTurns - 1
-          && isCapabilityRecoveryFailure(planningError)
-          && sourceProviderViolations.length === 0
-          ? resolveCapabilityRecovery(planningTask, diagnosticCandidate, isSourceGroundingFailure(planningError))
-          : undefined;
-        if (resolution !== undefined) {
-          capabilityRecoveryCount += 1;
-          planningTask = resolution.task;
-          selectedSkillRoles = resolution.selectedSkillRoles;
-          runtimeDirective = resolution.directive;
-          await emit?.({
-            type: "planning.capability_gap.resolved",
-            data: {
-              gapCount: resolution.gapCount,
-              candidateCapabilityIds: resolution.candidateCapabilityIds,
-              candidateSkillIds: resolution.candidateSkillIds,
-            },
-          });
-          await emit?.({
-            type: "planning.repair.decided",
-            data: {
-              planningTurn: turn,
-              maxPlanningTurns: this.maxPlanningTurns,
-              decision: turn < this.maxPlanningTurns ? "retry" : "budget_exhausted",
-              strategy: "capability_recovery",
-            },
-          });
-          continue;
-        }
         const contractRetry = diagnostics.length > 0
           ? { kind: "arguments" as const, directive: "Correct the validator-identified fields of the latest candidate. Preserve all unrelated decisions." }
           : sourceProviderViolations.length > 0
@@ -646,15 +610,6 @@ function nativeTransformationSkillBindingRepair(
   };
 }
 
-function isCapabilityRecoveryFailure(error: AppError): boolean {
-  return readPlanDiagnostics(error.details)?.some(item => item.code === "UNPRODUCIBLE_RECEIPTS") === true
-    || isSourceGroundingFailure(error);
-}
-
-function isSourceGroundingFailure(error: AppError): boolean {
-  return error.details?.sourceGrounding !== undefined;
-}
-
 /**
  * A bound source-provider owns its source workflow and evidence interface.
  * If a proposal asks that same leaf for an undeclared observable kind, the
@@ -672,20 +627,17 @@ function boundSourceProviderContractViolations(
   return proposal.steps.flatMap((step) => {
     const requiredKinds = step.evidenceContract?.requiredKinds ?? [];
     if (requiredKinds.length === 0) return [];
-    const providerKindSets = step.skillIds.flatMap((skillId) => {
-      const metadata = skillById.get(skillId)?.agentLoop;
-      return hasSkillSourceContract(metadata)
-        ? [new Set<EvidenceKind>(metadata.producesEvidenceKinds ?? [])]
-        : [];
+    const providers = step.skillIds.flatMap(skillId => {
+      const skill = skillById.get(skillId);
+      return skill ? planningCapabilitiesFromSkills([skill]).filter(operation =>
+        step.requiredCapabilities.includes(operation.id) && operation.sourceKinds.length > 0).map(operation => ({ skillId, operation })) : [];
     });
-    if (providerKindSets.length === 0) return [];
-    const providerKinds = new Set([...providerKindSets[0] ?? []].filter((kind) =>
-      providerKindSets.every((kinds) => kinds.has(kind)),
-    ));
+    if (!providers.length) return [];
+    const providerKinds = new Set(providers.flatMap(({ operation }) => operation.produces));
     const invalidKinds = requiredKinds.filter((kind) => runtimeProducedEvidenceKind(kind) && !providerKinds.has(kind));
     return invalidKinds.length === 0 ? [] : [{
       stepId: step.id,
-      skillIds: step.skillIds.filter((skillId) => hasSkillSourceContract(skillById.get(skillId)?.agentLoop)),
+      skillIds: [...new Set(providers.map(provider => provider.skillId))],
       allowedKinds: [...providerKinds].sort() as EvidenceKind[],
       invalidKinds,
     }];
@@ -708,106 +660,6 @@ function sourceProviderContractDirective(
     `Violations: ${JSON.stringify(violations)}.`,
     "Submit exactly one corrected submit_outcome_plan call for the same goal.",
   ].join("\n");
-}
-
-function resolveCapabilityRecovery(
-  task: TaskSpec,
-  proposal: PlanProposal | undefined,
-  sourceGroundingRequired: boolean,
-): {
-  readonly task: TaskSpec;
-  readonly selectedSkillRoles: readonly SelectedSkillRole[];
-  readonly directive: string;
-  readonly gapCount: number;
-  readonly candidateCapabilityIds: readonly string[];
-  readonly candidateSkillIds: readonly string[];
-} | undefined {
-  if (!task.capabilityRecovery || !proposal) return undefined;
-  const currentCapabilities = planningCapabilitiesForTask(task);
-  const evidenceGaps = resolveCapabilityGaps({
-    proposal,
-    currentSkills: task.availableSkills,
-    currentCapabilities,
-    catalog: task.capabilityRecovery,
-  });
-  const turnResolution = canonicalTurnResolution(task);
-  const sourceGroundingGap = sourceGroundingRequired && turnResolution?.evidenceDemand !== undefined
-    && turnResolution.evidenceDemand !== "none"
-    ? resolveSourceGroundingGap({
-      catalog: task.capabilityRecovery,
-      evidenceDemand: turnResolution.evidenceDemand,
-      proposal,
-      currentSkills: task.availableSkills,
-      currentCapabilities,
-    })
-    : undefined;
-  const gaps = [...evidenceGaps, ...(sourceGroundingGap === undefined ? [] : [sourceGroundingGap])];
-  if (gaps.length === 0 || gaps.some((gap) => gap.candidates.length === 0)) return undefined;
-  const candidateCapabilityIds = [...new Set(gaps.flatMap((gap) => gap.candidates.map((candidate) => candidate.capabilityId)))].sort();
-  const candidateSkillIds = [...new Set(gaps.flatMap((gap) => gap.candidates.flatMap((candidate) => candidate.requiredSkillIds)))].sort();
-  const recoverySkills = task.capabilityRecovery.availableSkills.filter((skill) => candidateSkillIds.includes(skill.id));
-  const availableSkills = uniqueSkills([...task.availableSkills, ...recoverySkills]);
-  const existingCapabilityIds = new Set(currentCapabilities.map((capability) => capability.id));
-  const availableCapabilities = [
-    ...currentCapabilities,
-    ...task.capabilityRecovery.availableCapabilities.filter((capability) =>
-      candidateCapabilityIds.includes(capability.id) && !existingCapabilityIds.has(capability.id)),
-  ];
-  const selectedSkillRoles = uniqueSkillRoles([
-    ...(task.selectedSkillRoles ?? selectInitialSkillRoles(task.availableSkills, planningTaskProfile(task))),
-    ...recoverySkills.flatMap((skill) => skill.agentLoop?.roles.includes("source_provider") === true ? [{
-      skillId: skill.id,
-      role: "source_provider" as const,
-      reason: "Candidate evidence producer discovered from the authorized capability catalog.",
-    }] : []),
-  ]);
-  return {
-    task: { ...task, availableSkills, availableCapabilities },
-    selectedSkillRoles,
-    directive: capabilityRecoveryDirective(gaps, proposal, currentCapabilities),
-    gapCount: gaps.length,
-    candidateCapabilityIds,
-    candidateSkillIds,
-  };
-}
-
-function capabilityRecoveryDirective(
-  gaps: ReturnType<typeof resolveCapabilityGaps>,
-  proposal: PlanProposal,
-  capabilities: readonly PlanningCapability[],
-): string {
-  const capabilityById = new Map(capabilities.map((capability) => [capability.id, capability]));
-  const repairSteps = gaps.map((gap) => {
-    const step = proposal.steps.find((candidate) => candidate.id === gap.stepId);
-    const requiredKinds = step?.evidenceContract?.requiredKinds ?? [];
-    const preserveCapabilityIds = (step?.requiredCapabilities ?? []).filter((capabilityId) => {
-      const produced = capabilityById.get(capabilityId)?.produces ?? [];
-      return produced.some((kind) => requiredKinds.includes(kind));
-    });
-    return {
-      stepId: gap.stepId,
-      missingEvidenceKinds: gap.missingEvidenceKinds,
-      // These are additions for the named missing kinds. They are not a
-      // replacement for a producer that already satisfies another hard kind.
-      preserveCapabilityIds,
-      candidateAdditions: gap.candidates,
-    };
-  });
-  return [
-    "Runtime Admission found that the previous plan required evidence its bound capabilities could not produce.",
-    "The authorized capability catalog has now been expanded only with the eligible evidence-producer candidates below.",
-    "Revise the OutcomePlan for the same goal. For every repair step, retain every preserveCapabilityId and add an eligible candidateAddition that produces each missing evidence kind. Candidate additions are additive, never substitutes for an already-bound producer of a different required kind.",
-    "If the candidate consumes a durable workspace result while the current leaf acquires an external source, split those evidence boundaries and make the consuming leaf depend on the source leaf. Do not invent capabilities, add permissions, install tools, or keep an evidence requirement on a leaf that does not produce it.",
-    `Capability repair steps: ${JSON.stringify(repairSteps)}.`,
-  ].join("\n");
-}
-
-function uniqueSkills(skills: readonly TaskSpec["availableSkills"][number][]): TaskSpec["availableSkills"] {
-  return [...new Map(skills.map((skill) => [skill.id, skill])).values()];
-}
-
-function uniqueSkillRoles(roles: readonly SelectedSkillRole[]): readonly SelectedSkillRole[] {
-  return [...new Map(roles.map((role) => [role.skillId, role])).values()];
 }
 
 function shouldRetryPlannerEmptyResponse(
@@ -1169,8 +1021,8 @@ function capabilitiesForSelectedSourceProviders(
   const selectedSourceSkillIds = new Set(selectedSkillRoles
     .map((role) => role.skillId));
   const selectedSourceCapabilities = task.availableSkills
-    .filter((skill) => selectedSourceSkillIds.has(skill.id) && hasSkillSourceContract(skill.agentLoop))
-    .flatMap((skill) => skill.agentLoop!.sourceKinds.map((sourceKind) => skillSourceProviderCapabilityId(skill.id, sourceKind)));
+    .filter(skill => selectedSourceSkillIds.has(skill.id))
+    .flatMap(skill => planningCapabilitiesFromSkills([skill]).filter(operation => operation.sourceKinds.length > 0).map(operation => operation.id));
   if (selectedSourceCapabilities.length > 0) {
     const selectedIds = new Set(selectedSourceCapabilities);
     return capabilities.filter((capability) => selectedIds.has(capability.id));
@@ -1280,7 +1132,6 @@ function previewPlanningProposal(proposal: PlanProposal, task: TaskSpec): void {
     ...(task.sources === undefined ? {} : { availableUploadedSourceIds: task.sources.map((source) => source.id) }),
     ...(task.visibleDirectories === undefined ? {} : { availableVisibleDirectoryIds: task.visibleDirectories.map((directory) => directory.id) }),
     reusableResultEvidence: task.reusableResultEvidence,
-    priorRoundInputs: task.priorRoundResult?.resultRefs,
     resultBindings: runtimeResultBindingsForPlanningTask(task),
     availableResultRefs: task.availableResults?.map(card => card.result),
     ...(task.targetScopeIds !== undefined

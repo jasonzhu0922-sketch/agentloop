@@ -391,7 +391,7 @@ test("scoped reconciliation cannot interrupt a Run owned by another Runtime Host
   }
 });
 
-test("legacy waiting_recovery execution loss is migrated to an interruption instead of remaining user-actionable", async () => {
+test("a recovery wait does not itself prove execution loss; protocol retirement belongs to the Run owner", async () => {
   const database = new AppDatabase(":memory:");
   try {
     const owner = testOwner();
@@ -407,12 +407,11 @@ test("legacy waiting_recovery execution loss is migrated to an interruption inst
     });
 
     const interrupted = await actions.reconcileRunningRuns();
-    assert.equal(interrupted.length, 1);
-    assert.equal(interrupted[0]?.runId, runId);
-    assert.equal((await actions.list(runId))[0]?.state, "failed");
+    assert.equal(interrupted.length, 0);
+    assert.equal((await actions.list(runId))[0]?.state, "recovery_required");
     const state = await database.prepare("SELECT COUNT(*) AS count FROM run_recovery_states WHERE run_id = ?")
       .get(runId) as { count: number };
-    assert.equal(state.count, 0);
+    assert.equal(state.count, 1);
     assert.equal(action.kind, "recovery_review");
   } finally {
     await database.close();

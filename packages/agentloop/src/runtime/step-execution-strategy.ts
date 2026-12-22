@@ -102,7 +102,7 @@ export interface LoopStepFrame {
 const FILE_SUBMISSION_INSTRUCTIONS = {
   text: "Name these registered files in the answer. Their registration is complete; do not register unchanged files again to submit the result.",
   control: "Name these registered files in output. Their registration is complete; do not register unchanged files again to submit the result.",
-  deliveries: "Map targetIds to these registered artifactRefs in deliveries. Their registration is complete; do not register unchanged files again to submit the result.",
+  deliveries: "Runtime carries these registered versions into the candidate. Keep the existing bindings and omit their targets from deliveries.",
 } as const;
 
 const RESULT_SUBMISSION_INSTRUCTIONS = {

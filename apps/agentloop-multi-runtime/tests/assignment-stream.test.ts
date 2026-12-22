@@ -251,7 +251,7 @@ test("a later turn's live event repaints only its own assistant card", async () 
     render: () => { fullRenders += 1; },
     liveUpdates: { request() {}, flush() {} },
   });
-  vm.runInContext(source.slice(source.indexOf("function requestLiveAssistantUpdate("), source.indexOf("function render()")), context);
+  vm.runInContext(source.slice(source.indexOf("function requestLiveAssistantUpdate("), source.indexOf("function render(")), context);
 
   context.renderPendingLiveAssistantMessages();
 

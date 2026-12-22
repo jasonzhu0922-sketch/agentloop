@@ -53,11 +53,6 @@ export type SkillAgentLoopQaKind = typeof SKILL_AGENT_LOOP_QA_KIND_VALUES[number
 export type SkillAgentLoopExecutionProfile = typeof SKILL_AGENT_LOOP_EXECUTION_PROFILE_VALUES[number];
 export type SkillAgentLoopProducedEvidenceKind = typeof SKILL_AGENT_LOOP_PRODUCED_EVIDENCE_KIND_VALUES[number];
 
-/** Roles describe workflow participation; declared source/evidence is the interface. */
-export function hasSkillSourceContract(metadata: SkillAgentLoopMetadata | undefined): metadata is SkillAgentLoopMetadata & { readonly producesEvidenceKinds: readonly SkillAgentLoopProducedEvidenceKind[] } {
-  return metadata !== undefined && metadata.sourceKinds.length > 0 && (metadata.producesEvidenceKinds?.length ?? 0) > 0;
-}
-
 export interface SkillAgentLoopMetadata {
   readonly roles: readonly SkillAgentLoopRole[];
   readonly artifactKinds: readonly SkillAgentLoopArtifactKind[];
@@ -68,8 +63,6 @@ export interface SkillAgentLoopMetadata {
   readonly semanticTags?: readonly string[];
   /** Representative task phrasings shown to semantic planning for low-confidence recall. */
   readonly intentExamples?: readonly string[];
-  /** Evidence emitted by this Skill's source-reading execution interface. */
-  readonly producesEvidenceKinds?: readonly SkillAgentLoopProducedEvidenceKind[];
   /** Package names bound with this Skill before Plan admission. */
   readonly requiredSkillNames?: readonly string[];
   /** Operation capability dependencies of this selected method. Registration
@@ -112,11 +105,6 @@ export const SKILL_AGENT_LOOP_METADATA_FIELDS = {
   intentExamples: {
     required: false,
     type: "list",
-  },
-  producesEvidenceKinds: {
-    required: false,
-    type: "list",
-    values: SKILL_AGENT_LOOP_PRODUCED_EVIDENCE_KIND_VALUES,
   },
   requiredSkillNames: {
     required: false,

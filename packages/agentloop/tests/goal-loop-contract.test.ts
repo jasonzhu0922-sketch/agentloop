@@ -1,7 +1,7 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testPlanner } from "./fixtures/in-memory-decisions.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import { registeredTestTools } from "./registered-runtime-tools.ts";
 import { readLoopStepFrame } from "./fixtures/prompt-context.ts";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -39,7 +39,7 @@ test("planning failure waits and resumes the same Run after reopening the databa
     return { content: "The completed result.", finishReason: "stop" as const, toolCalls: [] };
   } };
   const base = singleStepTestPlanner();
-  const createService = () => withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, workspaceRoot: directory, skills: new SkillService(database),
+  const createService = () => withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, workspaceRoot: directory, skills: new SkillService(database),
     memory: { name: "recovery-memory", commitExplicit: async () => { memoryCommits += 1; return { kind: "not_applicable" }; },
       recall: async () => undefined, enqueueSettlement: async () => ({ kind: "enqueued", settlementJobId: "test", enqueuedAt: 1 }) },
     modelFactory: () => model, assessorFactory: () => approvingTestAssessor(),
@@ -119,7 +119,7 @@ test("a safe model stream interrupted after emission enters recovery_required", 
     },
   };
   try {
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
       database,
       skills: new SkillService(database),
       modelFactory: () => model,
@@ -183,7 +183,7 @@ test("safe model stream recovery resumes the interrupted Step from committed evi
     },
   };
   try {
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
       database,
       skills: new SkillService(database),
       modelFactory: () => model,
@@ -226,7 +226,7 @@ test("two delivery targets execute in separate Rounds and final Result aggregate
       if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls" as const, toolCalls: [{
         id: "resolve-two-targets", name: "resolve_conversation_turn", arguments: {
           mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
-          taskIntent: { operation: "analysis", deliverables: [], conversationOutputs: ["交付 A", "交付 B"] },
+          taskIntent: { operation: "analysis", fileRequests: [], conversationOutputs: ["交付 A", "交付 B"] },
           evidenceStrategy: "none", userConstraints: [],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         },
@@ -234,7 +234,7 @@ test("two delivery targets execute in separate Rounds and final Result aggregate
       executionCalls += 1;
       return { content: `deliverable-${executionCalls}`, finishReason: "stop" as const, toolCalls: [] };
     } };
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), modelFactory: () => model,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), modelFactory: () => model,
       assessorFactory: () => approvingTestAssessor(), compiledPlan: () => ({ plan: async (task, _signal, emit) => {
         planningCalls += 1;
         await emit?.({ type: "planning.started", data: { maxPlanningTurns: 1 } });
@@ -304,7 +304,7 @@ test("next-Round planning failure waits and resumes the same Run", async () => {
       if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls" as const, toolCalls: [{
         id: "resolve-two-targets", name: "resolve_conversation_turn", arguments: {
           mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
-          taskIntent: { operation: "analysis", deliverables: [], conversationOutputs: ["交付 A", "交付 B"] },
+          taskIntent: { operation: "analysis", fileRequests: [], conversationOutputs: ["交付 A", "交付 B"] },
           evidenceStrategy: "none", userConstraints: [],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         },
@@ -312,7 +312,7 @@ test("next-Round planning failure waits and resumes the same Run", async () => {
       executionCalls += 1;
       return { content: `deliverable-${executionCalls}`, finishReason: "stop" as const, toolCalls: [] };
     } };
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), modelFactory: () => model,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), modelFactory: () => model,
       assessorFactory: () => approvingTestAssessor(), compiledPlan: () => ({ plan: async (task, _signal, emit) => {
         planningCalls += 1;
         await emit?.({ type: "planning.started", data: { maxPlanningTurns: 1 } });
@@ -369,14 +369,14 @@ test("intent clarification resumes the original Run without changing its frozen 
         assert.match(request.runtimeContext?.content ?? "", /2026-11-05T00:00:00/);
         return { content: "", finishReason: "tool_calls" as const, toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
           mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
-          taskIntent: { deliverables: [], operation: "answer" },
+          taskIntent: { fileRequests: [], operation: "answer" },
           evidenceStrategy: "none", userConstraints: [],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         } }] };
       }
       return { content: "Completed answer.", finishReason: "stop" as const, toolCalls: [] };
     } };
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), modelFactory: () => model,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), modelFactory: () => model,
       clock: () => clockValue, timeZone: "UTC", compiledPlan: () => singleStepTestPlanner(), assessorFactory: () => approvingTestAssessor() });
     const run = await runs.executeConversation("owner", goal);
     const request = await runs.currentHumanLoop("owner", run.id);
@@ -401,7 +401,7 @@ test("an interrupted claimed planning recovery resumes after reconciliation", as
   let planningCalls = 0;
   const model = { limits: TEST_MODEL_LIMITS, complete: async () => ({ content: "Recovered.", finishReason: "stop" as const, toolCalls: [] }) };
   const base = singleStepTestPlanner();
-  const createService = () => withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, workspaceRoot: directory, skills: new SkillService(database),
+  const createService = () => withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, workspaceRoot: directory, skills: new SkillService(database),
     modelFactory: () => model, assessorFactory: () => approvingTestAssessor(),
     compiledPlan: () => ({ plan: async (task, _signal, emit) => {
       planningCalls += 1;
@@ -442,7 +442,7 @@ test("cancellation during planning recovery cannot admit a late Plan", async () 
   try {
     const model = { limits: TEST_MODEL_LIMITS, complete: async () => ({ content: "done", finishReason: "stop" as const, toolCalls: [] }) };
     const base = singleStepTestPlanner();
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), modelFactory: () => model,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), modelFactory: () => model,
       compiledPlan: () => ({ plan: async (task, _signal, emit) => {
         await emit?.({ type: "planning.started", data: { maxPlanningTurns: 1 } });
         await emit?.({ type: "planning.turn.started", data: { turn: 1 } });
@@ -473,7 +473,7 @@ for (const mode of ["unrelated-update", "selected-update", "revoked", "added", "
   const { createHash } = await import("node:crypto");
   const createService = () => {
     const skills = new SkillService(database, { selectVisibleSkills: async ({ skills }) => revoked ? skills.filter(skill => skill.id !== selectedId) : skills });
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills, workspaceRoot: directory, maxSteps: 3,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills, workspaceRoot: directory, maxSteps: 3,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         executions++;
         if (!request.messages.some(message => message.role === "tool" && message.name === "load_skill")) return {
@@ -577,7 +577,7 @@ test("a truncated initial Plan stops before execution with durable diagnostics a
     const model = { limits: TEST_MODEL_LIMITS, complete: async () => {
       calls++; return { content: "private model response", finishReason: "length" as const, toolCalls: [] };
     } };
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), modelFactory: () => model,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), modelFactory: () => model,
       compiledPlan: () => new GraphDecisionRuntime(testPlanner, model, { maxPlanningTurns: 1 }) });
     let runId = "";
     await assert.rejects(runs.execute("owner", "Create a Markdown report."), error => {
@@ -622,7 +622,7 @@ test("a canonical synthesis gap allows a corrected answer from unchanged observa
   const database = new AppDatabase(":memory:");
   let turns = 0;
   try {
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), tools: [],
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), tools: [],
       compiledPlan: singleStepTestPlanner,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
         turns += 1;
@@ -713,7 +713,7 @@ test("an invalid Recovery response commits a stopped Outcome and retains the ope
   const database = new AppDatabase(":memory:");
   let reports = 0;
   try {
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), compiledPlan: singleStepTestPlanner, tools: [],
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), compiledPlan: singleStepTestPlanner, tools: [],
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
         if ((request.runtimeContext?.content ?? "").includes("<runtime_failure_report>")) {
           reports += 1;
@@ -742,7 +742,7 @@ test("an invalid Recovery response commits a stopped Outcome and retains the ope
 test("assessment profile schema upgrade preserves complete historical observations and indexes", async () => {
   const database = new AppDatabase(":memory:");
   try {
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), tools: [], compiledPlan: singleStepTestPlanner,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), tools: [], compiledPlan: singleStepTestPlanner,
       assessorFactory: approvingTestAssessor,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => ({ content: "Complete comparison", finishReason: "stop", toolCalls: [] }) }),
     });
@@ -814,7 +814,7 @@ test("a file receipt cannot bypass the application check for required HTML conte
   let writes = 0;
   const base = singleStepTestPlanner();
   try {
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), workspaceRoot,
       compiledPlan: () => ({ plan: async (task) => {
         assert.equal(task.canonicalState.intent.understanding.evidence.need, "none", "comparing supplied numbers must not create an external-source obligation");
         const proposal = await base.plan(task);
@@ -838,7 +838,7 @@ test("a file receipt cannot bypass the application check for required HTML conte
         if (request.tools[0]?.name === "resolve_conversation_turn") return { content: "", finishReason: "tool_calls", toolCalls: [{
           id: "resolve-report", name: "resolve_conversation_turn", arguments: {
             mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: "比较 80 与 60，生成一个 HTML 文件，内容写出差值。",
-            taskIntent: { deliverables: [{ targetId: "report", purpose: "The report must state the difference", kind: "html", format: "html" }] },
+            taskIntent: { fileRequests: [{ targetId: "report", purpose: "The report must state the difference", requestQuote: "比较 80 与 60，生成一个 HTML 文件，内容写出差值。", kind: "html", format: "html" }] },
             evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
           },
         }] };
@@ -914,7 +914,7 @@ for (const changedPackage of ["unrelated", "selected"] as const) test(`planning 
     await writeFile(join(catalog, name, "SKILL.md"), body(name, "ORIGINAL_PACKAGE_BODY"));
   }
   let database = new AppDatabase(filename), calls = 0;
-  const createService = () => withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, workspaceRoot: join(directory, "workspace"), maxSteps: 3,
+  const createService = () => withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, workspaceRoot: join(directory, "workspace"), maxSteps: 3,
     skills: new SkillService(database, { skillDirectory: catalog, packageStoreRoot: store }),
     compiledPlan: () => ({ plan: async (task, _signal, emit) => {
       calls++; await emit?.({ type: "planning.started", data: { maxPlanningTurns: 1 } });

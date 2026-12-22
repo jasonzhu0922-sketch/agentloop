@@ -1,6 +1,6 @@
 import { testPlanner } from "./fixtures/in-memory-decisions.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import { registeredTestTools } from "./registered-runtime-tools.ts";
 import { planningCapabilitiesFromTools } from "../src/planning/step-execution-binding.ts";
 import assert from "node:assert/strict";
@@ -44,8 +44,8 @@ for (const valueType of ["date", "date_range"]) test("required time uses a durab
       if (calls === 2) {
         assert.match(request.runtimeContext!.content, /2027-01-15/);
         if (valueType === "date_range") assert.match(request.runtimeContext!.content, /2027-01-16/);
-        return call("resolve_conversation_turn", { mode: "reply", effectiveGoal: "写出行程日期", taskIntent: { deliverables: [] },
-          userConstraints: ["使用用户已确认的行程日期"] });
+        return call("resolve_conversation_turn", { mode: "reply", effectiveGoal: "写出行程日期", taskIntent: { fileRequests: [] },
+          userConstraints: [{ op: "add", id: "u1" }] });
       }
       return { content: valueType === "date" ? "2027-01-15" : "2027-01-15 至 2027-01-16", finishReason: "stop", toolCalls: [] };
     } }) });
@@ -97,9 +97,9 @@ test("accepted HIL literals ground resumed intent without promoting file referen
         assert.ok(request.runtimeContext!.content.includes('2026年11月'));
         return call('resolve_conversation_turn', { mode: 'reply', relation: 'new_goal', inputs: [],
           effectiveGoal: '按2026年11月的范围说明概念，保留用户指定范围。', evidenceStrategy: 'none',
-          userConstraints: ['范围是2026年11月'],
+          userConstraints: [{ op: "add", id: "u2" }],
           memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
-          taskIntent: { deliverables: [], operation: 'answer' } });
+          taskIntent: { fileRequests: [], operation: 'answer' } });
       }
       return { content: '这次概念说明适用用户指定的2026年11月范围。', finishReason: 'stop', toolCalls: [] };
     } }) });
@@ -249,7 +249,7 @@ for (const phase of ["intent", "plan"] as const) test(`required user objects dis
       }
       return call("resolve_conversation_turn", {
       mode: "execute", relation: "new_goal", inputs: sourceIds.map(id => ({ id, editTargets: ["combined"] })), effectiveGoal: "Combine the two specified documents into one text file.",
-      taskIntent: { deliverables: [{ targetId: "combined", purpose: "Combine the two input documents into one text file", action: "transform", kind: "document", format: null }] },
+      taskIntent: { fileRequests: [{ targetId: "combined", purpose: "Combine the two input documents into one text file", requestQuote: "Combine the two input documents into one text file.", action: "transform", kind: "document", format: null }] },
       evidenceStrategy: "source_grounded", userConstraints: [], requiredCapabilityReferences: [], memoryAction: "none", memoryIntents: [],
     });
     }
@@ -286,7 +286,7 @@ for (const phase of ["intent", "plan"] as const) test(`required user objects dis
     return call("submit_step_candidate", { output: "Both documents were combined into combined.txt.",
       deliveries: [{ targetId: "combined", artifactRefs: [artifactRef] }] });
   } };
-  const create = () => new RunService({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY, planner: { ...testPlanner, descriptor: { ...testPlanner.descriptor, purposes: ["work_graph"] } } }, database, skills: new SkillService(catalogue), workspaceRoot: root,
+  const create = () => new RunService({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY, planner: { ...testPlanner, descriptor: { ...testPlanner.descriptor, purposes: ["work_graph"] } } }, database, skills: new SkillService(catalogue), workspaceRoot: root,
     artifactArchiveStore: new FileRuntimeArchiveStore(join(root, "archives")), assessmentMode: "advisory", stepCandidateControl: true,
     modelFactory: () => model,  assessorFactory: approvingTestAssessor, });
   let runs = create();

@@ -143,7 +143,7 @@ test("Planner repairs an uploaded table capability mistakenly bound as a Skill a
     availableCapabilities, availableSkills: [], sources: [source] };
   const remaining = { schema: "agentloop.planDraft/v2", leaves: [{key:"compare", objective:goal, targetIds:["answer"],
     execution:{kind:"conversation"}, inputs:[{kind:"result",id:result.resultId}]}] } as const;
-  assert.throws(() => compilePlanDraft(remaining as any, taskBasis), /fact_then_produce|topology/);
+  assert.equal(compilePlanDraft(remaining as any, taskBasis).steps.length, 1, "input acquisition and delivery need no mandatory extra topology");
   const recompiled = compilePlanDraft(remaining as any, {...taskBasis,planningPurpose:"replan"});
   assert.equal(recompiled.steps.length, 1);
   assert.equal(recompiled.shape, "recovery_patch");
@@ -301,8 +301,9 @@ test("a planner retry confirmation does not invalidate the saved planning checkp
 async function customSkill(name: string): Promise<PrivateSkill> {
   // Kernel selection coverage uses declared metadata, independent of retired application packages.
   return { id: `discovered:${name}`, name, description: name === "data-analysis" ? "Query regional sales" : "Query human resources",
+    executionEntrypoints: [{ schemaVersion: "agentloop.skillExecutors/v2", id: "source", description: "Fixture acquisition operation", command: "node", script: "read.mjs", actions: [{ id: "read", description: "Read the fixture source", inputs: [], args: ["read"], result: "Source evidence", effect: "read", replayPolicy: "safe", sourceKinds: ["database"], producesEvidenceKinds: ["source_summary", "record_counts"] }] }],
     agentLoop: { roles: ["primary_builder", "source_provider"], artifactKinds: ["none"], sourceKinds: ["database"],
-      qaKinds: [], executionProfiles: ["local_script"], producesEvidenceKinds: ["source_summary", "record_counts"] } } as PrivateSkill;
+      qaKinds: [], executionProfiles: ["local_script"],  } } as PrivateSkill;
 }
 
 test("a declared analysis workflow owns its source acquisition and passes first-turn Planner and final Admission without an HR source", async () => {
@@ -335,12 +336,13 @@ test("a declared analysis workflow owns its source acquisition and passes first-
     limits: { contextWindowTokens: 40000, maxOutputTokens: 4096 },
     async complete(request) {
       calls += 1;
-      assert.match(request.runtimeContext?.content ?? "", /skill_source_provider.database.discovered:data-analysis/);
+      assert.match(request.runtimeContext?.content ?? "", /skill_operation:discovered%3Adata-analysis:source:read/);
       assert.doesNotMatch(request.runtimeContext?.content ?? "", /hr-report-data/);
       return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "regional-sales", name: "submit_outcome_plan", arguments: {
         schema: "agentloop.planDraft/v2", leaves: [
           { key: "acquire", objective: "Acquire the selected records.", role: "fact_acquisition", targetIds: [],
-            execution: { kind: "skills", bindings: [{ skillId: analysis.id, role: "primary_builder", reason: "Owns source acquisition." }] } },
+            execution: { kind: "skills", bindings: [{ skillId: analysis.id, role: "primary_builder", reason: "Owns source acquisition." }],
+              additionalCapabilityIds: planningCapabilitiesFromSkills([analysis]).map(operation => operation.id) } },
           { key: "answer", objective: goal, role: "deliver", dependsOn: ["acquire"], targetIds: ["answer"], execution: { kind: "conversation" } },
         ],
       } }] };
@@ -380,8 +382,9 @@ test("ordinary relevance does not force an independent HR provider beside a sele
 
 const recoveryOwner = {
   id: "discovered:regional-sales", name: "regional-sales", description: "Query regional sales",
-  agentLoop: { roles: ["primary_builder", "source_provider"], artifactKinds: ["none"], sourceKinds: ["database"],
-    qaKinds: [], executionProfiles: ["local_script"], producesEvidenceKinds: ["source_summary", "record_counts"] },
+  executionEntrypoints: [{ schemaVersion: "agentloop.skillExecutors/v2", id: "source", description: "Fixture acquisition operation", command: "node", script: "read.mjs", actions: [{ id: "read", description: "Read the fixture source", inputs: [], args: ["read"], result: "Source evidence", effect: "read", replayPolicy: "safe", sourceKinds: ["database"], producesEvidenceKinds: ["source_summary", "record_counts"] }] }],
+    agentLoop: { roles: ["primary_builder", "source_provider"], artifactKinds: ["none"], sourceKinds: ["database"],
+    qaKinds: [], executionProfiles: ["local_script"],  },
 } as PrivateSkill;
 const otherDatabase = {
   ...recoveryOwner, id: "discovered:unrelated-records", name: "unrelated-records",

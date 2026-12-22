@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import { parseResolverTimeRequirements } from "../src/runtime/resolver-time-requirements.ts";
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -18,9 +18,9 @@ import { approvingTestAssessor, singleStepTestPlanner, TEST_MODEL_LIMITS } from 
 const clock = createRuntimeClock(Date.parse('2026-12-15T14:13:37.885Z'), 'Asia/Shanghai');
 const input = 'Show the amounts by category for the last year.';
 const scope = { expression: 'the last year', window: { kind: 'rolling', unit: 'year', count: 1, end: 'day_start' } };
-const rejected = { effectiveGoal: input, userConstraints: ['Keep the selected categories'], temporalScope: { expression: '2025-12-15', basis: 'user_explicit', periodShape: 'range', timeZone: clock.timeZone } };
+const rejected = { effectiveGoal: input, userConstraints: [{ op: 'add', id: 'u1' }], temporalScope: { expression: '2025-12-15', basis: 'user_explicit', periodShape: 'range', timeZone: clock.timeZone } };
 test('a malformed time decision is repaired atomically and survives reopening', () => {
-  const candidate = { effectiveGoal: input, userConstraints: ['Keep the selected categories'],
+  const candidate = { effectiveGoal: input, userConstraints: [{ op: 'add', id: 'u1' }],
     timeRequirements: [{ kind: 'invalid', expression: '2025-12-15' }] };
   const parsed = parseResolverTimeRequirements(candidate.timeRequirements, clock);
   const draft = { revision: 7, basis: 'same-authority', candidate, diagnostics: parsed.diagnostics };
@@ -77,7 +77,7 @@ for (const inject of [false, true]) test('RunService reaches Planner with one fi
   const db = new AppDatabase(':memory:'), root = await mkdtemp(join(tmpdir(), 'time-quote-'));
   t.after(async () => { await db.close(); await rm(root, { recursive: true, force: true }); });
   let calls = 0, planned = 0;
-  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
     database: db, skills: new SkillService(db), workspaceRoot: root, timeZone: clock.timeZone, clock: () => Date.parse(clock.anchorDateTimeIso),
     compiledPlan: () => ({ plan: async task => {
       planned++;
@@ -90,7 +90,7 @@ for (const inject of [false, true]) test('RunService reaches Planner with one fi
       calls++;
       if (calls === 1) return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'intent', name: 'resolve_conversation_turn', arguments: {
         mode: 'execute', relation: 'new_goal', inputs: [], effectiveGoal: input,
-        taskIntent: { deliverables: [], operation: 'analysis' },
+        taskIntent: { fileRequests: [], operation: 'analysis' },
         evidenceStrategy: 'none', userConstraints: [], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
         timeRequirements: [{ kind: inject ? 'invalid' : 'interval', ...scope }],
       } }] };

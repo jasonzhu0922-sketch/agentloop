@@ -12,6 +12,6 @@ export const operationScopes = {
   items: { type: "object", additionalProperties: false, required: ["kind", "quote"],
     properties: {
       kind: { type: "string", oneOf: coverageKinds.map(kind => ({ enum: [kind], description: coverage[kind] })) },
-      quote: { type: "string", minLength: 1, maxLength: 256, description: "Exact clause from the current request or accepted answer requiring this operation." },
+      quote: { type: "string", minLength: 1, maxLength: 256, description: "Exact user clause requiring this operation on this upload." },
     } },
 };

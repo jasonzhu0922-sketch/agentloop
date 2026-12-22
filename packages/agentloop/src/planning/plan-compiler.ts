@@ -5,14 +5,14 @@ import { parseHostExecutionContexts } from "./execution-context.ts";
 import { expandPlanDraft, type PlanDraftV2Input } from "./plan-draft.ts";
 import { planDiagnostic } from "./plan-diagnostics.ts";
 import { AppError, badRequest } from "../shared/errors.ts";
-import { hasSelectedFile, selectedUploadIds, directoryBinding } from "./selected-inputs.ts";
+import { bindSingleConsumerInputs, hasSelectedFile, selectedUploadIds, directoryBinding } from "./selected-inputs.ts";
 import { conversationTaskMutatesArtifact } from "../runtime/conversation-task-intent.ts";
 import { requireRecord, requireString, requireStringArray } from "../shared/validation.ts";
 import { operationProfileCatalogForPlanning, operationProfilesForTaskUnderstanding } from "../runtime/operation-profiles.ts";
 import { taskEvidencePolicyForTaskUnderstanding, type TaskEvidencePolicy, type TaskIntentClassification } from "../runtime/task-intent.ts";
-import { buildTaskProfile, type PlanTopologyRequirement, type TaskProfile } from "../runtime/dynamic-prompt.ts";
+import { buildTaskProfile, type TaskProfile } from "../runtime/dynamic-prompt.ts";
 import type { PrivateSkill } from "../skills/skill-service.ts";
-import { hasSkillSourceContract } from "../skills/agentloop-metadata.ts";
+import { planningCapabilitiesFromSkills } from "./step-execution-binding.ts";
 import type { CaveatPolicy, ConversationTurnResolution, EvidenceContract, EvidenceKind, OutcomeLeafRole, OutcomePlanShape, PlanProposal, PlanStepProposal, PlanningCapability, TaskSpec, SuccessCriterion } from "./contracts.ts";
 import { bindRequiredSkillCompanions } from "./admission.ts";
 import { WORKSPACE_ARTIFACT_DELIVERY_FACTS, withWorkspaceArtifactDeliveryFacts } from "./artifact-delivery-contract.ts";
@@ -99,33 +99,9 @@ export function planningTaskProfile(task: TaskSpec): TaskProfile {
     && !priorArtifactTransformation
     ? "source_grounded"
     : taskIntent.sourceNeed;
-  const recovery = task.planningPurpose === "replan" || task.conversationWorkingSet?.failedBoundaries.length
-    || task.conversationWorkingSet?.activeGoal?.unfinished === true;
-  const dataAnalysisSourceTask = !priorArtifactTransformation
-    && operationProfileIds.has("data_analysis")
-    && (
-      taskHasVisibleDataSource(task)
-      || hasReadyInput(task)
-      || planningCapabilitiesForTask(task).some(capability => capability.sourceKinds.some(kind => kind === "database" || kind === "dataset"))
-      || (task.selectedSkillRoles ?? []).some(({ skillId }) => task.availableSkills.some(skill =>
-        skill.id === skillId && skill.agentLoop?.sourceKinds.some(kind => kind === "database" || kind === "dataset")
-      ))
-    );
-  const planShape = recovery
-    ? "recovery_patch"
-    : uploadedArtifactTransformation || priorArtifactTransformation
-      ? "single_leaf"
-      : dataAnalysisSourceTask
-        ? "fact_then_produce"
-        : "single_leaf";
-  const planTopology = requiredPlanTopologyForTask(
-    planShape,
-    taskIntent.deliverySurface,
-    dataAnalysisSourceTask,
-  );
   return buildTaskProfile({
     phase: "planning",
-    intent: recovery ? "recover" : "execute",
+    intent: task.planningPurpose === "replan" ? "recover" : "execute",
     operations: operationProfiles,
     practices: canonicalTaskUnderstanding(task).practiceProfiles,
     evidenceProfile: sourceNeed === "none"
@@ -134,45 +110,14 @@ export function planningTaskProfile(task: TaskSpec): TaskProfile {
         ? "risk_sensitive"
         : sourceNeed,
     riskProfile: inferRiskProfile(task.availableToolNames),
-    planShape,
-    ...(planTopology === undefined ? {} : { planTopology }),
     artifactKind,
     artifactAction: taskIntent.artifactAction,
     sourceNeed,
     researchPolicy: operationProfileIds.has("web_research") ? taskIntent.researchPolicy : undefined,
     deliverySurface: taskIntent.deliverySurface,
-    skillBound: task.availableSkills.length > 0,
+    skillBound: (task.explicitlyRequiredSkillIds?.length ?? 0) > 0,
     responseOnly: task.responseOnly === true,
   });
-}
-
-/** Derives typed structural obligations from resolved task semantics. */
-function requiredPlanTopologyForTask(
-  planShape: TaskProfile["planShape"],
-  deliverySurface: TaskProfile["deliverySurface"],
-  dataAnalysisSourceTask: boolean,
-): PlanTopologyRequirement | undefined {
-  if (
-    !dataAnalysisSourceTask
-    || planShape !== "fact_then_produce"
-    || deliverySurface !== "conversation"
-  ) return undefined;
-  return {
-    schema: "agentloop.planTopology/v1",
-    shape: "fact_then_produce",
-    requiredLeafRoles: ["fact_acquisition", "deliver"],
-    requiredDependencies: [{ predecessorRole: "fact_acquisition", successorRole: "deliver" }],
-  };
-}
-
-function taskHasVisibleDataSource(task: TaskSpec): boolean {
-  return (task.visibleDirectories?.length ?? 0) > 0
-    && task.availableToolNames.some((name) =>
-      name === "visible_index_directory"
-      || name === "visible_extract_tables"
-      || name === "visible_read_files"
-      || name === "visible_find_files"
-    );
 }
 
 /** User-selected uploads are input facts. Their names and encodings do not
@@ -250,7 +195,7 @@ export function directDeliveryMethods(task: TaskSpec) {
   const candidates = new Set(task.selectedSkillRoles?.filter(selection =>
     selection.role === "primary_builder" || selection.role === "source_provider").map(selection => selection.skillId)
     ?? task.availableSkills.map(skill => skill.id));
-  if (task.availableSkills.some(skill => candidates.has(skill.id) && hasSkillSourceContract(skill.agentLoop))) return methods;
+  if (task.availableSkills.some(skill => candidates.has(skill.id) && planningCapabilitiesFromSkills([skill]).some(operation => operation.sourceKinds.length > 0))) return methods;
   // Missing legacy method requirements are unknown. Only offer the shorthand
   // when the resolver has settled the active input and required-method choices.
   if (turn?.requiredCapabilityReferences?.length !== 0 || turn.mode === "clarify" || hasSelectedFile(turn) || selectedTurnResults(turn).length || turn.scopeChanges?.length
@@ -318,7 +263,6 @@ function assertInitialOutcomePlanShape(proposal: PlanProposal, task: TaskSpec): 
     }
     return;
   }
-  if (scope === undefined) assertRequiredPlanTopology(proposal, planningTaskProfile(task).planTopology);
   const turn = task.canonicalState.intent.turnResolution;
   const priorResultMaterialization = conversationResultInputs(task).length > 0
     && !turn?.scopeChanges?.length && !selectedUploadIds(turn)?.length
@@ -331,18 +275,16 @@ function assertInitialOutcomePlanShape(proposal: PlanProposal, task: TaskSpec): 
       422, { reason: "bound_result_reacquisition" },
     );
   }
-  if (
-    taskIntent.deliverySurface === "workspace_artifact"
-    && (scope === undefined || scope.targetIds.some(id => task.canonicalState.targets[id]?.surface === "workspace_artifact"))
-    && proposal.steps.every((step) => !stepCanProduceObservableArtifact(step))
-  ) {
-    throw new AppError(
-      "PLANNING_ERROR",
-      "OutcomePlan turns a requested workspace artifact into a text-only delivery; include an artifact-producing leaf with observable artifact evidence",
-      422,
-      { artifactKind: taskIntent.artifactKind, deliverySurface: taskIntent.deliverySurface },
-    );
-  }
+  const fileTargets = Object.values(task.canonicalState.targets).filter(target => target.surface === "workspace_artifact"
+    && target.status !== "accepted" && (!task.targetScopeIds || task.targetScopeIds.includes(target.targetId))
+    && (!scope || scope.targetIds.includes(target.targetId)));
+  const missingArtifactOwners = fileTargets.filter(target => !proposal.steps.some(step => step.targetIds?.includes(target.targetId)
+    && stepCanProduceObservableArtifact(step)));
+  const directArtifactMissing = !Object.keys(task.canonicalState.targets).length && taskIntent.deliverySurface === "workspace_artifact"
+    && proposal.steps.every(step => !stepCanProduceObservableArtifact(step));
+  if (missingArtifactOwners.length || directArtifactMissing) throw new AppError("PLANNING_ERROR",
+    "OutcomePlan turns a requested workspace artifact into a text-only delivery; include an artifact-producing owner for each outstanding file target: " + missingArtifactOwners.map(target => target.targetId).join(", "),
+    422, { targetIds: fileTargets.map(target => target.targetId) });
   const uploadedArtifactTransformation = isUploadedArtifactTransformationTask(task, taskIntent);
   if (uploadedArtifactTransformation || transformsSelectedFile(task)) {
     const primaryBuilderSkillIds = nativePrimaryBuilderSkillIds(task, taskIntent.artifactKind);
@@ -404,49 +346,7 @@ function assertInitialOutcomePlanShape(proposal: PlanProposal, task: TaskSpec): 
   }
 }
 
-/** Validates server-owned role/dependency shape without inspecting domain content. */
-function assertRequiredPlanTopology(
-  proposal: PlanProposal,
-  topology: PlanTopologyRequirement | undefined,
-): void {
-  if (topology === undefined) return;
-  const missingRoles = topology.requiredLeafRoles.filter((role) => !proposal.steps.some((step) => step.role === role));
-  const missingDependencies = topology.requiredDependencies.filter(({ predecessorRole, successorRole }) => {
-    const predecessors = proposal.steps.filter((step) => step.role === predecessorRole);
-    const successors = proposal.steps.filter((step) => step.role === successorRole);
-    return !successors.some((successor) => predecessors.some((predecessor) =>
-      stepDependsOn(successor, predecessor.id, proposal.steps),
-    ));
-  });
-  if (proposal.shape === topology.shape && missingRoles.length === 0 && missingDependencies.length === 0) return;
-  throw new AppError(
-    "PLANNING_ERROR",
-    `OutcomePlan violates required plan topology: ${JSON.stringify({
-      receivedShape: proposal.shape,
-      missingRoles,
-      missingDependencies,
-      required: topology,
-    })}`,
-    422,
-    { planningTopology: { receivedShape: proposal.shape, missingRoles, missingDependencies, required: topology } },
-  );
-}
 
-function stepDependsOn(
-  step: PlanStepProposal,
-  ancestorId: string,
-  allSteps: readonly PlanStepProposal[],
-  seen = new Set<string>(),
-): boolean {
-  if (step.dependencies.includes(ancestorId)) return true;
-  for (const dependencyId of step.dependencies) {
-    if (seen.has(dependencyId)) continue;
-    seen.add(dependencyId);
-    const dependency = allSteps.find((candidate) => candidate.id === dependencyId);
-    if (dependency !== undefined && stepDependsOn(dependency, ancestorId, allSteps, seen)) return true;
-  }
-  return false;
-}
 
 function stepCanProduceObservableArtifact(step: PlanStepProposal): boolean {
   // An omitted contract is still allowed for legacy/custom planners; Runtime
@@ -475,28 +375,35 @@ function stepCanProduceObservableArtifact(step: PlanStepProposal): boolean {
 
 function normalizeOutcomePlanProposal(proposal: PlanProposal, task: TaskSpec): PlanProposal {
   const taskProfile = planningTaskProfile(task);
-  const terminalStepIds = terminalLeafStepIds(proposal.steps);
-  const oneLeaf = proposal.steps.filter(step => (step.kind ?? "leaf") === "leaf").length === 1;
+  const deliveryStepIds = new Set(proposal.steps.filter(step => (step.targetIds ?? []).some(id => task.canonicalState.targets[id])
+    || !Object.keys(task.canonicalState.targets).length && step.role !== "fact_acquisition").map(step => step.id));
+  if (!task.planningPurpose) proposal = bindSingleConsumerInputs(proposal, canonicalTurnResolution(task), task.priorRoundResult);
   const normalizedSteps: PlanStepProposal[] = proposal.steps.map((step) => {
-    const sourceMaterializationNormalized = normalizeUploadedSourceTransformationStep(
-      step, oneLeaf,
-      terminalStepIds,
-      taskProfile,
+    const owned = (step.targetIds ?? []).flatMap(id => task.canonicalState.targets[id] ? [task.canonicalState.targets[id]!] : []);
+    const files = owned.filter(target => target.surface === "workspace_artifact");
+    const scopeProfile: TaskProfile = !Object.keys(task.canonicalState.targets).length ? taskProfile : {
+      ...taskProfile, deliverySurface: owned.length ? files.length ? "workspace_artifact" : "conversation" : undefined,
+      artifactKind: files.length === 1 ? files[0]!.kind as TaskProfile["artifactKind"] : files.length ? "generic_file" : "none",
+      artifactAction: undefined,
+    };
+    const sourceMaterializationNormalized = normalizeUploadedSourceTransformInputs(
+      step,
+      deliveryStepIds,
+      scopeProfile,
       task,
     );
     const semanticEvidenceNormalized = normalizeModelEvidenceGates(sourceMaterializationNormalized, task);
-    const sourcePolicyNormalized = normalizeProgressiveSourceContract(semanticEvidenceNormalized, taskProfile, task);
+    const sourcePolicyNormalized = normalizeProgressiveSourceContract(semanticEvidenceNormalized, scopeProfile, task);
     if (proposal.roundScope?.kind === "prerequisite" || proposal.roundScope?.kind === "exploration") {
-      return normalizeResultSuccessCriteria(sourcePolicyNormalized, task, taskProfile);
+      return normalizeResultSuccessCriteria(sourcePolicyNormalized, task, scopeProfile);
     }
-    const deliveryNormalized = normalizeConversationOnlyTerminalStep(sourcePolicyNormalized, terminalStepIds, taskProfile, task);
-    const artifactNormalized = normalizeWorkspaceArtifactTerminalStep(deliveryNormalized, terminalStepIds, taskProfile);
-    return normalizeResultSuccessCriteria(artifactNormalized, task, taskProfile);
+    const deliveryNormalized = normalizeOwnedConversationDelivery(sourcePolicyNormalized, deliveryStepIds, scopeProfile, task);
+    const artifactNormalized = normalizeOwnedArtifactDelivery(deliveryNormalized, deliveryStepIds, scopeProfile);
+    return normalizeResultSuccessCriteria(artifactNormalized, task, scopeProfile);
   });
   return {
     ...proposal,
     steps: normalizedSteps
-      .map((step) => normalizeSkillIdentityResourceBindings(step, task))
       .map((step) => normalizeInheritedToolSourceConstraints(step, normalizedSteps, task))
       .map((step) => normalizeBoundResultToolSourceConstraints(step, task)),
   };
@@ -514,8 +421,7 @@ function normalizeResultSuccessCriteria(
 ): PlanStepProposal {
   const coreCriteria = step.successCriteria
     .filter((criterion) => !isExecutionEvidenceKind(criterion.id))
-    .filter((criterion) => criterion.id !== "requested_goal")
-    .filter((criterion) => criterion.id.startsWith("result_requirement:") || !isUnrequestedOptionalEnhancementCriterion(criterion.description, canonicalUserInput(task)));
+    .filter((criterion) => criterion.id !== "requested_goal");
   const successCriteria = coreCriteria.length > 0
     ? coreCriteria
     : [{
@@ -538,7 +444,7 @@ function normalizeResultSuccessCriteria(
       basis: criterion.basis ?? goalCriterionBasis(task.canonicalState, step.targetIds ?? [],
         criterion.source === "task" ? "user_requirement" : "necessary_condition",
         `This leaf must produce a result that fulfills the original request: ${coreSuccessCriterionDescription(step, task)}`),
-      blocking: criterion.blocking ?? criterionBlockingByGoal(criterion.id, step, task, taskProfile),
+      blocking: criterion.blocking ?? defaultReceiptBlocking(criterion.id),
       verification: criterion.verification ?? ((EVIDENCE_KINDS as readonly string[]).includes(criterion.id)
         ? "deterministic" as const : "model_judged" as const),
     })),
@@ -664,58 +570,12 @@ function stepRequiresToolCapability(
  * should block completion. Keep this decision at Plan normalization so the
  * same explicit blocking policy is persisted for execution and assessment.
  */
-function criterionBlockingByGoal(
-  kind: string,
-  step: PlanStepProposal,
-  task: TaskSpec,
-  taskProfile: TaskProfile,
-): boolean {
+function defaultReceiptBlocking(kind: string): boolean {
   if (kind === "explicit_caveats") return false;
   if (kind === "artifact_acceptance" || kind === "artifact_openable" || kind === "format_matches_request") {
-    return explicitStrictQualityRequested(canonicalUserInput(task));
+    return false; // Receipt availability does not create a mandatory user check.
   }
   return true;
-}
-
-/**
- * A Skill's human name is not a ToolSource identity.  Low-reasoning models
- * often copy a source-provider Skill name (for example `aihot`) into the
- * resource binding after reading a description that mentions that Skill's
- * API.  Remove only that invalid cross-namespace binding when the Host has
- * not registered the same string as a real ToolSource; the Skill/provider
- * capability remains bound through `skillIds` and `requiredCapabilities`.
- */
-function normalizeSkillIdentityResourceBindings(
-  step: PlanStepProposal,
-  task: TaskSpec,
-): PlanStepProposal {
-  const constraint = step.sourceConstraint;
-  if (constraint?.requiredToolSourceIds === undefined || constraint.requiredToolSourceIds.length === 0) return step;
-  const registeredToolSources = new Set((task.availableTools ?? [])
-    .flatMap((tool) => tool.source === undefined ? [] : [tool.source.id]));
-  const skillByName = new Map<string, PrivateSkill>(task.availableSkills.map((skill) => [skill.name, skill]));
-  const boundSkillIds = new Set(step.skillIds);
-  const invalidSkillBindings = new Set(
-    constraint.requiredToolSourceIds.filter((id) => {
-      if (registeredToolSources.has(id)) return false;
-      // Preserve the explicit Skill-ID path for Admission diagnostics. The
-      // low-reasoning failure this repair targets is the human Skill *name*
-      // copied from prose into a ToolSource field.
-      const skill = skillByName.get(id);
-      return skill !== undefined && boundSkillIds.has(skill.id);
-    }),
-  );
-  if (invalidSkillBindings.size === 0) return step;
-  const requiredToolSourceIds = constraint.requiredToolSourceIds.filter((id) => !invalidSkillBindings.has(id));
-  const sourceConstraint = {
-    ...(requiredToolSourceIds.length === 0 ? {} : { requiredToolSourceIds }),
-    ...(constraint.requiredUploadedSourceIds === undefined ? {} : { requiredUploadedSourceIds: constraint.requiredUploadedSourceIds }),
-    ...(constraint.requiredVisibleDirectoryIds === undefined ? {} : { requiredVisibleDirectoryIds: constraint.requiredVisibleDirectoryIds }),
-  };
-  return {
-    ...step,
-    ...(Object.keys(sourceConstraint).length === 0 ? { sourceConstraint: undefined } : { sourceConstraint }),
-  };
 }
 
 /**
@@ -724,22 +584,24 @@ function normalizeSkillIdentityResourceBindings(
  * capability to the terminal producer instead of exposing server storage
  * paths or relying on the model to rediscover an inaccessible upload root.
  */
-function normalizeUploadedSourceTransformationStep(
-  step: PlanStepProposal, oneLeaf: boolean,
-  terminalStepIds: ReadonlySet<string>,
+function normalizeUploadedSourceTransformInputs(
+  step: PlanStepProposal,
+  deliveryStepIds: ReadonlySet<string>,
   taskProfile: TaskProfile,
   task: TaskSpec,
 ): PlanStepProposal {
   if (
     taskProfile.deliverySurface !== "workspace_artifact"
-    || !terminalStepIds.has(step.id)
+    || !deliveryStepIds.has(step.id)
     || step.role === "fact_acquisition"
     || !task.availableToolNames.includes("materialize_source_file")
   ) return step;
   const taskIntent = planningTaskIntent(task);
-  if (!isUploadedArtifactTransformationTask(task, taskIntent)) return step;
-  const boundSourceIds = step.sourceConstraint?.requiredUploadedSourceIds ?? (oneLeaf && !task.planningPurpose
-    ? (planningEvidenceSources(task) ?? []).filter(source => source.status === "ready").map(source => source.id) : []);
+  const outputs = canonicalTaskUnderstanding(task).deliverables;
+  const editsOwnedFile = outputs?.some(output => step.targetIds?.includes(output.targetId)
+    && output.surface === "workspace_artifact" && (output.action === "modify" || output.action === "transform"));
+  if (!(outputs ? editsOwnedFile : isUploadedArtifactTransformationTask(task, taskIntent))) return step;
+  const boundSourceIds = step.sourceConstraint?.requiredUploadedSourceIds ?? [];
   if (boundSourceIds.length === 0) return step;
   return {
     ...step,
@@ -759,16 +621,16 @@ function normalizeUploadedSourceTransformationStep(
  * physical delivery floor, independent of verifier availability. Explicit
  * task/Skill checks are preserved; format/content remain in canonical targets.
  */
-function normalizeWorkspaceArtifactTerminalStep(
+function normalizeOwnedArtifactDelivery(
   step: PlanStepProposal,
-  terminalStepIds: ReadonlySet<string>,
+  deliveryStepIds: ReadonlySet<string>,
   taskProfile: TaskProfile,
 ): PlanStepProposal {
   if (
     taskProfile.deliverySurface !== "workspace_artifact"
     || taskProfile.artifactKind === undefined
     || taskProfile.artifactKind === "none"
-    || !terminalStepIds.has(step.id)
+    || !deliveryStepIds.has(step.id)
     || step.role === "fact_acquisition"
   ) return step;
   const evidenceContract = withWorkspaceArtifactDeliveryFacts(step.evidenceContract);
@@ -803,8 +665,8 @@ function normalizeProgressiveSourceContract(
   const contract = step.evidenceContract;
   if (contract === undefined || taskProfile.sourceNeed === "strict_user_source") return step;
   const providerEvidence: ReadonlySet<EvidenceKind> = new Set<EvidenceKind>(task.availableSkills
-    .filter((skill) => step.skillIds.includes(skill.id) && hasSkillSourceContract(skill.agentLoop))
-    .flatMap((skill) => skill.agentLoop?.producesEvidenceKinds ?? []));
+    .filter((skill) => step.skillIds.includes(skill.id))
+    .flatMap(skill => planningCapabilitiesFromSkills([skill]).filter(operation => step.requiredCapabilities.includes(operation.id) && operation.sourceKinds.length > 0).flatMap(operation => operation.produces)));
   const discoveryCanSupportBoundedDelivery = taskProfile.sourceNeed === "lookup_lite"
     && taskProfile.deliverySurface === "conversation"
     && taskProfile.operations.some((operation) => operation.id === "web_research")
@@ -931,16 +793,9 @@ function uniquePlannerStrings(values: readonly string[]): string[] {
   return [...new Set(values.map((value) => value.trim()).filter((value) => value.length > 0))];
 }
 
-function terminalLeafStepIds(steps: readonly PlanStepProposal[]): ReadonlySet<string> {
-  const dependedOn = new Set(steps.flatMap((step) => step.dependencies));
-  return new Set(steps
-    .filter((step) => (step.kind ?? "leaf") === "leaf" && !dependedOn.has(step.id))
-    .map((step) => step.id));
-}
-
-function normalizeConversationOnlyTerminalStep(
+function normalizeOwnedConversationDelivery(
   step: PlanStepProposal,
-  terminalStepIds: ReadonlySet<string>,
+  deliveryStepIds: ReadonlySet<string>,
   taskProfile: TaskProfile,
   task: TaskSpec,
 ): PlanStepProposal {
@@ -951,7 +806,7 @@ function normalizeConversationOnlyTerminalStep(
   // evidence and answer in the conversation (for example, a directory count).
   // It still has no artifact delivery surface, so it must receive the same
   // conversation normalization as any other terminal reply leaf.
-  if (!terminalStepIds.has(step.id) || step.role === "repair") return step;
+  if (!deliveryStepIds.has(step.id) || step.role === "repair") return step;
   const keepConversationKind = (kind: string) => !isArtifactDeliveryEvidenceKind(kind) && kind !== "delivery_receipt";
   const requiredKinds = step.evidenceContract?.requiredKinds.filter(keepConversationKind);
   return {
@@ -1029,58 +884,6 @@ function isArtifactDeliveryReceiptStep(step: PlanStepProposal, text: string): bo
 function isArtifactProducingStep(step: PlanStepProposal): boolean {
   return step.requiredCapabilities.includes("workspace_artifact_write")
     || step.evidenceContract?.requiredKinds.some((kind) => isArtifactDeliveryEvidenceKind(kind)) === true;
-}
-
-function isUnrequestedOptionalEnhancementCriterion(description: string, userInput: string): boolean {
-  const criterion = normalizePlannerText(description);
-  const input = normalizePlannerText(userInput);
-  if (explicitStrictQualityRequested(input)) return false;
-  if (explicitSourceStrictnessRequested(input) && matchesSourceStrictness(criterion)) return false;
-  if (explicitVisualEnhancementRequested(input) && matchesVisualEnhancement(criterion)) return false;
-  if (explicitNavigationEnhancementRequested(input) && matchesNavigationEnhancement(criterion)) return false;
-  if (explicitExampleEnhancementRequested(input) && matchesExampleEnhancement(criterion)) return false;
-  return matchesSourceStrictness(criterion)
-    || matchesVisualEnhancement(criterion)
-    || matchesNavigationEnhancement(criterion)
-    || matchesExampleEnhancement(criterion);
-}
-
-function explicitStrictQualityRequested(input: string): boolean {
-  return /(?:strict quality|must pass acceptance|pixel-perfect|release validation|严格质量|必须验收|终检|发布验收|上线验收)/iu.test(input)
-    || /(?:verify|check|test|validate).{0,60}before\s+(?:deliver|delivery|handing|sending)|(?:检查|验证|测试|验收).{0,30}(?:通过|完成).{0,12}再(?:交付|给我|发送)|(?:交付|发送)前.{0,20}(?:必须|务必).{0,20}(?:检查|验证|测试|验收)/iu.test(input);
-}
-
-function explicitSourceStrictnessRequested(input: string): boolean {
-  return /(?:official|authoritative|full-text|source verification|cite every|标准全文|官方|权威|来源核验|逐条|逐项|精确条款|引用每|出处完整)/iu.test(input);
-}
-
-function explicitVisualEnhancementRequested(input: string): boolean {
-  return /(?:visual|theme|beautiful|polish|design|chart|diagram|matrix|timeline|professional|视觉|主题|美观|设计|图表|流程图|矩阵|时间线|专业|排版)/iu.test(input);
-}
-
-function explicitNavigationEnhancementRequested(input: string): boolean {
-  return /(?:html[-_ ]?ppt|presentation|slides?|deck|keyboard|progress|pagination|responsive|navigation|screen|演示|课件|幻灯片|键盘|进度|页码|响应式|导航|翻页|演示屏)/iu.test(input);
-}
-
-function explicitExampleEnhancementRequested(input: string): boolean {
-  return /(?:case|exercise|example|practice|misconception|案例|练习|示例|实操|误区)/iu.test(input);
-}
-
-function matchesSourceStrictness(text: string): boolean {
-  return /(?:official|authoritative|full-text|standard version|must cite|权威|官方|标准全文|标准版本|逐条|逐项|精确条款|完整来源)/iu.test(text)
-    || /(?:无法确认|无法获得|不可访问).{0,24}(不(?:能|得)|阻塞|失败|未完成)/iu.test(text);
-}
-
-function matchesVisualEnhancement(text: string): boolean {
-  return /(?:visual theme|professional|polish|clear typography|chart|diagram|matrix|timeline|flow|no overflow|unreadable|视觉主题|专业统一|排版清晰|图表|流程|矩阵|时间路线|可视化|无明显内容溢出|不可读元素|美观|高级)/iu.test(text);
-}
-
-function matchesNavigationEnhancement(text: string): boolean {
-  return /(?:keyboard|progress|page number|pagination|responsive|common screen|navigation|键盘翻页|页码|进度提示|适配|常见演示屏幕|逐页导航|浏览运行检查)/iu.test(text);
-}
-
-function matchesExampleEnhancement(text: string): boolean {
-  return /(?:case|exercise|example|practice|misconception|roadmap|案例|练习|示例|实操|常见误区|路线图)/iu.test(text);
 }
 
 function normalizePlannerText(value: string): string {
@@ -1202,12 +1005,14 @@ function parseResultRequirements(value: unknown, ownedTargetIds: readonly string
       `leaves[${index}].resultRequirements[${position}].targetIds ${JSON.stringify(targets)} must reference this leaf's owning targetIds ${JSON.stringify(ownedTargetIds)}. Copy exact owned IDs. Prerequisite leaves with targetIds: [] must use resultRequirements: [] and pass their output through dependency Results.`);
     const basis = parseModelCriterionBasis(row.basis, "result requirement basis", task.canonicalState);
     if (typeof row.blocking !== "boolean") throw badRequest("Result requirement blocking must be boolean");
+    if (row.checksRequired !== undefined && typeof row.checksRequired !== "boolean") throw badRequest("Result requirement checksRequired must be boolean");
+    if (row.checksRequired === true && (!checks.length || basis.kind === "execution_method"))
+      throw badRequest("Required checks need registered check IDs and a grounded result requirement");
     return [...new Set(targets)].map(targetId => ({ id: `result_requirement:${targetId}:${id}`, targetId,
       description: requireString(row.description, "requirement description", { max: 2_000 }), source: "planner" as const,
       basis: { ...basis, targetIds: [targetId] }, blocking: row.blocking as boolean,
       verification: "model_judged" as const,
-      ...(checks.length > 0 && basis.kind === "user_requirement" && explicitStrictQualityRequested(canonicalUserInput(task))
-        ? { checksRequired: true } : {}),
+      ...(row.checksRequired === true ? { checksRequired: true } : {}),
       ...(checks.length ? { checks } : {}),
     }));
   });

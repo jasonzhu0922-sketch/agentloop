@@ -1,4 +1,3 @@
-import { ARTIFACT_REQUIREMENT_KINDS } from "../planning/evaluation-contract.ts";
 import { commitPlanningAdmission } from "../planning/progressive-plan.ts";
 import { randomUUID } from "node:crypto";
 import { AppError } from "../shared/errors.ts";
@@ -133,6 +132,8 @@ export interface CanonicalRunState {
     readonly revision: number;
     readonly userInput: string;
     readonly originalUserInput?: string;
+    /** Formal user revisions by target. Method and Plan revisions leave these identities intact. */
+    readonly goalAmendments?: Readonly<Record<string, string>>;
     readonly amendments?: readonly { readonly messageId: string; readonly seq: number; readonly text: string; readonly explanation: string }[];
     readonly runtimeClock?: RuntimeClock;
     readonly turnResolution?: ConversationTurnResolution;
@@ -278,6 +279,11 @@ export function assertCanonicalDeliveryTargetInventory(state: CanonicalRunState)
   throw conflict(`Canonical delivery target inventory contradicts frozen intent: ${details.join("; ")}`);
 }
 
+export function changedFormalDeliveryTargets(left: ConversationTaskIntent["deliverables"], right: ConversationTaskIntent["deliverables"]) {
+  const formal = (targets: ConversationTaskIntent["deliverables"]) => targets.map(({ recommendedFormat: _advice, ...target }) => target);
+  return new Set(deliveryInventoryMismatchIds(formal(left), formal(right)));
+}
+
 function deliveryInventoryMismatchIds(
   left: NonNullable<StructuredTaskUnderstanding["deliverables"]>,
   right: NonNullable<StructuredTaskUnderstanding["deliverables"]>,
@@ -308,6 +314,16 @@ export function canonicalRunStateRef(state: CanonicalRunState): CanonicalRunStat
   };
 }
 
+/** Mode describes the admitted work, never the chat/file presentation surface. */
+function inheritAdmittedExecutionNeed(state: CanonicalRunState, steps: ExecutionPlan["steps"]): CanonicalRunState {
+  const resolution = state.intent.turnResolution;
+  if (!resolution || resolution.mode !== "reply" || !steps.some(step => step.retiredAt === undefined
+      && (step.skillIds.length > 0 || step.requiredCapabilities.some(capability => capability !== "conversation_delivery")))) return state;
+  return Object.freeze({ ...state, intent: Object.freeze({ ...state.intent, turnResolution: {
+    ...resolution, mode: "execute" as const, taskIntent: { ...resolution.taskIntent, requiresExecution: true },
+  } }) });
+}
+
 export function bindCanonicalPlan(
   state: CanonicalRunState,
   plan: Pick<ExecutionPlan, "id" | "runId" | "version" | "steps" | "admission" | "roundScope">,
@@ -315,6 +331,7 @@ export function bindCanonicalPlan(
 ): CanonicalRunState {
   assertMutable(state);
   assertCanonicalDeliveryTargetInventory(state);
+  state = inheritAdmittedExecutionNeed(state, plan.steps);
   if (plan.runId !== state.runId) throw conflict("Canonical state cannot bind a Plan from another Run");
   const steps = Object.fromEntries(plan.steps.map((step) => [step.id, {
     stepId: step.id,
@@ -351,6 +368,7 @@ export function beginCanonicalRound(state: CanonicalRunState, now = Date.now()):
 export function amendCanonicalIntent(state: CanonicalRunState, input: {
   readonly messageId: string; readonly seq: number; readonly text: string; readonly explanation: string;
   readonly affectedStepIds?: ReadonlySet<string>;
+  readonly requiredToolSourceIds?: readonly string[];
   readonly understanding: StructuredTaskUnderstanding;
   readonly turnResolution?: ConversationTurnResolution;
 }, now = Date.now()): CanonicalRunState {
@@ -362,20 +380,28 @@ export function amendCanonicalIntent(state: CanonicalRunState, input: {
   const retained = new Map<string, CanonicalDeliveryTarget>();
   const before = state.intent.turnResolution;
   const after = input.turnResolution;
+  const nextDeliverables = input.understanding.deliverables ?? [];
+  const changedGoals = changedFormalDeliveryTargets(state.intent.understanding.deliverables ?? [], nextDeliverables);
+  const outcomeChanged = (before?.effectiveGoal ?? state.intent.understanding.task) !== (after?.effectiveGoal ?? input.understanding.task)
+    || state.intent.understanding.operation !== input.understanding.operation;
+  if (outcomeChanged && changedGoals.size === 0) for (const target of nextDeliverables) changedGoals.add(target.targetId);
+  if (outcomeChanged && nextDeliverables.length === 0) changedGoals.add("");
+  const goalAmendments = changedGoals.size === 0 ? state.intent.goalAmendments : Object.freeze({
+    ...state.intent.goalAmendments, ...Object.fromEntries([...changedGoals].map(id => [id, input.messageId])),
+  });
   if (input.affectedStepIds && before && after && JSON.stringify(before.userConstraints) === JSON.stringify(after.userConstraints)) {
     for (const [id, target] of Object.entries(state.targets)) {
-      const prior = before.taskIntent.deliverables.find(d => d.targetId === id);
-      const current = after.taskIntent.deliverables.find(d => d.targetId === id);
-      if (!prior || !fresh.targets[id] || target.status !== "accepted" || !target.claims.length
-          || target.claims.some(claim => input.affectedStepIds!.has(claim.stepId))
-          || JSON.stringify(prior) !== JSON.stringify(current)) continue;
-      if (before.effectiveGoal !== after.effectiveGoal && before.taskIntent.deliverables.length === 1) continue;
+      if (changedGoals.has(id) || !fresh.targets[id] || target.status !== "accepted" || !target.claims.length
+          || target.claims.some(claim => input.affectedStepIds!.has(claim.stepId))) continue;
       retained.set(id, target);
     }
   }
   const progressed = next(state, {
     phase: state.plan === undefined ? "understood" : state.phase,
     targets: Object.freeze({ ...fresh.targets, ...Object.fromEntries(retained) }),
+    steps: Object.freeze(Object.fromEntries(Object.entries(state.steps).map(([id, step]) => [id,
+      !input.affectedStepIds || input.affectedStepIds.has(id)
+        ? { ...step, evaluationContractDigest: undefined } : step]))),
     // Keep open goal identities/budgets when the target survives the amendment.
     // Superseded Step contracts remain in the historical state revisions.
     gaps: [...state.gaps.filter(gap => gap.targetId === undefined),
@@ -388,7 +414,8 @@ export function amendCanonicalIntent(state: CanonicalRunState, input: {
   }, now);
   const result: CanonicalRunState = Object.freeze({ ...progressed, intent: { ...state.intent, revision: state.intent.revision + 1, originalUserInput,
       userInput: [originalUserInput, ...amendments.map(item => `User steer ${item.seq}:\n${item.text}`)].join("\n\n"),
-      understanding: input.understanding, amendments,
+      understanding: input.understanding, amendments, ...(goalAmendments === undefined ? {} : { goalAmendments }),
+      ...(input.requiredToolSourceIds !== undefined && { requiredToolSourceIds: Object.freeze([...input.requiredToolSourceIds]) }),
       ...(input.turnResolution === undefined ? {} : { turnResolution: input.turnResolution }) } });
   assertCanonicalDeliveryTargetInventory(result);
   return result;
@@ -461,38 +488,7 @@ export function temporalReassessmentStepIds(state: CanonicalRunState, plan: Pick
         || state.targets[id]!.claims.some(claim => claim.stepId === step.id && claim.temporalScopeVersion === undefined)))).map(step => step.id);
 }
 
-/** Project the application-confirmed empty branch for admission. The target keeps
- * its identity, requirements, gaps and time scope. Only reviseCanonicalPlan
- * may persist it, together with the admitted replacement Step. */
-export function selectEmptyDelivery(state: CanonicalRunState): CanonicalRunState {
-  assertMutable(state);
-  assertCanonicalDeliveryTargetInventory(state);
-  const resolution = state.intent.turnResolution;
-  const family = resolution?.taskIntent.deliverables[0];
-  const target = family && state.targets[family.targetId];
-  if (!resolution || !family || !target || family.action !== "create"
-    || resolution.taskIntent.deliverables.length !== 1 || target.surface !== "workspace_artifact"
-    || target.status !== "open" || target.claims.length || target.artifactBinding || target.artifactBindings?.length
-    || state.intent.understanding.evidence.uploadedInput) {
-    throw conflict("A confirmed empty outcome is not an admitted delivery alternative");
-  }
-  const purpose = "Application delivery contract for a verified empty result: the complete deliverable is an inline finding for the requested subject and period. No report file or attachments are produced. Verify the full scope against the source Results.";
-  const taskIntent: ConversationTaskIntent = { ...resolution.taskIntent, operation: "answer",
-    deliverables: [{ targetId: family.targetId, purpose, action: "none",
-      surface: "conversation", kind: "none", expectedArtifactCount: 1 }] };
-  const understanding = understandTask({ objective: resolution.effectiveGoal, userConstraints: resolution.userConstraints,
-    resolvedTaskIntent: taskIntent, evidenceDemand: state.intent.understanding.evidence.need,
-    practiceProfiles: state.intent.understanding.practiceProfiles });
-  // The retired file Step retains every original check. Carry business
-  // obligations, but never require a path for an inline observation.
-  const { format, requirements, ...retained } = target;
-  const applicable = requirements?.filter(c => !ARTIFACT_REQUIREMENT_KINDS.has(c.id));
-  const selected: CanonicalRunState = { ...state,
-    intent: { ...state.intent, turnResolution: { ...resolution, taskIntent }, understanding },
-    targets: { [target.targetId]: { ...retained, purpose, requirements: applicable, surface: "conversation", kind: "none", expectedCount: 1 } } };
-  assertCanonicalDeliveryTargetInventory(selected);
-  return selected;
-}
+
 
 export function reviseCanonicalPlan(
   state: CanonicalRunState,
@@ -508,6 +504,7 @@ export function reviseCanonicalPlan(
     || repairs.some((repair) => !state.gaps.some((gap) => gap.id === repair.gapId))) {
     throw conflict("GoalGap repair mappings must identify distinct existing gaps");
   }
+  state = inheritAdmittedExecutionNeed(state, plan.steps);
   const steps = { ...state.steps };
   for (const step of plan.steps) {
     const current = steps[step.id];
@@ -517,7 +514,11 @@ export function reviseCanonicalPlan(
       }
       continue;
     }
-    if (current !== undefined) continue;
+    if (current !== undefined) {
+      if (step.executionBinding.evaluationContract !== undefined) steps[step.id] = Object.freeze({ ...current,
+        evaluationContractDigest: step.executionBinding.evaluationContract.digest });
+      continue;
+    }
     steps[step.id] = Object.freeze({
       stepId: step.id,
       ...(step.executionBinding.evaluationContract === undefined ? {} : { evaluationContractDigest: step.executionBinding.evaluationContract.digest }),

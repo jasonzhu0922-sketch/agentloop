@@ -44,8 +44,8 @@ test("an execution error follows the ordinary bounded correction budget", () => 
     ...failed({ toolCallId: "blocked-replay", failurePhase: "execute", operationStatus: "unknown", invocationStatus: "failed" }),
   });
   assert.equal(blocked.decision, "continue");
-  assert.equal(blocked.shouldReview, false);
-  assert.equal(blocked.shouldRecover, false);
+  assert.equal(["review_stalled_work", "block_repeated_operation"].includes(blocked.decision), false);
+  assert.equal(blocked.decision === "review_stalled_work", false);
   assert.equal(blocked.summary.totalFailures, 1);
   assert.match(blocked.reason, /bounded repair/u);
 });
@@ -61,7 +61,7 @@ test("a structured read_result correction gets a bounded repair opportunity and 
   });
   assert.equal(result.summary.totalFailures, 1);
   assert.equal(result.state, "closed");
-  assert.equal(result.shouldRecover, false);
+  assert.equal(result.decision === "review_stalled_work", false);
 });
 
 test("quarantines the same operation after two actual failures and blocks the third before execution", () => {
@@ -73,7 +73,7 @@ test("quarantines the same operation after two actual failures and blocks the th
   assert.equal(second.summary.quarantinedOperationFingerprints.length, 1);
   const blocked = guard.beforeExecute(call({ toolCallId: "three" }));
   assert.equal(blocked.decision, "block_repeated_operation");
-  assert.equal(blocked.shouldReview, true);
+  assert.equal(["review_stalled_work", "block_repeated_operation"].includes(blocked.decision), true);
 });
 
 test("counts different commands in the same failure family and opens the Gap at the configured limit", () => {
@@ -88,8 +88,8 @@ test("counts different commands in the same failure family and opens the Gap at 
     if (index >= DEFAULT_EXECUTION_FAILURE_GUARD_POLICY.sameFailureFamilyStrategyChangeAfter
       && index < DEFAULT_EXECUTION_FAILURE_GUARD_POLICY.gapOpenAfter) {
       assert.equal(result.state, "suspect");
-      assert.equal(result.requireStrategyChange, true);
-      assert.equal(result.shouldReview, false);
+      assert.equal(result.decision === "require_strategy_change", true);
+      assert.equal(["review_stalled_work", "block_repeated_operation"].includes(result.decision), false);
       const repair = guard.beforeExecute(call({ toolCallId: `repair-${index}`, command: `repair-${index}`, args: [] }));
       assert.equal(repair.decision, "continue", "Strategy-change advice must leave an unquarantined repair callable");
     }
@@ -158,7 +158,7 @@ test("an exact quarantined operation is still blocked while the circuit is open"
   assert.equal(guard.summary("gap-1").state, "open");
   const repeat = guard.beforeExecute(call({ toolCallId: "repeat", command: "python3 build.py", args: [] }));
   assert.equal(repeat.decision, "block_repeated_operation");
-  assert.equal(repeat.shouldReview, true);
+  assert.equal(["review_stalled_work", "block_repeated_operation"].includes(repeat.decision), true);
 });
 
 test("material progress lifts quarantine so a fixed command can be retried", () => {

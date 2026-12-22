@@ -77,7 +77,7 @@ test("an earlier goal lists all formal files and registered directories, includi
   assert.equal(page.complete, true);
   assert.equal(historyChoices(discovery.workset).files.size, 36);
   assert.equal(historyChoices(discovery.workset).files.get("artifact_candidate_1")?.path, initial?.path);
-  assert.equal(bindHistory(discovery.workset, "refine_prior", undefined, [], [], [], [], []).inputs.filter(i => i.kind === "prior_artifact" || i.kind === "workspace_file").length, 0);
+  assert.equal(bindHistory(discovery.workset, "refine_prior", undefined, [], [], [], [], () => []).inputs.filter(i => i.kind === "prior_artifact" || i.kind === "workspace_file").length, 0);
 });
 
 test("a conversation with no earlier Run can select a current file without inventing a producer", async t => {
@@ -95,7 +95,7 @@ test("a conversation with no earlier Run can select a current file without inven
         if (!page) return call("read_conversation_history", { view: "workspace" });
         const id = JSON.parse(page.content).entries.find((e: any) => e.name === "draft.txt").id;
         return call("resolve_conversation_turn", { mode: "execute", relation: "new_goal", effectiveGoal: goal,
-          evidenceStrategy: "none", inputs: [{ id }], requiredCapabilityReferences: [], taskIntent: { operation: "analysis", deliverables: [] } });
+          evidenceStrategy: "none", inputs: [{ id }], requiredCapabilityReferences: [], taskIntent: { operation: "analysis", fileRequests: [] } });
       }
       if (req.tools[0]?.name === "select_methods") return call("select_methods",
         Object.fromEntries(Object.keys((req.tools[0].inputSchema as any).properties).map(key => [key, []])));
@@ -132,8 +132,8 @@ test("steering a workspace selection rechecks the issued identity, grant and ver
       seq: 1, createdAt: 1, updatedAt: 1 },
     model: { limits: TEST_MODEL_LIMITS, complete: async request => ({
       content: "", finishReason: "tool_calls", toolCalls: [{ id: "choice", name: request.tools[0].name,
-        arguments: { kind: "amend", explanation: "Review the draft", effectiveGoal: "Review the draft",
-          userConstraints: [], taskIntent: { deliverables: [] }, inputs: [{ id: "candidate" }] } }] }) } });
+        arguments: { kind: "amend", explanation: "Review the draft", goalChange: { outcome: "Review the draft", clauseIds: ["u1"] },
+          userConstraints: [], taskIntent: { fileRequests: [] }, inputs: [{ id: "candidate" }] } }] }) } });
   assert.deepEqual((await choose()).selection?.inputs.filter(i => i.kind === "prior_artifact" || i.kind === "workspace_file"),
     [{ kind: "workspace_file", path: "draft.txt", sha256: file.sha256, bytes: file.bytes }]);
   revoked = true;

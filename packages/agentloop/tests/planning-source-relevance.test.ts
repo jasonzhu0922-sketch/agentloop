@@ -12,8 +12,9 @@ import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
 const businessAnalysis = {
   id: "discovered:data-analysis", name: "data-analysis",
   description: "面向集团经营分析和采购销售库存演示场景，分析财务报表、经营指标实际与计划、人力月报、钢联行情、采购合同，以及销售、库存、生产、应收应付和收付款数据。",
-  agentLoop: { roles: ["primary_builder", "source_provider"], artifactKinds: ["none"], sourceKinds: ["database"], qaKinds: [],
-    semanticTags: ["data-analysis", "nl2sql", "business-metrics", "data-query"], producesEvidenceKinds: ["source_summary", "record_counts"],
+  executionEntrypoints: [{ schemaVersion: "agentloop.skillExecutors/v2", id: "source", description: "Fixture acquisition operation", command: "node", script: "read.mjs", actions: [{ id: "read", description: "Read the fixture source", inputs: [], args: ["read"], result: "Source evidence", effect: "read", replayPolicy: "safe", sourceKinds: ["database"], producesEvidenceKinds: ["source_summary", "record_counts"] }] }],
+    agentLoop: { roles: ["primary_builder", "source_provider"], artifactKinds: ["none"], sourceKinds: ["database"], qaKinds: [],
+    semanticTags: ["data-analysis", "nl2sql", "business-metrics", "data-query"],
     intentExamples: ["在集团经营分析场景中，查询某公司某月的财务报表项目值。", "分析集团经营指标的实际值、计划值、完成率和差异。",
       "查询集团某组织某月的员工人数并比较各组织差异。", "分析集团场景中某钢联行情指标的历史走势。",
       "统计集团采购合同数量、金额及供应商分布。", "在采购销售库存演示场景中，分析销售趋势、库存和应收应付情况。"],
@@ -59,7 +60,7 @@ test("current-events conversation can acquire and explain evidence in one admitt
       } }),
     }), availableSkills: [], availableToolNames: ["websearch", "webfetch"], availableTools: registeredTestTools(["websearch", "webfetch"]),
   }, undefined, async event => { if (event.type === "planning.profile.created") profile = event.data; });
-  assert.equal(profile?.planShape, "single_leaf");
+  assert.equal(profile?.planShape, undefined);
   assert.equal(profile?.planTopology, undefined);
   assert.equal(plan.steps.length, 1);
   assert.equal(plan.steps[0]?.role, "produce");

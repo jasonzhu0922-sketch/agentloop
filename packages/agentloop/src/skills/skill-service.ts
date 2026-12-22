@@ -59,6 +59,7 @@ export interface SkillSummary {
 export interface PrivateSkill extends SkillSummary {
   readonly ownerUserId: string;
   readonly instructions: string;
+  readonly executionEntrypoints?: readonly import("./skill-execution-manifest.ts").SkillExecutionEntrypoint[];
 }
 
 export interface SkillServiceOptions {
@@ -666,8 +667,9 @@ export class SkillService {
   }
 
   private async applyVisibility(userId: string, skills: readonly PrivateSkill[]): Promise<PrivateSkill[]> {
-    if (this.selectVisibleSkills === undefined) return [...skills];
-    return [...await this.selectVisibleSkills({ userId, skills })];
+    const visible = this.selectVisibleSkills === undefined ? skills : await this.selectVisibleSkills({ userId, skills });
+    return Promise.all(visible.map(async skill => skill.package ? { ...skill,
+      executionEntrypoints: await readSkillExecutionManifest(skill.package.root) } : skill));
   }
 
   private discoveredPrivateSkills(ownerUserId: string): PrivateSkill[] {

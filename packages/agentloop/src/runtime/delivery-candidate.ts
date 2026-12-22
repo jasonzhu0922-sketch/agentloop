@@ -88,6 +88,8 @@ export function buildRuntimeDeliveryCandidate(input: {
     input.expectedArtifactKind,
     input.expectedArtifactFormat,
   );
+  const fileClaims = deliveryClaimsForCurrentTargetBindings(input.artifactBindings ?? [], input.toolEvidence,
+    input.artifactTargets ?? [], input.artifactObservations);
   return appendDeliveryCandidateCaveats(normalizeDeliveryCandidate({
     output: input.output,
     evidenceKinds,
@@ -103,8 +105,7 @@ export function buildRuntimeDeliveryCandidate(input: {
         targetId: target.targetId,
         evidenceRefs: uniqueStrings(input.sourceToolCallIds ?? input.toolEvidence.map((item) => item.resultRef?.resultId ?? item.toolCallId)),
       }];
-      return deliveryClaimsForCurrentTargetBindings(input.artifactBindings ?? [], input.toolEvidence, input.artifactTargets ?? [], input.artifactObservations)
-        .filter((claim) => claim.targetId === target.targetId);
+      return fileClaims.filter(claim => claim.targetId === target.targetId);
     }),
     ...(deliveryReceipt === undefined ? {} : { deliveryReceipt }),
   }));
@@ -256,10 +257,8 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * A target claim is only created when the exact model-selected current version
- * has a successful acceptance receipt for that same path and SHA-256. This is
- * deliberately narrower than the older kind/format matching: two Markdown
- * files are not interchangeable user deliveries.
+ * A claim requires a receipt for every selected member. Registration and
+ * optional acceptance remain distinct evidence for the same version.
  */
 export function deliveryClaimsForCurrentTargetBindings(
   bindings: readonly {
@@ -270,6 +269,7 @@ export function deliveryClaimsForCurrentTargetBindings(
     readonly bytes: number;
     readonly sha256: string;
     readonly observedByToolCallId: string;
+    readonly registrationToolCallId?: string;
   }[],
   evidence: readonly AgentLoopToolEvidence[],
   targets: readonly { readonly targetId: string; readonly deliveryTargetId?: string }[],
@@ -278,10 +278,15 @@ export function deliveryClaimsForCurrentTargetBindings(
   const acceptances = acceptedArtifactVersions(evidence, bindings, observations);
   const accepted = bindings.flatMap((binding) => {
     const acceptanceToolCallId = acceptances.get(`${binding.path}\u0000${binding.sha256.toLowerCase()}`);
-    const registrationToolCallId = evidence.find(item => !item.isError && item.toolName === "register_artifacts"
-      && runtimeEvidenceRecordsFromToolResult(item.result).some(record => record.schema === "agentloop.artifactRegistration/v1"
-        && Array.isArray(record.artifacts) && record.artifacts.some(artifact => isPlainRecord(artifact)
-          && artifact.path === binding.path && artifact.sha256 === binding.sha256 && artifact.bytes === binding.bytes)))?.toolCallId;
+    const registrationToolCallId = binding.registrationToolCallId ?? (observations === undefined
+      ? evidence.find(item => !item.isError && item.toolName === "register_artifacts"
+        && runtimeEvidenceRecordsFromToolResult(item.result).some(record => record.schema === "agentloop.artifactRegistration/v1"
+          && Array.isArray(record.artifacts) && record.artifacts.some(artifact => isPlainRecord(artifact)
+            && artifact.path === binding.path && artifact.sha256 === binding.sha256 && artifact.bytes === binding.bytes)))?.toolCallId
+      : observations.observations.find(item => item.path === binding.path && item.source.toolName === "register_artifacts"
+        && item.operationStatus === "succeeded" && item.kind === "observed"
+        && observations.objects.some(object => object.path === binding.path
+          && object.versions.some(version => version.id === binding.versionId && version.observationIds.includes(item.id))))?.source.toolCallId);
     if (acceptanceToolCallId === undefined && registrationToolCallId === undefined) return [];
     return [{
       targetId: binding.deliveryTargetId,

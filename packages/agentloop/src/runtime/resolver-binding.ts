@@ -17,13 +17,14 @@ import { type ConversationTaskIntent } from "./task-intent.ts";
 import type { ModelResponse, ModelToolDefinition, RuntimeEvent, UploadedSourceSummary, VisibleDirectoryGrant } from "./contracts.ts";
 import { type RuntimeResultRef } from "./runtime-result.ts";
 import { acceptedHumanLoopUserTexts, type RuntimeUserAuthorityContext } from "./user-authority.ts";
+import { bindUserConstraints, currentUserClauses, inheritedConstraintClauses } from "./resolver-constraints.ts";
 import { isHistoryDiagnostic } from "./resolver-edits.ts";
 import { historyChoices, bindHistory } from "./resolver-history.ts";
 import type { ConversationHistoryDiscovery } from "./conversation-history-discovery.ts";
 import { conversationGoalRunIds } from "./conversation-goals.ts";
 import type { InteractionMemoryProjection, MemoryIntentCandidate } from "./memory-plugin.ts";
 import { parseDeferredDecisionObligations, parsePendingTemporalRequirements, parseTemporalRoles, parseRecurringTimeCondition, parseResolvedTemporalScope, type RuntimeClock, type ResolvedTemporalScope } from "./runtime-clock.ts";
-import { conversationTaskMutatesArtifact, duplicateFileDiagnostics, fileRequestDiagnostics, groundDeliveryFormats, resolveTaskIntent, parseConversationTaskIntent } from "./conversation-task-intent.ts";
+import { conversationTaskMutatesArtifact, resolveTaskIntent, parseConversationTaskIntent } from "./conversation-task-intent.ts";
 import { resolverControl, turnRelations, CONVERSATION_TURN_TOOL_NAME } from "./resolver-control.ts";
 export { CONVERSATION_TURN_TOOL_NAME } from "./resolver-control.ts";
 import { stringArrayField, optionalRecord } from "./decision-values.ts";
@@ -47,7 +48,7 @@ export function conversationTurnTool(context: ConversationIntentExternalContext)
 
 export const CONVERSATION_TURN_RESOLUTION_ATTEMPTS = 3;
 
-function parseStructuredUserRequirements(value: unknown): StructuredUserRequirement[] | undefined {
+function parseStructuredUserRequirements(value: unknown, historical = false): StructuredUserRequirement[] | undefined {
   if (!Array.isArray(value) || value.length > 16) return undefined;
   const ids = new Set<string>();
   const result: StructuredUserRequirement[] = [];
@@ -55,7 +56,7 @@ function parseStructuredUserRequirements(value: unknown): StructuredUserRequirem
     const row = optionalRecord(item);
     if (typeof row.id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(row.id) || row.id.length > 64 || ids.has(row.id)
       || typeof row.statement !== "string" || row.statement.trim().length === 0 || row.statement.length > 500
-      || (row.kind !== "scope" && row.kind !== "constraint" && row.kind !== "acceptance")
+      || (row.kind !== "scope" && row.kind !== "acceptance" && !(historical && row.kind === "constraint"))
       || (row.basis !== "explicit" && row.basis !== "inferred")) return undefined;
     ids.add(row.id);
     result.push({ id: row.id, kind: row.kind, statement: row.statement.trim(), basis: row.basis });
@@ -219,7 +220,7 @@ export function bindConversationChoice(submitted: Record<string, unknown>, conte
   const rejectBinding = (feedback: string) => ({ ...reject(feedback), bindingFailure: true });
   const workset = context.conversationWorkingSet;
   const argumentsRecord: Record<string, unknown> = {
-    userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [], evidenceStrategy: "none", ...submitted,
+    memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [], evidenceStrategy: "none", ...submitted,
   };
   const control = conversationTurnTool(context).inputSchema as { properties: Record<string, unknown> };
   const unknown = Object.keys(submitted).filter(key => !Object.hasOwn(control.properties, key)
@@ -231,7 +232,7 @@ export function bindConversationChoice(submitted: Record<string, unknown>, conte
   if (!requestedEvidence || requestedEvidence === "bound_visible_sources") return reject("Choose only the additional observation required.");
   const requirements = argumentsRecord.requirements === undefined ? [] : parseStructuredUserRequirements(argumentsRecord.requirements);
   const requiredCapabilityReferences = parseCapabilityReferenceEntries(argumentsRecord.requiredCapabilityReferences);
-  const files = optionalRecord(argumentsRecord.taskIntent).deliverables;
+  const files = optionalRecord(argumentsRecord.taskIntent).fileRequests;
   const mode = argumentsRecord.mode === undefined ? "reply" : argumentsRecord.mode;
   const execution = Array.isArray(files) && files.length || requiredCapabilityReferences?.some(ref => ref.kind === "skill") ? "execute" : mode;
   const groundingDiagnostics: PlanDiagnostic[] = [];
@@ -247,13 +248,26 @@ export function bindConversationChoice(submitted: Record<string, unknown>, conte
   const effectiveGoal = typeof argumentsRecord.effectiveGoal === "string"
     ? argumentsRecord.effectiveGoal.trim()
     : "";
-  const { intent: proposedIntent, diagnostics: outputDiagnostics } = resolveTaskIntent(argumentsRecord.taskIntent, execution, effectiveGoal);
   const userTexts = [input, ...acceptedHumanLoopUserTexts(context.humanLoopAnswers ?? [])];
-  const edits = Array.isArray(files) ? files.flatMap((item, i) => item?.action === "modify" || item?.action === "transform"
-    ? [item.targetId ?? "output-" + (i + 1)] : []) : [];
+  const priorResolution = (targetRunId?: string) => targetRunId === undefined ? undefined
+    : workset?.resolvedIntents?.find(item => item.runId === targetRunId)?.resolution;
+  let delivery: ReturnType<typeof resolveTaskIntent>;
   const historyChoice = bindHistory(workset, relation, argumentsRecord.targetGoalCandidateId, argumentsRecord.inputs,
-    resolverSourceCatalog(context), context.visibleDirectories.map(dir => dir.id), userTexts, edits);
-  const { targetRunId, workspaceIds, inputs } = historyChoice;
+    resolverSourceCatalog(context), context.visibleDirectories.map(dir => dir.id), userTexts, (targetRunId, requestTexts) => {
+      const prior = priorResolution(targetRunId);
+      const acceptedOffers = (workset?.resultCards ?? []).filter(card =>
+        card.producer.runId === targetRunId && card.kind === "run" && !card.summaryTruncated).map(card => card.summary);
+      delivery = resolveTaskIntent(argumentsRecord.taskIntent, execution, effectiveGoal,
+        { userTexts: requestTexts, prior: prior?.taskIntent, acceptedOffers });
+      return delivery.intent?.deliverables.filter(item => item.action === "modify" || item.action === "transform").map(item => item.targetId)
+        // Keep the independent original-selection diagnostic when the file
+        // slot itself is malformed. Neither provisional value can commit.
+        ?? (Array.isArray(files) ? files.flatMap((file, index) => file?.action === "modify" || file?.action === "transform"
+          ? [file.targetId ?? "output-" + (index + 1)] : []) : []);
+    }, context.submissionRunIds);
+  const { intent: taskIntent, diagnostics: outputDiagnostics } = delivery!;
+  const edits = taskIntent?.deliverables.some(item => item.action === "modify" || item.action === "transform");
+  const { targetRunId, workspaceIds, inputs, goalCandidate, requestTexts, resumedRequest } = historyChoice;
   const resultInputs = selectedTurnResults(historyChoice);
   const { visibleDirectoryIds } = directoryBinding(historyChoice);
   const uploads = selectedUploadIds(historyChoice)!;
@@ -261,15 +275,17 @@ export function bindConversationChoice(submitted: Record<string, unknown>, conte
   const targetResult = resultInputs.length === 1 ? resultInputs[0] : undefined;
   const comparisonResults = resultInputs.length > 1 ? resultInputs : undefined;
   const usesPriorWork = !!(hasSelectedFile(historyChoice) || workspaceIds.length || resultInputs.length);
-  const priorGoal = relation === "new_goal" ? undefined
-    : workset?.resolvedIntents?.find(item => item.runId === targetRunId)?.resolution;
-  const taskIntent = proposedIntent && groundDeliveryFormats(proposedIntent, userTexts, priorGoal?.taskIntent);
+  const priorGoal = priorResolution(targetRunId);
   const changedDelivery = execution === "execute" && taskIntent && priorGoal && deliveryChanged(priorGoal.taskIntent, taskIntent);
-  const normalizedRelation = relation === "continue_prior" && (changedDelivery || comparisonResults || taskIntent && conversationTaskMutatesArtifact(taskIntent) && !priorGoal) ? "refine_prior" : relation;
+  // The first binding of a resumed request establishes its original output,
+  // including file edits. There is no committed delivery to revise yet.
+  const normalizedRelation = relation === "continue_prior" && !resumedRequest
+    && (changedDelivery || comparisonResults || taskIntent && conversationTaskMutatesArtifact(taskIntent) && !priorGoal)
+    ? "refine_prior" : relation;
   const history = priorMethodAuthority(workset, targetRunId, priorGoal);
   // Project an omitted, disputed inherited choice into the uncommitted
   // draft once. A local removal must not be undone by continuation binding.
-  if (!editingDraft && normalizedRelation === "continue_prior" && mode === "execute" && requiredCapabilityReferences) {
+  if (!editingDraft && normalizedRelation === "continue_prior" && requiredCapabilityReferences) {
     const omitted = history.disputed.filter(old => !requiredCapabilityReferences.some(item => item.reference === old.reference));
     if (omitted.length) {
       requiredCapabilityReferences.push(...omitted);
@@ -277,34 +293,27 @@ export function bindConversationChoice(submitted: Record<string, unknown>, conte
     }
   }
   const methods = methodGroundingDiagnostics(requiredCapabilityReferences ?? [],
-    taskIntent, userTexts, history.retained, draftMethodQuotes(submitted), argumentsRecord.taskIntent, history);
+    taskIntent, requestTexts, history.retained, draftMethodQuotes(submitted), argumentsRecord.taskIntent, history);
   if (taskIntent) {
-    // A selected prior goal can supply an accepted offer. For a new goal
-    // only the user's own submission and accepted answers have authority.
-    const priorEdit = normalizedRelation !== "new_goal" && conversationTaskMutatesArtifact(taskIntent);
-    const files = normalizedRelation === "new_goal" || priorEdit
-      ? fileRequestDiagnostics(taskIntent, argumentsRecord.taskIntent, userTexts, priorEdit) : [];
-    if (!priorEdit && files.some(issue => {
+    if (outputDiagnostics.some(issue => {
+      if (issue.code !== "UNSUPPORTED_FILE_REQUEST") return false;
       const purpose = taskIntent.deliverables[Number(issue.pointer.split("/").at(-1))]?.purpose;
-      return purpose && effectiveGoal.includes(purpose) && !userTexts.some(text => text.includes(purpose));
-    })) files.push(planDiagnostic("effectiveGoal", effectiveGoal,
+      return purpose && effectiveGoal.includes(purpose) && !requestTexts.some(text => text.includes(purpose));
+    })) groundingDiagnostics.push(planDiagnostic("effectiveGoal", effectiveGoal,
       "Keep the requested outcome and applicable constraints. Remove any inferred file obligations from the goal."));
-    groundingDiagnostics.push(...files, ...duplicateFileDiagnostics(taskIntent, argumentsRecord.taskIntent)
-      .filter(issue => !files.some(other => other.pointer === issue.pointer)));
   }
   groundingDiagnostics.push(...methods.filter(issue => !groundingDiagnostics.some(other => other.pointer === issue.pointer)));
-  const userConstraints = Array.isArray(argumentsRecord.userConstraints)
-    && argumentsRecord.userConstraints.length <= 8
-    && argumentsRecord.userConstraints.every((item) => typeof item === "string" && item.trim().length > 0 && item.length <= 240)
-    ? argumentsRecord.userConstraints.map((item) => (item as string).trim())
-    : undefined;
+  const { constraints: userConstraints, diagnostics: constraintDiagnostics } = bindUserConstraints(
+    argumentsRecord.userConstraints, [...currentUserClauses(userTexts), ...(resumedRequest?.clauses ?? [])],
+    priorGoal && goalCandidate ? inheritedConstraintClauses(goalCandidate, priorGoal.userConstraints) : []);
+  groundingDiagnostics.push(...constraintDiagnostics);
   const memoryAction = argumentsRecord.memoryAction;
   const memoryIntents = parseMemoryIntentCandidates(argumentsRecord.memoryIntents, {
     missingAsEmpty: false,
     requireSourceQuote: true,
   });
   if (mode !== "reply" && mode !== "execute") return reject("mode must be reply or execute. For ambiguous outcomes submit a goal clarification through the current control schema.");
-  if (requirements === undefined) return reject("requirements must be an array of at most 16 generic scope, constraint, or acceptance statements with an explicit or inferred basis when present; use [] when none apply.");
+  if (requirements === undefined) return reject("requirements must be an array of at most 16 scope or acceptance statements with an explicit or inferred basis when present; use [] when none apply.");
   if (!isConversationTurnRelation(normalizedRelation)) return reject("relation must be one of " + Object.keys(turnRelations).join(", "));
   // Check independent time shapes now. Target membership can only be checked
   // against a successfully bound inventory, including after a local correction.
@@ -315,10 +324,10 @@ export function bindConversationChoice(submitted: Record<string, unknown>, conte
     if (Object.hasOwn(argumentsRecord, field)) timeDiagnostics.push(planDiagnostic(field, argumentsRecord[field],
       "retired resolver input: remove this field and submit only timeRequirements; Runtime compiles and inherits the selected time condition"));
   }
-  if (edits.length && resultInputs.length && !historyChoice.originalAvailable) {
+  if (edits && resultInputs.length && !historyChoice.originalAvailable) {
     for (const [i, file] of (Array.isArray(files) ? files : []).entries()) {
       if (file?.action === "modify" || file?.action === "transform")
-        groundingDiagnostics.push(planDiagnostic("taskIntent.deliverables[" + i + "].action", file.action,
+        groundingDiagnostics.push(planDiagnostic("taskIntent.fileRequests[" + i + "].action", file.action,
           "No original is available. Use create only when the request is for a new file from supplied content."));
     }
   }
@@ -328,10 +337,10 @@ export function bindConversationChoice(submitted: Record<string, unknown>, conte
   // grounded, the inheritance premise itself is in dispute. An input-only
   // repair would force the model to choose an unrelated historical file.
   const missingOriginal = historyChoice.diagnostics.some(d => d.code === "FILE_SOURCE_REQUIRED");
-  const unsupportedCreations = groundingDiagnostics.filter(d => d.code === "UNSUPPORTED_FILE_REQUEST");
+  const unsupportedCreations = outputDiagnostics.filter(d => d.code === "UNSUPPORTED_FILE_REQUEST");
   if (missingOriginal && normalizedRelation !== "new_goal" && unsupportedCreations.length && taskIntent
       && taskIntent.deliverables.every((item, i) => item.action === "modify" || item.action === "transform"
-        || unsupportedCreations.some(d => d.pointer === "/taskIntent/deliverables/" + i))) {
+        || unsupportedCreations.some(d => d.pointer === "/taskIntent/fileRequests/" + i))) {
     const related = ["relation", "effectiveGoal", "taskIntent", "inputs",
       ...["targetGoalCandidateId", "userConstraints", "requirements"].filter(key => Object.hasOwn(submitted, key))];
     const expected = "Reconsider which goal applies. Bind originals for retained edits or correct the mistaken inheritance and its dependent outputs.";
@@ -346,7 +355,6 @@ export function bindConversationChoice(submitted: Record<string, unknown>, conte
       bindingFailure: historyChoice.diagnostics.some(isHistoryDiagnostic) };
   }
   if (effectiveGoal.length === 0 || effectiveGoal.length > 2_000) return reject("effectiveGoal must be a non-empty string no longer than 2000 characters.");
-  if (userConstraints === undefined) return reject("userConstraints must be an array of at most 8 non-empty strings, each no longer than 240 characters; use [] when no additional constraint applies.");
   if (memoryIntents === undefined) return reject("memoryIntents must be an array of at most 4 structured preference/fact proposals; use [] when none applies.");
   if (memoryAction === "none" && memoryIntents.length !== 0) return reject("memoryAction=none requires memoryIntents=[].");
   if (memoryAction === "commit" && memoryIntents.length === 0) return reject("memoryAction=commit requires at least one structured memoryIntents candidate.");
@@ -419,7 +427,7 @@ export function bindConversationChoice(submitted: Record<string, unknown>, conte
   const retainedPeriod = !targetResult && !comparisonResults && !lineage && priorPeriod && !priorPeriod.adoption
     && !priorPeriod.targetIds?.length && !submittedPending.length
     && (changesRoleOnly || priorPeriod.basis === "user_explicit" && !scopeChanges?.some(change => change.dimension === "temporal")) ? priorPeriod : undefined;
-  const continued = normalizedRelation === "continue_prior" && mode === "execute" && !scopeChanges?.length ? priorGoal : undefined;
+  const continued = normalizedRelation === "continue_prior" && !scopeChanges?.length ? priorGoal : undefined;
   const inheritedTime = targetResult || comparisonResults || fresh ? undefined : continued;
   const temporalScope = lineage?.temporalScope ?? submittedScope ?? retainedPeriod ?? inheritedTime?.temporalScope;
   const pendingTemporalRequirements = temporalScope ? [] : submittedPending.length ? submittedPending
@@ -520,7 +528,6 @@ export function conversationTurnResolutionFromEvents(
     if (
       !Array.isArray(data.userConstraints)
       || userConstraints.length !== data.userConstraints.length
-      || userConstraints.some((item) => item.length > 240)
     ) return undefined;
     if (memoryIntents === undefined) return undefined;
     if (memoryAction !== "none" && memoryAction !== "commit") return undefined;
@@ -536,7 +543,7 @@ export function conversationTurnResolutionFromEvents(
       relation,
       inputs,
       ...(targetRunId && { targetRunId }),
-      ...(Array.isArray(data.requirements) && { requirements: parseStructuredUserRequirements(data.requirements) }),
+      ...(Array.isArray(data.requirements) && { requirements: parseStructuredUserRequirements(data.requirements, true) }),
       effectiveGoal,
       taskIntent,
       evidenceStrategy,

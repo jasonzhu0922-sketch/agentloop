@@ -48,8 +48,8 @@ test("an optional no-artifact mode cannot hide a workflow's document-producing m
     "removed catalog entries are never restored from a previous recommendation");
   const largeCatalog = [skill, ...Array.from({ length: 12 }, (_, index) => ({ ...unrelated,
     id: `discovered:other-${index}`, name: `other-${index}` }))];
-  assert.ok(selectPlanningSkills(largeCatalog, understanding, []).length < largeCatalog.length,
-    "larger catalogs retain bounded relevance recall");
+  assert.equal(selectPlanningSkills(largeCatalog, understanding, []).length, largeCatalog.length,
+    "recommendation ranking cannot remove an authorized method");
 });
 
 test("70401378: plain Skill descriptions reach review without inventing a role, including beyond the small catalog", () => {
@@ -62,7 +62,7 @@ test("70401378: plain Skill descriptions reach review without inventing a role, 
     const catalog = [...others.slice(0, size), route];
     const review = selectPlanningSkills(catalog, task, []);
     assert.ok(review.includes(route));
-    assert.equal(review.length, size === 8 ? 9 : 5);
+    assert.equal(review.length, catalog.length);
   }
   assert.ok(!selectPlanningSkills(others, task, []).includes(route));
 });

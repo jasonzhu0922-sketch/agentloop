@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -28,14 +28,14 @@ test(`search_history schema, snippets, issued selection and native pairs survive
     const args = bodies.length === 1 ? { query: '华东 INV_38', sourceKind: 'result' } : {
       mode: 'execute', relation: 'refine_prior', inputs: [{ id: found.matches[0].resultCandidateId }],
       effectiveGoal: '根据历史快照总结华东 INV_38', evidenceStrategy: 'none', userConstraints: [], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
-      taskIntent: { deliverables: [], operation: 'analysis' },
+      taskIntent: { fileRequests: [], operation: 'analysis' },
     };
     return new Response(JSON.stringify(protocol === 'responses'
       ? { id: 'response', status: 'completed', output: [{ type: 'function_call', call_id: `call-${bodies.length}`, name, arguments: JSON.stringify(args) }] }
       : { choices: [{ finish_reason: 'tool_calls', message: { role: 'assistant', content: '', tool_calls: [{ id: `call-${bodies.length}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }] } }] }), { headers: { 'content-type': 'application/json' } });
   });
   try {
-    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: root, promptLayout, modelFactory: () => seed ? { limits: TEST_MODEL_LIMITS, complete: async () => ({ content: 'prefix '.repeat(400) + ' 华东 INV_38 amount=0 flag=false empty=null', finishReason: 'stop', toolCalls: [] }) } : model,
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), workspaceRoot: root, promptLayout, modelFactory: () => seed ? { limits: TEST_MODEL_LIMITS, complete: async () => ({ content: 'prefix '.repeat(400) + ' 华东 INV_38 amount=0 flag=false empty=null', finishReason: 'stop', toolCalls: [] }) } : model,
       compiledPlan: () => ({ plan: async task => {
         if (!seed) { assert.ok(task.canonicalState.intent.turnResolution?.inputs.flatMap(i => i.kind === "result" ? [i.result] : [])?.[0]); throw new AppError('PLANNING_ERROR', 'search wire checked', 422, { initialPlanningTechnicalFailure: true }); }
         return singleStepTestPlanner().plan(task);

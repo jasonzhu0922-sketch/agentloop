@@ -4,7 +4,7 @@ import { instantiateWorkGraph } from "../runtime/work-graph-identity.ts";
 export { instantiateWorkGraph } from "../runtime/work-graph-identity.ts";
 export { isGoalExecutionProposal } from "./current-work.ts";
 import { resolveCapabilityRequirements } from "./capability-requirements.ts";
-import { planningInputFacts, selectedUploadIds, selectedFiles, directoryBinding } from "./selected-inputs.ts";
+import { bindSingleConsumerInputs, planningInputFacts, selectedUploadIds, selectedFiles, directoryBinding } from "./selected-inputs.ts";
 import { PLANNING_INPUT_TOOL, requirePlanningInput } from "./planning-input.ts";
 import { z } from "zod";
 import { canonicalDeliveryPlanScope, canonicalTaskGoal } from "../runtime/canonical-run-state.ts";
@@ -15,7 +15,7 @@ import { renderPromptBlocks } from "../runtime/prompt-sections.ts";
 import { preparePlanner } from "./planner-module.ts";
 import type { PlannerModule } from "../module-api/planner.ts";
 import { GraphDecisionRuntime, planningTurnLimit } from "./planner.ts";
-import { planningCapabilitiesFromTools, skillToolRequirements, unsatisfiedToolCapabilities, uploadInputFacts } from "./step-execution-binding.ts";
+import { methodCapabilities, selectedMethodSkills, skillToolRequirements, unsatisfiedToolCapabilities, uploadInputFacts } from "./step-execution-binding.ts";
 import { baseOperationView, planningCapabilityView } from "../tools/tool-catalog-view.ts";
 import { isBaseOperation, isMethodCapability } from "./capability-catalog.ts";
 import { checkMethods, independentMethods, selectionTool, methodDraft, methodProgress, type MethodDraft, type MethodSelection } from "./method-selection.ts";
@@ -74,7 +74,6 @@ export class PlanningRuntime implements PlanningDriver {
     // A standard SKILL.md has a name and description but no workflow role.
     // Its place in the review catalog permits a choice, never an implicit binding.
     const candidates = task.availableSkills.filter(skill => !required.has(skill.id)
-      && (skill.agentLoop === undefined || roles.has(skill.id))
       && !unsatisfiedToolCapabilities(skillToolRequirements(skill), allowed,
         task.availableTools, intent.requiredToolSourceIds).length);
     // Use only live operation declarations. A recovery catalog or a Skill's
@@ -97,16 +96,23 @@ export class PlanningRuntime implements PlanningDriver {
       bound.add(choices[0]!.id);
     }
     const alternatives = tools.filter(tool => !isBaseOperation(tool) && !requested.toolNames.includes(tool.name) && !(tool.source && namedSources.has(tool.source.id)));
-    const methods = planningCapabilitiesFromTools(alternatives, task.sources)
-      .filter(c => isMethodCapability(c.id) && !bound.has(c.id));
+    const outstandingTargets = canonicalDeliveryPlanScope(task.canonicalState, task.targetScopeIds).outstandingTargets;
+    const artifactTargets = outstandingTargets.filter(target => target.surface === "workspace_artifact")
+      .flatMap(target => Array.from({ length: target.expectedCount }, (_, index) => ({ ...target, id: `${target.targetId}.${index + 1}` })));
+    const { methods: offered, operations: skillOperations } = methodCapabilities(alternatives,
+      [...candidates, ...task.availableSkills.filter(skill => required.has(skill.id))], task.sources, artifactTargets);
+    const methods = offered.filter(c => !bound.has(c.id));
     const capabilities = planningCapabilityView(methods, alternatives, false)
       .map(({ id, category, label, description, produces, sourceIds, operations }) =>
-        ({ id, category, label, description, produces, sourceIds, operations }));
+        ({ id, category, label, description, produces, sourceIds, operations,
+          constraints: skillOperations.find(operation => operation.id === id)?.constraints }));
     const ids = { skillIds: candidates.map(c => c.id), capabilityIds: capabilities.map(c => c.id) };
     const bindings = { skillIds: fixed.skillIds.filter(id => task.availableSkills.some(s => s.id === id)),
       capabilityIds: [...bound].filter(id => tools.some(t => t.capabilities?.some(c => c.id === id))) };
-    const selected = (choice: Partial<MethodSelection>) => ({ skillIds: [...required, ...choice.skillIds ?? []],
-      capabilityIds: [...fixed.capabilityIds, ...choice.capabilityIds ?? []] });
+    const selected = (choice: Partial<MethodSelection>) => ({
+      skillIds: selectedMethodSkills([...required, ...choice.skillIds ?? []], choice.capabilityIds ?? [], skillOperations),
+      capabilityIds: [...fixed.capabilityIds, ...choice.capabilityIds ?? []],
+    });
     const proposal = task.proposedMethods && checkMethods(task.proposedMethods, ids, bindings);
     if (!task.stoppedMethods && proposal && !proposal.diagnostics.length) return selected(proposal.candidate);
     if (!task.stoppedMethods && !proposal && !candidates.length && !capabilities.length) return fixed;
@@ -128,8 +134,7 @@ export class PlanningRuntime implements PlanningDriver {
       amendments: authority?.amendments, answers: authority?.humanLoopAnswers, decisions: authority?.decisionLedger,
       ...(inputs.length ? { inputs } : {}),
       ...(readable.length ? { inputAccess: "Execution can read extracted text directly with no additional selection. These are metadata only. Extraction does not guarantee images, tables or layout." } : {}),
-      targets: canonicalDeliveryPlanScope(task.canonicalState, task.targetScopeIds).outstandingTargets
-        .map(({ targetId, purpose, kind, surface, format, expectedCount }) => {
+      targets: outstandingTargets.map(({ targetId, purpose, kind, surface, format, expectedCount }) => {
           const member = intent.understanding.deliverables?.find(item => item.targetId === targetId);
           return { targetId, purpose, kind, surface, format, expectedCount,
             ...(member && member.surface === "workspace_artifact" && { action: member.action }) };
@@ -308,7 +313,10 @@ export class PlanningRuntime implements PlanningDriver {
     }
     const saved = task.planningCheckpoint;
     const resumeGraph = saved && !saved.methodSelection && saved.basisDigest === planningBasisDigest(task);
-    const graph = !this.module.descriptor.purposes.includes("methods") || task.planningPurpose === "work_transition" || task.planningPurpose === "revision" || resumeGraph;
+    const selected = new Set(selectedTurnResults(task.canonicalState.intent.turnResolution).map(ref => ref.resultId));
+    const unallocatedRoundInputs = (task.priorRoundResult?.resultRefs.length ?? 0) > 1
+      && task.priorRoundResult!.resultRefs.some(ref => !selected.has(ref.resultId));
+    const graph = unallocatedRoundInputs || !this.module.descriptor.purposes.includes("methods") || task.planningPurpose === "work_transition" || task.planningPurpose === "revision" || resumeGraph;
     const selection = graph ? { graph: true, checkpoint: saved } : await this.chooseMethods(task, signal, emit, checkAccess);
     if ("graph" in selection) {
       return new GraphDecisionRuntime(this.module, this.model, { maxPlanningTurns: this.maxPlanningTurns })
@@ -319,15 +327,10 @@ export class PlanningRuntime implements PlanningDriver {
     if (!targets.length) throw new AppError("PLAN_NOT_ADMITTED", "Current work requires an open target", 409);
     const resolution = task.canonicalState.intent.turnResolution;
     const { skillIds, capabilityIds } = selection;
-    const directories = directoryBinding(resolution).visibleDirectoryIds;
     const sourceIds = task.canonicalState.intent.requiredToolSourceIds;
-    const uploads = selectedUploadIds(resolution) ?? [];
-    const inputResultRefs = [...selectedTurnResults(resolution),
-      ...task.priorRoundResult?.resultRefs ?? []];
-    const refs = [...new Map(inputResultRefs.map(ref => [ref.resultId, ref])).values()];
     const goal = canonicalTaskGoal(task.canonicalState.intent);
-    return instantiateWorkGraph(compileCurrentWork({ goal, targets, skillIds, capabilityIds, directories, sourceIds, uploads, refs,
-      executionContexts: task.executionContexts, dataAnalysis: task.canonicalState.intent.understanding.operationProfiles.includes("data_analysis") }));
+    return instantiateWorkGraph(bindSingleConsumerInputs(compileCurrentWork({ goal, targets, skillIds, capabilityIds, directories: [], sourceIds, uploads: [], refs: [],
+      executionContexts: task.executionContexts }), resolution, task.priorRoundResult));
   }
   async repair(task: TaskSpec, failure: Parameters<NonNullable<PlanningDriver["repair"]>>[1],
     signal?: AbortSignal, emit?: RuntimeEventSink, checkAccess?: () => Promise<void>): Promise<PlanProposal> {

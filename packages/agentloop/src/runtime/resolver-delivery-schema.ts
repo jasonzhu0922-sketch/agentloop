@@ -51,8 +51,11 @@ export const resolverFileFields = {
   kind: { ...fields.kind, enum: fileKinds, description: "Family of the delivered file itself. Use generic_file for archives and other formats outside specialized families. Omit when format determines the family." },
   format: { anyOf: [{ type: "string", minLength: 1, maxLength: fields.format.maxLength }, { type: "null" }],
     description: "Exact encoding requested by the user (including a retained requirement). Use null only when the encoding is open, and then provide kind." },
-  purpose: { ...fields.purpose,
-    description: "Identify the file the user wants. For a new file without a user-specified encoding, use the exact user clause requesting that file as its purpose. Preserve inherited files and accepted offers at the requested granularity." },
+  purpose: { ...fields.purpose, description: "Identify the requested file at the user's granularity. This business purpose may be a paraphrase." },
+  requestQuote: { type: "string", minLength: 1, maxLength: 1000,
+    description: "Exact user clause requesting or accepting this output, independent of input formats and method names. Required for a new or changed file request; omit only for an unchanged inherited output. Include an encoding instruction here only when it applies to this output." },
+  acceptedOfferQuote: { type: "string", minLength: 1, maxLength: 1000,
+    description: "Only when the current user accepts a file offer in the selected prior goal: quote that offer from its formal Result. requestQuote must still quote the user's acceptance. This can retain the offered encoding." },
   expectedArtifactCount: { ...fields.expectedArtifactCount,
     description: "Count independent instances requested by the user. Omit for one. Workflow package members are determined by execution receipts." },
   action: { ...fields.action, enum: fileActions, description: "Use modify to edit an existing file and transform to convert or restructure one. Omit for new files." },
@@ -63,9 +66,11 @@ export const resolverFileFields = {
 export const RESOLVER_TASK_INTENT_SCHEMA = {
   type: "object", additionalProperties: false,
   description: "Decide delivery from user instructions and accepted choices, including when inputs or a mandatory method are unavailable.",
-  required: ["deliverables"],
+  required: ["fileRequests"],
   properties: {
-    deliverables: {
+    deliveryChangeQuote: { type: "string", minLength: 1, maxLength: 500,
+      description: "Exact current user clause replacing or removing previously requested files, if any." },
+    fileRequests: {
       ...inventory,
       minItems: 0,
       description: "List each requested or accepted file, including changes to existing files. A file with an open encoding uses kind and format=null. Use [] for conversation alone. Exclude inputs, helper files and optional outputs.",

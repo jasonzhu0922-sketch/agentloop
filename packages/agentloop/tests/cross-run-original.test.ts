@@ -39,7 +39,7 @@ for (const scenario of ["direct", "repair", "earlier_upload", "quoted_product", 
         if (first) return call(conversationDecisionToolName(req), {
           mode: "execute", effectiveGoal: goal, evidenceStrategy: "none", requiredCapabilityReferences: [],
           inputs: [],
-          taskIntent: { deliverables: [{ targetId: "original", purpose: goal, format: "docx" }] } });
+          taskIntent: { fileRequests: [{ targetId: "original", purpose: goal, requestQuote: goal, format: "docx" }] } });
         const view = JSON.parse(context.split("\n")[1]);
         assert.equal(view.conversationWorkingSet.reusableArtifacts, undefined);
         if (withUpload) assert.equal(view.inputCandidates.filter((item: any) => item.kind === "earlier_upload").length, 1);
@@ -57,9 +57,9 @@ for (const scenario of ["direct", "repair", "earlier_upload", "quoted_product", 
           const edits = [{ pointer: "/inputs", value: [{ id: file.id }] }];
           if (scenario === "earlier_upload") {
             const schema = JSON.stringify(req.tools.find(item => item.name === "submit_conversation_turn_correction")!.inputSchema);
-            assert.ok(schema.includes("/taskIntent/deliverables/0") && schema.includes("/inputs"));
-            assert.ok(!schema.includes("/taskIntent/deliverables/0/action"));
-            edits.push({ pointer: "/taskIntent/deliverables/0", value: { targetId: "converted", purpose: next,
+            assert.ok(schema.includes("/taskIntent/fileRequests/0") && schema.includes("/inputs"));
+            assert.ok(!schema.includes("/taskIntent/fileRequests/0/action"));
+            edits.push({ pointer: "/taskIntent/fileRequests/0", value: { targetId: "converted", purpose: next, requestQuote: next,
               kind: "html", format: "html", action: "transform" } });
           }
           return call("submit_conversation_turn_correction", { edits });
@@ -69,8 +69,8 @@ for (const scenario of ["direct", "repair", "earlier_upload", "quoted_product", 
             : [{ id: long || scenario === "direct" || scenario === "unnecessary_upload" ? file.id : reply.id }],
           evidenceStrategy: "none", requiredCapabilityReferences: [],
           taskIntent: {
-            deliverables: [scenario === "earlier_upload" ? { targetId: "converted", purpose: next, action: "transform", kind: "html" }
-              : { targetId: "converted", format: "html", purpose: next, action: scenario === "reply" || quoted ? "create" : "transform" }] } });
+            fileRequests: [scenario === "earlier_upload" ? { targetId: "converted", purpose: next, action: "transform", kind: "html" }
+              : { targetId: "converted", format: "html", purpose: next, requestQuote: next, action: scenario === "reply" || quoted ? "create" : "transform" }] } });
       }
       if (req.tools[0]?.name === "select_methods") return call("select_methods",
         Object.fromEntries(Object.keys((req.tools[0].inputSchema as any).properties).map(key => [key, []])));

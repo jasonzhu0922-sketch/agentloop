@@ -10,6 +10,7 @@ import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
 import { understandTask } from "../src/runtime/task-intent.ts";
 import { renderPromptBlocks, assertModelPromptSections } from "../src/runtime/prompt-sections.ts";
 import { withPromptLayout } from "../src/runtime/prompt-configuration.ts";
+import { buildUserAuthorityContext } from "../src/runtime/user-authority.ts";
 import { AppError } from "../src/shared/errors.ts";
 import type { ModelAdapter, ModelInvocation } from "../src/runtime/contracts.ts";
 import { contextSourcesForSections } from "../src/runtime/context-presentation.ts";
@@ -120,13 +121,18 @@ for (const Model of [OpenAICompatibleModel, ResponsesModel]) for (const layout o
     const adapter = withPromptLayout(underlying, layout);
     let response: any;
     if (phase === "recovery") response = await new ModelRecoveryPlanner(adapter).decide({ ...recovery, userResponses: [{ actionId: "amendment", response: "CURRENT_PERMISSION_READ_ONLY", createdAt: 1 }] });
-    else response = await new ModelResultReviewer(adapter).review({ ...assessment, evidence: { ...assessment.evidence, toolCalls: [{ toolCallId: "skill-load", toolName: "load_skill", arguments: { name: "current" }, result: "EXACT_CURRENT_SKILL_BODY", isError: false, invocationStatus: "completed", operationStatus: "succeeded" }] }, canonicalState:{...currentState,intent:{...currentState.intent,userInput:currentState.intent.userInput+" CURRENT_PERMISSION_READ_ONLY"}}, skills: [{ id: "skill", name: "current", instructions: "EXACT_CURRENT_SKILL_BODY", contentHash: "hash", version: 1, sourceKind: "inline", description: "Current", updatedAt: 1, ownerUserId: "owner" }] }, reviewRequest);
+    else response = await new ModelResultReviewer(adapter).review({ ...assessment, evidence: { ...assessment.evidence, toolCalls: [{ toolCallId: "skill-load", toolName: "load_skill", arguments: { name: "current" }, result: "EXACT_CURRENT_SKILL_BODY", isError: false, invocationStatus: "completed", operationStatus: "succeeded" }] }, userAuthority: buildUserAuthorityContext({ userInput: state.intent.userInput, humanLoopAnswers: [{ responseId: "scope-response", requestId: "scope", requestRevision: 1, createdAt: 1, eventSeq: 1, origin: "tool", resumeMode: "continue_step", question: { kind: "input", title: "Scope", prompt: "What access is allowed?", responseType: "form" }, value: "CURRENT_PERMISSION_READ_ONLY" }] }), skills: [{ id: "skill", name: "current", instructions: "EXACT_CURRENT_SKILL_BODY", contentHash: "hash", version: 1, sourceKind: "inline", description: "Current", updatedAt: 1, ownerUserId: "owner" }] }, reviewRequest);
     assert.ok(response); assert.equal(wire.promptLayout, undefined);
     assert.ok(declarations.length > 0 && declarations.every(count => count > 0), "real phase producer supplies typed source declarations");
     const head = isResponses ? wire.instructions : wire.messages[0].content;
     const items = isResponses ? wire.input : wire.messages;
     const all = JSON.stringify(wire);
     assert.ok(all.includes("CURRENT_PERMISSION_READ_ONLY"));
+    assert.match(JSON.stringify(items.filter((item: any) => item.role === "user")), /Explain the observed value/);
+    assert.doesNotMatch(all, /originalUserInput|currentUserInput/);
+    const controls = wire.tools.map((tool: any) => tool.function?.name ?? tool.name);
+    if (phase === "assessment") assert.deepEqual(controls, ["submit_review"]);
+    else assert.ok(controls.length && controls.every((name: string) => name.startsWith("submit_recovery_")));
     if (layout === "history-prefix-v1") {
       assert.doesNotMatch(head, /CURRENT_PERMISSION_READ_ONLY|phase-run:|capacity:/);
       assert.ok(["system", "developer"].includes(items.at(-1).role));

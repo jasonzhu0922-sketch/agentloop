@@ -11,6 +11,7 @@ import { admitPlan } from '../../../packages/agentloop/dist/planning/admission.j
 import { OpenAICompatibleModel, ResponsesModel } from '../../../packages/agentloop/dist/runtime/models.js';
 import { bindSkillInvocationRoots } from '../../../packages/agentloop/dist/runtime/skill-invocation-policy.js';
 import { createCapabilityGrant } from '../../../packages/agentloop/dist/runtime/capability-grant.js';
+import { skillOperationCapabilityId } from "../../../packages/agentloop/dist/planning/step-execution-binding.js";
 import { ComputerExecutor } from '../../../packages/agentloop/dist/computer/computer-executor.js';
 import { executorForContext } from '../../../packages/agentloop/dist/tools/computer-tools.js';
 
@@ -21,7 +22,8 @@ for (const Model of [OpenAICompatibleModel, ResponsesModel]) test(`Report v2 fir
   const leaf = { key: 'report', objective: task.canonicalState.intent.userInput, targetIds: ['banned-supplier-report-5651-202610'] };
   assert.throws(() => compilePlanDraft({ schema: 'agentloop.planDraft/v2', leaves: [leaf] }, task), /execution/u);
   const args = { schema: 'agentloop.planDraft/v2', shape: 'single_leaf', leaves: [{ ...leaf, execution: { kind: 'skills',
-    bindings: [{ skillId: 'discovered:banned-supplier-report', role: 'primary_builder', reason: 'Owns the requested settlement report and business facts.' }] } }] };
+    bindings: [{ skillId: 'discovered:banned-supplier-report', role: 'primary_builder', reason: 'Owns the requested settlement report and business facts.' }],
+    additionalCapabilityIds: [skillOperationCapabilityId('discovered:banned-supplier-report', 'report', 'generate')] } }] };
   const fetch = t.mock.method(globalThis, 'fetch', async (_url: unknown, init: RequestInit) => {
     const body = JSON.parse(String(init.body));
     const tool = body.tools[0].function ?? body.tools[0];

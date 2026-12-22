@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -20,14 +20,14 @@ test("an explicit calendar year is compiled once before planning", async () => {
   const goal = "查询2026年销售情况";
   let resolverCalls = 0, plannerCalls = 0;
   try {
-    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, workspaceRoot: directory, skills: new SkillService(database),
+    const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, workspaceRoot: directory, skills: new SkillService(database),
       timeZone: "Asia/Shanghai", clock: () => Date.parse("2026-12-07T06:21:00.095Z"),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (!request.runId.startsWith("conversation-turn:")) return { content: "已汇总。", finishReason: "stop", toolCalls: [] };
         resolverCalls++;
         if (resolverCalls === 1) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
           mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
-          taskIntent: { deliverables: [], operation: "lookup" },
+          taskIntent: { fileRequests: [], operation: "lookup" },
           evidenceStrategy: "none", userConstraints: [],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
           timeRequirements: [{ kind: 'interval', expression: "2026年", period: "2026" }],
@@ -58,13 +58,13 @@ for (const reopen of [false, true]) test(`resolver field corrections preserve th
   const goal = "Summarize the supplied instrument observations for 2026年11月; preserve instrument A and source S.";
   const candidate = {
     mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
-    taskIntent: { deliverables: [], operation: "analysis" },
-    evidenceStrategy: "none", userConstraints: ["preserve instrument A", "source S"], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+    taskIntent: { fileRequests: [], operation: "analysis" },
+    evidenceStrategy: "none", userConstraints: [{ op: "add", id: "u2" }], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
     timeRequirements: [{ kind: "calendar_day", expression: "2026年11月" }],
   };
   let resolverCalls = 0, plannerCalls = 0, executionCalls = 0;
   const requests: ModelInvocation[] = [];
-  const createService = () => withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, workspaceRoot: directory, skills: new SkillService(database),
+  const createService = () => withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, workspaceRoot: directory, skills: new SkillService(database),
     timeZone: "Asia/Shanghai", clock: () => Date.parse("2026-12-06T12:00:00Z"), promptLayout: "history-prefix-v1",
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       if (request.runId.startsWith("conversation-turn:")) {
@@ -87,7 +87,7 @@ for (const reopen of [false, true]) test(`resolver field corrections preserve th
       plannerCalls++;
       const resolved = task.canonicalState.intent.turnResolution!;
       assert.equal(resolved.effectiveGoal, goal);
-      assert.deepEqual(resolved.userConstraints, candidate.userConstraints);
+      assert.deepEqual(resolved.userConstraints, ["preserve instrument A and source S"]);
       assert.equal(resolved.temporalScope!.expression, "2026年11月");
       assert.equal(resolved.temporalScope!.startInclusive, "2026-10-31T16:00:00.000Z");
       assert.equal(resolved.temporalScope!.endExclusive, "2026-11-30T16:00:00.000Z");

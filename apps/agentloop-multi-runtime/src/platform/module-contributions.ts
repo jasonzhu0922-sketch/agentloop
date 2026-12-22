@@ -14,7 +14,8 @@ export function assertAgentContributions(value: AgentContributions, expectedAgen
   if (value.runOptions?.skillActionContinuation !== undefined && typeof value.runOptions.skillActionContinuation !== "function")
     throw new PlatformError("invalid_skill_action_continuation", 400);
   if (value.skillSelection !== undefined && (!Array.isArray(value.skillSelection)
-    || value.skillSelection.some(item => !item || typeof item.name !== "string" || !item.name || !["agent", "kernel", "host"].includes(item.origin)))) throw new PlatformError("invalid_agent_skill_selection", 400);
+    || value.skillSelection.some(item => !item || typeof item.name !== "string" || !item.name || !["agent", "kernel", "host"].includes(item.origin)
+      || item.invocationMode !== undefined && item.invocationMode !== "named-actions"))) throw new PlatformError("invalid_agent_skill_selection", 400);
   if (value.planningKnowledge && (typeof value.planningKnowledge.name !== "string" || !value.planningKnowledge.name || typeof value.planningKnowledge.forSkills !== "function"
     || value.planningKnowledge.resolverGuidance !== undefined && typeof value.planningKnowledge.resolverGuidance !== "string")) throw new PlatformError("invalid_agent_planning_knowledge", 400);
   if (value.domainContext !== undefined) {

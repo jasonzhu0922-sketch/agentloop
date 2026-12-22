@@ -25,7 +25,7 @@ const responseFor = (responses: boolean, usage?: unknown) => responses
 const wireText = (item: any) => typeof item?.content === "string" ? item.content
   : Array.isArray(item?.content) ? item.content.map((part: any) => part.text ?? "").join("") : String(item?.content ?? "");
 
-test("every provider wire request ends with the tool-call-only instruction", async t => {
+test("only optional tool calls receive the wire hint, never forced decisions or no-tool turns", async t => {
   const instruction = "如果你是要调用工具就不要输出正文，直接调用就可以。";
   for (const Model of [OpenAICompatibleModel, ResponsesModel]) {
     const sent: any[] = [];
@@ -44,6 +44,16 @@ test("every provider wire request ends with the tool-call-only instruction", asy
       const items = Model === ResponsesModel ? wire.input : wire.messages;
       const tail = layout === "history-prefix-v1" ? wireText(items.at(-1)) : (Model === ResponsesModel ? wire.instructions : wireText(items[0]));
       assert.match(String(tail), new RegExp(`${instruction}$`));
+      for (const choice of [{ name: "lookup" }, "required", undefined] as const) {
+        await model.complete({ ...invocation, systemPrompt: profile.content, systemPromptSections: profile.promptSections,
+          runtimeContext, promptLayout: layout, tools: choice ? tools : [], toolChoice: choice,
+          messages: [{ role: "user", content: "不需要过于细节" }] });
+        const decision = sent.at(-1)!;
+        const messages = decision.input ?? decision.messages;
+        assert.equal(JSON.stringify(decision).includes(instruction), false);
+        assert.ok(messages.some((m: any) => m.role === "user" && wireText(m) === "不需要过于细节"));
+        if (layout === "history-prefix-v1") assert.ok(["system", "developer"].includes(messages.at(-1).role));
+      }
     }
     const userEnvelope = new Model({ ...settings, runtimeContextPlacement: "user-envelope" });
     await userEnvelope.complete({ ...invocation, systemPrompt: profile.content, systemPromptSections: profile.promptSections, runtimeContext, messages: invocation.messages });

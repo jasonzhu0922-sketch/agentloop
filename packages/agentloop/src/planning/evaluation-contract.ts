@@ -99,14 +99,19 @@ export function inheritTargetRequirements(criteria: readonly SuccessCriterion[],
   return result;
 }
 
-export function assertGoalEvaluationContract(contract: GoalEvaluationContract, criteria: readonly SuccessCriterion[], targets: readonly ArtifactTarget[], state?: CanonicalRunState): void {
+export function assertGoalEvaluationContract(contract: GoalEvaluationContract, criteria: readonly SuccessCriterion[], targets: readonly ArtifactTarget[], state?: CanonicalRunState, stepId?: string): void {
   const { digest: expected, ...body } = contract;
+  // Canonical Step binding is the existing owner of a retained contract. An
+  // amendment clears this binding only for invalidated consumers; an unrelated
+  // user message does not invalidate every goal's requirements or receipts.
+  const retained = state !== undefined && state.intent.revision > contract.intentRevision
+    && stepId !== undefined && state.steps[stepId]?.evaluationContractDigest === expected;
   if (contract.schema !== "agentloop.goalEvaluationContract/v1" || digest(body) !== expected
     || digest(contract.targets) !== digest(targets)
     || criteria.some(criterion => !contract.requirements.some(requirement => digest(requirement.criterion) === digest(criterion)))
     || contract.requirements.some(requirement => !criteria.some(criterion => digest(requirement.criterion) === digest(criterion)))
-    || (state !== undefined && (contract.intentId !== state.intent.id || contract.intentRevision !== state.intent.revision
-      || contract.userInputDigest !== digest(state.intent.userInput)))) {
+    || (state !== undefined && (contract.intentId !== state.intent.id || !retained && (contract.intentRevision !== state.intent.revision
+      || contract.userInputDigest !== digest(state.intent.userInput))))) {
     throw new AppError("ASSESSMENT_ERROR", "Goal evaluation contract changed; re-admission and assessment required", 409);
   }
 }

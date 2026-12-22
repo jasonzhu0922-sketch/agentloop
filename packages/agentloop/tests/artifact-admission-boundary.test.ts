@@ -1,10 +1,10 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testPlanner } from "./fixtures/in-memory-decisions.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -52,8 +52,8 @@ test("Admission physical requirements use intrinsic file facts independent of op
     assert.deepEqual(present.successCriteria, absent.successCriteria);
     assert.deepEqual(present.executionBinding.artifactTargets, absent.executionBinding.artifactTargets);
     assert.equal(present.executionBinding.artifactTargets![0]!.format, "html");
-    assert.equal(present.executionBinding.resolvedToolNames.includes("verify_artifact_acceptance"), true,
-      "Keep the unified evidence entrypoint bound without inventing a success criterion");
+    assert.equal(present.executionBinding.resolvedToolNames.includes("verify_artifact_acceptance"), false);
+    assert.equal(present.executionBinding.requiredCapabilities.includes("artifact_acceptance"), false);
     for (const kind of ["format_matches_request", "artifact_openable", "artifact_acceptance"]) {
       assert.equal(present.successCriteria.some(criterion => criterion.id === kind), false);
     }
@@ -121,23 +121,52 @@ test("mandatory artifact receipts need a producer even when their generated succ
   }
 });
 
-for (const evaluationContract of [false, true]) test(`ordinary delivery records unified evidence without adding QA criteria (contract=${evaluationContract})`, async () => {
+for (const producer of ["workspace_writer", "path_only_export"] as const) test(`ordinary file delivery uses one registration without a verifier (${producer})`, async () => {
   const root = await mkdtemp(join(tmpdir(), "artifact-admission-boundary-"));
-  const database = new AppDatabase(join(root, "state.db"));
-  let wrote = false;
+  const dbPath = join(root, "state.db");
+  const database = new AppDatabase(dbPath);
+  const path = "report.html";
+  const report = '<!doctype html><html><head><title>收入报告</title></head><body>收入 800</body></html>';
+  let writes = 0;
+  let registrationRequested = false;
   try {
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, workspaceRoot: root,
+    const proposal = proposalFor();
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, workspaceRoot: root,
       skills: new SkillService(database), maxSteps: 5,
-      compiledPlan: () => ({ plan: async () => proposalFor() }), assessorFactory: () => approvingTestAssessor(),
+      ...(producer === "path_only_export" ? { tools: [{
+        name: "export_report_fixture", effect: "write" as const, executionMode: "exclusive" as const, replaySafe: false,
+        capabilities: [{ id: "fixture.report_export", category: "export" }],
+        createsArtifactsFromContent: true,
+        description: "Export the report.", inputSchema: { type: "object" as const },
+        parse: (value: unknown) => value, execute: async ({ grant }) => {
+          assert.ok(grant.workspaceRoot);
+          await writeFile(join(grant.workspaceRoot, path), report);
+          return { path, rowCount: 1 };
+        },
+      }] } : {}),
+      compiledPlan: () => ({ plan: async () => producer === "workspace_writer" ? proposal : ({
+        ...proposal, steps: proposal.steps.map(step => ({ ...step, requiredCapabilities: ["fixture.report_export"] })),
+      }) }), assessorFactory: () => approvingTestAssessor(),
       recoveryPlannerFactory: () => ({ decide: async () => { throw new Error("Ordinary delivery must not enter recovery"); } }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
-        if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
+        const call = (name: string, args: unknown) => ({ content: "", finishReason: "tool_calls" as const,
+          toolCalls: [{ id: name, name, arguments: args }] });
+        if (request.runId.startsWith("conversation-turn:")) return call("resolve_conversation_turn", {
           mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal, evidenceStrategy: "none",
-          userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [], taskIntent: { deliverables: [{ targetId: "report", purpose: goal, kind: "html", format: "html" }] },
-        } }] };
-        if (!wrote) { wrote = true; return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "write", name: "computer_write_file", arguments: {
-          path: "report.html", deliveryTargetId: "report", content: '<!doctype html><html><head><title>收入报告</title></head><body>收入 800</body></html>',
-        } }] }; }
+          userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [], taskIntent: { fileRequests: [{ targetId: "report", purpose: goal, requestQuote: goal, kind: "html", format: "html" }] },
+        });
+        assert.ok(!request.tools.some(tool => tool.name === "verify_artifact_acceptance"));
+        if (!writes) {
+          writes++;
+          return producer === "workspace_writer"
+            ? call("computer_write_file", { path, deliveryTargetId: "report", content: report })
+            : call("export_report_fixture", {});
+        }
+        if (producer === "path_only_export" && !registrationRequested) {
+          registrationRequested = true;
+          assert.ok(request.tools.some(tool => tool.name === "register_artifacts"));
+          return call("register_artifacts", { files: [{ path }] });
+        }
         return { content: "report.html 已生成，标题为收入报告。", finishReason: "stop", toolCalls: [] };
       } }),
     });
@@ -147,15 +176,28 @@ for (const evaluationContract of [false, true]) test(`ordinary delivery records 
     assert.deepEqual(plan.steps[0]!.evidenceContract?.requiredKinds, ["artifact_path", "artifact_non_empty"]);
     assert.equal(plan.steps[0]!.successCriteria.some(c => ["format_matches_request", "artifact_openable", "artifact_acceptance"].includes(c.id)), false);
     const events = await runs.events("owner", run.id);
+    assert.ok(!events.some(e => e.type === "runtime.artifact_acceptance.scheduled" || e.data.toolName === "verify_artifact_acceptance"));
+    const producerTool = producer === "workspace_writer" ? "computer_write_file" : "export_report_fixture";
+    assert.equal(events.filter(e => e.type === "tool.completed" && e.data.toolName === producerTool).length, 1);
     const receipts = events.filter(e => e.type === "tool.completed" && e.data.toolName === "register_artifacts");
     assert.equal(receipts.length, 1);
     const receipt = JSON.parse(String(receipts[0]!.data.result));
-    const bytes = await readFile(join(root, "conversations", run.conversationId!, "report.html"));
+    const bytes = await readFile(join(root, "conversations", run.conversationId!, path));
     assert.equal(receipt.artifacts[0].sha256, createHash("sha256").update(bytes).digest("hex"));
     const artifact = plan.steps[0]!.evidence!.deliveryCandidate!.deliveryClaims[0]!.artifact!;
     assert.equal(artifact.sha256, receipt.artifacts[0].sha256);
     assert.ok(artifact.versionId.length > 0);
     assert.equal(artifact.registrationToolCallId, receipts[0]!.data.toolCallId);
     assert.ok(events.some(e => e.type === "terminal.delivery_committed"));
+    await runs.closeRunEvents();
+    const reopened = new AppDatabase(dbPath);
+    try {
+      const restored = new RunService({ decisions: testDecisions, database: reopened, workspaceRoot: root, skills: new SkillService(reopened) });
+      try {
+        const [download] = (await restored.processArtifacts("owner", run.id)).filter(file => file.role === "final");
+        assert.ok(download?.registration);
+        assert.deepEqual((await restored.readProcessArtifact("owner", run.id, download.id)).content, bytes);
+      } finally { await restored.closeRunEvents(); }
+    } finally { await reopened.close(); }
   } finally { await database.close(); await rm(root, { recursive: true, force: true }); }
 });

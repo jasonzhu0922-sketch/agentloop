@@ -301,7 +301,7 @@ export class RuntimeHostService implements RuntimeControlPort {
       return await this.runs.startConversation(actor, envelope.input, {
           conversationId: envelope.conversationId,
           sourceIds,
-          allowDangerousTools: true,
+          allowDangerousTools: envelope.allowDangerousTools,
           ...(envelope.requestedModelKey === undefined ? {} : { modelKey: envelope.requestedModelKey }),
         }, { persist: async record => { await this.dispatchStore?.accept(envelope.dispatchKey, record.id); } });
     });

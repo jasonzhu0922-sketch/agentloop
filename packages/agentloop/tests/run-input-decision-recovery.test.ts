@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { RunService } from "../src/runtime/run-service.ts";
@@ -19,7 +19,7 @@ for (const scenario of ["preserve", "repair", "exhausted"] as const) test(`Steer
   try {
     const base = singleStepTestPlanner();
     const skills = new SkillService(db);
-    runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database: db, skills, assessorFactory: approvingTestAssessor,
+    runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database: db, skills, assessorFactory: approvingTestAssessor,
       runtimeCapabilitySnapshotProvider: () => [createRuntimeCapabilitySnapshotFromSources({ scope: "runtime_configured", capturedAt: 1,
         sources: [{ label: "Web search", state: "load_failed", unavailableReason: "web_search_credentials_missing", operations: [] }] })],
       compiledPlan: () => ({ plan: async task => {
@@ -31,7 +31,7 @@ for (const scenario of ["preserve", "repair", "exhausted"] as const) test(`Steer
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.tools.some(tool => tool.name === "resolve_conversation_turn")) return {
           content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
-            mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: "分析提供的观察值：金额 42。", taskIntent: { deliverables: [], operation: "analysis" },
+            mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: "分析提供的观察值：金额 42。", taskIntent: { fileRequests: [], operation: "analysis" },
             evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
           } }],
         };
@@ -41,11 +41,11 @@ for (const scenario of ["preserve", "repair", "exhausted"] as const) test(`Steer
           const malformed = (scenario === "exhausted" || (scenario === "repair" && decisions === 1));
           if (scenario !== "preserve" && decisions > 1) {
             assert.match(context.validationFeedback.at(-1).feedback, /targetId/);
-            assert.equal(context.validationFeedback.at(-1).decision.taskIntent.deliverables[0].targetId, "中文标识");
+            assert.equal(context.validationFeedback.at(-1).decision.taskIntent.fileRequests[0].targetId, "中文标识");
           }
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "decision", name: "submit_run_input_decision", arguments: {
-            kind: "amend", explanation: "保留分析目标，使用已提供的观察值", effectiveGoal: "使用已提供金额 42 完成分析", userConstraints: ["不再获取外部数据"],
-            taskIntent: malformed ? { deliverables: [{ purpose: "报告", format: null, kind: "document", targetId: "中文标识" }] } : null,
+            kind: "amend", explanation: "保留分析目标，使用已提供的观察值", userConstraints: [{ op: "add", id: "u1" }],
+            ...(malformed ? { taskIntent: { fileRequests: [{ purpose: "报告", requestQuote: "使用已提供金额 42 完成分析", format: null, kind: "document", targetId: "中文标识" }] } } : {}),
           } }] };
         }
         if (!injected) {
@@ -87,7 +87,7 @@ test("Steer interrupts an outstanding provider wait before its normal timeout", 
   const waiting = new Promise<string>(resolve => { entered = resolve; });
   let first = true, providerAborted = false;
   try {
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database: db, skills: new SkillService(db), compiledPlan: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database: db, skills: new SkillService(db), compiledPlan: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request, signal) => {
         if (request.tools.some(tool => tool.name === "submit_run_input_decision")) return {
           content: "", finishReason: "tool_calls", toolCalls: [{ id: "decision", name: "submit_run_input_decision", arguments: { kind: "progress_question", explanation: "正在按原目标执行。" } }],
@@ -119,7 +119,7 @@ test("Steer interruption drains an already dispatched unsafe Tool and preserves 
   const toolRelease = new Promise<void>(resolve => { finish = resolve; });
   let first = true, effects = 0, toolWasAborted = false;
   try {
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database: db, skills: new SkillService(db), compiledPlan: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database: db, skills: new SkillService(db), compiledPlan: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
       tools: [{ name: "record_effect", description: "Record an external effect once", inputSchema: { type: "object" }, executionMode: "exclusive", replaySafe: false,
         parse: value => value, execute: async context => {
           effects++; started(context.grant.runId); await toolRelease;
@@ -160,7 +160,7 @@ test("Steer aborts a partial control-capable response before any uncommitted eff
   const ready = new Promise<string>(resolve => { entered = resolve; });
   let first = true, effects = 0, interrupted = false;
   try {
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database: db, skills: new SkillService(db),
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database: db, skills: new SkillService(db),
       compiledPlan: singleStepTestPlanner,
       assessorFactory: approvingTestAssessor,
       tools: [{ name: "record_effect", description: "Record an external effect once", inputSchema: { type: "object" }, replaySafe: false,

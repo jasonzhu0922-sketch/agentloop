@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import { conversationDecisionToolName } from "./runtime-test-helpers.ts";
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -22,7 +22,7 @@ for(const method of ['open','fixed'] as const)test(`explicit user methods are Ru
   let reads=0,sums=0,earlyCandidate=false,assessments=0;
   let priorResult:any,priorRunId:string|undefined,priorGoalInput=goal,followupInput='Explain the same result again.';
   try{
-    const runs=withPlanFixture({ decisions: { ...testDecisions, workPolicy: method === "fixed" ? HOST_WORK_POLICY : testDecisions.workPolicy },database,workspaceRoot:root,skills:new SkillService(database),assessmentMode:'advisory',maxSteps:8,
+    const runs=withPlanFixture({ decisions: { ...testDecisions, workPolicy: method === "fixed" ? RESOLVER_ONLY_TEST_POLICY : testDecisions.workPolicy },database,workspaceRoot:root,skills:new SkillService(database),assessmentMode:'advisory',maxSteps:8,
       ...(method==='fixed'?{compiledPlan:()=>({plan:async()=>({goal,selectedSkillIds:[],steps:[{id:'answer',objective:goal,role:'deliver' as const,
         dependencies:[],skillIds:[],requiredCapabilities:['conversation_delivery'],targetIds:['answer'],successCriteria:[{id:'answer',source:'task' as const,description:goal}]}]})})}:{}),
       tools:[{name:'lookup_value',description:'Read an observed value',effect:'read',replaySafe:true,inputSchema:{type:'object',properties:{}},parse:value=>value,
@@ -49,9 +49,9 @@ for(const method of ['open','fixed'] as const)test(`explicit user methods are Ru
           }
           return call(conversationDecisionToolName(request),{
           mode:'execute',relation:priorResult?'continue_prior':'new_goal',inputs:resultCandidateId?[{id:resultCandidateId}]:[],effectiveGoal:priorResult?followupInput:goal,
-          evidenceStrategy:'none',userConstraints:['Use lookup_value and total_numbers'],memoryAction:'none',memoryIntents:[],
+          evidenceStrategy:'none',userConstraints:[],memoryAction:'none',memoryIntents:[],
           requiredCapabilityReferences:priorResult?[]:[{kind:'tool',reference:'lookup_value'},{kind:'tool',reference:'total_numbers'}],
-          taskIntent:{ deliverables: [], operation:'analysis' },
+          taskIntent:{ fileRequests: [], operation:'analysis' },
         });
         }
         if (request.tools[0]?.name === 'select_methods') return call('select_methods', { skillIds: ['unavailable'] });
@@ -73,7 +73,7 @@ for(const method of ['open','fixed'] as const)test(`explicit user methods are Ru
     const events=await runs.events('owner',run.id);
     assert.equal(run.status,'completed',JSON.stringify(events.filter(e=>/failed|rejected/.test(e.type))));
     assert.equal(reads,1);assert.equal(sums,1);assert.equal(assessments,1);
-    assert.ok(events.some(e=>e.type==='candidate.rejected'));
+    assert.match(String(events.find(e=>e.type==='candidate.rejected')?.data.noProgressBasis), /^[0-9a-f]{64}$/);
     if(method==='open'){
       let previous=run;
       for(const question of ['Explain the same result again.','Explain that result once more.']){

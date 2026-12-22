@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
@@ -32,7 +32,7 @@ test("planning extension context is passed to the normal Planner without admitti
       }),
     };
     const eventLines: string[] = [];
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
       database,
       skills: new SkillService(database),
       workspaceRoot: workspace,
@@ -72,7 +72,7 @@ test("planning extension errors fail open to the normal Planner", async () => {
         throw new Error("boom");
       },
     };
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
       database,
       skills: new SkillService(database),
       workspaceRoot: workspace,
@@ -101,10 +101,10 @@ test("extension observations cannot replace or mutate the Planner decision", asy
   const goal = "Produce the requested answer";
   let prepared = 0;
   const runs = new RunService({
-    decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY,
+    decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY,
       resolver: { descriptor: { ...testDecisions.resolver.descriptor, kind: "deterministic" },
         prepare: view => ({ kind: "proposal", proposal: { control: "resolve_conversation_turn", arguments: {
-          mode: "execute", effectiveGoal: view.userText, taskIntent: { operation: "analysis", deliverables: [] },
+          mode: "execute", effectiveGoal: view.userText, taskIntent: { operation: "analysis", fileRequests: [] },
           evidenceStrategy: "none", requiredCapabilityReferences: [],
         } } }) },
       planner: { descriptor: { ...testDecisions.planner.descriptor, purposes: ["work_graph"], kind: "deterministic" },

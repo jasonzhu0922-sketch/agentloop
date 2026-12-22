@@ -553,7 +553,8 @@ test("convert_artifact converts an existing workspace artifact and returns a sta
     const allowed = registry.materialize(grant(["convert_artifact", "verify_artifact_acceptance"]));
     const definition = allowed.definitions.find((tool) => tool.name === "convert_artifact");
     assert.match(definition?.description ?? "", /Convert an existing artifact/);
-    assert.match(definition?.description ?? "", /verify_artifact_acceptance/);
+    assert.match(definition?.description ?? "", /Register the selected output for delivery/);
+    assert.doesNotMatch(definition?.description ?? "", /verify_artifact_acceptance/);
     const prepared = allowed.prepare({
       id: "convert-report",
       name: "convert_artifact",

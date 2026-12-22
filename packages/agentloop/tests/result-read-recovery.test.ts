@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
@@ -230,7 +230,8 @@ for (const layout of ["stable-prefix-v1", "history-prefix-v1"] as const) test(`t
     await new ModelRecoveryPlanner({ limits: TEST_MODEL_LIMITS, complete: async request => {
       const payload = JSON.parse(request.runtimeContext!.content);
       assert.equal(payload.decisionWorkingSet, undefined, "Read diagnostics remain in authorized execution history");
-      assert.equal(payload.currentGoal.originalUserInput, state.intent.userInput);
+      assert.equal(payload.currentGoal.originalUserInput, undefined);
+      assert.ok(request.messages.some(message => message.role === "user" && message.content === state.intent.userInput));
       assert.match(payload.instruction, /No admitted Plan/);
       recoverySaw = true;
       return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "stop", name: "submit_recovery_decision", arguments: { decision: "fail", rationale: "Read completeness does not establish task interpretation.", evidenceRefs: [] } }] };
@@ -321,7 +322,7 @@ test("legitimate reread adds no progress, different successful window does, and 
   guard.observe({ ...error, args: { ...error.args, pointer: "/different" }, toolCallId: "other" });
   const restored = new ExecutionFailureGuard({ state: guard.snapshot });
   const second = restored.observe({ ...error, toolCallId: "two" });
-  assert.equal(second.summary.totalFailures, 2); assert.equal(second.requireStrategyChange, true);
+  assert.equal(second.summary.totalFailures, 2); assert.equal(second.decision === "require_strategy_change", true);
 });
 
 
@@ -330,7 +331,7 @@ test("RunService routes stalled reads into existing review/recovery with exact d
   const root = await fs.mkdtemp(join(tmpdir(), "result-read-service-"));
   let ref: any, calls = 0, recoveries = 0;
   try {
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, workspaceRoot: root, skills: new SkillService(database), maxSteps: 15,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, workspaceRoot: root, skills: new SkillService(database), maxSteps: 15,
       assessmentMode: "advisory", compiledPlan: singleStepTestPlanner,
       tools: [{ name: "produce_saved", description: "Produce saved neutral receipt", inputSchema: { type: "object" }, effect: "read", executionMode: "serial", replaySafe: true,
         parse: x => x, execute: async () => ({ content: [{ marker: "short", body: "long exact content".repeat(2000) }] }) }],

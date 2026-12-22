@@ -1,6 +1,6 @@
 import { createDefaultPlanner } from "@zhujun/agentloop-planner-default";
 import { createDefaultResolver } from "@zhujun/agentloop-resolver-default";
-import { HOST_WORK_POLICY } from "@zhujun/agentloop";
+import { RESOLVER_ONLY_TEST_POLICY } from "../../agentloop/tests/fixtures/resolver-only-policy.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { AppDatabase, RunService, SkillService } from "@zhujun/agentloop";
@@ -246,13 +246,13 @@ test("RunService admits on-demand recall and delivers the independently scoped c
   t.after(async () => { await db.close(); await rm(workspaceRoot, { recursive: true, force: true }); });
   const memory = recall(store);
   let calls = 0;
-  const runs = new RunService({ decisions: { resolver: createDefaultResolver(), planner: createDefaultPlanner(), workPolicy: HOST_WORK_POLICY }, database: db, workspaceRoot, skills: new SkillService(db), memory,
+  const runs = new RunService({ decisions: { resolver: createDefaultResolver(), planner: createDefaultPlanner(), workPolicy: RESOLVER_ONLY_TEST_POLICY }, database: db, workspaceRoot, skills: new SkillService(db), memory,
      assessorFactory: approvingTestAssessor,
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       if (request.tools[0]?.name === "resolve_conversation_turn") return {
         content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "resolve_conversation_turn",
           arguments: { mode: "execute", effectiveGoal: request.messages.at(-1)!.content,
-            taskIntent: { operation: "analysis", deliverables: [] }, evidenceStrategy: "none", requiredCapabilityReferences: [] } }],
+            taskIntent: { operation: "analysis", fileRequests: [] }, evidenceStrategy: "none", requiredCapabilityReferences: [] } }],
       };
       calls++;
       if (calls === 1) {

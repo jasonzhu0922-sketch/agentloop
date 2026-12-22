@@ -218,7 +218,8 @@ for (const Model of [OpenAICompatibleModel, ResponsesModel]) test(`${Model.name}
     runtimeContext: { phase: "execution", content: "Current authority" }, policy: { executionHistoryProjection: "canonical" } });
   const messages = [...base.messages, ...exchange(1)];
   const result = await assembler.assemble(messages, definitions);
-  const invocation = { ...base, messages: result.messages, runtimeContext: result.runtimeContext };
+  // AgentLoop sends the assembled execution turn with automatic tool choice.
+  const invocation = { ...base, toolChoice: "auto" as const, messages: result.messages, runtimeContext: result.runtimeContext };
   assert.equal(result.estimatedInputTokens, model.estimateInputTokens(invocation));
   const sent = await model.complete(invocation);
   assert.equal(sent.promptDiagnostics?.promptLayout, "history-prefix-v1");

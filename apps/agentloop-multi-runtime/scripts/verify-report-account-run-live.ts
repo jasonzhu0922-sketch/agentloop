@@ -1,5 +1,5 @@
 import { createDefaultResolver } from "@zhujun/agentloop-resolver-default";
-import { HOST_WORK_POLICY } from "../../../packages/agentloop/src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "../../../packages/agentloop/tests/fixtures/resolver-only-policy.ts";
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -48,7 +48,7 @@ const domain = await reportModule.prepare({ moduleConfig: { python: resolve('dat
 const skills = new SkillService(db, { ...domain.skillOptions, packageStoreRoot: join(root, 'skills') });
 await skills.refreshSkillDirectory();
 const privateSkills = await skills.resolveForConversation('verification');
-const runs = new RunService({ decisions: { resolver: createDefaultResolver(), planner: createDefaultPlanner(), workPolicy: HOST_WORK_POLICY, resolverKnowledge: resolverKnowledge(domain.planningKnowledge) }, ...domain.runOptions, database: db, skills, tools: loaded.tools, workspaceRoot: join(root, 'workspace'),
+const runs = new RunService({ decisions: { resolver: createDefaultResolver(), planner: createDefaultPlanner(), workPolicy: RESOLVER_ONLY_TEST_POLICY, resolverKnowledge: resolverKnowledge(domain.planningKnowledge) }, ...domain.runOptions, database: db, skills, tools: loaded.tools, workspaceRoot: join(root, 'workspace'),
   promptLayout: 'history-prefix-v1', assessmentMode: 'advisory', stepCandidateControl: true,
   maxSteps: 24, maxPlanningTurns: 2,
   skillInvocationBindings: privateSkills.map(skill => ({ skillId: skill.id, packageHash: skill.package!.packageHash, mode: 'named-actions' as const })),

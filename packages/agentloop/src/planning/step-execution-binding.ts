@@ -1,3 +1,4 @@
+import { canBindSkillDeliveryOutputs } from "../skills/skill-execution-manifest.ts";
 import type {
   ArtifactTarget,
   CapabilitySideEffect,
@@ -12,10 +13,9 @@ import type {
   StepExecutionBinding,
   RuntimeStepExecutionBinding,
 } from "./contracts.ts";
-import { CAPABILITY_DEFINITIONS, isMethodCapability } from "./capability-catalog.ts";
+import { CAPABILITY_DEFINITIONS, isBaseOperation, isMethodCapability } from "./capability-catalog.ts";
 import type { UploadedSourceSummary } from "../runtime/contracts.ts";
 import type { PrivateSkill } from "../skills/skill-service.ts";
-import { hasSkillSourceContract } from "../skills/agentloop-metadata.ts";
 import { executionToolScope } from "../runtime/execution-tool-scope.ts";
 import type { CanonicalRunState } from "../runtime/canonical-run-state.ts";
 import { resolveCapabilityRequirements } from "./capability-requirements.ts";
@@ -74,16 +74,14 @@ export function createStepExecutionBinding(input: {
   const evidenceProducers = evidenceKinds.flatMap((evidenceKind) => requiredCapabilities.flatMap((capabilityId) => {
     const capability = capabilityById.get(capabilityId);
     if (capability?.produces.includes(evidenceKind) !== true) return [];
-    const scriptProvider = (input.availableSkills ?? []).find((skill) =>
-      input.step.skillIds.includes(skill.id)
-      && hasSkillSourceContract(skill.agentLoop)
-      && skill.agentLoop.executionProfiles?.includes("local_script")
-      && skill.agentLoop.sourceKinds.some((kind) => skillSourceProviderCapabilityId(skill.id, kind) === capabilityId)
-    );
+    const scriptProvider = (input.availableSkills ?? []).find(skill => input.step.skillIds.includes(skill.id)
+      && planningCapabilitiesFromSkills([skill]).some(operation => operation.id === capabilityId));
+    const operation = scriptProvider?.executionEntrypoints?.flatMap(executor => executor.actions.map(action => ({ executor, action })))
+      .find(({executor, action}) => skillOperationCapabilityId(scriptProvider.id, executor.id, action.id) === capabilityId);
     return [{
       evidenceKind,
       capabilityId,
-      ...(scriptProvider === undefined ? {} : { skillId: scriptProvider.id }),
+      ...(scriptProvider === undefined ? {} : { skillId: scriptProvider.id, executorId: operation!.executor.id, actionId: operation!.action.id }),
       resolvedToolNames: resolveToolNamesForCapabilities(
         scriptProvider === undefined ? [capabilityId] : ["skill_local_script_execution"],
         input.availableToolNames,
@@ -251,29 +249,43 @@ function operationCapabilitySourceKinds(values: readonly string[] | undefined): 
   return uniqueStrings(declared.filter((value): value is SourceKind => supported.has(value as SourceKind))) as SourceKind[];
 }
 
-const SKILL_SOURCE_PROVIDER_CAPABILITY_PREFIX = "skill_source_provider.";
+const SKILL_OPERATION_CAPABILITY_PREFIX = "skill_operation:";
 
-/**
- * Runtime discovers candidate source-provider Skills. Their declared
- * evidence interface is then available to the Planner and is added to every
- * bound leaf by Admission; the Planner never needs to reconstruct it.
- */
-export function planningCapabilitiesFromSkills(skills: readonly PrivateSkill[]): PlanningCapability[] {
-  return skills.flatMap((skill) => {
-    const metadata = skill.agentLoop;
-    const produces = metadata?.producesEvidenceKinds ?? [];
-    if (!hasSkillSourceContract(metadata)) return [];
-    return metadata.sourceKinds.map((sourceKind) => ({
-      id: skillSourceProviderCapabilityId(skill.id, sourceKind),
-      category: "skill_source_provider",
-      label: `Read ${skill.name} source`,
-      produces: [...produces],
-      sourceKinds: [sourceKind],
-      sideEffect: "external_read",
-      risk: "medium",
-      constraints: ["requires the declaring source-provider Skill to be bound to the step"],
-    }));
-  });
+/** The caller supplies the scoped, authorized candidates. Before resolution
+ * targets are unknown. Once bound, only operations with usable slots survive. */
+export function methodCapabilities(tools: readonly PlanningToolSummary[], skills: readonly PrivateSkill[],
+  sources?: readonly UploadedSourceSummary[], targets?: Parameters<typeof canBindSkillDeliveryOutputs>[1]) {
+  const operations = planningCapabilitiesFromSkills(skills, targets);
+  const business = planningCapabilitiesFromTools(tools.filter(tool => !isBaseOperation(tool)), sources)
+    .filter(capability => isMethodCapability(capability.id));
+  return { operations, methods: [...business, ...operations] };
+}
+
+/** An admitted operation names its package. Never require the model to also
+ * name the declaring Skill or deduce an owner from an unlisted string. */
+export function selectedMethodSkills(skillIds: readonly string[], capabilityIds: readonly string[],
+  operations: readonly PlanningCapability[]) {
+  return [...new Set([...skillIds, ...capabilityIds.flatMap(id => {
+    const skillId = skillIdFromOperationCapabilityId(id);
+    return skillId && operations.some(operation => operation.id === id) ? [skillId] : [];
+  })])];
+}
+
+/** Candidates are projections of package operations, never aggregate consumption metadata. */
+export function planningCapabilitiesFromSkills(skills: readonly PrivateSkill[],
+  deliveryTargets?: Parameters<typeof canBindSkillDeliveryOutputs>[1],
+): PlanningCapability[] {
+  return skills.flatMap(skill => (skill.executionEntrypoints ?? []).flatMap(executor => executor.actions
+    .filter(action => deliveryTargets === undefined || canBindSkillDeliveryOutputs(action, deliveryTargets)).map(action => ({
+    id: skillOperationCapabilityId(skill.id, executor.id, action.id), category: "skill_operation",
+    label: `${skill.name}/${executor.id}/${action.id}`, description: action.description,
+    produces: operationCapabilityEvidenceKinds(action.producesEvidenceKinds),
+    sourceKinds: operationCapabilitySourceKinds(action.sourceKinds),
+    sideEffect: action.effect === "read" ? "external_read" as const : "workspace_write" as const,
+    risk: action.effect === "read" ? "medium" as const : "high" as const,
+    constraints: ["requires the declaring Skill and its current package version", ...action.inputs.filter(input => input.required).map(input => `input:${input.name}`),
+      ...(action.deliveryOutputs ?? []).filter(slot => slot.required).map(slot => `required_output:${slot.kind}${slot.format ? ":" + slot.format : ""}`)],
+  }))));
 }
 
 /**
@@ -298,17 +310,14 @@ export function planningCapabilitiesForSelectedSkills(input: {
   return [...toolCapabilities, ...planningCapabilitiesFromSkills(selectedSkills)];
 }
 
-export function skillSourceProviderCapabilityId(skillId: string, sourceKind: string): string {
-  return `${SKILL_SOURCE_PROVIDER_CAPABILITY_PREFIX}${sourceKind}.${skillId}`;
+export function skillOperationCapabilityId(skillId: string, executorId: string, actionId: string): string {
+  return `${SKILL_OPERATION_CAPABILITY_PREFIX}${encodeURIComponent(skillId)}:${executorId}:${actionId}`;
 }
 
-/** Returns the declaring Skill ID encoded in a Skill source-provider capability. */
-export function sourceProviderSkillIdFromCapabilityId(capabilityId: string): string | undefined {
-  if (!capabilityId.startsWith(SKILL_SOURCE_PROVIDER_CAPABILITY_PREFIX)) return undefined;
-  const remainder = capabilityId.slice(SKILL_SOURCE_PROVIDER_CAPABILITY_PREFIX.length);
-  const separator = remainder.indexOf(".");
-  if (separator <= 0 || separator === remainder.length - 1) return undefined;
-  return remainder.slice(separator + 1);
+export function skillIdFromOperationCapabilityId(capabilityId: string): string | undefined {
+  if (!capabilityId.startsWith(SKILL_OPERATION_CAPABILITY_PREFIX)) return undefined;
+  const encoded = capabilityId.slice(SKILL_OPERATION_CAPABILITY_PREFIX.length).split(":")[0];
+  try { return encoded ? decodeURIComponent(encoded) : undefined; } catch { return undefined; }
 }
 
 /**
@@ -380,7 +389,7 @@ export function unresolvedToolSourceIds(
 }
 
 export function capabilityRequiresTool(capability: string): boolean {
-  return capability !== "conversation_delivery" && !capability.startsWith(SKILL_SOURCE_PROVIDER_CAPABILITY_PREFIX);
+  return capability !== "conversation_delivery" && !capability.startsWith(SKILL_OPERATION_CAPABILITY_PREFIX);
 }
 
 export function unknownPlanningCapabilities(
@@ -397,7 +406,7 @@ export function unknownPlanningCapabilities(
 /** Script execution is a method dependency, independent of the delivery surface. */
 export function skillToolRequirements(skill: PrivateSkill): string[] {
   const capabilities = new Set(skill.agentLoop?.requiredToolCapabilities ?? []);
-  if (skill.agentLoop?.executionProfiles?.includes("local_script")) capabilities.add("skill_local_script_execution");
+  if (skill.executionEntrypoints?.length || skill.agentLoop?.executionProfiles?.includes("local_script")) capabilities.add("skill_local_script_execution");
   return [...capabilities];
 }
 

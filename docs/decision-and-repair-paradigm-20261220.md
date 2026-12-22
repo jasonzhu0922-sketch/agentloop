@@ -18,6 +18,14 @@
 | Execution → 候选 | 当前准入范围、真实版本、覆盖和回执 | 内容定稿与确有歧义的选择 | 把正文当文件、把适配的版本当选择、把登记当发布 |
 | 工作变更与 Recovery | 当前意图、有效决定、确认过的进展、未满足目标 | 围绕受影响部分重组方法、依赖与输入 | 从旧步骤或最后一条消息重建全局意图，重新要求已满足的交付 |
 
+### 首次解析中断后的继续
+
+用户原文由 Run 保存。已有正式意图时直接继承有效决定。首次解析已经尝试、随后 Run 失败且没有正式解析或 Plan 时，工作集从事件和正式记录派生 `priorRuns[].unresolvedRequest`。仅缺少可读的历史意图不足以认定解析中断。
+
+Resolver 选择 `continue_prior` 和适用目标后，Runtime 用同一目标的原文核验文件、指定方法和候选约束。原文中的约束由 Resolver 从该目标的 `resumeClauses` 选择，Runtime 复制原句。全量读取要求还须匹配原提交附件。后续历史有缺页、目标已被承接、纠正或质疑时，不再使用这条原文通道。范围变更、覆盖当前附件和实际执行许可仍分别按本轮指令、权限与版本检查。时间条件沿用既有解析和继承规则。
+
+2026-12-22 回归覆盖 [Resolver 绑定和规划交接](../packages/agentloop/tests/resolver-history.test.ts) 与 [Desktop 文件发布和下载](../apps/agentloop-desktop/tests/desktop.test.ts)。Run `eddebbc4` 的两份归档草稿离线绑定到同一附件版本和三份 PDF 目标。Desktop 使用模拟模型验证 HTML 交付，原 PDF 未实际拆分。
+
 ### Objective 的边界
 
 - `Plan.goal` 继承当前有效业务目标。没有 Resolver 的直接入口沿用正式用户输入。普通步骤沿用同一目的。工作图的 `objective` 只说明本步解决的局部问题和必要输入用途。前置工作以其局部结果为边界，允许 `targetIds: []`。

@@ -2,7 +2,7 @@ import type { ConversationTurnResolution, ConversationWorkingSet, RequiredCapabi
 import { planDiagnosticAt, type PlanDiagnostic } from "../planning/plan-diagnostics.ts";
 import { canonicalArtifactFormatFamily } from "../shared/artifact-format.ts";
 import type { ConversationTaskIntent } from "./task-intent.ts";
-import { groundDeliveryFormats, unresolvedFormatSlots } from "./conversation-task-intent.ts";
+import { mentionsDeliveryEncoding, unresolvedFormatSlots } from "./conversation-task-intent.ts";
 
 import { METHOD_ROLE_CONFLICT, instructionQuote } from "./method-references.ts";
 export { METHOD_ROLE_CONFLICT, RESOLVER_METHODS_SCHEMA, METHOD_CONFIRMATION_SCHEMA } from "./method-references.ts";
@@ -31,13 +31,12 @@ export function priorMethodAuthority(workset: ConversationWorkingSet | undefined
 /** Resolver decides whether a quote mandates a method. The delivery owner
  * checks whether the same hard format still has evidence outside that quote.
  * A suggested encoding consumes no user instruction. */
-function overlappingFormats(task: ConversationTaskIntent, texts: readonly string[], quote: string, reference: string) {
+function overlappingFormats(task: ConversationTaskIntent, texts: readonly string[], quote: string, reference: string, proposal?: unknown) {
   const source = texts.findIndex(text => text.includes(quote));
   const remaining = texts.map((text, i) => i === source ? text.replace(quote, " ") : text);
-  const grounded = groundDeliveryFormats(task, remaining);
   const family = canonicalArtifactFormatFamily(reference);
   return task.deliverables.flatMap((item, index) => item.format && canonicalArtifactFormatFamily(item.format) === family
-    && !grounded.deliverables[index]?.format ? [index] : []);
+    && !remaining.some(text => mentionsDeliveryEncoding(text, family)) ? [index] : []);
 }
 
 /** A quote belongs to the proposal only. Neither the catalog nor the generated
@@ -62,7 +61,7 @@ export function methodGroundingDiagnostics(
     let expected: string | undefined;
     const named = evidence.some(text => text.includes(reference));
     if (!named) {
-      expected = "requiredCapabilityReferences must be named in current user input, an accepted HIL answer, or the selected prior goal's already-grounded requirements. A catalog entry or an unrelated prior goal cannot establish a required method.";
+      expected = "requiredCapabilityReferences must be named in current or resumed user input, an accepted HIL answer, or the selected prior goal's already-grounded requirements. A catalog entry or an unrelated prior goal cannot establish a required method.";
     } else if (!overlap && confirmations.some(item => item.kind === kind && item.reference === reference
         && !evidence.some(text => typeof item.instructionQuote === "string" && item.instructionQuote.includes(reference) && text.includes(item.instructionQuote)))) {
       expected = "Quote the exact user instruction that names this method.";
@@ -70,12 +69,12 @@ export function methodGroundingDiagnostics(
       const quote = confirmations.find(item => item.kind === kind && item.reference === reference)?.instructionQuote;
       const quoted = typeof quote === "string" && quote.length <= instructionQuote.maxLength && quote.includes(reference)
         && /[\p{L}\p{N}]/u.test(quote.replaceAll(reference, "")) && evidence.some(text => text.includes(quote));
-      const shared = task && quoted ? overlappingFormats(task, evidence, quote, reference) : [];
+      const shared = task && quoted ? overlappingFormats(task, evidence, quote, reference, proposal) : [];
       if (!quoted || shared.length) {
         expected = "The name has competing roles. Remove any method the user did not independently require, retaining the deliverable. For each mandated method quote the exact instruction selecting it in instructionQuote.";
         // Only reopen an already specified format when its sole evidence was claimed by the method.
         if (task) for (const slot of [...slots, ...shared]) {
-          const issue = planDiagnosticAt(["taskIntent", "deliverables", slot], task.deliverables[slot],
+          const issue = planDiagnosticAt(["taskIntent", "fileRequests", slot], task.deliverables[slot],
             "Keep the file, purpose and quantity. An explicit encoding needs user evidence outside the method quote. For an open encoding supply kind and format=null.");
           if (!diagnostics.some(d => d.pointer === issue.pointer)) diagnostics.push(issue);
         }

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { withPlanFixture } from "../tests/fixtures/compiled-plan.ts";
 import { testDecisions } from "../tests/fixtures/in-memory-decisions.ts";
 import { singleStepTestPlanner, TEST_MODEL_LIMITS } from "../tests/runtime-test-helpers.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "../tests/fixtures/resolver-only-policy.ts";
 import { AppDatabase } from "../src/storage/database.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
 import { OpenAICompatibleModel, ResponsesModel } from "../src/runtime/models.ts";
@@ -16,7 +16,7 @@ const workspaceRoot = await mkdtemp(join(tmpdir(), "result-scope-"));
 const database = new AppDatabase(":memory:");
 const actorUserId = "owner", conversationId = "public-samples";
 const base = { database, workspaceRoot, assessmentMode: "auto_approve", skills: new SkillService(database),
-  decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY } };
+  decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY } };
 const reply = content => ({ content, finishReason: "stop", toolCalls: [] });
 let text;
 const seed = withPlanFixture({ ...base, compiledPlan: singleStepTestPlanner,
@@ -40,7 +40,7 @@ const consumer = withPlanFixture({ ...base,
       const context = JSON.parse(req.runtimeContext.content.split("\n")[1]);
       const inputs = ["A=20", "B=30"].map(marker => ({ id: context.inputCandidates.find(x => x.summary === marker).id }));
       return { content: "", finishReason: "tool_calls", toolCalls: [{ name: "resolve_conversation_turn", id: "resolve",
-        arguments: { mode: "execute", relation: "new_goal", inputs, effectiveGoal: goal, taskIntent: { deliverables: [] } } }] };
+        arguments: { mode: "execute", relation: "new_goal", inputs, effectiveGoal: goal, taskIntent: { fileRequests: [] } } }] };
     }
     invocations.push(req);
     requests.push({ relations: req.runtimeContext?.resultBindings?.map(b => b.relation),

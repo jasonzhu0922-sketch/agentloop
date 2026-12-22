@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import { promises as fs } from "node:fs";
 import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
 import { registeredTestTools } from "./registered-runtime-tools.ts";
@@ -30,7 +30,7 @@ for (const unavailable of [false, true]) test(`HIL recovery registers the canoni
   const database = new AppDatabase(":memory:"); t.after(() => database.close());
   let calls = 0;
   const enqueued: { runId: string; terminalCommitRef: string }[] = [];
-  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), compiledPlan: singleStepTestPlanner,
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), compiledPlan: singleStepTestPlanner,
     assessorFactory: approvingTestAssessor,
     memory: { name: "test", recall: async () => undefined, commitExplicit: async () => ({ kind: "not_applicable" }),
       enqueueSettlement: async input => {
@@ -122,7 +122,7 @@ test("an assessment gap cannot become a Recovery approval even when it carries e
     const owner = { user: { id: "user-recovery-evidence-projection" } };
     const reusableEvidenceRefs = Array.from({ length: 90 }, (_, index) => `tool-call-${String(index + 1).padStart(2, "0")}`);
     let observed = false;
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
       database, skills: new SkillService(database), tools: [{ name: "observe_fixture", description: "Read a neutral fixture",
         inputSchema: { type: "object" }, executionMode: "parallel", replaySafe: true, parse: value => value, execute: async () => ({ observed: true }) }],
       recoveryPlannerFactory: () => ({ decide: async ({ action, failedBoundary }) => ({
@@ -174,7 +174,7 @@ test("a failed operation stays available to execution and business Recovery", as
     },
   };
   const reader: RuntimeTool = { ...unsafe, name: "read_status", replaySafe: true, execute: async () => ({}) };
-  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
     database, skills: new SkillService(database), tools: [unsafe, reader], compiledPlan: singleStepTestPlanner,
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, async complete(request) {
       if (request.runtimeContext?.content.includes("<runtime_failure_report>") || offered.length >= 2)
@@ -218,7 +218,7 @@ test("a failed operation reaches business Recovery without creating user approva
       execute: async () => { throw new AppError("TOOL_EXECUTION_ERROR", "Probe outcome is unknown", 500); },
     };
     let calls = 0;
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
       database, skills: new SkillService(database), tools: [unsafeProbe], compiledPlan: singleStepTestPlanner,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
         if (request.phase === "planning") {
@@ -257,7 +257,7 @@ test("a Recovery Planner cannot turn an unverified result into a user approval",
   const database = new AppDatabase(":memory:");
   try {
     const owner = { user: { id: "user-recovery-quality-gate" } };
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
       database, skills: new SkillService(database), tools: [], compiledPlan: singleStepTestPlanner,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS,
         complete: async () => ({ content: "unverified candidate", finishReason: "stop" as const, toolCalls: [] }) }),
@@ -342,7 +342,7 @@ test("accepted HIL answers survive v2 recovery replan and result-set assessment"
   const answers = [["branch"], { scope: "只写选定分公司，不添加未提供的事实" }, true];
   let executionCalls = 0, assessments = 0, replans = 0;
   try {
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), compiledPlan: singleStepTestPlanner,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), compiledPlan: singleStepTestPlanner,
       assessorFactory: () => ({ assess: async input => {
         const check = await approvingTestAssessor().assess(input);
         if (++assessments > 1) return check;
@@ -608,7 +608,7 @@ test("a resumed Step that pauses again creates a new HIL Recovery Action for tha
       responseSchema: { type: "select" as const, minSelections: 1, maxSelections: 1, options: [{ id: "a", label: "A" }, { id: "b", label: "B" }] },
       resume: { mode: "continue_step" as const },
     });
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
       database,
       skills: new SkillService(database),
       compiledPlan: () => ({
@@ -673,7 +673,7 @@ test("resumed Human-in-the-Loop artifact delivery updates canonical targets befo
   try {
     const owner = { user: { id: "user-hil-artifact-target" } };
     const model = new HilArtifactDeliveryModel();
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
       database,
       skills: new SkillService(database),
       workspaceRoot: workspace,
@@ -712,7 +712,8 @@ test("resumed Human-in-the-Loop artifact delivery updates canonical targets befo
     const started = await runs.startConversation(owner.user.id, "produce the HIL approved report");
     const request = await waitForHumanLoop(runs, owner.user.id, started.id, "deliver-report");
     await runs.respondHumanLoop(owner.user.id, started.id, request.id, true, request.revision);
-    const completed = await waitForRunCompletion(runs, owner.user.id, started.id);
+    await runs.whenRunIdle(started.id);
+    const completed = await runs.get(owner.user.id, started.id);
     const events = await runs.events(owner.user.id, started.id);
     const outcome = await database.prepare("SELECT status, reason_code FROM run_outcomes WHERE run_id = ?")
       .get(started.id) as { status: string; reason_code: string } | undefined;
@@ -758,7 +759,7 @@ class HilArtifactDeliveryModel {
             relation: "new_goal",
             inputs: [],
             effectiveGoal: "Produce the HIL approved report artifact.",
-            taskIntent: { deliverables: [{ targetId: "hil-report", purpose: "produce the HIL approved report", kind: "document", format: null }] },
+            taskIntent: { fileRequests: [{ targetId: "hil-report", purpose: "produce the HIL approved report", requestQuote: "produce the HIL approved report", kind: "document", format: null }] },
             evidenceStrategy: "none",
             userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
           },
@@ -856,7 +857,7 @@ for (const mode of ["retained", "replaced", "revoked", "unavailable"] as const) 
   const database = new AppDatabase(":memory:"); t.after(() => database.close());
   let resumed = false, calls = 0;
   const seen: string[] = [], recalled: string[] = [];
-  const create = () => withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), compiledPlan: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
+  const create = () => withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), compiledPlan: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
     memory: {name: "revalidated-memory", commitExplicit: async () => ({kind: "not_applicable"}),
       recall: async ({runId, target}) => {
         recalled.push(`${resumed ? "resume" : "initial"}:${target}`);

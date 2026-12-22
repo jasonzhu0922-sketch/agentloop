@@ -1,4 +1,3 @@
-import { readLoopStepFrame } from "../../../packages/agentloop/tests/fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
 import { fork } from "node:child_process";
 import { createServer, request } from "node:http";
@@ -502,7 +501,7 @@ test("Desktop v2 admits the first draft and reads the exact source before answer
     const tool = request.tools[0]?.name;
     if (tool === "resolve_conversation_turn") return toolCall(tool, {
       mode: "execute", relation: "new_goal", inputs: [{ id: sourceId }], effectiveGoal: goal,
-      taskIntent: { operation: "analysis", deliverables: [] },
+      taskIntent: { operation: "analysis", fileRequests: [] },
       evidenceStrategy: "source_grounded", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
     });
     if (tool === "submit_outcome_plan") return toolCall(tool, {
@@ -551,7 +550,7 @@ test("Desktop v2 exposes the write mode and carries the committed file into a fu
     const tool = request.tools[0]?.name;
     if (tool === "submit_first_decision") return callTool(tool, {
       mode: "execute", effectiveGoal: goal,
-      taskIntent: { operation: "analysis", deliverables: [] },
+      taskIntent: { operation: "analysis", fileRequests: [] },
       evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [{ kind: "tool", reference: "computer_write_file" }],
     });
     if (tool === "submit_outcome_plan") return callTool(tool, {
@@ -856,10 +855,13 @@ test("model editor schema and draft probe use account auth, CSRF and the persist
   assert.equal((await jsonCall(call, "/api/model-configuration")).revision, stored.revision);
 });
 
-test("Desktop admits ordinary delivery once and serves the authored file with an unrelated attachment present", async t => {
+for (const resume of [false, true]) test(resume
+  ? "Desktop resumes an interrupted first resolution and serves the originally requested file"
+  : "Desktop admits ordinary delivery once and serves the authored file with an unrelated attachment present", async t => {
   const goal = "写一份 HTML 项目周报案例。";
   const html = "<!doctype html><html lang='zh'><title>周报案例</title><h1>项目周报</h1><p>本周完成数据目录上线。</p></html>";
   let resolverSawAttachment = false;
+  let resolverAttempts = 0;
   let executionTurns = 0;
   const toolCall = (name: string, args: unknown): ModelResponse => ({
     content: "", finishReason: "tool_calls", toolCalls: [{ id: name, name, arguments: args }],
@@ -868,11 +870,14 @@ test("Desktop admits ordinary delivery once and serves the authored file with an
   const { app } = await fixture(t, modelPort({ ...base, async complete(request, signal) {
     const tool = request.tools[0]?.name;
     if (tool === "resolve_conversation_turn") {
-      resolverSawAttachment = request.messages.some(message => message.role === "user"
+      resolverAttempts++;
+      resolverSawAttachment ||= request.messages.some(message => message.role === "user"
         && message.content.includes("unrelated.md") && message.content.includes(goal));
+      if (resume && resolverAttempts === 1) throw new AppError("MODEL_ERROR", "provider unavailable", 502);
+      if (resume) assert.ok(request.runtimeContext?.content.includes(goal));
       return toolCall(tool, {
-        mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
-        taskIntent: { deliverables: [{ targetId: "report", purpose: goal, format: "html" }] },
+        mode: "execute", relation: resume ? "continue_prior" : "new_goal", inputs: [], effectiveGoal: goal,
+        taskIntent: { fileRequests: [{ targetId: "report", purpose: goal, requestQuote: goal, format: "html" }] },
         evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
       });
     }
@@ -883,26 +888,28 @@ test("Desktop admits ordinary delivery once and serves the authored file with an
       arguments: Object.fromEntries(Object.keys((request.tools[0].inputSchema as any).properties).map(key => [key, []])) }] };
     executionTurns++;
     if (executionTurns === 1) return toolCall("computer_write_file", { path: "weekly.html", mode: "create", content: html, deliveryTargetId: "report" });
-    if (executionTurns === 2) {
-      const objects = readLoopStepFrame(request.runtimeContext?.content)!.currentDecisionView.workProducts.currentObjects;
-      const file = objects.find((item: { path: string }) => item.path === "weekly.html");
-      return toolCall("bind_delivery_target", { targetId: "report", artifacts: [{ path: file.path, versionId: file.currentVersionId }] });
-    }
+    assert.ok(request.tools.every(tool => tool.name !== "bind_delivery_target"));
     return { content: "周报案例已写入 weekly.html。", finishReason: "stop", toolCalls: [] };
   } }));
   const call = client(app.origin, await session(app.origin));
   const conversationId = "direct-delivery";
   const { source } = await jsonCall(call, "/api/sources", { conversationId, originalName: "unrelated.md",
     contentBase64: Buffer.from("An unrelated attachment").toString("base64") });
-  const { run } = await jsonCall(call, "/api/runs", { requestId: "weekly", input: goal,
+  const { run: original } = await jsonCall(call, "/api/runs", { requestId: "weekly", input: goal,
     modelKey: "local:test", conversationId, uploadedSourceIds: [source.id] });
+  if (resume) assert.equal((await settled(call, original.id)).status, "failed");
+  const run = resume ? (await jsonCall(call, "/api/runs", { requestId: "weekly-resume", input: "继续",
+    modelKey: "local:test", conversationId })).run : original;
   const result = await settled(call, run.id);
   const { events } = await jsonCall(call, `/api/runs/${run.id}/events`);
   assert.equal(result.status, "completed", JSON.stringify(events.filter((e: { type: string }) => /failed|rejected/.test(e.type))).slice(-1500));
   assert.ok(resolverSawAttachment);
+  assert.equal(resolverAttempts, resume ? 2 : 1);
+  assert.ok(!events.some((e: { type: string }) => e.type === "conversation.turn.resolution_rejected"));
   assert.equal(events.filter((e: { type: string }) => e.type === "plan.admitted").length, 1);
   const resolution = events.find((e: { type: string }) => e.type === "conversation.turn.resolved").data;
   assert.equal(resolution.evidenceStrategy, "none");
+  if (resume) assert.equal(resolution.targetRunId, original.id);
   assert.equal(resolution.schema, "agentloop.conversationTurnResolution/v3");
   assert.deepEqual(resolution.inputs, []);
   assert.equal(resolution.taskIntent.deliverables[0].targetId, "report");

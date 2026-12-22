@@ -1,3 +1,4 @@
+import { canonicalArtifactFormatFamily } from "../shared/artifact-format.ts";
 import { promises as fs } from "node:fs";
 import { resolve, sep } from "node:path";
 import type { JsonSchema } from "../runtime/contracts.ts";
@@ -29,6 +30,7 @@ export interface SkillExecutionDecisionBinding {
 
 export interface SkillExecutionAction {
   readonly observation?: SkillObservationRecipe;
+  readonly sourceKinds?: readonly string[];
   readonly id: string;
   readonly description: string;
   readonly inputs: readonly SkillExecutionInput[];
@@ -51,7 +53,34 @@ export interface SkillExecutionAction {
   readonly computationInputs?: readonly string[];
   readonly decisionBinding?: SkillExecutionDecisionBinding;
   /** Each slot is a complete formal file set; other files remain support material. */
-  readonly deliveryOutputs?: readonly { readonly id: string; readonly pathInputs: readonly string[] }[];
+  readonly deliveryOutputs?: readonly { readonly id: string; readonly pathInputs: readonly string[]; readonly required?: boolean; readonly kind?: string; readonly format?: string }[];
+}
+
+/** One manifest output contract for Admission and the granted action schema. */
+export function skillDeliveryOutputTargets(
+  slot: NonNullable<SkillExecutionAction["deliveryOutputs"]>[number],
+  targets: readonly { readonly id: string; readonly kind: string; readonly format?: string }[],
+): string[] {
+  return targets.filter(target => (!slot.kind || target.kind === slot.kind)
+    && (!slot.format || !target.format || canonicalArtifactFormatFamily(slot.format) === canonicalArtifactFormatFamily(target.format)))
+    .map(target => target.id);
+}
+
+export function canBindSkillDeliveryOutputs(action: SkillExecutionAction,
+  targets: Parameters<typeof skillDeliveryOutputTargets>[1],
+): boolean {
+  const required = (action.deliveryOutputs ?? []).filter(slot => slot.required)
+    .map(slot => skillDeliveryOutputTargets(slot, targets));
+  const owner = new Map<string, string[]>();
+  const occupy = (choices: string[], seen: Set<string>): boolean => choices.some(id => {
+    if (seen.has(id)) return false;
+    seen.add(id);
+    const previous = owner.get(id);
+    if (previous && !occupy(previous, seen)) return false;
+    owner.set(id, choices);
+    return true;
+  });
+  return required.every(choices => occupy(choices, new Set()));
 }
 
 export interface SkillExecutionEntrypoint {
@@ -115,7 +144,7 @@ function parseEntrypoint(value: unknown, schemaVersion: SkillExecutionEntrypoint
 
 function parseAction(value: unknown, observationEnabled: boolean): SkillExecutionAction {
   const action = record(value, "Skill executor action");
-  assertKeys(action, ["id", "description", "inputs", "args", "result", "producesEvidenceKinds", "computationInputs", "decisionBinding", "deliveryOutputs", "effect", "replayPolicy", "timeoutMs", ...(observationEnabled ? ["observation"] : [])], "Skill executor action");
+  assertKeys(action, ["id", "description", "inputs", "args", "result", "sourceKinds", "producesEvidenceKinds", "computationInputs", "decisionBinding", "deliveryOutputs", "effect", "replayPolicy", "timeoutMs", ...(observationEnabled ? ["observation"] : [])], "Skill executor action");
   const id = identifier(action.id, "Skill executor action id");
   const description = text(action.description, "Skill executor action description", 500);
   const inputs = array(action.inputs, "Skill executor action inputs", 0, 16).map((input) => parseInput(input));
@@ -170,13 +199,18 @@ function parseAction(value: unknown, observationEnabled: boolean): SkillExecutio
   const deliveryOutputs = action.deliveryOutputs === undefined ? undefined
     : array(action.deliveryOutputs, "deliveryOutputs", 1, 16).map(value => {
       const slot = record(value, "delivery output");
-      assertKeys(slot, ["id", "pathInputs"], "delivery output");
+      assertKeys(slot, ["id", "pathInputs", "required", "kind", "format"], "delivery output");
       const pathInputs = array(slot.pathInputs, "delivery output pathInputs", 1, 64).map(name => identifier(name, "delivery output input"));
       if (new Set(pathInputs).size !== pathInputs.length || pathInputs.some(name => !inputs.some(input => input.name === name
         && input.required && input.serialization === "text" && input.evidenceInput === undefined))) {
         throw new Error("delivery output paths must reference unique required text inputs, distinct from evidence inputs");
       }
-      return { id: identifier(slot.id, "delivery output id"), pathInputs };
+      if (slot.required !== undefined && typeof slot.required !== "boolean") throw new Error("delivery output required must be boolean");
+      if (slot.required === true && typeof slot.kind !== "string") throw new Error("required delivery outputs declare their file kind");
+      return { id: identifier(slot.id, "delivery output id"), pathInputs,
+        ...(slot.required === undefined ? {} : { required: slot.required as boolean }),
+        ...(slot.kind === undefined ? {} : { kind: text(slot.kind, "delivery output kind", 80) }),
+        ...(slot.format === undefined ? {} : { format: text(slot.format, "delivery output format", 32) }) };
     });
   if (deliveryOutputs !== undefined && (action.effect !== "write"
     || new Set(deliveryOutputs.map(slot => slot.id)).size !== deliveryOutputs.length
@@ -193,6 +227,7 @@ function parseAction(value: unknown, observationEnabled: boolean): SkillExecutio
     replayPolicy: action.replayPolicy,
     ...(action.timeoutMs === undefined ? {} : { timeoutMs: action.timeoutMs as number }),
     producesEvidenceKinds,
+    ...(action.sourceKinds === undefined ? {} : { sourceKinds: array(action.sourceKinds, "action sourceKinds", 1, 16).map(kind => identifier(kind, "source kind")) }),
     ...(action.observation === undefined ? {} : { observation: parseObservationRecipe(action.observation, inputs) }),
     ...(computationInputs === undefined ? {} : { computationInputs }),
     ...(decisionBinding === undefined ? {} : { decisionBinding }),

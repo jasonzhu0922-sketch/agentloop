@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
 import { readLoopStepFrame } from "./fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
@@ -41,7 +41,7 @@ test("same-Run recovery preserves an evidence conflict until a repaired observat
   let oldRef = "";
   let sawRepairContext = false;
   try {
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, assessmentMode: "advisory", database, skills: new SkillService(database), compiledPlan: singleStepTestPlanner,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, assessmentMode: "advisory", database, skills: new SkillService(database), compiledPlan: singleStepTestPlanner,
       tools: [{ name: "inspect_filter", capabilities: builtinToolCapabilities("custom_tool_call"), description: "Inspect a recorded filter", inputSchema: { type: "object" },
         executionMode: "parallel", replaySafe: true, parse: (value) => value,
         execute: async () => ({ predicate: ++reads === 1 ? "time >= 00 OR time <= 06" : "time >= 00 AND time <= 06" }) }],
@@ -134,7 +134,7 @@ test(`${transport} ${scenario.name} delivers the user goal after exact Result co
       await writeFile(join(packageRoot, "scripts/query.mjs"), `process.stdout.write(${JSON.stringify(JSON.stringify(sourcePayload))});`);
       await writeFile(join(packageRoot, "agentloop.executors.json"), JSON.stringify({ schema: "agentloop.skillExecutors/v2",
         executors: [{ id: "records-query", description: "Read source records", command: "fixture-node", script: "scripts/query.mjs",
-          actions: [{ effect: "write", replayPolicy: "never", id: "query", description: "Read source records", inputs: [], args: ["query"], result: "Source records",
+          actions: [{ effect: "write", replayPolicy: "never", id: "query", sourceKinds: ["api"], description: "Read source records", inputs: [], args: ["query"], result: "Source records",
             producesEvidenceKinds: ["source_summary"] }] }] }));
     }
     const skills = new SkillService(database, transport === "local_script"
@@ -142,7 +142,7 @@ test(`${transport} ${scenario.name} delivers the user goal after exact Result co
     await skills.refreshSkillDirectory();
     const sourceSkill = (await skills.resolveForConversation("owner"))[0];
     const base = singleStepTestPlanner();
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, assessmentMode: "advisory",
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, assessmentMode: "advisory",
       database, skills, workspaceRoot,
       computerExecutableAliases: { "fixture-node": process.execPath },
       compiledPlan: () => ({ plan: async (task) => {
@@ -152,7 +152,7 @@ test(`${transport} ${scenario.name} delivers the user goal after exact Result co
           selectedSkillRoles: sourceSkill ? [{ skillId: sourceSkill.id, role: "source_provider" as const, reason: "Read source records" }] : [],
           steps: proposal.steps.map((step) => ({ ...step,
           skillIds: sourceSkill ? [sourceSkill.id] : [],
-          requiredCapabilities: [sourceSkill ? `skill_source_provider.api.${sourceSkill.id}` : "records.lookup", "conversation_delivery"],
+          requiredCapabilities: [sourceSkill ? `skill_operation:${encodeURIComponent(sourceSkill.id)}:records-query:query` : "records.lookup", "conversation_delivery"],
           ...(sourceSkill ? {} : { sourceConstraint: { requiredToolSourceIds: ["records-api"] } }),
           evidenceContract: { requiredKinds: ["source_summary"], caveatPolicy: "mark_unverified_facts" as const },
           successCriteria: [{ id: "direct-answer", description: `Directly fulfill the user goal: ${scenario.goal}`, source: "task" as const }],
@@ -232,7 +232,7 @@ test("partial source observations keep complementary acquisition available until
   let turns = 0;
   const base = singleStepTestPlanner();
   try {
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, assessmentMode: "advisory", database, skills: new SkillService(database),
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, assessmentMode: "advisory", database, skills: new SkillService(database),
       compiledPlan: () => ({ plan: async (task) => {
         const proposal = await base.plan(task);
         return { ...proposal, steps: proposal.steps.map((step) => ({ ...step,
@@ -277,7 +277,7 @@ test("fact acquisition synthesizes its owned facts before a delivery Step consum
   let consumedResultId = "";
   const scopes: string[] = [];
   try {
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, assessmentMode: "advisory", database, skills: new SkillService(database), maxSteps: 6,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, assessmentMode: "advisory", database, skills: new SkillService(database), maxSteps: 6,
       compiledPlan: () => ({ plan: async () => ({
         schema: "agentloop.outcomePlan/v2", shape: "fact_then_produce", goal, selectedSkillIds: [], selectedSkillRoles: [], steps: [
           { id: "acquire", role: "fact_acquisition", objective: "取得两个仓库的库存事实。", dependencies: [], skillIds: [],
@@ -340,7 +340,7 @@ test("a required source validator can stop unsupported names without repeated mo
   let recoveryCalls = 0;
   try {
     const base = singleStepTestPlanner();
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
       assessmentMode: "advisory",
       database, skills: new SkillService(database),
       compiledPlan: () => ({ plan: async (task) => {
@@ -413,7 +413,7 @@ for (const approveRepair of [true, false]) {
     const answer = "周丁、赵丙";
     try {
       const base = singleStepTestPlanner();
-      const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, assessmentMode: "advisory",
+      const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, assessmentMode: "advisory",
         database, skills: new SkillService(database),
         compiledPlan: () => ({ plan: async (task) => {
           const proposal = await base.plan(task);
@@ -494,7 +494,7 @@ for (const approveRepair of [true, false]) {
     let recoveryCalls = 0;
     let sourceResultId: string | undefined;
     try {
-      const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, assessmentMode: "advisory",
+      const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, assessmentMode: "advisory",
         database, skills: new SkillService(database), compiledPlan: singleStepTestPlanner,
         recoveryPlannerFactory: () => ({ decide: async (input) => {
           assert.ok(input.canonicalGap);

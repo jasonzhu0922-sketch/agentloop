@@ -31,10 +31,10 @@ function fieldSchema(schema: unknown, pointer: string): unknown {
 // When the parser must replace an incomplete file member, its valid edit
 // action is still independent of a missing format or a disputed source.
 function retainedAction(checkpoint: ResolverCheckpoint, pointer: string) {
-  const index = /^\/taskIntent\/deliverables\/(\d+)$/u.exec(pointer)?.[1];
+  const index = /^\/taskIntent\/fileRequests\/(\d+)$/u.exec(pointer)?.[1];
   if (!index) return;
-  const candidate = checkpoint.candidate as { taskIntent?: { deliverables?: { action?: unknown }[] } };
-  const action = candidate?.taskIntent?.deliverables?.[Number(index)]?.action;
+  const candidate = checkpoint.candidate as { taskIntent?: { fileRequests?: { action?: unknown }[] } };
+  const action = candidate?.taskIntent?.fileRequests?.[Number(index)]?.action;
   return action === "modify" || action === "transform" ? action : undefined;
 }
 

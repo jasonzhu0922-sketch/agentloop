@@ -26,7 +26,7 @@ export function planningUserAuthority(task: TaskSpec) {
   const authority = task.userAuthority ?? buildUserAuthorityContext({
     userInput: task.canonicalState.intent.userInput, intent: task.canonicalState.intent,
   });
-  return projectUserAuthorityForPrompt(authority, USER_AUTHORITY_INSTRUCTION);
+  return projectUserAuthorityForPrompt(authority, USER_AUTHORITY_INSTRUCTION, task.canonicalState.intent.userInput);
 }
 
 /** Detailed operation rules live once in the decision view. The fixed system

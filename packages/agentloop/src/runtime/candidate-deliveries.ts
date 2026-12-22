@@ -14,7 +14,7 @@ export interface CandidateDelivery {
 /** Resolve model intent only against committed registration receipts in this leaf.
  * The model selects opaque handles; it never supplies physical identities. */
 export function resolveCandidateDeliveries(facts: WorkProductObservationState, targets: readonly WorkProductDeliveryTarget[],
-  value: unknown): WorkProductDeliveryBinding[] {
+  value: unknown, inherited: readonly WorkProductDeliveryBinding[] = []): WorkProductDeliveryBinding[] {
   const reject = (field: string, reason: string): never => { throw new AppError("BAD_REQUEST", `Invalid candidate deliveries at ${field}: ${reason}`, 422,
     { field, reason, candidateDeliveryError: true }); };
   if (!Array.isArray(value) || value.length > 64) return reject("/deliveries", "expected an array of at most 64 target selections");
@@ -30,12 +30,8 @@ export function resolveCandidateDeliveries(facts: WorkProductObservationState, t
     const members = entry.artifactRefs.map((ref: unknown, index: number) => {
       if (typeof ref !== "string" || !ref.length || ref.length > 256 || seenRefs.has(ref)) return reject(`${field}/artifactRefs/${index}`, "invalid or repeated registration handle");
       seenRefs.add(ref);
-      // Registration receipts carry both the public artifactRef and a scoped
-      // artifact id. Models sometimes echo the latter when filling the
-      // artifactRefs field. Resolve either value only against this Run's
-      // successful registration receipt, then carry the canonical binding
-      // forward so Assessment and publication see one identity.
-      const observations = facts.observations.filter(observation => (observation.artifactRef === ref || observation.artifactId === ref)
+      // Public selection handles are a distinct namespace from artifact access IDs.
+      const observations = facts.observations.filter(observation => observation.artifactRef === ref
         && observation.source.toolName === "register_artifacts" && observation.operationStatus === "succeeded");
       const identities = new Set(observations.map(item => JSON.stringify([item.source.runId, item.source.workspaceId,
         item.artifactRef, item.path, item.sha256, item.bytes])));
@@ -67,7 +63,18 @@ export function resolveCandidateDeliveries(facts: WorkProductObservationState, t
       }
     }
   }
-  return bindings;
+  const versionKey = (binding: WorkProductDeliveryBinding) => JSON.stringify([binding.targetId, binding.path, binding.versionId]);
+  const decided = new Set(inherited.map(binding => binding.targetId));
+  const occupied = new Set(inherited.map(binding => JSON.stringify([binding.path, binding.versionId])));
+  for (const binding of bindings) {
+    if (decided.has(binding.targetId)) {
+      if (!inherited.some(item => versionKey(item) === versionKey(binding)))
+        return reject("/deliveries", "the committed producer already selected this target; keep its members and versions");
+    } else if (occupied.has(JSON.stringify([binding.path, binding.versionId]))) {
+      return reject("/deliveries", "a file version already belongs to another target");
+    }
+  }
+  return [...inherited, ...bindings.filter(binding => !decided.has(binding.targetId))];
 }
 
 const version = (file: { path: string; sha256?: string; bytes?: number }) => JSON.stringify([file.path, file.sha256, file.bytes]);
@@ -118,16 +125,40 @@ export function candidateDeliveryGap(targets: readonly WorkProductDeliveryTarget
     return members.length && members.every(member => member.registrationToolCallId) ? [claim.targetId] : [];
   }));
   const pending = targets.filter(t => !complete.has(t.deliveryTargetId ?? t.targetId));
-  if (!pending.length) return;
+  const claims = candidate.deliveryClaims.flatMap(claim => claim.artifacts ?? (claim.artifact ? [claim.artifact] : []));
+  const missingMembers = facts.operations.flatMap(operation => {
+    if (operation.status !== "succeeded") return [];
+    const produced = facts.observations.filter(item => item.source.toolCallId === operation.source.toolCallId && item.sha256 && item.bytes && item.kind !== "deleted");
+    return (operation.formalOutputSets ?? []).flatMap(paths => {
+      if (paths.length < 2) return [];
+      const members = paths.map(path => ({ path, observation: produced.find(item => item.path === path) }));
+      const selected = (member: typeof members[number]) => member.observation !== undefined
+        && claims.some(file => version(file) === version(member.observation!));
+      const affected = candidate.deliveryClaims.filter(claim => {
+        const files = claim.artifacts ?? (claim.artifact ? [claim.artifact] : []);
+        return members.some(member => member.observation && files.some(file => version(file) === version(member.observation!)));
+      }).map(claim => claim.targetId);
+      if (!affected.length) return [];
+      return members.filter(member => !selected(member)).map(({ path, observation }) => ({
+        path, version: observation ? version(observation) : JSON.stringify([path, "missing_receipt"]), targetIds: affected,
+        artifactRef: observation && facts.observations.findLast(item => item.artifactRef && item.source.toolName === "register_artifacts"
+          && item.operationStatus === "succeeded" && version(item) === version(observation))?.artifactRef,
+      }));
+    });
+  });
+  if (!pending.length && !missingMembers.length) return;
 
   const gaps = remainingFileWork(pending, bindings, facts);
   const basis = observationHash({ pending: pending.map(t => t.targetId),
-    gaps: gaps.map(({ action, ...facts }) => facts), selections: bindings.map(b => JSON.stringify([b.targetId, version(b)])).sort() });
+    gaps: gaps.map(({ action, ...facts }) => facts), missingMembers: missingMembers.map(member => member.version).sort(), selections: bindings.map(b => JSON.stringify([b.targetId, version(b)])).sort() });
   const feedback = [
     "Incomplete file delivery.",
+    ...(missingMembers.length ? ["Include all files from the same committed output slot. For each missing member reuse its artifactRef or register its current exact version and select the returned artifactRef:",
+      JSON.stringify(missingMembers.map(({ path, artifactRef }) => ({ path, artifactRef })))] : []),
     gaps.length ? JSON.stringify(gaps.map(({ targetId, kind, format, action }) => ({ targetId, kind, format, action: deliveryActions[action] })))
       : "Check the selected versions against the committed registration receipts for " + pending.map(t => t.targetId).join(", "),
-    ...(requireSelection ? ["A conversational answer cannot replace a required file. Submit the complete selection for all targets together. Reuse successful registrations."] : []),
+    ...(requireSelection ? ["A conversational answer cannot replace a required file. Submit only unresolved selections. Reuse successful registrations."] : []),
   ].join("\n");
-  return { basis, feedback };
+  return { basis, feedback, targetIds: [...new Set([...pending.map(target => target.deliveryTargetId ?? target.targetId),
+    ...missingMembers.flatMap(member => member.targetIds)])] };
 }

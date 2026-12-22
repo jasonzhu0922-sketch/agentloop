@@ -249,12 +249,12 @@ Install matching versions of @zhujun/agentloop, @zhujun/agentloop-resolver-defau
 and @zhujun/agentloop-planner-default for the standard host. The kernel requires
 explicit decisions. For a custom host, implement the public module-api/resolver
 or module-api/planner contract and version its descriptor when its behavior changes.
-Use OPEN_WORK_POLICY for ordinary tasks. HOST_WORK_POLICY reserves method choices
-for host-owned workflows. A module with only work_graph in its purposes requests
+Use `OPEN_WORK_POLICY` for ordinary tasks. Set `allowFirstAnswer` and `allowFirstMethods` independently when an application
+requires a separate decision. A module with only `work_graph` in its purposes requests
 the graph path. Both paths use the same Runtime authorization and admission.
 
 Resolver modules use `resolver/v2`. In an uncommitted proposal, specify a file once
-in `taskIntent.deliverables`. Set the member's `action` to `modify` or `transform`
+in `taskIntent.fileRequests`. Set the member's `action` to `modify` or `transform`
 for an existing original, or omit it for creation. Only independent work categories
 belong in the optional `operation` field. Runtime derives the file operation and
 retains the canonical `agentloop.conversationTaskIntent/v1` record. Old Resolver

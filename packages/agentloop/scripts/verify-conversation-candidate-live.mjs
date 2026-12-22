@@ -34,7 +34,7 @@ if (pinnedResolution) {
     ({ targetId, kind, purpose, action, format, expectedArtifactCount }) => ({ targetId, kind, purpose, action, format: format ?? null, expectedArtifactCount }));
   const inline = recordedIntent.deliverables.filter(item => item.surface === 'conversation').map(item => item.purpose);
   resolutionArguments.taskIntent = { operation: files.length ? undefined : recordedIntent.operation,
-    deliverables: files,
+    fileRequests: files,
     conversationOutputs: inline.length && (files.length || inline.length > 1) ? inline : undefined };
 }
 const modelFactory = () => {

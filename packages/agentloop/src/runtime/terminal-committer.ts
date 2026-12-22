@@ -1,4 +1,4 @@
-import { roundEvidenceFingerprints } from "./round-evidence.ts";
+import { roundEvidenceFingerprints, roundProgressKey } from "./round-evidence.ts";
 import { assertGoalEvaluationContract, evaluateArtifactRequirement, isAdvisoryContractIssue } from "../planning/evaluation-contract.ts";
 import { RunInputRepository } from "./run-input-repository.ts";
 import { AppError } from "../shared/errors.ts";
@@ -9,15 +9,37 @@ import { RunOutcomeRepository } from "../storage/repositories/outcome-repository
 import type { HumanLoopRepository } from "./human-loop.ts";
 import { createRuntimeResult, type RuntimeResultRecord } from "./runtime-result.ts";
 import { effectiveTemporalContext, type EffectiveTemporalContext } from "./runtime-clock.ts";
-import { isCaveatedStepResult } from "./step-result-committer.ts";
+import type { PlanStep, SkillComplianceAssessment } from "../planning/contracts.ts";
 import { commitCanonicalTerminal, markCanonicalReadyForTerminal } from "./canonical-run-state.ts";
 import type { CanonicalRunStateRepository } from "./canonical-run-state-repository.ts";
 import { runtimePersistence, type RuntimePersistence, type RuntimePersistenceInput } from "../storage/runtime-records.ts";
 import { RunRoundRepository } from "./run-round-repository.ts";
 import { PlanningRecoveryRepository } from "./planning-recovery-repository.ts";
 import { PlanningBudgetRepository } from "./planning-budget-repository.ts";
-import { decideRoundProgress } from "./round-progress.ts";
+import { decideRoundProgress, type RoundProgress } from "./round-progress.ts";
 import type { CanonicalRunState } from "./canonical-run-state.ts";
+
+export interface StoppedOutcome {
+  readonly runId: string;
+  readonly planId?: string;
+  readonly status: "failed" | "cancelled";
+  readonly reasonCode: string;
+  /** User-facing partial report; never an accepted completion or receipt. */
+  readonly output?: string;
+  readonly diagnostics?: {
+    readonly message?: string;
+    readonly stepId?: string;
+    readonly recovered?: true;
+    readonly checkpointId?: string;
+    readonly details?: Readonly<Record<string, unknown>>;
+  };
+  readonly precedingEvent?: import("./contracts.ts").RuntimeEvent;
+}
+
+interface StoppedOutcomeProjection {
+  flush(runId: string): Promise<void>;
+  stage(outcome: StoppedOutcome): Promise<() => void>;
+}
 
 export class TerminalCommitter {
   private readonly plans: PlanRepository;
@@ -27,6 +49,8 @@ export class TerminalCommitter {
   private readonly connection: RuntimePersistence;
   private readonly maxRounds: number;
   private readonly afterTerminalCommit?: (runId: string) => Promise<void>;
+  private readonly projectStopped?: StoppedOutcomeProjection;
+  private readonly projectCompleted?: (outcome: { runId: string; planId: string; output: string; reasonCode: string }) => Promise<void>;
   private readonly verifyCurrentArtifacts?: (plan: Awaited<ReturnType<PlanRepository["get"]>>) => Promise<void>;
 
   constructor(
@@ -38,6 +62,8 @@ export class TerminalCommitter {
     maxRounds = 8,
     afterTerminalCommit?: (runId: string) => Promise<void>,
     verifyCurrentArtifacts?: (plan: Awaited<ReturnType<PlanRepository["get"]>>) => Promise<void>,
+    projectCompleted?: (outcome: { runId: string; planId: string; output: string; reasonCode: string }) => Promise<void>,
+    projectStopped?: StoppedOutcomeProjection,
   ) {
     this.plans = plans;
     this.outcomes = outcomes;
@@ -47,41 +73,8 @@ export class TerminalCommitter {
     this.maxRounds = maxRounds;
     this.afterTerminalCommit = afterTerminalCommit;
     this.verifyCurrentArtifacts = verifyCurrentArtifacts;
-  }
-
-  async commitCompleted(runId: string, planId: string, output: string): Promise<void> {
-    await this.assertFinalAdmission(runId, planId);
-    await this.assertNoOpenHumanLoop(runId);
-    const plan = await this.plans.get(planId);
-    const leafSteps = activeLeafSteps(plan);
-    if (plan.runId !== runId || leafSteps.some((step) => step.status !== "completed")) {
-      throw new AppError("ASSESSMENT_ERROR", "Terminal commit requires every executable Plan leaf step to be completed", 409);
-    }
-    const assessments = await this.plans.assessments(planId);
-    for (const step of leafSteps) {
-      const latest = assessments.filter((item) => item.stepId === step.id).at(-1);
-      if (latest?.assessmentMethod === "model") throw new AppError("ASSESSMENT_ERROR", "A model opinion cannot authorize publication", 409);
-      if (latest?.approved !== true) {
-        throw new AppError(
-          "ASSESSMENT_ERROR",
-          `Terminal commit requires an approved assessment for step ${step.id}`,
-          409,
-        );
-      }
-    }
-    const result = runResult(plan, output, await new RunRoundRepository(this.connection).priorResultRefs(runId, planId), effectiveTemporalContext(await this.canonicalStates.get(runId)));
-    await this.connection.transaction(async () => {
-      await new RunInputRepository(this.connection).assertDrained(runId);
-      const state = await this.commitRoundResult(plan, assessments, output, "plan_assessed_and_completed");
-      await this.commitCanonicalCompletion(state, "plan_assessed_and_completed");
-      await this.outcomes.commitCompleted({ runId, planId, result });
-      await new RunRoundRepository(this.connection).finish(runId, "completed", Date.now());
-    });
-    await this.notifyTerminalCommit(runId);
-  }
-
-  async commitCompletedWithDeferredValidation(runId: string, planId: string, output: string): Promise<void> {
-    await this.commitCompletedWithCaveats(runId, planId, output, "completed_with_deferred_validation");
+    this.projectCompleted = projectCompleted;
+    this.projectStopped = projectStopped;
   }
 
   /** Persists a fully assessed Round without closing the Run. */
@@ -94,104 +87,54 @@ export class TerminalCommitter {
     nextPlanningContext: unknown,
     reasonCode = "round_assessed_and_completed",
   ): Promise<number> {
-    await this.assertNoOpenHumanLoop(runId);
-    const plan = await this.plans.get(planId);
-    const leafSteps = activeLeafSteps(plan);
-    if (plan.runId !== runId || leafSteps.some((step) => step.status !== "completed")) {
-      throw new AppError("ASSESSMENT_ERROR", "Round commit requires every executable Plan leaf step to be completed", 409);
-    }
-    const assessments = await this.plans.assessments(planId);
-    for (const step of leafSteps) {
-      const latest = assessments.filter((item) => item.stepId === step.id).at(-1);
-      if (latest?.assessmentMethod === "model") throw new AppError("ASSESSMENT_ERROR", "A model opinion cannot authorize publication", 409);
-      if (latest?.approved !== true && !isCaveatedStepResult(latest, step.evidence ?? {})) {
-        throw new AppError("ASSESSMENT_ERROR", `Round commit requires an approved or caveated assessment for step ${step.id}`, 409);
-      }
-    }
-    const state = await this.canonicalStates.get(runId);
-    if (decideRoundProgress(plan, state).kind !== "next_round") throw new AppError("ASSESSMENT_ERROR", "Round is not ready for a next Round", 409);
     const rounds = new RunRoundRepository(this.connection);
-    const roundNumber = await rounds.roundForPlan(runId, planId);
-    const progressKey = JSON.stringify({
-      openGapIds: [...progress.openGapIds].sort(),
-      openTargetIds: [...progress.openTargetIds].sort(),
-      evidenceFingerprints: roundEvidenceFingerprints(plan),
-    });
-    await rounds.assertNextAllowed({ runId, roundNumber, maxRounds: state.planningState?.limits.maxRounds ?? this.maxRounds, progressKey });
-    if (nextCanonicalState.runId !== runId || nextCanonicalState.revision !== state.revision + 1
-      || nextCanonicalState.terminal !== undefined || nextCanonicalState.plan !== undefined) {
-      throw new AppError("CONFLICT", "Next Round Canonical State is invalid", 409);
-    }
-    await this.connection.transaction(async () => {
+    const roundNumber = await this.connection.transaction(async () => {
       await new RunInputRepository(this.connection).assertDrained(runId);
-      await this.commitRoundResult(plan, assessments, output, reasonCode, progress);
-      // Round result is the boundary; the global Goal remains mutable and the
-      // Run stays running for a future Round.
-      if (state.terminal !== undefined) throw new AppError("CONFLICT", "Cannot commit a Round after Run termination", 409);
+      const { plan, state, steps, progress: current } = await this.readRoundPublication(runId, planId);
+      if (current.kind !== "next_round") throw new AppError("ASSESSMENT_ERROR", "Round is not ready for a next Round", 409);
+      const fingerprints = roundEvidenceFingerprints(plan);
+      const progressKey = roundProgressKey(current, fingerprints);
+      if (progressKey !== roundProgressKey(progress, fingerprints) || nextCanonicalState.runId !== runId
+        || nextCanonicalState.revision !== state.revision + 1 || nextCanonicalState.terminal !== undefined || nextCanonicalState.plan !== undefined) {
+        throw new AppError("CONFLICT", "Next Round Canonical State is invalid or stale", 409);
+      }
+      const roundNumber = await rounds.roundForPlan(runId, planId);
+      await rounds.assertNextAllowed({ runId, roundNumber, maxRounds: state.planningState?.limits.maxRounds ?? this.maxRounds, progressKey });
+      await this.commitRoundResult(plan, state, steps, current, output, reasonCode);
       await this.canonicalStates.commit({ expectedRevision: state.revision, state: nextCanonicalState, reason: "round_completed_next_pending" });
       await rounds.createNext(runId, roundNumber, Date.now());
       await new PlanningBudgetRepository(this.connection).grantNextRound(runId, Date.now());
       await new PlanningRecoveryRepository(this.connection).prepareNextRound(runId, nextPlanningContext, Date.now());
+      return roundNumber;
     });
     return roundNumber + 1;
   }
 
-  async commitCompletedWithCaveats(runId: string, planId: string, output: string, reasonCode: string): Promise<void> {
-    await this.assertFinalAdmission(runId, planId);
-    await this.assertNoOpenHumanLoop(runId);
-    const plan = await this.plans.get(planId);
-    const leafSteps = activeLeafSteps(plan);
-    if (plan.runId !== runId || leafSteps.some((step) => step.status !== "completed")) {
-      throw new AppError("ASSESSMENT_ERROR", "Caveated completion commit requires every executable Plan leaf step to be completed", 409);
-    }
-    let hasCaveat = false;
-    const assessments = await this.plans.assessments(planId);
-    for (const step of leafSteps) {
-      const latest = assessments.filter((item) => item.stepId === step.id).at(-1);
-      if (latest?.assessmentMethod === "model") throw new AppError("ASSESSMENT_ERROR", "A model opinion cannot authorize publication", 409);
-      if (latest?.approved === true) {
-        // An approved assessment may still carry non-blocking uncertainty.
-        // Treat that uncertainty as a caveat and deliver it, rather than
-        // reinterpreting "approved" as "nothing is unknown" and rejecting
-        // the terminal commit.
-        if (isCaveatedStepResult(latest, step.evidence ?? {})) {
-          hasCaveat = true;
-        }
-        continue;
-      }
-      if (isCaveatedStepResult(latest, step.evidence ?? {})) {
-        hasCaveat = true;
-        continue;
-      }
-      throw new AppError(
-        "ASSESSMENT_ERROR",
-        `Caveated completion commit requires an approved or caveated assessment for step ${step.id}`,
-        409,
-      );
-    }
-    if (!hasCaveat) {
-      throw new AppError("ASSESSMENT_ERROR", "Caveated completion commit requires at least one caveated assessment", 409);
-    }
-    const result = runResult(plan, output, await new RunRoundRepository(this.connection).priorResultRefs(runId, planId), effectiveTemporalContext(await this.canonicalStates.get(runId)));
-    await this.connection.transaction(async () => {
+  async commitCompleted(runId: string, planId: string, output: string): Promise<string> {
+    const reasonCode = await this.connection.transaction(async () => {
       await new RunInputRepository(this.connection).assertDrained(runId);
-      const state = await this.commitRoundResult(plan, assessments, output, reasonCode);
+      const { plan, state, steps, progress } = await this.readRoundPublication(runId, planId);
+      if (progress.kind !== "complete_goal") throw new AppError("ASSESSMENT_ERROR", "Round is not ready for terminal completion", 409);
+      if (state.planningState && (state.planningState.currentAdmission?.mode !== "final" || plan.admission?.mode !== "final")) {
+        throw new AppError("ASSESSMENT_ERROR", "Terminal completion requires final Plan re-admission", 409);
+      }
+      const reasonCode = completionReasonCode(steps);
+      const rounds = new RunRoundRepository(this.connection);
+      const result = runResult(plan, output, [...await rounds.priorResultRefs(runId, planId), ...steps.map(step => step.result.ref)], effectiveTemporalContext(state));
+      await this.commitRoundResult(plan, state, steps, progress, output, reasonCode);
       await this.commitCanonicalCompletion(state, reasonCode);
-      await this.outcomes.commitCompletedWithCaveats({ runId, planId, result, reasonCode });
-      await new RunRoundRepository(this.connection).finish(runId, "completed", Date.now());
+      await this.outcomes.commitCompleted({ runId, planId, result, reasonCode });
+      await rounds.finish(runId, "completed", Date.now());
+      await this.projectCompleted?.({ runId, planId, output, reasonCode });
+      return reasonCode;
     });
     await this.notifyTerminalCommit(runId);
+    return reasonCode;
   }
 
-  async commitStopped(input: {
-    runId: string;
-    planId?: string;
-    status: "failed" | "cancelled";
-    reasonCode: string;
-    /** User-facing partial report; never an accepted completion or receipt. */
-    output?: string;
-  }, beforeStop?: () => Promise<void>): Promise<void> {
-    await this.connection.transaction(async () => {
+  async commitStopped(input: StoppedOutcome, beforeStop?: () => Promise<void>): Promise<void> {
+    await this.projectStopped?.flush(input.runId);
+    const publish = await this.connection.transaction(async () => {
       // Consume a stopping input before stop() marks the remaining queue unprocessed.
       await beforeStop?.();
       await new RunInputRepository(this.connection).stop(input.runId, input.reasonCode);
@@ -207,7 +150,9 @@ export class TerminalCommitter {
       await this.outcomes.commitStopped(input);
       await new RunRoundRepository(this.connection).finish(input.runId, input.status, Date.now());
       await new PlanningRecoveryRepository(this.connection).finish(input.runId, "cancelled", Date.now());
+      return await this.projectStopped?.stage(input);
     });
+    publish?.();
     await this.notifyTerminalCommit(input.runId);
   }
 
@@ -234,29 +179,43 @@ export class TerminalCommitter {
     });
   }
 
-  private async commitRoundResult(
-    plan: Awaited<ReturnType<PlanRepository["get"]>>,
-    assessments: Awaited<ReturnType<PlanRepository["assessments"]>>,
-    output: string,
-    reasonCode: string,
-    expectedDecision: Extract<ReturnType<typeof decideRoundProgress>, { kind: "complete_goal" | "next_round" }> = { kind: "complete_goal" },
-  ): Promise<Awaited<ReturnType<CanonicalRunStateRepository["get"]>>> {
-    const state = await this.canonicalStates.get(plan.runId);
+  private async readRoundPublication(runId: string, planId: string) {
+    await this.assertNoOpenHumanLoop(runId);
+    const state = await this.canonicalStates.get(runId);
+    const plan = await this.plans.get(planId);
     assertPlanningExecution(state, plan);
-    if (expectedDecision.kind === "complete_goal") await this.assertFinalAdmission(plan.runId, plan.id);
+    const progress = decideRoundProgress(plan, state);
+    if (progress.kind === "continue_round") {
+      throw new AppError("CONFLICT", "Incomplete current work cannot enter terminal delivery", 409,
+        { incompleteStepIds: progress.incompleteStepIds });
+    }
     await this.verifyCurrentArtifacts?.(plan);
-    for (const step of activeLeafSteps(plan)) {
+    const assessments = new Map((await this.plans.assessments(planId)).map(item => [item.id, item]));
+    const steps = activeLeafSteps(plan).map(step => {
+      const result = step.evidence?.publishedResult;
+      const ref = result?.publication.assessmentRef;
+      const assessment = ref === undefined ? undefined : assessments.get(ref);
+      const canonical = state.steps[step.id];
+      if (!result || result.kind !== "step" || result.publication.status !== "published"
+        || result.producer.runId !== runId || result.producer.planId !== planId || result.producer.stepId !== step.id
+        || !assessment || assessment.planId !== planId || assessment.stepId !== step.id
+        || canonical?.assessmentId !== assessment.id || !canonical.evidenceRefs.includes(result.ref.resultId)
+        || assessment.assessmentMethod === "model"
+        || (result.publication.decision !== "caveated" && (result.publication.decision !== "approved" || !assessment.approved))) {
+        throw new AppError("ASSESSMENT_ERROR", "Round requires the current published Step Result and its bound assessment", 409, { stepId: step.id });
+      }
+      return { step, result, assessment };
+    });
+    for (const { step, assessment } of steps) {
       const review = step.evidence?.reviewSnapshot;
       if (review !== undefined) {
-        const assessed = assessments.findLast(item => item.stepId === step.id);
-        if (review.purpose !== "delivery_review" || assessed?.reviewBinding?.snapshot.id !== review.id
+        if (review.purpose !== "delivery_review" || assessment.reviewBinding?.snapshot.id !== review.id
           || review.intent?.id !== state.intent.id || review.intent.revision !== state.intent.revision
           || review.identity.runId !== plan.runId || review.identity.stepId !== step.id
           || review.identity.planId !== plan.id || review.identity.planVersion === undefined
           // PlanRepository retains completed Steps unchanged across revisions.
           // Their original approval remains valid while intent and artifacts match.
           || review.identity.planVersion < 1 || review.identity.planVersion > plan.version
-          || step.evidence?.publishedResult?.publication.assessmentRef !== assessed.id
           || review.targets.some(target => {
             const canonical = state.targets[target.deliveryTargetId];
             const bindings = canonical?.artifactBindings ?? (canonical?.artifactBinding ? [canonical.artifactBinding] : []);
@@ -265,16 +224,13 @@ export class TerminalCommitter {
       }
       const contract = step.executionBinding.evaluationContract;
       if (contract === undefined) continue;
-      const assessment = assessments.findLast(item => item.stepId === step.id);
-      assertGoalEvaluationContract(contract, step.successCriteria, step.executionBinding.artifactTargets ?? []);
-      if (contract.intentId !== state.intent.id || contract.intentRevision !== state.intent.revision
-        || assessment?.evaluationContractDigest !== contract.digest
-        || step.evidence?.publishedResult?.publication.assessmentRef !== assessment?.id
-        || assessment?.criteria.some(criterion => criterion.blocking !== false && !criterion.satisfied)) {
+      assertGoalEvaluationContract(contract, step.successCriteria, step.executionBinding.artifactTargets ?? [], state, step.id);
+      if (assessment.evaluationContractDigest !== contract.digest
+        || assessment.criteria.some(criterion => criterion.blocking !== false && !criterion.satisfied)) {
         throw new AppError("ASSESSMENT_ERROR", "Terminal commit requires the current satisfied evaluation contract", 409);
       }
       for (const criterion of step.successCriteria.filter(criterion => criterion.blocking !== false)) {
-        const judged = assessment?.criteria.find(item => item.criterionId === criterion.id);
+        const judged = assessment.criteria.find(item => item.criterionId === criterion.id);
         if (judged?.blocking === false && isAdvisoryContractIssue(criterion, judged)) continue;
         // Semantic result properties may carry partial physical observations;
         // the published request-matching assessment owns their final judgment.
@@ -284,35 +240,27 @@ export class TerminalCommitter {
         }
       }
     }
-    const progress = decideRoundProgress(plan, state);
-    if (progress.kind !== expectedDecision.kind) {
-      throw new AppError("ASSESSMENT_ERROR", `Round progress changed from ${expectedDecision.kind} to ${progress.kind}`, 409, { progress });
-    }
-    const steps = activeLeafSteps(plan).map((step) => {
-      const result = step.evidence?.publishedResult;
-      const assessment = assessments.find((item) => item.stepId === step.id && item.id === result?.publication.assessmentRef);
-      if (assessment === undefined || result === undefined) throw new AppError("ASSESSMENT_ERROR", `Round Result requires assessed Step result ${step.id}`, 409);
-      return { stepId: step.id, result: result.ref, assessmentId: assessment.id };
-    });
+    return { plan, state, progress, steps };
+  }
+
+  private async commitRoundResult(
+    plan: Awaited<ReturnType<PlanRepository["get"]>>,
+    state: CanonicalRunState,
+    steps: readonly PublishedStep[],
+    progress: Exclude<RoundProgress, { kind: "continue_round" }>,
+    output: string,
+    reasonCode: string,
+  ): Promise<void> {
     const roundNumber = await new RunRoundRepository(this.connection).roundForPlan(plan.runId, plan.id);
     await new RunRoundRepository(this.connection).commitResult({
       schema: "agentloop.roundResult/v1", runId: plan.runId, roundNumber,
       planId: plan.id, planVersion: plan.version, canonicalRevision: state.revision,
       ...(plan.roundScope === undefined ? {} : { roundScope: plan.roundScope }),
       ...(plan.admission ? { admission: plan.admission, planningState: state.planningState } : {}),
-      output, reasonCode, steps, evidenceFingerprints: roundEvidenceFingerprints(plan), decision: { ...progress, canonicalRevision: state.revision },
+      output, reasonCode,
+      steps: steps.map(({ step, result, assessment }) => ({ stepId: step.id, result: result.ref, assessmentId: assessment.id })),
+      evidenceFingerprints: roundEvidenceFingerprints(plan), decision: { ...progress, canonicalRevision: state.revision },
     }, Date.now());
-    return state;
-  }
-
-  private async assertFinalAdmission(runId: string, planId: string): Promise<void> {
-    const state = await this.canonicalStates.get(runId);
-    if (!state.planningState) return;
-    const plan = await this.plans.get(planId);
-    assertPlanningExecution(state, plan);
-    if (state.planningState.currentAdmission?.mode !== "final" || plan.admission?.mode !== "final") {
-      throw new AppError("ASSESSMENT_ERROR", "Terminal completion requires final Plan re-admission", 409);
-    }
   }
 
   private async assertNoOpenHumanLoop(runId: string): Promise<void> {
@@ -322,21 +270,29 @@ export class TerminalCommitter {
   }
 }
 
-function runResult(plan: Awaited<ReturnType<PlanRepository["get"]>>, output: string, priorInputs: readonly import("./runtime-result.ts").RuntimeResultRef[] = [], temporalContext?: EffectiveTemporalContext): RuntimeResultRecord {
-  const leaves = activeLeafSteps(plan);
-  const inputs = leaves.map((step) => {
-    const result = step.evidence?.publishedResult;
-    if (result === undefined) {
-      throw new AppError("ASSESSMENT_ERROR", `Terminal commit requires a published result for step ${step.id}`, 409);
-    }
-    return result.ref;
-  });
+interface PublishedStep {
+  readonly step: PlanStep;
+  readonly result: RuntimeResultRecord;
+  readonly assessment: SkillComplianceAssessment;
+}
+
+function completionReasonCode(steps: readonly PublishedStep[]): string {
+  const caveats = steps.filter(({ result }) => result.publication.decision === "caveated");
+  if (caveats.some(({ step }) => step.evidence?.completionCaveat?.reason === "repair_limit")) return "completed_with_repair_limit_caveat";
+  if (caveats.some(({ step }) => step.evidence?.completionCaveat?.reason === "evidence_boundary")) return "completed_with_evidence_boundary";
+  if (caveats.some(({ assessment }) => assessment.skills.some(skill => skill.status === "process_caveat"))) return "completed_with_process_caveat";
+  if (caveats.some(({ assessment }) => assessment.skills.some(skill => skill.status === "skipped_unavailable"))) return "completed_with_deferred_validation";
+  if (caveats.some(({ assessment }) => assessment.decisionBindings?.some(binding => binding.status === "conflict" && !binding.blocking))) return "completed_with_decision_binding_conflict";
+  return caveats.length > 0 ? "completed_with_unverified_quality" : "plan_assessed_and_completed";
+}
+
+function runResult(plan: Awaited<ReturnType<PlanRepository["get"]>>, output: string, inputs: readonly import("./runtime-result.ts").RuntimeResultRef[], temporalContext?: EffectiveTemporalContext): RuntimeResultRecord {
   return createRuntimeResult({
     ...(temporalContext === undefined ? {} : { temporalContext }),
     kind: "run",
     producer: { runId: plan.runId, planId: plan.id },
     value: output,
-    inputs: [...priorInputs, ...inputs],
+    inputs,
     publication: { status: "published" },
   });
 }

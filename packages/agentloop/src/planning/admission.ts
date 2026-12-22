@@ -1,15 +1,15 @@
-import { directoryBinding, selectedFiles, selectedUploadIds } from "./selected-inputs.ts";
+import { bindSingleConsumerInputs, directoryBinding, selectedFiles, selectedUploadIds } from "./selected-inputs.ts";
 import { uploadReader } from "./step-execution-binding.ts";
 import { dependsOnStep, withoutLegacyRequiredFacts } from "./plan-utils.ts";
-import { builtinArtifactVerificationCapabilities } from "../acceptance/verification-capabilities.ts";
+import { builtinArtifactVerificationCapabilities, checksForEvidenceKind } from "../acceptance/verification-capabilities.ts";
 import { temporalReassessmentStepIds } from "../runtime/canonical-run-state.ts";
 import { randomUUID } from "node:crypto";
 import { parseHostExecutionContexts } from "./execution-context.ts";
 import { AppError } from "../shared/errors.ts";
 import { planDiagnostic } from "./plan-diagnostics.ts";
 import { buildSkillReferenceMap } from "../skills/skill-identity.ts";
+import { canBindSkillDeliveryOutputs } from "../skills/skill-execution-manifest.ts";
 import type { PrivateSkill } from "../skills/skill-service.ts";
-import { hasSkillSourceContract } from "../skills/agentloop-metadata.ts";
 import { taskEvidencePolicyForTaskUnderstanding, type StructuredTaskUnderstanding } from "../runtime/task-intent.ts";
 import {
   assertCanonicalDeliveryTargetInventory,
@@ -25,7 +25,7 @@ import { admitCriterionBasis, assertCriterionBasis } from "./criterion-basis.ts"
 import { roundSupportTargetIds, validateRoundScope } from "./round-scope.ts";
 import { planningAdmission, type PlanAdmissionPolicy } from "./progressive-plan.ts";
 import { compileGoalEvaluationContract, assertGoalEvaluationContract, inheritTargetRequirements } from "./evaluation-contract.ts";
-import { withWorkspaceArtifactDeliveryFacts } from "./artifact-delivery-contract.ts";
+import { WORKSPACE_ARTIFACT_DELIVERY_FACTS, withWorkspaceArtifactDeliveryFacts } from "./artifact-delivery-contract.ts";
 import {
   createStepExecutionBinding,
   createGoalStepExecutionBinding,
@@ -37,8 +37,9 @@ import {
   unsatisfiedToolCapabilities,
   skillToolRequirements,
   planningCapabilitiesFromTools,
-  skillSourceProviderCapabilityId,
-  sourceProviderSkillIdFromCapabilityId,
+  planningCapabilitiesFromSkills,
+  skillOperationCapabilityId,
+  skillIdFromOperationCapabilityId,
 } from "./step-execution-binding.ts";
 
 
@@ -93,6 +94,8 @@ export function admitPlan(input: {
   proposal: PlanProposal;
   /** Persisted recovery authority; retained Steps bypass definition regeneration. */
   currentPlan?: ExecutionPlan;
+  /** Runtime-derived invalidation from an accepted user amendment; never a model field. */
+  supersededStepIds?: ReadonlySet<string>;
   availableSkills: readonly PrivateSkill[];
   availableToolNames: ReadonlySet<string>;
   availableTools?: readonly PlanningToolSummary[];
@@ -103,7 +106,7 @@ export function admitPlan(input: {
   reusableResultEvidence?: TaskSpec["reusableResultEvidence"];
   /** Server-validated Runtime Result inputs for this new Plan. */
   resultBindings?: readonly RuntimeResultBinding[];
-  priorRoundInputs?: readonly import("../runtime/runtime-result.ts").RuntimeResultRef[];
+  priorRoundResult?: import("./contracts.ts").RoundResultCard;
   /** Persisted Results verified by the caller, from which new leaves may select inputs. */
   availableResultRefs?: readonly RuntimeResultRef[];
   /** Delivery targets owned by this Round. Omit for the initial whole-goal Plan. */
@@ -167,7 +170,7 @@ export function admitPlan(input: {
   }
   const reassessmentStepIds = input.currentPlan === undefined ? [] : temporalReassessmentStepIds(input.canonicalState, input.currentPlan);
   for (const step of input.currentPlan?.steps ?? []) {
-    if (!reassessmentStepIds.includes(step.id) && step.status === "completed" && step.retiredAt === undefined && !retained.has(step.id)) {
+    if (!reassessmentStepIds.includes(step.id) && !input.supersededStepIds?.has(step.id) && step.status === "completed" && step.retiredAt === undefined && !retained.has(step.id)) {
       reject(`Completed Step ${step.id} must be retained by reference`);
     }
   }
@@ -210,23 +213,8 @@ export function admitPlan(input: {
   // the user's selection by naming another authorized input on a leaf.
   const admissibleUploads = (input.availableUploadedSourceIds ?? []).filter(id => !turn || selectedUploads?.includes(id));
   const admissibleDirectories = (input.availableVisibleDirectoryIds ?? []).filter(id => !turn || directories.includes(id));
-  const leaves = proposal.steps.filter(step => (step.kind ?? "leaf") === "leaf");
   const delivery = !roundScope || roundScope.kind === "delivery";
-  if (!input.currentPlan && !recoveryPlan && delivery && leaves.length === 1) {
-    const leaf = leaves[0]!;
-    const refs = [...new Map([...peers, ...input.priorRoundInputs ?? []].map(ref => [ref.resultId, ref])).values()];
-    const assigned = {
-      ...leaf,
-      ...(!leaf.inputResultRefs?.length && refs.length &&
-          refs.every(ref => resultBindings.some(b => b.result.resultId === ref.resultId)) && { inputResultRefs: refs }),
-      ...((selectedUploads?.length || directories.length) && { sourceConstraint: {
-        ...leaf.sourceConstraint,
-        ...(!leaf.sourceConstraint?.requiredUploadedSourceIds?.length && selectedUploads?.length && { requiredUploadedSourceIds: selectedUploads }),
-        ...(!leaf.sourceConstraint?.requiredVisibleDirectoryIds?.length && directories.length && { requiredVisibleDirectoryIds: directories }),
-      } }),
-    };
-    proposal = { ...proposal, steps: proposal.steps.map(step => step === leaf ? assigned : step) };
-  }
+  if (!input.currentPlan && !recoveryPlan && delivery) proposal = bindSingleConsumerInputs(proposal, turn, input.priorRoundResult);
   const availableSkills = buildSkillReferenceMap(input.availableSkills);
   const selectedSkillIds = proposal.selectedSkillIds.map((skillReference) => {
     const skill = availableSkills.get(skillReference);
@@ -256,39 +244,30 @@ export function admitPlan(input: {
     });
   }
   const availableCapabilities = input.availableCapabilities
-    ?? planningCapabilitiesFromTools(input.availableTools ?? []);
+    ?? [...planningCapabilitiesFromTools(input.availableTools ?? []), ...planningCapabilitiesFromSkills(input.availableSkills)];
   const explicitlyRequiredSourceIds = new Set(canonicalRequiredToolSourceIds);
   // Compile selected source methods once. Both exact ToolSource binding and
   // minimum provenance below consume this view, so they cannot disagree about
   // whether the same capability selected a source.
-  const selectedSourceMethods = new Map(proposal.steps.flatMap(step => {
-    if ((step.kind ?? "leaf") !== "leaf") return [];
-    const selectedIds = new Set([...step.requiredCapabilities, ...step.skillIds.flatMap(ref => {
-      const skill = availableSkills.get(ref);
-      return hasSkillSourceContract(skill?.agentLoop)
-        ? skill.agentLoop.sourceKinds.map(kind => skillSourceProviderCapabilityId(skill.id, kind)) : [];
-    })]);
-    // Source taxonomy is a recall hint, not the source identity. A selected
-    // source-producing capability remains a source method when its producer's
-    // domain kind is outside the kernel taxonomy. Generic Tool access alone
-    // does not choose a source, but an explicit source requirement does.
-    const methods = availableCapabilities.filter(capability => {
-      if (!selectedIds.has(capability.id)) return false;
-      return capability.sourceKinds.length > 0
-        || capability.id !== "authorized_tool_use" && (capability.sourceIds?.length ?? 0) > 0
-          && capability.produces.some(kind => SOURCE_GROUNDING_EVIDENCE_KINDS.has(kind))
-        || capability.sourceIds?.some(sourceId => explicitlyRequiredSourceIds.has(sourceId)) === true;
-    }).map(capability => ({
-      capabilityId: capability.id,
-      sourceIds: capability.sourceIds ?? [],
-      sourceKinds: capability.sourceKinds,
-      produces: capability.produces,
-    }));
-    return methods.length === 0 ? [] : [[step.id, methods] as const];
+  const selectedCapabilities = new Map(proposal.steps.filter(step => (step.kind ?? "leaf") === "leaf").map(step => {
+    const ids = new Set(step.requiredCapabilities);
+    return [step.id, availableCapabilities.filter(capability => ids.has(capability.id))] as const;
   }));
-  const selectedSourceEvidence = new Map([...selectedSourceMethods.entries()]
-    .filter(([, methods]) => methods.some(method => method.produces.includes("source_summary")))
-    .map(([stepId]) => [stepId, "source_summary" as const]));
+  const selectedSourceMethods = new Map([...selectedCapabilities].map(([stepId, capabilities]) => [stepId,
+    capabilities.filter(capability => capability.sourceKinds.length > 0
+      || capability.id !== "authorized_tool_use" && (capability.sourceIds?.length ?? 0) > 0
+        && capability.produces.some(kind => SOURCE_GROUNDING_EVIDENCE_KINDS.has(kind))
+      || capability.sourceIds?.some(sourceId => explicitlyRequiredSourceIds.has(sourceId)) === true
+    ).map(capability => ({
+      capabilityId: capability.id, sourceIds: capability.sourceIds ?? [],
+      sourceKinds: capability.sourceKinds, produces: capability.produces,
+    })),
+  ] as const));
+  // A selected generation operation can attest to its bound inputs without
+  // becoming an independently callable source reader.
+  const selectedSourceEvidence = new Set([...selectedCapabilities].flatMap(([stepId, capabilities]) =>
+    capabilities.some(cap => cap.produces.includes("source_summary") && (cap.category === "skill_operation"
+      || selectedSourceMethods.get(stepId)?.some(method => method.capabilityId === cap.id))) ? [stepId] : []));
   const hasDependencySource = (step: PlanProposal["steps"][number], seen = new Set<string>()): boolean => step.dependencies.some(id => {
     if (seen.has(id)) return false;
     seen.add(id);
@@ -390,7 +369,7 @@ export function admitPlan(input: {
     if (kind === "leaf" && (constrainedUploadedSourceIds.length > 0 || needsSourceEvidence)
       && !evidenceContract?.requiredKinds.some(value => SOURCE_GROUNDING_EVIDENCE_KINDS.has(value))) {
       evidenceContract = { requiredKinds: [...new Set([...(evidenceContract?.requiredKinds ?? []),
-        constrainedUploadedSourceIds.length > 0 || localMethods ? "source_summary" as const : selectedSourceEvidence.get(step.id)!])],
+        "source_summary" as const])],
         caveatPolicy: evidenceContract?.caveatPolicy ?? "mark_unverified_facts" };
     }
     if (step.dependencies.includes(step.id)) reject(`Step ${step.id} cannot depend on itself`);
@@ -407,11 +386,6 @@ export function admitPlan(input: {
       if (refinementState === "not_refinable") {
         reject(`Milestone ${step.id} must be refinable`);
       }
-    }
-    if (kind === "leaf" && stepSkillIds.length > 0 && isPureSkillActivationStep(step)) {
-      reject(
-        `Step ${step.id} is only a Skill activation step; bind the Skill to a concrete user-deliverable step instead`,
-      );
     }
     const targetIds = normalizeTargetIdsForStep(step, canonicalTargets);
     const relatedTargetIds = [...new Set([ ...targetIds, ...roundSupportTargetIds(roundScope), ...proposal.steps
@@ -434,7 +408,6 @@ export function admitPlan(input: {
           planDiagnostics: [planDiagnostic("execution", step.requiredCapabilities, "a file-producing method authorized by the Run")] },
       );
     }
-    const artifactAcceptanceAvailable = input.availableToolNames.has("verify_artifact_acceptance");
     evidenceContract = normalizeWorkspaceArtifactEvidenceContract({
       contract: evidenceContract,
       terminalLeaf: kind === "leaf" && !dependedOnStepIds.has(step.id),
@@ -443,15 +416,6 @@ export function admitPlan(input: {
     });
     const requiredCapabilities = new Set(step.requiredCapabilities);
     if (kind === "leaf" && stepSkillIds.length > 0) requiredCapabilities.add("skill_instruction_load");
-    // Retain the unified evidence entrypoint for physical file observations.
-    // Binding this capability does not add an acceptance success criterion.
-    if (
-      kind === "leaf"
-      && evidenceContract?.requiredKinds.some((kind) => ARTIFACT_DELIVERY_EVIDENCE_KINDS.has(kind))
-      && artifactAcceptanceAvailable
-    ) {
-      requiredCapabilities.add("artifact_acceptance");
-    }
     const completionEvidenceContract = normalizeCompletionEvidenceContract(
       step.role,
       evidenceContract,
@@ -493,6 +457,25 @@ export function admitPlan(input: {
         blockingIssues: missingMethods.map(capability => ({ code: "SKILL_OPERATION_UNAVAILABLE", skillId, capability, deferrable: false })),
       });
       for (const capability of dependencies) requiredCapabilities.add(capability);
+      for (const executor of skill.executionEntrypoints ?? []) for (const action of executor.actions) {
+        const operationId = skillOperationCapabilityId(skill.id, executor.id, action.id);
+        if (!requiredCapabilities.has(operationId)) continue;
+        const requiredOutputs = (action.deliveryOutputs ?? []).filter(slot => slot.required);
+        if (!canBindSkillDeliveryOutputs(action, artifactTargets)) reject(`Operation ${operationId} requires an admitted ${requiredOutputs.map(slot => slot.format ?? slot.kind).join(", ")} output. Select another method; method selection cannot create a user file obligation.`, {
+          planDiagnostics: [planDiagnostic("leaves[" + proposal.steps.indexOf(step) + "].execution", operationId, "Select a method whose required outputs match the current delivery targets.")],
+        });
+      }
+    }
+    // Registration and producer receipts establish ordinary file facts.
+    // Bind a verifier for an admitted check that calls for independent evidence.
+    const verifier = availableCapabilities.find(capability => capability.id === "artifact_acceptance");
+    if (kind === "leaf" && verifier && (completionEvidenceContract?.requiredKinds.some(kind =>
+      !WORKSPACE_ARTIFACT_DELIVERY_FACTS.includes(kind) && ARTIFACT_DELIVERY_EVIDENCE_KINDS.has(kind)
+      && verifier.produces.includes(kind)) || criteria.some(criterion =>
+      criterion.blocking !== false && (criterion.verification !== "model_judged" || criterion.checksRequired === true)
+      && (criterion.checks ?? checksForEvidenceKind(criterion.id)).some(check => !WORKSPACE_ARTIFACT_DELIVERY_FACTS.some(kind => kind === check)
+        && verifier.artifactVerification?.some(capability => capability.readiness === "ready" && capability.checks.includes(check)))))) {
+      requiredCapabilities.add(verifier.id);
     }
     if (criteria.length === 0) reject(`Step ${step.id} has no success criteria`);
     assertUnique(criteria.map((criterion) => criterion.id), `criteria for step ${step.id}`);
@@ -549,8 +532,8 @@ export function admitPlan(input: {
     }
     const unboundSourceProviderCapabilities = executionBinding.requiredCapabilities.flatMap((capabilityId) => {
       const capability = capabilityById.get(capabilityId);
-      if (capability?.category !== "skill_source_provider") return [];
-      const declaringSkillId = sourceProviderSkillIdFromCapabilityId(capabilityId);
+      if (capability?.category !== "skill_operation") return [];
+      const declaringSkillId = skillIdFromOperationCapabilityId(capabilityId);
       if (declaringSkillId === undefined || stepSkillIds.includes(declaringSkillId)) return [];
       return [{ capabilityId, declaringSkillId }];
     });
@@ -564,7 +547,7 @@ export function admitPlan(input: {
     const unknownCapabilities = unknownPlanningCapabilities(
       executionBinding.requiredCapabilities,
       input.availableTools,
-      input.availableCapabilities,
+      availableCapabilities,
     );
     if (unknownCapabilities.length > 0) {
       reject(`Step ${step.id} requires unknown capabilities: ${unknownCapabilities.join(", ")}`);
@@ -655,7 +638,7 @@ export function admitPlan(input: {
     if (step.kind !== "leaf") return step;
     const previous = step.executionBinding.evaluationContract;
     if (retainedIds.includes(step.id) && previous !== undefined) {
-      assertGoalEvaluationContract(previous, step.successCriteria, step.executionBinding.artifactTargets ?? [], input.canonicalState);
+      assertGoalEvaluationContract(previous, step.successCriteria, step.executionBinding.artifactTargets ?? [], input.canonicalState, step.id);
       return step;
     }
     const capabilities = [...builtinArtifactVerificationCapabilities(), ...availableCapabilities.flatMap(capability => capability.artifactVerification ?? [])];
@@ -668,6 +651,7 @@ export function admitPlan(input: {
       stepId: step.id,
       replanIndex: input.proposal.steps.findIndex(candidate => candidate.id === step.id),
       role: step.role,
+      hasFileTarget: (step.executionBinding.artifactTargets?.length ?? 0) > 0,
       evidenceContract: step.evidenceContract,
       requiredCapabilities: step.executionBinding.requiredCapabilities,
       evidenceProducers: step.executionBinding.evidenceProducers,
@@ -1037,6 +1021,7 @@ function assertEvidenceContractIsProducible(input: {
   readonly replanIndex?: number;
   readonly stepId: string;
   readonly role?: PlanStep["role"];
+  readonly hasFileTarget: boolean;
   readonly evidenceContract?: EvidenceContract;
   readonly requiredCapabilities: readonly string[];
   readonly evidenceProducers: StepExecutionBinding["evidenceProducers"];
@@ -1050,12 +1035,13 @@ function assertEvidenceContractIsProducible(input: {
   const boundProducerKinds = new Set(input.evidenceProducers
     .filter(producer => producer.resolvedToolNames.length > 0 && capabilityById.get(producer.capabilityId)?.produces.includes(producer.evidenceKind))
     .map((producer) => producer.evidenceKind));
-  const sourceProviderCapabilities = boundCapabilities.filter((capability) => capability.category === "skill_source_provider");
+  const sourceProviderCapabilities = boundCapabilities.filter((capability) => capability.category === "skill_operation" && capability.sourceKinds.length > 0);
   // requiredKinds is consumed as a hard receipt gate by the execution loop.
   // An advisory success criterion cannot make that same receipt optional.
   // Validate every required producer before admitting work that cannot finish.
   const unavailable = new Set(input.evidenceContract.requiredKinds.filter((kind) =>
     TOOL_PRODUCED_EVIDENCE_KINDS.has(kind)
+    && !(input.hasFileTarget && WORKSPACE_ARTIFACT_DELIVERY_FACTS.includes(kind))
     && !boundProducerKinds.has(kind),
   ));
   // A fact-acquisition leaf may combine providers only for evidence that each
@@ -1202,7 +1188,6 @@ function normalizeCompletionCapabilities(
   if (role === "repair") return;
   if (taskIntent?.deliverySurface !== "conversation" || taskIntent.artifactKind !== "none") return;
   capabilities.delete("workspace_artifact_write");
-  capabilities.delete("artifact_acceptance");
   if (!capabilities.has("conversation_delivery")) capabilities.add("conversation_delivery");
 }
 
@@ -1262,32 +1247,6 @@ function assertUnique(values: readonly string[], label: string): void {
   if (new Set(values).size !== values.length) reject(`${label} must not contain duplicates`);
 }
 
-function isPureSkillActivationStep(step: PlanProposal["steps"][number]): boolean {
-  const nonActivationCapabilities = step.requiredCapabilities.filter((name) => name !== "skill_instruction_load");
-  if (nonActivationCapabilities.length > 0) return false;
-  const id = normalizePlanText(step.id);
-  const objective = normalizePlanText(step.objective);
-  const criteria = normalizePlanText(step.successCriteria.map((criterion) => criterion.description).join(" "));
-  if (/^(load|activate|fetch|retrieve|read)[-_ ]*(skill|skills)?$/.test(id)) return true;
-  if (/^(load|activate|fetch|retrieve|read)[-_ ]+.+[-_ ]+skill$/.test(id)) return true;
-  if (/^(load|activate|fetch|retrieve|read)\b.{0,120}\b(skill|skills|instruction|instructions|workflow|workflows)\b/.test(objective)) {
-    return !containsCompoundDeliverable(objective);
-  }
-  if (/^(加载|激活|获取|读取).{0,120}(技能|skill|说明|指令|工作流)/.test(objective)) {
-    return !containsCompoundDeliverable(objective);
-  }
-  return objective.length > 0 && objective === criteria && (
-    /^skill activation$/.test(objective)
-    || /^load skill$/.test(objective)
-    || /^加载技能$/.test(objective)
-  );
-}
-
-function containsCompoundDeliverable(value: string): boolean {
-  return /\b(and|then)\b.+\b(apply|follow|use|provide|validate|create|produce|design|build|generate|write|verify|deliver|implement|analyze|summarize)\b/.test(value)
-    || /(并|并且|然后).*(应用|遵循|使用|提供|创建|生成|设计|输出|实现|完成|分析|总结|验证|交付)/.test(value);
-}
-
 function capabilitiesRequiredBySkill(skill: PrivateSkill): string[] {
   const profiles = skill.agentLoop?.executionProfiles ?? [];
   const capabilities = new Set(skillToolRequirements(skill));
@@ -1295,17 +1254,10 @@ function capabilitiesRequiredBySkill(skill: PrivateSkill): string[] {
     && !skill.agentLoop?.optionalToolCapabilities?.length) {
     reject(`Skill ${skill.id} declares runtime_tool_use without operation dependencies. Declare workflow.requiredToolCapabilities or workflow.optionalToolCapabilities.`);
   }
-  if (hasSkillSourceContract(skill.agentLoop)) {
-    for (const sourceKind of skill.agentLoop.sourceKinds) {
-      capabilities.add(skillSourceProviderCapabilityId(skill.id, sourceKind));
-    }
-  }
   return [...capabilities];
 }
 
-function normalizePlanText(value: string): string {
-  return value.trim().toLowerCase().replace(/\s+/g, " ");
-}
+
 
 export function hasFileProducer(tools: readonly PlanningToolSummary[]): boolean {
   // Reading/verifying a path and materializing an internal extraction both

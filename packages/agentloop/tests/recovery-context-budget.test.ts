@@ -83,7 +83,7 @@ test("bounded replan keeps current authority and unknown effects without replayi
     const context = JSON.parse(invocation.runtimeContext!.content);
     assert.equal(context.unresolvedActionEffects, undefined);
     assert.equal(context.events, undefined);
-    assert.match(invocation.runtimeContext!.content, /Keep the exact source/);
+    assert.ok(invocation.messages.some(message => message.role === "user" && message.content === userInput));
     assert.doesNotMatch(invocation.runtimeContext!.content, /PERSISTED_END/);
     return response();
   } };

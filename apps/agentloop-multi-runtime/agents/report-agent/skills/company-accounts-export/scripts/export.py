@@ -1,5 +1,6 @@
 """Export only verified account pages from a Runtime materialization."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -95,8 +96,11 @@ def main():
     if not path.is_relative_to(root) or path.suffix != ".xlsx" or any(s.startswith(".") for s in path.relative_to(root).parts):
         raise ValueError("请选择工作区内的新 XLSX 路径")
     workbook(path, request["period"], rows)
-    return {"status": "success", "rowCount": len(rows), "request": request,
-            "sourceResultRefs": refs, "path": str(path.relative_to(root))}
+    return {"schema": "report-agent.accountExport/v1", "status": "success",
+            "rowCount": len(rows), "request": request, "sourceResultRefs": refs,
+            "path": str(path.relative_to(root)), "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            "evidenceReceipt": {"schema": "agentloop.toolEvidenceReceipt/v1",
+                                "evidenceKinds": {"satisfied": ["source_summary", "record_counts"], "caveated": [], "failed": []}}}
 
 
 if __name__ == "__main__":

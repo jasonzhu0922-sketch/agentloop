@@ -123,7 +123,7 @@ export function resolveUploadCoverage(value: unknown, selected: readonly string[
       reject("INVALID_COVERAGE_KIND", "Select a declared whole-input extent.");
     } else if (typeof entry.quote !== "string" || !entry.quote.trim() || entry.quote.length > 256
       || userTexts && !userTexts.some(text => text.includes(entry.quote))) {
-      reject("UNGROUNDED_UPLOAD_COVERAGE", "Quote the current request or accepted answer requiring this extent.");
+      reject("UNGROUNDED_UPLOAD_COVERAGE", "Quote the user instruction requiring this extent on this upload.");
     } else {
       result.push({ sourceId, kind: entry.kind, quote: entry.quote });
     }

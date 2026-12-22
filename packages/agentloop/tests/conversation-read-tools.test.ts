@@ -22,7 +22,7 @@ function resolve(goal: string, extra: Record<string, unknown>, controlName: stri
   return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: controlName, arguments: {
     mode: "reply", relation: "new_goal", inputs: [], effectiveGoal: goal,
     evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-    taskIntent: { deliverables: [], operation: "answer" },
+    taskIntent: { fileRequests: [], operation: "answer" },
     ...extra,
   } }] };
 }
@@ -60,7 +60,7 @@ for (const fixture of [
         identity: { name: fixture.name, description }, activation: { semanticTags: [], intentExamples: [] },
         workflow: { roles: ["source_provider"], artifactKinds: ["none"], sourceKinds: ["database"], qaKinds: [], requiredSkills: [],
           requiredToolCapabilities: ["workspace_file_read"] },
-        compatibility: { producesEvidenceKinds: ["source_summary"] } }));
+        compatibility: {} }));
       await writeFile(join(packageRoot, "observation.txt"), "Recorded source observation: fixture-value");
       const skills = new SkillService(db, { skillDirectory: join(root, "skills"), packageStoreRoot: join(root, "packages") });
       await skills.refreshSkillDirectory();
@@ -71,7 +71,7 @@ for (const fixture of [
         modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
           if (request.runId.startsWith("conversation-turn:")) return resolve(fixture.goal, {
             evidenceStrategy: fixture.evidenceStrategy,
-            taskIntent: { deliverables: [], operation: "lookup" },
+            taskIntent: { fileRequests: [], operation: "lookup" },
           }, conversationDecisionToolName(request));
           if (request.phase === "planning") {
             planningTurns++;
@@ -271,7 +271,7 @@ test("current execution tools still obey operation policies before any side effe
       assessorFactory: () => approvingTestAssessor(),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) return resolve("Explain the resource using Resource service", { mode: "execute",
-          requiredCapabilityReferences: [{ kind: "tool_source", reference: "Resource service" }], taskIntent: { deliverables: [], operation: "lookup" } }, conversationDecisionToolName(request));
+          requiredCapabilityReferences: [{ kind: "tool_source", reference: "Resource service" }], taskIntent: { fileRequests: [], operation: "lookup" } }, conversationDecisionToolName(request));
         if (request.tools.some(tool => tool.name === "select_methods"))
           return call("select_methods", { capabilityIds: ["resource.observe", "resource.mutate"] });
         assert.ok(request.tools.some(item => item.name === "mutate_resource"));

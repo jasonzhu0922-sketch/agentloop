@@ -51,7 +51,11 @@ test(`${Model.name}/${layout}: on-demand v2 planning keeps current facts outside
   assert.doesNotMatch(fixed(bodies[1]), /CURRENT_VALUE_|dynamic-planner-run/);
   assert.deepEqual(bodies[0].tools, bodies[1].tools, 'same authorized planning schema keeps its wire catalog');
   assert.match(JSON.stringify(bodies[1]), /CURRENT_VALUE_2/);
-  assert.match(JSON.stringify(bodies[1]), /Apply the latest correction/);
+  for (const body of bodies) {
+    const messages = Model === ResponsesModel ? body.input : body.messages;
+    assert.match(JSON.stringify(messages.filter((item: any) => item.role === 'user')), /Apply the latest correction/);
+    assert.equal(JSON.stringify(body).split('Apply the latest correction.').length - 1, 1);
+  }
   assert.match(JSON.stringify(bodies[1].tools), /Local business purpose/);
   assert.doesNotMatch(JSON.stringify(bodies[1]), /CURRENT_VALUE_1/);
   assert.equal(bodies[1].promptLayout, undefined);

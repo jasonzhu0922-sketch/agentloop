@@ -1,0 +1,7 @@
+# Isolated live runs contain private business material and local databases.
+live-refactor-*/
+live/
+*.sqlite*
+*.jsonl
+live-results.json
+baseline/working-tree.patch

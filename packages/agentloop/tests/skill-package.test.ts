@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import { readActiveSkillBodies } from "./fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
@@ -88,7 +88,6 @@ test("AgentLoop role metadata is parsed from Skill package frontmatter", async (
       executionProfiles: ["local_script"],
       semanticTags: ["web-report", "source-grounded"],
       intentExamples: ["Build an HTML report from verified source facts."],
-      producesEvidenceKinds: ["source_summary", "record_counts"],
     });
   } finally {
     await removeSkillPackage(workspace);
@@ -140,7 +139,7 @@ test("AgentLoop sourceKinds reject business-specific values", async () => {
   }
 });
 
-test("AgentLoop source providers must declare the evidence kinds their execution can emit", async () => {
+test("source-provider roles describe participation without fabricating an executable source contract", async () => {
   const workspace = await fs.mkdtemp(join(tmpdir(), "agentloop-package-source-provider-evidence-"));
   try {
     const source = [
@@ -161,10 +160,9 @@ test("AgentLoop source providers must declare the evidence kinds their execution
       "",
     ].join("\n");
     await fs.writeFile(join(workspace, "SKILL.md"), source);
-    await assert.rejects(
-      () => inspectSkillPackage(workspace),
-      /agentloop\.source_provider must declare at least one producesEvidenceKinds value/,
-    );
+    const inspected = await inspectSkillPackage(workspace);
+    assert.deepEqual(inspected.agentLoop?.roles, ["source_provider"]);
+    assert.equal(Object.hasOwn(inspected.agentLoop ?? {}, "producesEvidenceKinds"), false);
   } finally {
     await removeSkillPackage(workspace);
   }
@@ -504,7 +502,7 @@ test("the admitted step receives the unchanged package Skill and persists packag
       installed.package!.root,
       installed.package!.packageHash,
     );
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY },
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
       database,
       skills,
       modelFactory: () => model,

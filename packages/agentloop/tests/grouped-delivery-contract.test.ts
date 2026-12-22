@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { deriveWorkProductObservations, type WorkProductToolEvent } from "../src/runtime/work-product-observations.ts";
 import { deriveWorkProductSemantics, workProductDeclarationFromContent } from "../src/runtime/work-product-semantics.ts";
 import { WorkProductContext } from "../src/runtime/work-product-context.ts";
-import { createDeliveryBindingTool } from "../src/tools/delivery-binding-tool.ts";
+import { createDeliveryBindingTool } from "./fixtures/legacy-delivery-binding.ts";
 import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
 import { deliveryClaimsForCurrentTargetBindings } from "../src/runtime/delivery-candidate.ts";
 import { RunService } from "../src/runtime/run-service.ts";
@@ -69,6 +69,24 @@ test("independent registrations accumulate a complete delivery without another b
     "publishing one member must not revoke the complete explicitly selected set");
 });
 
+test("registration preserves the producer's allocation of instances and excludes unrelated files", () => {
+  const members = [...files].reverse();
+  const produced = command(1);
+  const receipt = JSON.parse(produced.evidence.result);
+  receipt.outputBindings = members.map((f, i) => ({ path: f.path, targetId: targets[i].targetId }));
+  const observations = [{ ...produced, evidence: { ...produced.evidence, result: JSON.stringify(receipt) } },
+    registration(2, [...files, { ...files[0], path: "working.pdf" }])];
+  const { semantics } = derive(observations);
+  assert.deepEqual(semantics.deliveryTargets!.map(b => [b.targetId, b.path, b.registrationToolCallId]),
+    targets.map((t, i) => [t.targetId, members[i].path, "call-2"]));
+});
+
+test("a second compatible registration does not silently replace an earlier single-file choice", () => {
+  const admitted = [{ ...targets[0], targetId: "summary", deliveryTargetId: "summary" }];
+  const { semantics } = derive([registration(1, files.slice(0, 1)), registration(2, files.slice(1, 2))], admitted);
+  assert.deepEqual(semantics.deliveryTargets, []);
+});
+
 test("registration cannot choose between independent same-format deliveries", () => {
   const ambiguous = [...targets, { ...targets[0], targetId: "other", deliveryTargetId: "other" }];
   assert.deepEqual(derive([registration(1)], ambiguous).semantics.deliveryTargets, []);
@@ -110,12 +128,13 @@ test("legacy declarations and the binding Tool resolve the same complete logical
 
 for (const assessmentMode of ["auto_approve", "advisory"] as const) for (const explicit of [false, true, "individual", "missing", "partial", "automatic"] as const) test(`real RunService completes a three-file target in its first round (${assessmentMode}, ${explicit === "automatic" ? "registered handles" : explicit === "partial" ? "partial selection" : explicit === "missing" ? "create only missing member" : explicit === "individual" ? "individual registration" : explicit ? "logical command binding" : "registration"})`, async () => {
   const root = await mkdtemp(join(tmpdir(), "grouped-delivery-"));
-  const database = new AppDatabase(":memory:");
+  const filename = explicit === "missing" ? join(root, "group.sqlite") : ":memory:";
+  let database = new AppDatabase(filename);
   let turns = 0, plans = 0;
   const goal = "Create three plain text parts";
   const paths = ["one.txt", "two.txt", "three.txt"];
   try {
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, workspaceRoot: root, skills: new SkillService(database), allowDirectWorkspaceCommands: true, assessmentMode, stepCandidateControl: explicit === "automatic" || explicit === "partial",
+    const create = () => withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, workspaceRoot: root, skills: new SkillService(database), allowDirectWorkspaceCommands: true, assessmentMode, stepCandidateControl: explicit === "automatic" || explicit === "partial",
       assessorFactory: () => ({ assess: async input => {
         assert.equal(input.evidence.deliveryCandidate!.deliveryClaims[0].artifacts!.length, 3);
         return approvingTestAssessor().assess(input);
@@ -128,7 +147,7 @@ for (const assessmentMode of ["auto_approve", "advisory"] as const) for (const e
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
           mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal, evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-          taskIntent: { deliverables: [{ targetId: "parts", purpose: goal, expectedArtifactCount: 3, kind: "document", format: "txt" }] },
+          taskIntent: { fileRequests: [{ targetId: "parts", purpose: goal, requestQuote: goal, expectedArtifactCount: 3, kind: "document", format: "txt" }] },
         } }] };
         if (++turns === 1) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "write", name: "computer_run_command", arguments: {
           command: "node", args: ["-e", `for (const p of ${JSON.stringify(explicit === "missing" ? paths.slice(0, 2) : paths)}) require('node:fs').writeFileSync(p, 'Part ' + p)`],
@@ -146,14 +165,16 @@ for (const assessmentMode of ["auto_approve", "advisory"] as const) for (const e
           const artifactRefs = JSON.parse(receipt.content).artifacts.map((item: { artifactRef: string }) => item.artifactRef);
           assert.equal(artifactRefs.length, 3);
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "submit", name: "submit_step_candidate",
-            arguments: { output: "Three files are ready.", deliveries: [{ targetId: "parts", artifactRefs }] } }] };
+            arguments: { output: "Three files are ready.", ...(explicit === "partial" && { deliveries: [{ targetId: "parts", artifactRefs }] }) } }] };
         }
         return { content: "Three files are ready.", finishReason: "stop", toolCalls: [] };
       } }),
     });
+    let runs = create();
     const run = await runs.executeConversation("owner", goal, { allowDangerousTools: true });
     const events = await runs.events("owner", run.id);
     assert.equal(run.status, "completed", JSON.stringify(events.filter(e => /failed|rejected/.test(e.type))));
+    assert.equal(events.filter(e => e.type === "terminal.delivery_committed").length, 1);
     assert.equal(plans, 1);
     const registrations = events.filter(e => e.type === "tool.planned" && e.data.toolName === "register_artifacts");
     assert.equal(registrations.length, explicit === "individual" ? 3 : 1);
@@ -165,6 +186,10 @@ for (const assessmentMode of ["auto_approve", "advisory"] as const) for (const e
       const writes = events.filter(e => e.type === "tool.completed" && e.data.toolName === "computer_run_command").map(e => JSON.parse(String(e.data.result)));
       assert.equal(writes.length, 2);
       assert.deepEqual(writes.map(write => write.fileChanges.map(file => file.path).sort()), [["one.txt", "two.txt"], ["three.txt"]]);
+      await runs.closeRunEvents();
+      await database.close();
+      database = new AppDatabase(filename);
+      runs = create();
     }
     const target = (await new CanonicalRunStateRepository(database).get(run.id)).targets.parts;
     assert.equal(acceptedCanonicalDelivery(target)!.artifacts!.length, 3);

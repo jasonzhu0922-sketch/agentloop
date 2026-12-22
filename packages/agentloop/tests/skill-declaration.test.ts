@@ -36,10 +36,9 @@ test("legacy frontmatter is converted to a declaration with compatibility projec
     sourceKinds: ["api"],
     qaKinds: [],
     executionProfiles: ["local_script"],
-    producesEvidenceKinds: ["source_summary"],
   });
   assert.deepEqual(projectSkillAgentLoopMetadata(declaration).executionProfiles, ["local_script"]);
-  assert.deepEqual(projectSkillAgentLoopMetadata(declaration).producesEvidenceKinds, ["source_summary"]);
+  assert.equal(Object.hasOwn(projectSkillAgentLoopMetadata(declaration), "producesEvidenceKinds"), false);
 });
 
 test("selected native operation requirements round-trip as requirements, without storing tool implementations", () => {

@@ -529,7 +529,7 @@ const a=path.join(w,'attachment.md');if(!fs.existsSync(a))fs.writeFileSync(a,'fi
   assert.notEqual(second.find(member => member.path === "report.md")!.versionId, first.find(member => member.path === "report.md")!.versionId);
   assert.equal(second.find(member => member.path === "attachment.md")!.versionId, first.find(member => member.path === "attachment.md")!.versionId);
   assert.equal(facts.observations.objects.find(object => object.path === "report.md")!.versions.length, 2);
-  const { createDeliveryBindingTool } = await import("../src/tools/delivery-binding-tool.ts");
+  const { createDeliveryBindingTool } = await import("./fixtures/legacy-delivery-binding.ts");
   const tool = createDeliveryBindingTool(products, f.grant);
   const report = second.find(member => member.path === "report.md")!;
   await assert.rejects(() => tool.execute({ grant: f.grant }, { targetId: "report", artifacts: [{ path: report.path, versionId: report.versionId }] }), /every member/);

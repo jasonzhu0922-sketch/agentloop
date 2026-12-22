@@ -243,8 +243,7 @@ export function canResumeWork(input: RecoveryPlannerInput): boolean {
       .filter(ref => ref.kind !== "skill"), [], tools);
     if (named.missing.length || named.toolNames.some(name => !bound.includes(name))) return false;
   }
-  if (!input.failedBoundary) return step.status === "running" ||
-    step.status === "pending" && input.action.metadata?.reason === "assessment_continuation";
+  if (!input.failedBoundary) return step.status === "running";
   const gap = input.canonicalGap;
   return step.status === "failed" && input.failedBoundary.stepId === step.id && gap?.status === "open"
     && gap.stepId === step.id && input.canonicalState.steps[step.id]?.status === "repairable"
@@ -334,7 +333,7 @@ function canonicalRecoveryContext(input: RecoveryPlannerInput, id: string, data:
   const state = input.canonicalState;
   const authority = projectUserAuthorityForPrompt(input.userAuthority ?? buildUserAuthorityContext({
     userInput: input.userInput, intent: state.intent,
-  }), USER_AUTHORITY_INSTRUCTION);
+  }), USER_AUTHORITY_INSTRUCTION, input.userInput);
   const supporting = { ...data };
   const contractInputs = ([
     ["recoveryAction", "local_contract"], ["completedWork", "facts"], ["attemptedActions", "facts"],

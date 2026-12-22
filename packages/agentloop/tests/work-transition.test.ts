@@ -24,6 +24,7 @@ import { runAgentLoop } from '../src/runtime/agent-loop.ts';
 import { reconstructRecoveryTranscript } from '../src/runtime/recovery-transcript.ts';
 import { TEST_MODEL_LIMITS, approvingTestAssessor } from './runtime-test-helpers.ts';
 import type { RuntimeTool } from '../src/tools/tool-registry.ts';
+import { ModelRecoveryPlanner } from "../src/runtime/recovery-planning.ts";
 import type { ModelResponse } from '../src/runtime/contracts.ts';
 
 const goal = 'Use finance to report the amount for the current scope.';
@@ -31,7 +32,7 @@ const options = { maxRounds: 4, maxPlanningCalls: 8, maxStepExecutions: 8 };
 const call = (id: string, name: string, args: unknown): ModelResponse => ({ content: '', finishReason: 'tool_calls', toolCalls: [{ id, name, arguments: args }] });
 function resolver(controlName: string) { return call('resolve', controlName, {
   mode: 'execute', relation: 'new_goal', inputs: [], effectiveGoal: goal,
-  taskIntent: { deliverables: [], operation: 'analysis' },
+  taskIntent: { fileRequests: [], operation: 'analysis' },
   evidenceStrategy: 'source_grounded', userConstraints: [],
   memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [{ kind: 'tool_source', reference: 'finance' }],
 }); }
@@ -72,7 +73,9 @@ test('streaming mixed control/write batch has no effect or unfinished native che
   assert.equal(events.filter(e => e.type === 'work.transition.rejected').length, 1);
 });
 
-for (const mode of ['skill', 'skill_twice', 'skill_pair', 'graph', 'graph_sibling_result', 'no_progress', 'revoked', 'skill_revoked', 'prior_failure', 'stale', 'rollback'] as const) test(`RunService work transition: ${mode}`, async () => {
+for (const mode of ['skill', 'skill_twice', 'skill_pair', 'graph', 'graph_sibling_result', 'no_progress', 'cross_entry', 'cross_entry_detail', 'revoked', 'skill_revoked', 'prior_failure', 'stale', 'rollback'] as const) test(`RunService work transition: ${mode}`, async () => {
+  const crossEntry = mode === 'cross_entry' || mode === 'cross_entry_detail';
+  let detailReads = 0;
   const directory = mode === 'skill_twice' ? await mkdtemp(join(tmpdir(), 'goal-transition-reopen-')) : undefined;
   const filename = directory ? join(directory, 'state.sqlite') : ':memory:';
   let db = new AppDatabase(filename); let reads = 0, requested = false, loads = 0, planning = 0, sawExact = false;
@@ -80,6 +83,10 @@ for (const mode of ['skill', 'skill_twice', 'skill_pair', 'graph', 'graph_siblin
     const skills = new SkillService(db);
     const skill = await skills.create('owner', { name: 'explain-finance', description: 'Explain approved finance observations', instructions: 'Explain the observed amount. Never repeat the finance query.' });
     const otherSkill = await skills.create('owner', { name: 'summarize-finance', description: 'Summarize observations', instructions: 'Use the already observed finance Result.' });
+    let recoveryCalls = 0, candidateRejected = false;
+    const remaining = { key: 'answer', objective: goal, role: 'produce', targetIds: ['answer'],
+      execution: { kind: 'capabilities', capabilityIds: ['finance.read'] } } as const;
+    let priorRef: string;
     let policies = 0, repeated = false, skillRevoked = false;
     const resolveSkills = skills.resolveForConversation.bind(skills);
     skills.resolveForConversation = async owner => (await resolveSkills(owner)).filter(item => !skillRevoked || item.id !== skill.id);
@@ -93,8 +100,45 @@ for (const mode of ['skill', 'skill_twice', 'skill_pair', 'graph', 'graph_siblin
       };
       (db as any).__restore = () => { CanonicalRunStateRepository.prototype.commit = original; };
     }
-    const runs = new RunService({ decisions: testDecisions, database: db, skills, executionLimits: options, assessmentMode: 'advisory', assessorFactory: () => approvingTestAssessor(),
-      tools: [finance(() => reads++), ...(mode === 'graph' ? [{
+    const runs = new RunService({ decisions: testDecisions, database: db, skills, executionLimits: options, assessmentMode: 'advisory', assessorFactory: () => ({ assess: async input => {
+      const base = await approvingTestAssessor().assess(input);
+      if (!crossEntry || mode === 'cross_entry_detail' && recoveryCalls > 0) return base;
+      return { ...base, approved: false, feedback: "The scoped source detail is still absent.",
+        criteria: base.criteria.map(item => ({ ...item, satisfied: false })),
+        failedBoundary: { stepId: input.step.id, missingEvidenceKinds: ["source_summary"], violatedSkillRequirements: [],
+          reusableEvidenceRefs: input.evidence.toolCalls.flatMap(item => item.resultRef ? [item.resultRef.resultId] : []),
+          suggestedRepairShape: repeated ? "revise_plan" as const : "repair_leaf" as const } };
+    } }),
+      recoveryPlannerFactory: model => !crossEntry ? new ModelRecoveryPlanner(model) : new ModelRecoveryPlanner({
+        limits: TEST_MODEL_LIMITS, complete: async request => {
+          recoveryCalls++;
+          const inputs = [{ kind: 'result', id: priorRef }];
+          if (mode === 'cross_entry_detail') {
+            const [plan] = await new PlanRepository(db).listByRun(request.runId);
+            const results = await new RuntimeResultRepository(db).listPlanResults({ runId: request.runId, planId: plan!.id, actorUserId: 'owner' });
+            const detail = results.find(item => item.payload.content.includes('Confirmed scope for 42'));
+            assert.ok(detail && JSON.stringify(request).includes(detail.ref.resultId));
+            inputs.push({ kind: 'result', id: detail.ref.resultId });
+          }
+          return call('recover', 'submit_recovery_replan', { rationale: 'Try the same computation under a new label.', evidenceRefs: [],
+            plan: { schema: 'agentloop.planDraft/v2', leaves: [{ ...remaining, key: 'renamed', objective: 'Explain the amount for the same scope.',
+              inputs }] } });
+        },
+      }),
+      tools: [mode !== 'cross_entry_detail' ? finance(() => reads++) : {
+        ...finance(() => reads++),
+        inputSchema: { type: 'object', properties: { detail: { type: 'boolean' } } },
+        observation: {
+          capture: async (_context, args) => ({ capability: 'finance.read', recipeVersion: '1', implementationVersion: '1',
+            arguments: args, dependencies: [], sourceScope: { id: 'finance' } }),
+          selections: [{ role: 'value' as const, pointer: '/amount' }, { role: 'scope' as const, pointer: '/scope' }],
+        },
+        execute: async (context, args) => {
+          const detail = !!(args as { detail?: boolean }).detail;
+          const value = await finance(() => detail ? detailReads++ : reads++).execute(context, args);
+          return { ...value as object, scope: detail ? 'Confirmed scope for 42' : 'summary' };
+        },
+      }, ...(mode === 'graph' ? [{
         ...finance(() => assert.fail('Unselected business tool executed')), name: 'inventory_query',
         source: { id: 'inventory', transport: 'mcp' as const },
         capabilities: [{ id: 'inventory.read', category: 'read' as const }],
@@ -107,6 +151,8 @@ for (const mode of ['skill', 'skill_twice', 'skill_pair', 'graph', 'graph_siblin
       } }],
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith('conversation-turn:')) return resolver(conversationDecisionToolName(request));
+        if (request.runtimeContext?.content.includes("<runtime_failure_report>"))
+          return { content: "The scoped detail is unavailable. The observed amount is 42.", finishReason: "stop", toolCalls: [] };
         if (request.tools.some(tool => tool.name === 'select_methods')) {
           // Start with the requested finance source alone. The later transition
           // deliberately adopts a workflow only after observing the Result.
@@ -119,6 +165,11 @@ for (const mode of ['skill', 'skill_twice', 'skill_pair', 'graph', 'graph_siblin
           planning++;
           const rows = await new PlanRepository(db).listByRun(currentRunId);
           const refs = await new RuntimeResultRepository(db).listPlanResults({ runId: currentRunId, planId: rows[0]!.id, actorUserId: 'owner' });
+          if (crossEntry) {
+            priorRef ??= refs[0]!.ref.resultId;
+            return call('plan', 'submit_outcome_plan', { schema: 'agentloop.planDraft/v2', shape: 'single_leaf',
+              leaves: [{ ...remaining, inputs: [{ kind: 'result', id: priorRef }] }] });
+          }
           if (mode === 'graph_sibling_result') assert.ok((request.runtimeContext?.content ?? '').includes(refs[0]!.ref.resultId),
             'the planner can select a validated sibling Result before it has leaf read authority');
           return call('plan', 'submit_outcome_plan', { schema: 'agentloop.planDraft/v2', shape: 'pipeline', leaves: [
@@ -135,6 +186,10 @@ for (const mode of ['skill', 'skill_twice', 'skill_pair', 'graph', 'graph_siblin
             'a fixed admitted method does not inherit unrelated business tools after a graph transition');
         }
         if (!reads) return call('read', 'finance_query', {});
+        if (crossEntry && !candidateRejected) {
+          candidateRejected = true;
+          return { content: "An incomplete candidate.", finishReason: "stop", toolCalls: [] };
+        }
         if (!requested) {
           requested = true;
           if (mode === 'prior_failure') {
@@ -148,7 +203,7 @@ for (const mode of ['skill', 'skill_twice', 'skill_pair', 'graph', 'graph_siblin
             const state = await canonical.get(currentRunId);
             await canonical.commit({ expectedRevision: state.revision, state: { ...state, revision: state.revision + 1 }, reason: 'fixture_revision' });
           }
-        const transition = ['graph', 'graph_sibling_result', 'no_progress'].includes(mode) ? { kind: 'replan', reason: 'Interpret then hand the result to delivery' }
+          const transition = crossEntry || ['graph', 'graph_sibling_result', 'no_progress'].includes(mode) ? { kind: 'replan', reason: 'Interpret then hand the result to delivery' }
             : { kind: 'select_methods', skillIds: mode === 'skill_pair' ? [skill.id, otherSkill.id] : [skill.id] };
           return call('transition', WORK_TRANSITION_TOOL.name, { ...transition,
             ...(mode === 'graph' ? { _agentloopContext: { decision: { target: 'Interpret and deliver the finance amount', progress: 'The source result is available',
@@ -161,7 +216,8 @@ for (const mode of ['skill', 'skill_twice', 'skill_pair', 'graph', 'graph_siblin
           assert.ok(!request.runtimeContext?.content.includes(otherSkill.instructions));
         }
         if (mode === 'skill_twice' && transitioned && !repeated) { repeated = true; return call('second-skill', WORK_TRANSITION_TOOL.name, { kind: 'select_methods', skillIds: [skill.id, otherSkill.id] }); }
-        if (mode === 'no_progress' && transitioned && !repeated) { repeated = true; return call('repeat-plan', WORK_TRANSITION_TOOL.name, { kind: 'replan', reason: 'Same graph without new observations' }); }
+        if ((mode === 'no_progress' || crossEntry) && transitioned && !repeated) { repeated = true; return call('repeat-plan', WORK_TRANSITION_TOOL.name, { kind: 'replan', reason: 'Same graph without new observations' }); }
+        if (mode === 'cross_entry_detail' && repeated && !detailReads) return call('detail', 'finance_query', { detail: true });
         if (['skill_pair', 'skill_twice'].includes(mode) && transitioned && loads === 0) {
           assert.ok(!request.runtimeContext?.content.includes(skill.instructions), 'no implicit activation across a new multi-Skill scope');
           assert.ok(!request.runtimeContext?.content.includes(otherSkill.instructions));
@@ -169,10 +225,14 @@ for (const mode of ['skill', 'skill_twice', 'skill_pair', 'graph', 'graph_siblin
         }
         if (transitioned) sawExact ||= request.messages.some(message => message.role === 'tool' && message.name === 'finance_query' && message.content.includes('42'))
           || JSON.stringify(request.runtimeContext).includes('42');
+        if (mode === 'cross_entry_detail' && recoveryCalls) {
+          assert.match(JSON.stringify([request.messages, request.runtimeContext]), /Confirmed scope for 42/);
+          return { content: 'The amount is 42 for the confirmed scope.', finishReason: 'stop', toolCalls: [] };
+        }
         return { content: 'The amount for the requested scope is 42.', finishReason: 'stop', toolCalls: [] };
       } }) });
     let start: { id: string };
-    try { start = await runs.executeConversation('owner', goal); } catch (error) {
+    try { start = crossEntry ? await runs.startConversation('owner', goal) : await runs.executeConversation('owner', goal); } catch (error) {
       if (!['rollback', 'stale'].includes(mode)) throw error;
       start = { id: String((await db.prepare('SELECT id FROM runs').get())!.id) };
     }
@@ -182,7 +242,31 @@ for (const mode of ['skill', 'skill_twice', 'skill_pair', 'graph', 'graph_siblin
     const transitions = events.filter(e => e.type === 'work.transition.applied');
     const plan = (await new PlanRepository(db).listByRun(start.id))[0]!;
     assert.equal(reads, 1);
-    if (['revoked', 'skill_revoked', 'stale', 'rollback'].includes(mode)) {
+    if (mode === 'cross_entry_detail') {
+      const rejected = events.find(e => e.type === 'work.transition.rejected' && typeof e.data.noProgressBasis === 'string');
+      const detail = events.find(e => e.type === 'tool.result_committed' && e.data.toolCallId === 'detail');
+      const recovered = events.find(e => e.type === 'recovery.plan_revision_applied');
+      assert.ok(rejected && detail && recovered && rejected.seq < detail.seq && detail.seq < recovered.seq, JSON.stringify(errors));
+      assert.notEqual(recovered.data.revisionBasis, transitions[0]!.data.revisionBasis);
+      assert.equal(recoveryCalls, 1);
+      assert.equal(detailReads, 1);
+      assert.equal(plan.version, 3);
+      assert.equal((await runs.get('owner', start.id)).status, 'completed', JSON.stringify(errors.slice(-7)));
+      assert.equal(events.filter(e => e.type === 'terminal.delivery_committed').length, 1);
+    } else if (mode === 'cross_entry') {
+      const candidate = events.find(e => e.type === 'candidate.rejected');
+      const rejected = events.find(e => e.type === 'work.transition.rejected' && typeof e.data.noProgressBasis === 'string');
+      const recovery = events.find(e => e.type === 'recovery.proposal_rejected' && e.data.noProgressBasis === rejected?.data.noProgressBasis);
+      assert.ok(candidate && rejected && recovery && candidate.seq < rejected.seq && rejected.seq < recovery.seq, JSON.stringify(errors));
+      assert.equal(transitions.length, 1);
+      assert.equal(plan.version, 2);
+      assert.equal(recoveryCalls, 1);
+      assert.equal(events.filter(e => e.type === 'recovery.proposal_rejected').length, 1);
+      assert.equal((await runs.get('owner', start.id)).status, 'failed');
+      assert.ok(!events.some(e => ['recovery.plan_revision_applied', 'human_loop.requested', 'terminal.delivery_committed'].includes(e.type)));
+      const result = await new RuntimeResultRepository(db).listPlanResults({ runId: start.id, planId: plan.id, actorUserId: 'owner' });
+      assert.ok(result.some(entry => entry.ref.resultId === priorRef && entry.payload.content.includes('42')));
+    } else if (['revoked', 'skill_revoked', 'stale', 'rollback'].includes(mode)) {
       assert.equal(transitions.length, 0, JSON.stringify(errors)); assert.equal(plan.version, 1);
       if (!['rollback', 'stale'].includes(mode)) assert.ok(events.some(e => e.type === 'work.transition.rejected'));
       assert.equal((await db.prepare('SELECT * FROM recovery_result_handoffs').all()).length, 0);
@@ -210,7 +294,14 @@ for (const mode of ['skill', 'skill_twice', 'skill_pair', 'graph', 'graph_siblin
       assert.ok(transitions[0]!.seq < load.seq && load.seq < commit.seq && commit.seq < activated.seq && activated.seq < firstRequest.seq);
     }
     const actions = await new RuntimeActionRepository(db).list(start.id);
-    assert.equal(actions.filter(action => action.metadata.toolName === 'finance_query').length, 1);
+    assert.equal(actions.filter(action => action.metadata.toolName === 'finance_query').length, 1 + detailReads);
+    if (crossEntry) {
+      const gaps = (await canonical.get(start.id)).gaps.filter(gap => gap.origin === 'assessment');
+      assert.equal(gaps.length, 1);
+      assert.equal(gaps[0]!.repairAttempts, mode === 'cross_entry_detail' ? 2 : 1);
+      assert.equal(gaps[0]!.status, mode === 'cross_entry_detail' ? 'resolved' : 'open');
+      assert.ok(!events.some(event => event.type === 'round.next.started' || event.type === 'human_loop.requested'));
+    }
     if (directory) {
       const originalResult = actions.find(action => action.metadata.toolName === 'finance_query')!.resultRef!;
       await runs.closeRunEvents();
@@ -303,7 +394,7 @@ for (const change of [true, false]) test("an observed input conflict returns onc
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async req => {
       const has = (name: string) => req.tools.some(t => t.name === name);
       if (has("resolve_conversation_turn")) return call("r", "resolve_conversation_turn", { mode: "execute", effectiveGoal: text,
-        inputs: [{ id: before, scopes: [{ kind: "all_text", quote: "all text" }] }], taskIntent: { deliverables: [] } });
+        inputs: [{ id: before, scopes: [{ kind: "all_text", quote: "all text" }] }], taskIntent: { fileRequests: [] } });
       if (has("resolve_input_conflict")) {
         reviews++;
         assert.ok(req.runtimeContext!.content.includes("draft survey"));

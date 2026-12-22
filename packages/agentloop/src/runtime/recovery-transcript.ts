@@ -33,7 +33,7 @@ export interface RecoveryTranscript {
     checkpointEventSeq?: number;
     unfinishedToolCalls: readonly Readonly<{ toolCallId: string; toolName: string }>[];
     candidateOutputs: readonly string[];
-    candidateRejections: readonly { readonly output: string; readonly feedback: string; readonly decisionBasisDigest?: string; readonly observationBasisDigest?: string }[];
+    candidateRejections: readonly { readonly output: string; readonly feedback: string; readonly observationBasisDigest?: string }[];
     decisionLedger: readonly RuntimeDecisionCommit[];
     outputBudgetState?: OutputBudgetState;
   }>;
@@ -126,7 +126,7 @@ export function reconstructRecoveryTranscript(input: {
   let outputBudgetState: OutputBudgetState | undefined;
   const assistants: AssistantCheckpoint[] = [];
   const candidateOutputs: string[] = [];
-  const candidateRejections: Array<{ output: string; feedback: string; decisionBasisDigest?: string; observationBasisDigest?: string }> = [];
+  const candidateRejections: Array<{ output: string; feedback: string; observationBasisDigest?: string }> = [];
   const humanResponses: HumanLoopResponseEvent[] = [];
   const humanLoopRequests = new Map<string, HumanLoopRequestSnapshot>();
   const toolCallCommitted = new Map<string, { name: string; arguments: unknown; seq: number }>();
@@ -169,7 +169,6 @@ export function reconstructRecoveryTranscript(input: {
       candidateRejections.push({
         output: event.data.output,
         feedback: typeof event.data.feedback === "string" ? event.data.feedback : "Completion was rejected.",
-        ...(typeof event.data.decisionBasisDigest === "string" ? { decisionBasisDigest: event.data.decisionBasisDigest } : {}),
         ...(typeof event.data.observationBasisDigest === "string" ? { observationBasisDigest: event.data.observationBasisDigest } : {}),
       });
       continue;
@@ -541,4 +540,12 @@ function toolEvidenceFromOutcome(call: ModelToolCall, outcome: ToolOutcome): Age
     ...(outcome.failurePhase === undefined ? {} : { failurePhase: outcome.failurePhase }),
     ...(outcome.executionFailure === undefined ? {} : { executionFailure: outcome.executionFailure }),
   };
+}
+
+/** Read only condition keys across the Run. Step-local feedback and candidate
+ * contents remain in their own reconstruction scope. */
+export function rejectedNoProgressBases(events: readonly RuntimeEvent[]): string[] {
+  return [...new Set(events.flatMap(({ type, data }) =>
+    ["candidate.rejected", "candidate.control_rejected", "work.transition.rejected", "recovery.proposal_rejected"].includes(type)
+      && typeof data.noProgressBasis === "string" ? [data.noProgressBasis] : []))];
 }

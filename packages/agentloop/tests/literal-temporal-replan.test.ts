@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import { registeredTestTools } from "./registered-runtime-tools.ts";
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -151,7 +151,7 @@ for (const invalid of [false, true]) test(`resolver literal reaches planning onl
   t.after(async () => { await database.close(); await rm(root, { recursive: true, force: true }); });
   const goal = 'Explain observations on 2025年1月2日.';
   let calls = 0, plans = 0;
-  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: root, timeZone: clock.timeZone, clock: () => Date.parse(clock.anchorDateTimeIso),
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), workspaceRoot: root, timeZone: clock.timeZone, clock: () => Date.parse(clock.anchorDateTimeIso),
     compiledPlan: () => ({ plan: async input => {
       plans++;
       assert.equal(calls, invalid ? 2 : 1);
@@ -165,7 +165,7 @@ for (const invalid of [false, true]) test(`resolver literal reaches planning onl
       calls++;
       if (calls === 1) return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'intent', name: 'resolve_conversation_turn', arguments: {
         mode: 'execute', relation: 'new_goal', inputs: [], effectiveGoal: goal,
-        taskIntent: { deliverables: [], operation: 'lookup' },
+        taskIntent: { fileRequests: [], operation: 'lookup' },
         evidenceStrategy: 'none', userConstraints: [], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
         timeRequirements: [{ kind: 'interval', expression: '2025年1月2日', period: invalid ? '2025-02-30' : '2025-01-02' }],
       } }] };
@@ -204,7 +204,7 @@ for (const mode of ['approve', 'result-reject', 'cancel', 'stale', 'commit-failu
       }
       return update(table, where, change);
     };
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills, workspaceRoot: root, assessmentMode: 'advisory', maxSteps: 4,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills, workspaceRoot: root, assessmentMode: 'advisory', maxSteps: 4,
       timeZone: clock.timeZone, clock: () => Date.parse(clock.anchorDateTimeIso), compiledPlan: singleStepTestPlanner,
       assessorFactory: () => ({ assess: async input => {
         assessments++;
@@ -220,7 +220,7 @@ for (const mode of ['approve', 'result-reject', 'cancel', 'stale', 'commit-failu
         if (request.tools[0]?.name === 'resolve_conversation_turn') return { content: '', finishReason: 'tool_calls', toolCalls: [{
           id: 'intent', name: 'resolve_conversation_turn', arguments: {
             mode: 'execute', relation: 'new_goal', inputs: [], effectiveGoal: goal, evidenceStrategy: 'none',
-            taskIntent: { deliverables: [], operation: 'answer' },
+            taskIntent: { fileRequests: [], operation: 'answer' },
             userConstraints: [], memoryAction: 'none', memoryIntents: [],
             requiredCapabilityReferences: [], timeRequirements: [{ kind: 'interval', expression: '2026年12月', period: '2026-12' }],
           },

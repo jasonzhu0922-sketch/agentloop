@@ -1,7 +1,7 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testPlanner } from "./fixtures/in-memory-decisions.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import { registeredTestTools } from "./registered-runtime-tools.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -34,7 +34,7 @@ const runWorker = (root: string, phase: string, extra: Record<string, string> = 
 test('fixed compilation failure without a corrector stops once with technical cause, never user authorization', async () => {
   const root = await fs.mkdtemp(join(tmpdir(), 'initial-fixed-')); const db = new AppDatabase(':memory:'); let planned = 0, models = 0;
   try {
-    const runs = new RunService({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY,
+    const runs = new RunService({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY,
       planner: { descriptor: { ...testPlanner.descriptor, id: 'fixed', kind: 'deterministic', purposes: ['work_graph'] },
         prepare(view) {
           planned++;
@@ -84,7 +84,7 @@ for (const reopen of [false, true]) test(`initial compiler correction reaches on
 test('fixed compiler failure stops without delegating the workflow to a corrector', async () => {
   const db = new AppDatabase(':memory:'); let generated = 0, corrected = 0;
   try {
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database: db, skills: new SkillService(db), assessorFactory: approvingTestAssessor, compiledPlan: () => ({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database: db, skills: new SkillService(db), assessorFactory: approvingTestAssessor, compiledPlan: () => ({
       identity: { id: 'fixed', version: '1', kind: 'deterministic' }, plan: async task => { generated++; return compilePlanDraft({ schema: 'agentloop.planDraft/v2', leaves: [{ key: 'answer', objective: 'Answer', targetIds: [], dependsOn: ['missing'] }] }, task); },
       repair: async (task, failure) => { corrected++; return compilePlanDraft(failure.draft as any, task); },
     }), modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => { throw new Error('unexpected model'); } }) });
@@ -96,7 +96,7 @@ test('fixed compiler failure stops without delegating the workflow to a correcto
 test('a returned unadmitted proposal is corrected through initial admission, without a versioned revision', async () => {
   const db = new AppDatabase(':memory:'); let planned = 0, corrected = 0, executed = 0;
   try {
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database: db, skills: new SkillService(db), assessorFactory: approvingTestAssessor, compiledPlan: () => ({
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database: db, skills: new SkillService(db), assessorFactory: approvingTestAssessor, compiledPlan: () => ({
       identity: { id: 'model.proposal', version: '1', kind: 'model' },
       plan: async task => { planned++; return { goal: task.canonicalState.intent.userInput, selectedSkillIds: [], steps: [] }; },
       repair: async (task, failure) => {
@@ -120,13 +120,13 @@ test('an explicit application GraphDecisionRuntime stops an unchanged rejected d
   let resolverCalls = 0, planningCalls = 0;
   try {
     const goal = 'Explain the supplied value 42.';
-    const runs = new RunService({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY, planner: { ...testPlanner, descriptor: { ...testPlanner.descriptor, purposes: ["work_graph"] } } }, database: db, skills: new SkillService(db), maxPlanningTurns: 3,
+    const runs = new RunService({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY, planner: { ...testPlanner, descriptor: { ...testPlanner.descriptor, purposes: ["work_graph"] } } }, database: db, skills: new SkillService(db), maxPlanningTurns: 3,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (!request.plannerRequest && request.runId.startsWith('conversation-turn:')) {
           resolverCalls++;
           return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'intent', name: 'resolve_conversation_turn', arguments: {
             mode: 'execute', relation: 'new_goal', inputs: [], effectiveGoal: goal,
-            taskIntent: { deliverables: [], operation: 'analysis' },
+            taskIntent: { fileRequests: [], operation: 'analysis' },
             evidenceStrategy: 'none', userConstraints: [],
             memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
           } }] };
@@ -164,14 +164,14 @@ test('an application v2 Planner retry after host reopen preserves protocol and u
   let resolverCalls = 0, planningCalls = 0;
   try {
     const goal = 'Explain the supplied value 42.';
-    const openRunService = () => new RunService({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY, planner: { ...testPlanner, descriptor: { ...testPlanner.descriptor, purposes: ["work_graph"] } } },
+    const openRunService = () => new RunService({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY, planner: { ...testPlanner, descriptor: { ...testPlanner.descriptor, purposes: ["work_graph"] } } },
       database: db, skills: new SkillService(db), workspaceRoot: root, assessorFactory: approvingTestAssessor, maxPlanningTurns: 2,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (!request.plannerRequest && request.runId.startsWith('conversation-turn:')) {
           resolverCalls++;
           return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'intent', name: 'resolve_conversation_turn', arguments: {
             mode: 'execute', relation: 'new_goal', inputs: [], effectiveGoal: goal,
-            taskIntent: { deliverables: [], operation: 'analysis' },
+            taskIntent: { fileRequests: [], operation: 'analysis' },
             evidenceStrategy: 'none', userConstraints: [],
             memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
           } }] };

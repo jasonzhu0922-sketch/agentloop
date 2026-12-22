@@ -1,7 +1,7 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testPlanner } from "./fixtures/in-memory-decisions.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
 import { registeredTestTools } from "./registered-runtime-tools.ts";
 import assert from "node:assert/strict";
@@ -84,8 +84,9 @@ test(`report first draft reaches admission once without inventing a directory pr
     id: "discovered:prepay-overdue-report", name: "prepay-overdue-report", description: "生成预付账款超期提示报告。",
     instructions: "用户已给账套代码时直接生成；名称或地区须先查询目录。", sourceKind: "package", version: 1,
     contentHash: "report-fixture", updatedAt: 1,
+    executionEntrypoints: [{ schemaVersion: "agentloop.skillExecutors/v2", id: "source", description: "Fixture acquisition operation", command: "node", script: "read.mjs", actions: [{ id: "read", description: "Read the fixture source", inputs: [], args: ["read"], result: "Source evidence", effect: "read", replayPolicy: "safe", sourceKinds: ["api"], producesEvidenceKinds: ["source_summary", "record_counts"] }] }],
     agentLoop: { roles: ["primary_builder"], artifactKinds: ["document", "code", "none"], sourceKinds: ["api"],
-      qaKinds: [], executionProfiles: ["local_script"], producesEvidenceKinds: ["source_summary", "record_counts"] },
+      qaKinds: [], executionProfiles: ["local_script"],  },
   } as PrivateSkill;
   const tools = [
     { name: "mcp_baowu_main_data_mcp_baowu_search_company_accounts", description: "Search company accounts.",
@@ -116,7 +117,8 @@ test(`report first draft reaches admission once without inventing a directory pr
       schema: "agentloop.planDraft/v2", shape: "single_leaf", leaves: [{ key: targetId,
         objective: "生成5600账套9月份（YYYYMM期间）的预付账款超期提示报告DOCX。账套代码5600已由用户明确提供，无需目录查询。加载prepay-overdue-report Skill，按其确定性入口经固定Connector取数、计算超期明细并生成每个账套一份独立DOCX，绑定终端目标。",
         targetIds: [targetId], execution: { kind: "skills", bindings: [{ skillId: skill.id, role: "primary_builder",
-          reason: "账套代码已明确提供，业务取数和DOCX生成由本Skill入口完成。" }] } }],
+          reason: "账套代码已明确提供，业务取数和DOCX生成由本Skill入口完成。" }],
+          additionalCapabilityIds: planningCapabilitiesFromSkills([skill]).map(operation => operation.id) } }],
     } }] };
   } }, { maxPlanningTurns: 1 });
   const proposal = await planner.plan(task, undefined, event => { events.push(event); });
@@ -139,9 +141,10 @@ test(`report first draft reaches admission once without inventing a directory pr
     const base = { ...task, proposal, availableToolNames: new Set(task.availableToolNames),
       availableCapabilities: [...planningCapabilitiesFromTools(tools), ...planningCapabilitiesFromSkills([skill])] };
     assert.throws(() => admitPlan({ ...base, proposal: { ...proposal, selectedSkillIds: [], selectedSkillRoles: [],
-      steps: proposal.steps.map(step => ({ ...step, skillIds: [] })) } }), /source-grounding evidence/,
+      steps: proposal.steps.map(step => ({ ...step, skillIds: [] })) } }), /without binding the declaring Skill/,
       "an unbound source Skill in the catalog cannot satisfy the task");
-    const fileOnlySkill = { ...skill, agentLoop: { ...skill.agentLoop!, producesEvidenceKinds: ["explicit_caveats"] as const } };
+    const fileOnlySkill = { ...skill, executionEntrypoints: [{ schemaVersion: "agentloop.skillExecutors/v2", id: "source", description: "Fixture acquisition operation", command: "node", script: "read.mjs", actions: [{ id: "read", description: "Read the fixture source", inputs: [], args: ["read"], result: "Source evidence", effect: "read", replayPolicy: "safe", sourceKinds: [], producesEvidenceKinds: ["explicit_caveats"] }] }],
+    agentLoop: { ...skill.agentLoop! } };
     assert.throws(() => admitPlan({ ...base, availableSkills: [fileOnlySkill],
       availableCapabilities: [...planningCapabilitiesFromTools(tools), ...planningCapabilitiesFromSkills([fileOnlySkill])] }),
     /source-grounding evidence/, "caveats alone do not establish source facts");
@@ -160,7 +163,7 @@ test("RunService preserves the resolver's empty resource requirements through fi
   let planned = 0, toolCalls = 0, resolverCalls = 0;
   const goal = "生成5600帐套9月份的预付账款超期提示报告";
   try {
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database),
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database),
       tools: [{ name: "mcp_baowu_search_company_accounts", description: "Search company accounts.",
         capabilities: [], source: { id: "baowu-main-data-mcp", aliases: ["帐套", "公司帐套", "帐套查询"], transport: "mcp",  },
         inputSchema: { type: "object", properties: {} }, parse: value => value,
@@ -170,8 +173,8 @@ test("RunService preserves the resolver's empty resource requirements through fi
         assert.equal(request.tools[0]?.name, "resolve_conversation_turn");
         return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
           mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
-          taskIntent: { deliverables: [{ targetId: "report", purpose: goal, format: null, kind: "document" }] },
-          evidenceStrategy: "none", userConstraints: ["账套代码为5600", "业务期间为9月份"],
+          taskIntent: { fileRequests: [{ targetId: "report", purpose: goal, requestQuote: goal, format: null, kind: "document" }] },
+          evidenceStrategy: "none", userConstraints: [{ op: "add", id: "u1" }],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         } }] };
       } }),
@@ -219,11 +222,11 @@ test("an explicitly required Skill without optional role metadata reaches planni
     const model: ModelAdapter = { limits: TEST_MODEL_LIMITS, async complete() {
       return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
         mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
-        taskIntent: { deliverables: [], operation: "analysis" },
+        taskIntent: { fileRequests: [], operation: "analysis" },
         evidenceStrategy: "source_grounded", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [{ kind: "skill", reference: "data-analysis" }],
       } }] };
     } };
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills, workspaceRoot: workspace, modelFactory: () => model,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills, workspaceRoot: workspace, modelFactory: () => model,
       compiledPlan: () => ({ plan: async (task) => {
         reached = true;
         assert.ok(task.availableSkills.some((skill) => skill.id === requested.id));
@@ -250,7 +253,7 @@ test("a named metadata-free Skill is bound and actually loaded by the execution 
     const model: ModelAdapter = { limits: TEST_MODEL_LIMITS, async complete(invocation) {
       if (invocation.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
         mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
-        taskIntent: { deliverables: [], operation: "analysis" },
+        taskIntent: { fileRequests: [], operation: "analysis" },
         evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [{ kind: "skill", reference: "data-analysis" }],
       } }] };
       executionCalls++;
@@ -258,7 +261,7 @@ test("a named metadata-free Skill is bound and actually loaded by the execution 
       assert.ok(invocation.messages.some((message) => message.role === "tool" && message.name === "load_skill"));
       return { content: "已加载指定的分析技能。", finishReason: "stop", toolCalls: [] };
     } };
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills, workspaceRoot: workspace, modelFactory: () => model,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills, workspaceRoot: workspace, modelFactory: () => model,
       compiledPlan: () => singleStepTestPlanner(), assessorFactory: () => approvingTestAssessor() });
     const run = await runs.executeConversation("owner", goal);
     const plan = (await runs.plan("owner", run.id)).plan;
@@ -298,15 +301,16 @@ test("an end-to-end primary analysis Skill can bind its own verified API source 
   const runId = "run-primary-analysis-source";
   const goal = "用 data-analysis 分析销售额";
   const skill = { id: "discovered:data-analysis", name: "data-analysis", description: "分析业务数据",
+    executionEntrypoints: [{ schemaVersion: "agentloop.skillExecutors/v2", id: "source", description: "Fixture acquisition operation", command: "node", script: "read.mjs", actions: [{ id: "read", description: "Read the fixture source", inputs: [], args: ["read"], result: "Source evidence", effect: "read", replayPolicy: "safe", sourceKinds: ["api"], producesEvidenceKinds: ["source_summary", "explicit_caveats"] }] }],
     agentLoop: { roles: ["primary_builder", "source_provider"], artifactKinds: ["none"], sourceKinds: ["api"], qaKinds: [],
-      executionProfiles: ["local_script"], producesEvidenceKinds: ["source_summary", "explicit_caveats"] } } as any;
+      executionProfiles: ["local_script"],  } } as any;
   const taskIntent = { schema: "agentloop.conversationTaskIntent/v1", operation: "analysis", requiresExecution: true,
     deliverables: [{ targetId: "answer", purpose: "分析销售额", expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] } as const;
   const understanding = understandTask({ objective: goal, evidenceDemand: "source_grounded", resolvedTaskIntent: taskIntent });
   const canonicalState = createCanonicalRunState({ runId, userInput: goal, understanding, now: 1,
     turnResolution: { inputs: [], taskIntent, requiredCapabilityReferences: [{ kind: "skill", reference: "data-analysis" }] } as any });
   const tools = [{ capabilities: builtinToolCapabilities("skill_instruction_load"),  name: "load_skill", description: "Load Skill" }, { capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"),  name: "computer_run_command", description: "Run Skill script" }];
-  const capability = `skill_source_provider.api.${skill.id}`;
+  const capability = `skill_operation:${encodeURIComponent(skill.id)}:source:read`;
   const plan = admitPlan({ runId, canonicalState, availableSkills: [skill], availableTools: tools,
     availableToolNames: new Set(tools.map((tool) => tool.name)),
     availableCapabilities: [...planningCapabilitiesFromTools(tools), ...planningCapabilitiesFromSkills([skill])],
@@ -382,12 +386,12 @@ test("MCP discovery preserves native tool identity through RunService availabili
     const model: ModelAdapter = { limits: TEST_MODEL_LIMITS, async complete() {
       return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
         mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
-        taskIntent: { deliverables: [], operation: "lookup" },
+        taskIntent: { fileRequests: [], operation: "lookup" },
         evidenceStrategy: "source_grounded", userConstraints: [], memoryAction: "none", memoryIntents: [],
         requiredCapabilityReferences: [{ kind: "tool_source", reference: "asset-service" }, { kind: "tool", reference: "query_records" }],
       } }] };
     } };
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: workspace,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), workspaceRoot: workspace,
       modelFactory: () => model, tools: integration.tools,
       compiledPlan: () => ({ plan: async (task) => {
         planned = true;
@@ -426,11 +430,11 @@ test("missing mandatory capabilities persist a readable terminal outcome before 
       assert.ok(invocation.tools[0]!.inputSchema.properties.requiredCapabilityReferences);
       return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
         mode: "execute", relation: continuation ? "continue_prior" : "new_goal", inputs: [], effectiveGoal: continuation ? "继续此前任务" : goal,
-        taskIntent: { deliverables: [], operation: "lookup" },
+        taskIntent: { fileRequests: [], operation: "lookup" },
         evidenceStrategy: "source_grounded", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: continuation ? [] : requirements,
       } }] };
     } };
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: workspace,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), workspaceRoot: workspace,
       modelFactory: () => model,
       compiledPlan: () => ({ plan: async () => { planned = true; throw new Error("Planner must not run"); } }),
     });
@@ -484,12 +488,12 @@ test("available providers and reuse of a bound Result reach planning; refreshing
       return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
         mode: "execute", relation: reuse ? "refine_prior" : "new_goal", inputs: reuse ? [{ id: "result_candidate_1" }] : [],
         effectiveGoal: goal,
-        taskIntent: { deliverables: [], operation: "answer" },
+        taskIntent: { fileRequests: [], operation: "answer" },
         evidenceStrategy: reuse ? "none" : "source_grounded", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: provenanceOnly
           ? [] : [{ kind: "tool_source", reference: source }],
       } }] };
     } };
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, skills: new SkillService(database), workspaceRoot: workspace,
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), workspaceRoot: workspace,
       modelFactory: () => model, assessorFactory: () => approvingTestAssessor(),
       tools: [{ name: "available_query", description: "Query records.",
         capabilities: [], source: { id: "available-source", aliases: ["available-service"],  },

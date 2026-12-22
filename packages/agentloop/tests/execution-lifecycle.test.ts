@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import { registeredTestTools } from "./registered-runtime-tools.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -108,7 +108,7 @@ for (const outcome of ["approve", "reject", "mutate", "unavailable"] as const) t
   t.after(async () => { if (!closed) await db.close(); await rm(root, { recursive: true, force: true }); });
   let turns = 0, reviews = 0, recoveries = 0;
   const goal = "Create an HTML report preserving the supplied amount 42.";
-  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database: db, skills: new SkillService(db), workspaceRoot: root, maxSteps: 12,
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database: db, skills: new SkillService(db), workspaceRoot: root, maxSteps: 12,
     compiledPlan: () => ({ plan: async () => ({ goal, selectedSkillIds: [], steps: [{ id: "report", objective: goal,
       dependencies: [], skillIds: [], requiredCapabilities: ["workspace_artifact_write", "artifact_acceptance"],
       targetIds: ["report"], successCriteria: [{ id: "content", description: goal, source: "task", verification: "model_judged" }] }] }) }),
@@ -116,7 +116,7 @@ for (const outcome of ["approve", "reject", "mutate", "unavailable"] as const) t
       if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
         mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal, evidenceStrategy: "none",
         userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-        taskIntent: { deliverables: [{ targetId: "report", purpose: goal, kind: "html", format: "html" }] },
+        taskIntent: { fileRequests: [{ targetId: "report", purpose: goal, requestQuote: goal, kind: "html", format: "html" }] },
       } }] };
       if ((request.runtimeContext?.content ?? "").includes("<runtime_failure_report>")) return { content: "The requested content could not be accepted.", finishReason: "stop", toolCalls: [] };
       turns++;
@@ -198,12 +198,12 @@ test("file references cannot replace an unfinished conversational answer in a co
   assert.equal(first.id, next.id, "audit-only revision does not invent a new review identity");
 });
 
-test("an execution stall creates a diagnostic Gap without manufacturing an Assessment", async t => {
+test("unchanged observations retain their diagnostic Gap without automatic Recovery or a manufactured Assessment", async t => {
   const root = await mkdtemp(join(tmpdir(), "lifecycle-diagnostic-"));
   const db = new AppDatabase(":memory:");
   t.after(async () => { await db.close(); await rm(root, { recursive: true, force: true }); });
   let calls = 0, assessments = 0, recoveries = 0;
-  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database: db, skills: new SkillService(db), workspaceRoot: root, maxSteps: 2,
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database: db, skills: new SkillService(db), workspaceRoot: root, maxSteps: 2,
     tools: [{ name: "observe", effect: "read", description: "Observe current state", executionMode: "parallel", replaySafe: true,
       inputSchema: { type: "object" }, parse: v => v, execute: async () => ({ value: 42 }) }],
     compiledPlan: () => ({ plan: async task => ({ goal: task.canonicalState.intent.userInput, selectedSkillIds: [], steps: [{
@@ -219,11 +219,11 @@ test("an execution stall creates a diagnostic Gap without manufacturing an Asses
       return { actionId: input.action.id, expectedActionRevision: input.action.revision, decision: "fail", rationale: "No changed execution strategy.", evidenceRefs: [] };
     } }),
   });
-  const run = await runs.execute("owner", "Return the observed number");
+  const run = await runs.execute("owner", "Return the observed number").catch(error => runs.get("owner", error.details.runId));
   const events = await runs.events("owner", run.id);
   assert.equal(run.status, "failed");
   assert.equal(assessments, 0);
-  assert.equal(recoveries, 1);
+  assert.equal(recoveries, 0);
   assert.ok(events.some(e => e.type === "execution.diagnostic_recorded"));
   assert.equal(events.some(e => e.type === "terminal.delivery_committed"), false);
   const state = await new CanonicalRunStateRepository(db).get(run.id);
@@ -236,7 +236,7 @@ test("a repair changes construction capabilities and consumes the original commi
   t.after(async () => { await db.close(); await rm(root, { recursive: true, force: true }); });
   let sourceId = "", reads = 0, initialTurns = 0, repairTurns = 0, recoveries = 0, assessments = 0;
   const goal = "Create an HTML report from the uploaded amount, preserving the source facts.";
-  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database: db, skills: new SkillService(db), workspaceRoot: root,
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database: db, skills: new SkillService(db), workspaceRoot: root,
     compiledPlan: () => ({ plan: async () => ({ goal, selectedSkillIds: [], steps: [{ id: "report", objective: goal,
       role: "produce", dependencies: [], skillIds: [], requiredCapabilities: ["uploaded_source_read", "workspace_artifact_write", "artifact_acceptance"],
       sourceConstraint: { requiredUploadedSourceIds: [sourceId] }, targetIds: ["report"],
@@ -246,7 +246,7 @@ test("a repair changes construction capabilities and consumes the original commi
       if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
         mode: "execute", relation: "new_goal", inputs: [{ id: sourceId }], effectiveGoal: goal, evidenceStrategy: "source_grounded",
         userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-        taskIntent: { deliverables: [{ targetId: "report", purpose: goal, kind: "html", format: "html" }] },
+        taskIntent: { fileRequests: [{ targetId: "report", purpose: goal, requestQuote: goal, kind: "html", format: "html" }] },
       } }] };
       if (recoveries === 0) {
         initialTurns++;

@@ -1,7 +1,7 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testPlanner } from "./fixtures/in-memory-decisions.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import { activeTestAssessmentInput } from "./runtime-test-helpers.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -278,10 +278,10 @@ test("full Run persists the same contract through execution, assessment and fina
   await workspace(async (root) => {
     const database = new AppDatabase(":memory:"); let wrote = false;
     try {
-      const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, workspaceRoot: root, skills: new SkillService(database), maxSteps: 8,
+      const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, workspaceRoot: root, skills: new SkillService(database), maxSteps: 8,
         compiledPlan: () => ({ plan: async () => ({ goal, selectedSkillIds: [], steps: [{ id: "produce", objective: goal, dependencies: [], skillIds: [], targetIds: ["csv", "html"], requiredCapabilities: ["workspace_artifact_write", "artifact_acceptance"], successCriteria: [{ id: "content", description: goal, source: "task", verification: "model_judged" }] }] }) }),
         assessorFactory: () => approvingTestAssessor(), modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
-          if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: { mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal, evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [], taskIntent: { deliverables: deliverables.map(({targetId, purpose, kind, format}) => ({targetId, purpose, kind, format})) } } }] };
+          if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: { mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal, evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [], taskIntent: { fileRequests: deliverables.map(({targetId, purpose, kind, format}) => ({targetId, purpose, requestQuote: goal, kind, format})) } } }] };
           if (!wrote) { wrote = true; return { content: "", finishReason: "tool_calls", toolCalls: [
             { id: "write-csv", name: "computer_write_file", arguments: { path: "summary.csv", content: "收入,成本,利润\n800,520,280\n", deliveryTargetId: "csv" } },
             { id: "write-html", name: "computer_write_file", arguments: { path: "report.html", content: "<!doctype html><html><body><table><tr><td>800</td><td>520</td><td>280</td></tr></table></body></html>", deliveryTargetId: "html" } },

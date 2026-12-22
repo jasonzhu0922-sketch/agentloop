@@ -96,6 +96,45 @@ export class RuntimeActionRepository {
     return rows.map(toRuntimeActionRecord);
   }
 
+  async reviewBudget(state: import("./canonical-run-state.ts").CanonicalRunState, stepId: string | undefined,
+    proposed?: { candidate: string; basis: string; followupRequested?: true }) {
+    type Request = NonNullable<import("./contracts.ts").ModelInvocation["reviewRequest"]>;
+    type Finding = import("./contracts.ts").ReviewFinding;
+    const targetIds = stepId === undefined ? Object.keys(state.targets) : state.steps[stepId]?.targetIds ?? [];
+    const targets = targetIds.length ? [...new Set(targetIds)].sort() : [""];
+    const scopes = targets.map(id => ({ id, key: reviewGoal(state, id) }));
+    const actions = (await this.database.records.find("runtime_actions", { run_id: state.runId, kind: "assessment" }))
+      .map(toRuntimeActionRecord);
+    const amendmentIndex = (id: string) => state.intent.amendments?.findIndex(amendment => amendment.messageId === id) ?? -1;
+    const history = scopes.map(scope => ({ ...scope, prior: actions.filter(action => {
+      const request = action.metadata.reviewRequest as Request | undefined;
+      if (!request) return false;
+      if (request.scopes) return request.scopes.includes(scope.key);
+      // Historical Actions used amendment message identity. A confirmed
+      // later change invalidates their budget only for the affected target.
+      const revision = state.intent.goalAmendments?.[scope.id];
+      const owned = action.stepId ? state.steps[action.stepId]?.targetIds : undefined;
+      return (!owned?.length || owned.includes(scope.id))
+        && (revision === undefined || amendmentIndex(request.goal) >= amendmentIndex(revision));
+    }) }));
+    const relevantActions = actions.filter(action => history.some(item => item.prior.includes(action)));
+    const fresh = history.filter(item => item.prior.length === 0);
+    const firstAdvice = relevantActions.filter(action => history.some(item => item.prior.length === 1 && item.prior[0] === action)
+      && (action.metadata.findings as readonly Finding[] | undefined)?.length);
+    const previous = proposed && firstAdvice.find(action => (action.metadata.reviewRequest as Request).candidate !== proposed.candidate
+      && (action.metadata.reviewRequest as Request).basis !== proposed.basis);
+    const followup = fresh.length === 0 && proposed?.followupRequested === true && previous !== undefined;
+    const selected = followup ? history.filter(item => item.prior.length === 1 && item.prior[0] === previous) : fresh;
+    const request: Request | undefined = !proposed || state.assessmentMode !== "advisory" || selected.length === 0 ? undefined : {
+      goal: selected[0]!.key, attempt: followup ? 2 : 1, candidate: proposed.candidate, basis: proposed.basis,
+      scopes: selected.map(item => item.key), targetIds: selected.flatMap(item => item.id ? [item.id] : []),
+      ...(followup && { followupRequested: true as const }),
+    };
+    return { request, actions: relevantActions, priorAdviceBases: firstAdvice.map(action =>
+      (action.metadata.reviewRequest as Request).basis), exhausted: history.every(item => item.prior.length >= 2),
+      ...(followup && { previousFindings: previous.metadata.findings as readonly Finding[] }) };
+  }
+
   async execute<T>(input: {
     runId: string;
     planId?: string;
@@ -181,10 +220,8 @@ export class RuntimeActionRepository {
         await new RunInputRepository(this.database).assertDrained(input.runId);
         const state = await new CanonicalRunStateRepository(this.database).get(input.runId);
         const request = metadata.reviewRequest as NonNullable<import("./contracts.ts").ModelInvocation["reviewRequest"]>;
-        const prior = (await this.database.records.find("runtime_actions", { run_id: input.runId, kind: "assessment" }))
-          .map(row => JSON.parse(row.metadata_json).reviewRequest).filter(item => item?.goal === request.goal);
-        if (state.assessmentMode !== "advisory" || request.goal !== reviewGoal(state) || prior.length >= 2
-          || request.attempt !== prior.length + 1 || prior.some(item => item.candidate === request.candidate || item.basis === request.basis)) {
+        const { request: allowed } = await this.reviewBudget(state, input.stepId, request);
+        if (allowed === undefined || JSON.stringify(request) !== JSON.stringify(allowed)) {
           throw new AppError("CONFLICT", "Review scope or budget changed before dispatch", 409, { reason: "review_budget" });
         }
       }
@@ -228,27 +265,23 @@ export class RuntimeActionRepository {
         (!(await this.database.records.find("canonical_run_states", { run_id: runId })).length && !actions.some(row => row.state === "dispatched" || row.state === "recovery_required")))) {
         interrupted.push({ runId, reason: "legacy_state_incomplete" });
       }
-      const recovery = (await this.database.records.find("run_recovery_states", { run_id: runId }))[0];
       for (const action of actions) {
         const expired = action.state === "dispatched" && ((action.deadline_at !== null && action.deadline_at <= now) || (action.lease_until !== null && action.lease_until <= now));
         const stranded = action.state === "failed" && action.error_code === "EXECUTION_AUTHORITY_LOST";
-        const legacyPaused = action.state === "recovery_required" && recovery?.action_id === action.id && recovery.state === "waiting_recovery";
-        const legacyReason = stringMetadataField(action.metadata_json, "reason");
-        if (!expired && !stranded && (!legacyPaused || legacyReason === "assessment_failed_boundary" || legacyReason === "human_loop_requested"
-          || legacyReason === "assessment_incomplete" || legacyReason === "assessment_continuation")) continue;
+        // A durable recovery wait is a control decision, not an expired lease.
+        // Protocol retirement is owned by RunService.recoveryScope.
+        if (!expired && !stranded) continue;
         if (!stranded) {
-          await this.database.records.update("runtime_actions", { id: action.id, state: action.state, fence: action.fence, revision: action.revision }, row =>
-            ({ state: "failed" as const, lease_until: expired ? null : row.lease_until, error_code: "EXECUTION_AUTHORITY_LOST",
+          const changed = await this.database.records.update("runtime_actions", { id: action.id, state: action.state, fence: action.fence, revision: action.revision }, row =>
+            ({ state: "failed" as const, lease_until: null, error_code: "EXECUTION_AUTHORITY_LOST",
               revision: row.revision + 1, updated_at: now, closed_at: now }));
-          if (legacyPaused) await this.database.records.remove("run_recovery_states", { run_id: runId, action_id: action.id });
+          if (changed !== 1) continue;
           await this.appendEvent(runId, "action.interrupted", { actionId: action.id, fence: action.fence,
-            reason: legacyPaused ? legacyReason ?? "worker_lease_expired" : action.deadline_at !== null && action.deadline_at <= now ? "deadline_expired" : "worker_lease_expired",
-            ...(legacyPaused ? { migratedFrom: "waiting_recovery" } : {}), }, now);
+            reason: action.deadline_at !== null && action.deadline_at <= now ? "deadline_expired" : "worker_lease_expired" }, now);
         }
         interrupted.push({ runId, actionId: action.id, ...(action.plan_id === null ? {} : { planId: action.plan_id }),
-          ...(action.step_id === null ? {} : { stepId: action.step_id }),  fence: action.fence,
-          reason: legacyPaused ? legacyReason === "legacy_state_incomplete" ? "legacy_state_incomplete" : "worker_lease_expired" :
-            action.deadline_at !== null && action.deadline_at <= now ? "deadline_expired" : "worker_lease_expired" });
+          ...(action.step_id === null ? {} : { stepId: action.step_id }), fence: action.fence,
+          reason: action.deadline_at !== null && action.deadline_at <= now ? "deadline_expired" : "worker_lease_expired" });
       }
     });
     return interrupted;
@@ -292,14 +325,14 @@ export class RuntimeActionRepository {
     return this.requireReview(input);
   }
 
-  /** Persist an internal repair boundary without pausing the Run for UI-driven recovery. */
+  /** Persist the same resumable boundary for automatic and user-driven recovery. */
   async requireAutomaticRepair(input: {
     readonly runId: string;
     readonly planId: string;
     readonly stepId: string;
     readonly metadata?: Readonly<Record<string, unknown>>;
   }): Promise<RuntimeActionRecord> {
-    return this.requireReview({ ...input, reason: "assessment_failed_boundary" }, false);
+    return this.requireReview({ ...input, reason: "assessment_failed_boundary" });
   }
 
   async requireHumanLoopResume(input: {
@@ -362,14 +395,19 @@ export class RuntimeActionRepository {
     readonly stepId?: string;
     readonly reason: string;
     readonly metadata?: Readonly<Record<string, unknown>>;
-  }, pauseRun = true): Promise<RuntimeActionRecord> {
+  }): Promise<RuntimeActionRecord> {
     const now = Date.now();
     let actionId = "";
     await this.database.transaction(async () => {
       const existing = (await this.database.records.find("runtime_actions", { run_id: input.runId, state: "recovery_required" })).sort(ascending("created_at")).at(-1);
       if (existing !== undefined) {
+        const metadata = JSON.parse(existing.metadata_json) as Record<string, unknown>;
+        if (existing.kind !== "recovery_review" || existing.plan_id !== (input.planId ?? null)
+          || existing.step_id !== (input.stepId ?? null) || metadata.reason !== input.reason
+          || metadata.canonicalGapId !== input.metadata?.canonicalGapId) {
+          throw new AppError("CONFLICT", "An unresolved recovery boundary belongs to different work", 409);
+        }
         actionId = existing.id;
-        if (pauseRun) await this.upsertRecoveryState(input.runId, actionId, "waiting_recovery", undefined, now);
         return;
       }
       actionId = await this.createRecoveryReview({
@@ -381,9 +419,6 @@ export class RuntimeActionRepository {
 
         createdAt: now,
       });
-      if (!pauseRun) {
-        await this.database.records.remove("run_recovery_states", { run_id: input.runId, action_id: actionId });
-      }
     });
     return await this.require(actionId);
   }
@@ -542,8 +577,8 @@ function stringMetadataField(metadataJson: string, key: string): string | undefi
 }
 
 
-// Only a formal user amendment starts a new review scope. Replans, temporal
-// adoption, HIL, canonical revisions and worker restarts share the same slots.
-export function reviewGoal(state: import("./canonical-run-state.ts").CanonicalRunState): string {
-  return state.intent.amendments?.at(-1)?.messageId ?? state.intent.id;
+/** Use user-owned target identity and its formal outcome revision. */
+export function reviewGoal(state: import("./canonical-run-state.ts").CanonicalRunState, targetId = ""): string {
+  const revision = state.intent.goalAmendments?.[targetId] ?? state.intent.id;
+  return targetId.length === 0 ? revision : JSON.stringify([state.intent.id, targetId, revision]);
 }

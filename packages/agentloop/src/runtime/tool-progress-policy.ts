@@ -79,12 +79,13 @@ export function candidateRejectionProgressHint(input: {
   ].join("\n");
 }
 
-/** An outstanding physical check is an execution fact, independent of semantic completion. */
-export function requiresArtifactCheck(state: RuntimeStepEvidenceState): boolean {
-  return state.workProduct.status === "deliverable_available" &&
-    (state.evidenceDecision?.assessmentBlockers.some(item => item.kind === "artifact_acceptance") ||
-      state.missingRequiredEvidenceKinds.some(kind =>
-        ["artifact_acceptance", "artifact_openable", "format_matches_request"].includes(kind)));
+/** Only declared checks can require a separate verification action. */
+export function requiresArtifactCheck(
+  state: RuntimeStepEvidenceState,
+  artifactAvailable = state.workProduct.deliverableArtifacts.length > 0,
+): boolean {
+  return artifactAvailable && state.missingRequiredEvidenceKinds.some(kind =>
+    ["artifact_acceptance", "artifact_openable", "format_matches_request", "basic_navigation"].includes(kind));
 }
 
 export type RuntimeStepWorkProductStatus =
@@ -247,22 +248,8 @@ export function deriveEvidenceCompletionCandidate(input: {
   };
 }
 
-function registrationCoversDelivery(evidence: readonly AgentLoopToolEvidence[], product: RuntimeStepWorkProductState,
-  targets?: import("./current-decision-view.ts").CurrentDecisionView["workProducts"]["deliveryTargets"]): boolean {
-  const files = evidence.filter(item => !item.isError && item.toolName === "register_artifacts")
-    .flatMap(item => runtimeEvidenceRecordsFromToolResult(item.result))
-    .flatMap(record => record.schema === "agentloop.artifactRegistration/v1" && Array.isArray(record.artifacts)
-      ? record.artifacts.map(asRecord) : []);
-  if (targets?.length && targets.every(target => target.registeredArtifactRef && target.versionId && target.bytes > 0
-      && target.sha256 && files.some(file => file && file.artifactRef === target.registeredArtifactRef
-        && file.path === target.path && file.sha256 === target.sha256 && file.bytes === target.bytes))) return true;
-  // Without a complete selection use the existing all-output requirement.
-  return product.deliverableArtifacts.every(artifact => files.some(file => file && file.path === artifact.path && file.sha256 === artifact.sha256));
-}
-
 export function deriveRuntimeStepEvidenceState(input: {
   readonly policy?: RuntimeToolProgressPolicy;
-  readonly deliveryTargets?: import("./current-decision-view.ts").CurrentDecisionView["workProducts"]["deliveryTargets"];
   readonly evidence: readonly AgentLoopToolEvidence[];
 }): RuntimeStepEvidenceState | undefined {
   const policy = input.policy;
@@ -276,13 +263,7 @@ export function deriveRuntimeStepEvidenceState(input: {
     .filter((kind) => !CANDIDATE_CONTAINED_EVIDENCE_KINDS.has(kind));
   const workProduct = classifyWorkProduct(input.evidence, policy, evidenceKinds);
   const pendingComputation = pendingComputationExecution(input.evidence);
-  // Only current, fully registered target versions discharge the implicit
-  // physical check. Explicit QA obligations below remain independent.
-  const physicalCheckMissing = policy.artifactDeliveryRequired === true
-    && workProduct.status === "deliverable_available" && hasAnyTool(policy, ["verify_artifact_acceptance"])
-    && !registrationCoversDelivery(input.evidence, workProduct, input.deliveryTargets);
-  const currentMissing = physicalCheckMissing ? uniqueStrings([...missingRequiredEvidenceKinds, "artifact_acceptance"]) : missingRequiredEvidenceKinds;
-  const recentActionableDiagnostic = (currentMissing.some(kind => !CANDIDATE_CONTAINED_EVIDENCE_KINDS.has(kind)) || pendingComputation !== undefined)
+  const recentActionableDiagnostic = (missingRequiredEvidenceKinds.some(kind => !CANDIDATE_CONTAINED_EVIDENCE_KINDS.has(kind)) || pendingComputation !== undefined)
     && hasRecentActionableDiagnostic(input.evidence);
   const recentComputationBindingMismatch = pendingComputation !== undefined && hasRecentComputationBindingMismatch(input.evidence);
   const diagnostics = computationDiagnostics(input.evidence);
@@ -298,7 +279,7 @@ export function deriveRuntimeStepEvidenceState(input: {
     .filter(name => policy.continuationToolNames?.includes(name)) : [];
   const evidenceProducingToolNames = methods;
   const requiredWorkflowAction = pendingWorkflowEvidenceAction(policy, new Set(missingRequiredEvidenceKinds));
-  const assessmentBlockers = uniqueStrings([...missingToolEvidenceKinds, ...(physicalCheckMissing ? ["artifact_acceptance"] : []),
+  const assessmentBlockers = uniqueStrings([...missingToolEvidenceKinds,
     ...(pendingComputation === undefined ? [] : ["pending_computation"])])
     .map(kind => ({ kind, targetIds: policy.targetIds,
       sourceToolCallIds: kind === "pending_computation" ? [pendingComputation!.toolCallId]
@@ -339,15 +320,14 @@ export function deriveRuntimeStepEvidenceState(input: {
     recentComputationBindingMismatch,
     recentPatchPreconditionFailure,
     // Existing receipt gaps already have their canonical projection. Add the
-    // explanation only when distinguishing diagnostics or implicit readiness.
-    ...(diagnostics.length === 0 && pendingComputation === undefined && !physicalCheckMissing
+    // explanation only when a diagnostic or unresolved computation adds information.
+    ...(diagnostics.length === 0 && pendingComputation === undefined
       ? {} : { evidenceDecision: { diagnostics, assessmentBlockers } }),
     ...(pendingComputation === undefined ? {} : { pendingComputation }),
     ...(requiredWorkflowAction === undefined ? {} : { requiredWorkflowAction }),
     evidenceProducingToolNames,
     instruction: instructionForStepState({
       workProduct,
-      physicalCheckMissing,
       recentActionableDiagnostic,
       recentComputationBindingMismatch,
       diagnostics,
@@ -425,7 +405,6 @@ export function runtimeStepToolProgressPolicy(
       "convert_artifact",
       "extract_source_tables",
       "visible_extract_tables",
-      "verify_artifact_acceptance",
       ...(options.evidenceProducers ?? []).flatMap(producer =>
         observableRequiredEvidenceKinds.includes(producer.evidenceKind) ? producer.resolvedToolNames : []),
       ...(options.additionalEvidenceProducingToolNames ?? []),
@@ -645,40 +624,34 @@ function applyAdmittedEvidenceProducerBindings(
         && policy.uploadedSources?.length
         && !matchesCurrentUploadedSource(item.toolName, item.result, policy.uploadedSources)) continue;
       if (eligible.length === 0) continue;
+      if (eligible.every(producer => producer.skillId !== undefined)) {
+        // Only the executor can bind a package operation to the observed input
+        // versions. A zero exit and the script's own statement cannot do so.
+        const envelope = parseJsonRecord(item.result);
+        const workflow = asRecord(envelope?.workflowEvidenceReceipt);
+        const skill = asRecord(workflow?.skill);
+        if (item.toolName !== "computer_run_command" || workflow?.schema !== "agentloop.skillWorkflowEvidenceReceipt/v1"
+          || envelope?.workflowEvidenceFailure || envelope?.workflowEvidenceError || !skill) continue;
+        if (item.invokedToolName) {
+          const action = asRecord(envelope?.skillAction);
+          const execution = asRecord(envelope?.executionReceipt);
+          if (item.invocationStatus !== "completed" || item.operationStatus !== "succeeded"
+            || action?.schema !== "agentloop.skillActionInvocation/v1" || action.tool !== item.invokedToolName
+            || typeof action.packageHash !== "string" || !action.packageHash
+            || action.skillId !== skill.skillId || action.executorId !== skill.executorId || action.actionId !== skill.actionId
+            || execution?.schema !== "agentloop.commandExecutionReceipt/v1"
+            || execution.startState !== "started" || execution.completionState !== "exited"
+            || envelope?.exitCode !== 0 || envelope.timedOut === true || envelope.truncated === true) continue;
+        }
+        if (eligible.some(producer => producer.skillId === skill.skillId
+          && (producer.executorId === undefined || producer.executorId === skill.executorId)
+          && (producer.actionId === undefined || producer.actionId === skill.actionId)))
+          collectOneEvidenceKindFromRecord(workflow, kind, evidenceKinds);
+        continue;
+      }
       for (const record of runtimeEvidenceRecordsFromToolResult(item.result)) {
         if (!trustedWorkflowEvidenceRecord(item, record)) continue;
-        if (!eligible.some((producer) => producer.skillId === undefined)) {
-          const workflow = record.schema === "agentloop.skillWorkflowEvidenceReceipt/v1" ? record : asRecord(record.workflowEvidenceReceipt);
-          const skill = asRecord(workflow?.skill);
-          if (workflow?.schema === "agentloop.skillWorkflowEvidenceReceipt/v1"
-            && eligible.some((producer) => producer.skillId === skill?.skillId)) {
-            collectOneEvidenceKindFromRecord(workflow, kind, evidenceKinds);
-          }
-          continue;
-        }
         collectOneEvidenceKindFromRecord(record, kind, evidenceKinds);
-        collectOneEvidenceKindFromRecord(asRecord(record.artifactReceipt), kind, evidenceKinds);
-        collectOneEvidenceKindFromRecord(asRecord(record.evidenceReceipt), kind, evidenceKinds);
-        const workflow = asRecord(record.workflowEvidenceReceipt);
-        if (workflow === undefined || trustedWorkflowEvidenceRecord(item, workflow)) {
-          collectOneEvidenceKindFromRecord(workflow, kind, evidenceKinds);
-        }
-      }
-      if (eligible.every(producer => producer.skillId !== undefined)) {
-        const envelope = parseJsonRecord(item.result);
-        const action = asRecord(envelope?.skillAction);
-        const execution = asRecord(envelope?.executionReceipt);
-        if (item.toolName === "computer_run_command" && item.invokedToolName !== undefined
-          && item.invocationStatus === "completed" && item.operationStatus === "succeeded"
-          && action?.schema === "agentloop.skillActionInvocation/v1" && action.tool === item.invokedToolName
-          && typeof action.packageHash === "string" && action.packageHash.length > 0
-          && eligible.some(producer => producer.skillId === action.skillId)
-          && execution?.schema === "agentloop.commandExecutionReceipt/v1"
-          && execution.startState === "started" && execution.completionState === "exited"
-          && envelope?.exitCode === 0 && envelope.timedOut !== true && envelope.truncated !== true
-          && envelope.workflowEvidenceReceipt === undefined && envelope.workflowEvidenceFailure === undefined) {
-          collectOneEvidenceKindFromRecord(asRecord(envelope.evidenceReceipt), kind, evidenceKinds);
-        }
       }
     }
   }
@@ -1144,12 +1117,7 @@ function pendingWorkflowEvidenceAction(
   );
 }
 
-function hasAnyTool(policy: RuntimeToolProgressPolicy, names: readonly string[]): boolean {
-  return names.some((name) => policy.evidenceProducingToolNames.includes(name));
-}
-
 function instructionForStepState(input: {
-  readonly physicalCheckMissing: boolean;
   readonly workProduct: RuntimeStepWorkProductState;
   readonly recentActionableDiagnostic: boolean;
   readonly recentComputationBindingMismatch: boolean;
@@ -1190,7 +1158,6 @@ function instructionForStepState(input: {
     lines.push("The committed source is available; writing or renaming another script does not execute it. Run the computation with its declared computationInputs and emit agentloop.commandComputation/v1 with matching inputRefs and non-empty facts, inspect the returned output, then publish the derived facts. An unrelated successful command does not verify this computation.");
     return lines.join(" ");
   }
-  if (input.physicalCheckMissing) lines.push("Required artifact verification is outstanding.");
   return lines.join(" ");
 }
 

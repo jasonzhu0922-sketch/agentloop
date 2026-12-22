@@ -23,9 +23,7 @@ export const WORK_TRANSITION_SCHEMA = z.discriminatedUnion("kind", [
 export type WorkTransitionRequest = z.infer<typeof WORK_TRANSITION_SCHEMA>;
 export interface WorkTransitionBasis { readonly canonical: CanonicalRunStateRef; readonly planVersion: number; readonly stepId: string }
 export interface WorkTransitionContext {
-  // A verified application observation is internal. It is never accepted
-  // by the model-facing work transition schema.
-  readonly request: WorkTransitionRequest | { kind: "empty_result"; resultId: string; skillId: string; sourceResultIds: readonly string[] }; readonly callId: string; readonly basis: WorkTransitionBasis;
+  readonly request: WorkTransitionRequest; readonly callId: string; readonly basis: WorkTransitionBasis;
   readonly messages: readonly ModelMessage[]; readonly toolEvidence: readonly AgentLoopToolEvidence[]; readonly modelSteps: number;
 }
 export interface WorkTransitionControl {
@@ -34,7 +32,6 @@ export interface WorkTransitionControl {
   /** Frozen for the model request. No version, authority or target copies are requested from the model. */
   currentBasis(): WorkTransitionBasis;
   apply(context: WorkTransitionContext): Promise<void>;
-  afterCommit?(context: Omit<WorkTransitionContext, "request" | "callId">, latest: readonly AgentLoopToolEvidence[]): Promise<boolean>;
 }
 export const WORK_TRANSITION_TOOL: ModelToolDefinition = {
   name: "request_work_transition",

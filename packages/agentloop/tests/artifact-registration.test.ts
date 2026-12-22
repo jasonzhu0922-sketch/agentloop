@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
@@ -174,13 +174,13 @@ test("registration can support file-task assessment without binding or pretendin
 test("real RunService injects registration for an admitted file-producing leaf and persists after model failure", async t => {
   const f = await fixture(t);
   let calls = 0; let registeredRun: string | undefined;
-  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database: f.database, workspaceRoot: f.workspaceRoot, artifactArchiveStore: f.archive, skills: new SkillService(f.database),
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database: f.database, workspaceRoot: f.workspaceRoot, artifactArchiveStore: f.archive, skills: new SkillService(f.database),
     compiledPlan: () => ({ plan: async task => ({ goal: task.canonicalState.intent.userInput, selectedSkillIds: [], steps: [{ id: "answer", objective: "Save the supplied counts", dependencies: [], skillIds: [], targetIds: ["counts"], requiredCapabilities: ["workspace_artifact_write"], successCriteria: [{ id: "answer", description: "Answer the user", source: "task" }] }] }) }),
     assessorFactory: approvingTestAssessor,
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
         mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: "Save the organization counts as CSV", evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-        taskIntent: { deliverables: [{ targetId: "counts", purpose: "Organization counts", kind: "spreadsheet", format: "csv" }] },
+        taskIntent: { fileRequests: [{ targetId: "counts", purpose: "Organization counts", requestQuote: "Save the organization counts as CSV", kind: "spreadsheet", format: "csv" }] },
       } }] };
       registeredRun = request.runId;
       assert.ok(request.tools?.some(tool => tool.name === "register_artifacts"));
@@ -211,8 +211,8 @@ test("a changed member prevents automatic registration of the whole batch, inclu
   assert.deepEqual(await f.service.list("owner", "run"), []);
   await f.register([files[1]!]);
   await writeFile(join(f.workspaceRoot, files[1]!.path), "original");
-  await assert.rejects(f.tool.execute({ grant: f.grant, expectedArtifactVersions }, f.tool.parse({ files })), /earlier version/);
-  assert.deepEqual((await f.service.list("owner", "run")).map(file => file.path), ["two.txt"]);
+  await f.tool.execute({ grant: f.grant, expectedArtifactVersions }, f.tool.parse({ files }));
+  assert.deepEqual((await f.service.list("owner", "run")).map(file => file.path).sort(), ["one.txt", "two.txt", "two.txt"]);
 });
 
 for (const mode of ["manual", "automatic", "inspect", "denied", "changed", "alternatives", "versions"] as const)
@@ -224,7 +224,7 @@ test(`explicitly requested file with independent semantic assessment (${mode})`,
   let policyCalls = 0;
   let fallbackReceipt: string | undefined;
   let registeredRequest: ModelInvocation | undefined;
-  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, assessmentMode: "advisory", database: f.database, workspaceRoot: f.workspaceRoot, artifactArchiveStore: f.archive,
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, assessmentMode: "advisory", database: f.database, workspaceRoot: f.workspaceRoot, artifactArchiveStore: f.archive,
     skills: new SkillService(f.database),
     stepCandidateControl: mode !== "manual",
     toolExecutionPlugins: [{ id: "test.registration", version: "1", evaluate: async ({ tool, context }) => {
@@ -240,15 +240,18 @@ test(`explicitly requested file with independent semantic assessment (${mode})`,
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       if (request.runId.startsWith('conversation-turn:')) return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'resolve', name: 'resolve_conversation_turn', arguments: {
         mode: 'execute', relation: 'new_goal', inputs: [], effectiveGoal: goal, evidenceStrategy: 'none', userConstraints: [], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
-        taskIntent: { deliverables: [{ targetId: 'report', purpose: goal, kind: 'document', format: 'txt' }] },
+        taskIntent: { fileRequests: [{ targetId: 'report', purpose: goal, requestQuote: goal, kind: 'document', format: 'txt' }] },
       } }] };
       turn++;
-      if (turn === 1) {
+      if (mode === "versions" && turn === 1) {
+        return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "first", name: "computer_write_file",
+          arguments: { path: "report.txt", content: "first version" } }] };
+      }
+      if (turn === 1 || mode === "versions" && turn === 2) {
         const write = (id: string, path: string, content: string, overwrite = false) => ({ id, name: 'computer_write_file',
           arguments: { path, content, ...(overwrite ? { mode: 'overwrite' } : {}), ...(mode === "manual" ? {} : { deliveryTargetId: "report" }) } });
         const calls = [write("write", "report.txt", "Organization A: 35 employees", mode === "versions")];
         if (mode === "alternatives") calls.push(write("second", "other.txt", "second option"));
-        if (mode === "versions") calls.unshift(write("first", "report.txt", "first version"));
         return { content: '', finishReason: 'tool_calls', toolCalls: calls };
       }
       if (turn === 2 && (automatic || fallback)) {
@@ -280,7 +283,7 @@ test(`explicitly requested file with independent semantic assessment (${mode})`,
       const run = await runs.get('owner', request.runId);
       await rm(join(f.workspaceRoot, 'conversations', run.conversationId!, 'report.txt'), { force: true });
       const output = 'The report states organization A has 35 employees.';
-      if (mode !== "manual") {
+      if (mode !== "manual" && mode !== "versions") {
         const receipt = request.messages.find(item => item.role === "tool" && item.name === "register_artifacts");
         assert.ok(receipt);
         return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "submit", name: "submit_step_candidate",
@@ -295,8 +298,11 @@ test(`explicitly requested file with independent semantic assessment (${mode})`,
   const events = await runs.events('owner', run.id);
   const registrations = events.filter(e => e.type === "tool.planned" && e.data.toolName === "register_artifacts");
   assert.equal(registrations.length, 1);
-  assert.equal(!!registrations[0]!.data.runtimeOwned, automatic || fallback);
+  assert.equal(!!registrations[0]!.data.runtimeOwned, automatic || fallback || mode === "versions");
   assert.equal(policyCalls, 1);
+  assert.equal(events.filter(e => e.type === "terminal.delivery_committed").length, fallback ? 0 : 1);
+  assert.equal(events.filter(e => e.type === "tool.completed" && e.data.toolName === "computer_write_file").length,
+    mode === "alternatives" || mode === "versions" ? 2 : 1, JSON.stringify(events.filter(e => e.type === "tool.failed" || e.type === "tool.rejected")));
   if (mode === "automatic") {
     const producer = events.find(e => e.type === "tool.result_committed" && e.data.toolCallId === "write")!;
     const commit = events.find(e => e.type === "tool.result_committed" && e.data.toolName === "register_artifacts")!;
@@ -325,6 +331,7 @@ test(`explicitly requested file with independent semantic assessment (${mode})`,
   // The live file was removed after registration. The terminal history event
   // must publish the accepted version, without re-reading the workspace.
   const delivered = artifacts.find(item => item.registration)!;
+  assert.equal((await runs.readProcessArtifact("owner", run.id, delivered.id)).content.toString(), "Organization A: 35 employees");
   assert.equal(delivered.role, 'final');
   const [row] = await f.state.records.find('registered_artifacts', { run_id: run.id, artifact_id: delivered.id });
   const [update] = historyUpdates('registered_artifacts', 'registered', undefined, row);
@@ -392,4 +399,79 @@ test('history preserves separate child ownership when registered path and digest
   const reconstructed = reconstructHistoryArtifacts(rows, 'run');
   assert.equal(reconstructed.artifacts.length, 2);
   assert.equal(reconstructed.artifactConflicts.length, 0);
+});
+
+for (const revised of [false, true]) test(`a path-only export registers each version once and downloads the published version after reopen (revised=${revised})`, async t => {
+  const f = await fixture(t);
+  const goal = "Export an account list as CSV and tell me the account count.";
+  const path = "account-list.csv";
+  const initialBytes = "account,count\nSynthetic,1\n";
+  const updatedBytes = "account,count\nSynthetic,1\nSynthetic-2,1\n";
+  const bytes = revised ? updatedBytes : initialBytes;
+  let exports = 0, turns = 0;
+  const base = {
+    decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, workspaceRoot: f.workspaceRoot,
+    artifactArchiveStore: f.archive, assessmentMode: "auto_approve" as const,
+  };
+  const create = (database: AppDatabase) => withPlanFixture({ ...base, database, skills: new SkillService(database),
+    tools: [{ name: "export_accounts", description: "Export the synthetic account list",
+      inputSchema: { type: "object", properties: { revision: { type: "boolean" } } }, parse: value => value, capabilities: [{ id: "accounts.export", category: "write" }],
+      async execute({ grant }, input) {
+        exports++;
+        const revision = (input as { revision?: boolean }).revision === true;
+        await writeFile(join(grant.workspaceRoot!, path), revision ? updatedBytes : initialBytes);
+        return { path, rowCount: revision ? 2 : 1 };
+      } }],
+    compiledPlan: () => ({ plan: async () => ({ goal, selectedSkillIds: [], steps: [{
+      id: "export", objective: goal, targetIds: ["file", "answer"], dependencies: [], skillIds: [],
+      requiredCapabilities: ["accounts.export", "workspace_artifact_write"],
+      successCriteria: [{ id: "count", targetId: "answer", description: "State the count", source: "task" as const }],
+    }] }) }),
+    modelFactory: () => ({ limits: TEST_MODEL_LIMITS, async complete(request) {
+      const call = (name: string, args: unknown) => ({ content: "", finishReason: "tool_calls" as const, toolCalls: [{ id: name + "-" + turns, name, arguments: args }] });
+      if (request.runId.startsWith("conversation-turn:")) return call("resolve_conversation_turn", {
+        mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal, evidenceStrategy: "none", userConstraints: [],
+        memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+        taskIntent: { fileRequests: [{ targetId: "file", purpose: "Account list", requestQuote: goal, kind: "document", format: "csv" }],
+          conversationOutputs: ["Report the count"] },
+      });
+      turns++;
+      assert.ok(request.tools.every(tool => tool.name !== "bind_delivery_target"));
+      if (turns === 1) return call("export_accounts", {});
+      if (turns === 2) {
+        const result = request.messages.find(message => message.role === "tool" && message.name === "export_accounts");
+        assert.ok(result);
+        const { resultRef, ...receipt } = JSON.parse(result.content);
+        assert.ok(resultRef);
+        assert.deepEqual(receipt, { path, rowCount: 1 });
+        return call("register_artifacts", { files: [{ path }] });
+      }
+      if (revised && turns === 3) return call("export_accounts", { revision: true });
+      if (revised && turns === 4) return call("register_artifacts", { files: [{ path }] });
+      assert.equal(turns, revised ? 5 : 3);
+      return { content: revised ? "The export contains two accounts." : "The export contains one account.", finishReason: "stop", toolCalls: [] };
+    } }),
+  });
+  const runs = create(f.database);
+  const started = await runs.startConversation("owner", goal, { allowDangerousTools: true });
+  await runs.whenRunIdle(started.id);
+  const run = await runs.get("owner", started.id);
+  const events = await runs.events("owner", run.id);
+  assert.equal(run.status, "completed", JSON.stringify(events.filter(e => /failed|rejected/.test(e.type)).slice(-6)));
+  assert.match(run.output!, revised ? /two accounts/ : /one account/);
+  assert.equal(exports, revised ? 2 : 1);
+  assert.equal(events.filter(e => e.type === "tool.result_committed" && e.data.toolName === "register_artifacts").length, revised ? 2 : 1);
+  assert.equal(events.filter(e => e.type === "candidate.rejected").length, 0);
+  assert.equal(events.filter(e => e.type === "terminal.delivery_committed").length, 1);
+  assert.equal(events.some(e => e.data.toolName === "verify_artifact_acceptance"), false);
+  await writeFile(join(f.workspaceRoot, "conversations", run.conversationId!, path), "replaced live bytes");
+  const reopened = new AppDatabase(join(f.root, "state.db"));
+  const host = create(reopened);
+  try {
+    const files = (await host.processArtifacts("owner", run.id)).filter(file => file.role === "final");
+    assert.equal(files.length, 1);
+    assert.equal(files[0]!.registration?.versionId, createHash("sha256").update(bytes).digest("hex"));
+    assert.equal((await host.readProcessArtifact("owner", run.id, files[0]!.id)).content.toString(), bytes);
+    await assert.rejects(host.readProcessArtifact("foreign", run.id, files[0]!.id));
+  } finally { await host.closeRunEvents(); await reopened.close(); }
 });

@@ -152,7 +152,8 @@ export interface ReviewFinding {
  */
 export interface ModelInvocation {
   /** Internal Action binding. Removed before invoking any provider or proxy. */
-  readonly reviewRequest?: { readonly goal: string; readonly attempt: number; readonly candidate: string; readonly basis: string };
+  readonly reviewRequest?: { readonly goal: string; readonly attempt: number; readonly candidate: string; readonly basis: string;
+    readonly scopes?: readonly string[]; readonly targetIds?: readonly string[]; readonly followupRequested?: true };
   /** Trusted Runtime policy, shared across model profiles; never a vendor parameter. */
   readonly promptLayout?: PromptLayout;
   readonly runId: string;
@@ -502,6 +503,8 @@ export interface AgentLoopToolEvidence {
 }
 
 export interface CandidateCompletionContext {
+  /** Runtime file coverage check. Application checks may add independent evidence. */
+  readonly fileDeliveryGap?: { readonly basis: string; readonly feedback: string; readonly failedBoundary?: FailedBoundary };
   readonly canConsiderAdvice?: boolean;
   readonly requestFollowupReview?: boolean;
   readonly reviewSnapshot?: import("./step-lifecycle.ts").StepReviewSnapshot;
@@ -537,6 +540,8 @@ export interface CandidateCompletionEvaluation {
   readonly approvalPolicy?: "auto_approve" | "execution" | "assessed";
   readonly assessmentMethod?: "rule" | "model";
   readonly skillQaPerformed?: boolean;
+  /** Identity of a missing Runtime obligation, before any repair is attempted. */
+  readonly completionGapBasis?: string;
   /** A holistic assessor rejected the candidate for a substantive gap. */
   readonly requiresEvidenceProgress?: boolean;
   /** Runtime blocked this candidate because that substantive gap has no new evidence. */

@@ -3,14 +3,13 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { reportPlanningExtensionContext, REPORT_RESOLVER_PLANNING_GUIDANCE } from './src/report-planning-context.ts';
 import { discoverReportSkillNames } from './src/skill-catalog.ts';
-import { reportContinuation, requiredReportInput, emptyReportSources, reportDeliverySet } from "./src/report-continuation.mjs";
+import { reportContinuation, requiredReportInput, reportDeliverySet } from "./src/report-continuation.mjs";
 import { reportSystemPrompt } from './src/report-system-prompt.mjs';
 
 // Domain knowledge and packages only; the Host owns models, planning and authorization.
 export default {
   manifest: { schema: 'agentloop.agentManifest/v1', agentId: 'report-agent', displayName: 'Report Agent',
     description: '经营报告助手；按授权目录执行确定性取数与正式报告交付。', capabilities: ['document', 'python'] },
-  requirements: { hostPlanning: true },
   async prepare(context) {
     const root = dirname(fileURLToPath(import.meta.url));
     const config = context.moduleConfig ?? {};
@@ -25,7 +24,7 @@ export default {
     const python = JSON.parse(probe.stdout);
     return {
       skillOptions: { skillPackageRoots: skillNames.map(name => join(root, 'skills', name)) },
-      skillSelection: [...skillNames.map(name => ({ name, origin: 'agent' })), ...kernelSkillNames.map(name => ({ name, origin: 'kernel' }))],
+      skillSelection: [...skillNames.map(name => ({ name, origin: 'agent', invocationMode: 'named-actions' })), ...kernelSkillNames.map(name => ({ name, origin: 'kernel' }))],
       planningKnowledge: { name: 'report-agent', forSkills: reportPlanningExtensionContext, resolverGuidance: REPORT_RESOLVER_PLANNING_GUIDANCE },
       runOptions: {
         skillActionContinuation: Object.assign((input) => reportContinuation(input), {
@@ -38,12 +37,7 @@ export default {
           deliverySet: input => {
             const members = reportDeliverySet(input);
             if (members && skillNames.includes(input.skillName))
-              return { packageRoot: join(root, "skills", input.skillName), members };
-          },
-          emptyResult: input => {
-            const sourceResultIds = emptyReportSources(input);
-            if (sourceResultIds && skillNames.includes(input.skillName))
-              return { packageRoot: join(root, "skills", input.skillName), sourceResultIds };
+              return { packageRoot: join(root, "skills", input.skillName), outputId: "report", members };
           },
           requiredInput: input => {
             const parameter = requiredReportInput(input);

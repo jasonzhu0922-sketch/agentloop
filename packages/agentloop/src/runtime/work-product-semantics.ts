@@ -109,6 +109,7 @@ export function deriveWorkProductSemantics(input: {
   readonly facts: WorkProductObservationState;
   readonly goalId: string;
   readonly declarations: readonly WorkProductDeclarationEvent[];
+  readonly ignoreDeliveryDeclarations?: boolean;
   /** The only target namespace a model declaration may select from. */
   readonly deliveryTargets?: readonly WorkProductDeliveryTarget[];
 }): WorkProductSemantics {
@@ -127,7 +128,7 @@ export function deriveWorkProductSemantics(input: {
     for (const [index, raw] of payload.updates.entries()) {
       const value = record(raw);
       // Context carry-forward shares this envelope, but never creates file facts or bindings.
-      if (value?.kind === "context") continue;
+      if (value?.kind === "context" || input.ignoreDeliveryDeclarations && value?.kind === "delivery_target") continue;
       const id = digest(JSON.stringify([event.runId, event.workspaceId, goalId, event.modelStep, index])).slice(0, 20);
       const fingerprint = digest(JSON.stringify([event.contentSha256, raw]));
       if (seen.has(id)) {
@@ -291,31 +292,13 @@ function deriveReceiptSelections(input: {
 }): Map<string, WorkProductDeliverySelection> {
   const selected = new Map<string, WorkProductDeliverySelection>();
   const resolved = new Map<string, Map<string, string>>();
-  const registeredGroups = new Map<string, Map<string, WorkProductObservationState["observations"][number]>>();
+  const registrations = input.facts.observations.filter(item => item.source.toolName === "register_artifacts"
+    && item.operationStatus === "succeeded" && item.kind === "observed" && item.sha256 && item.bytes);
   for (const operation of input.facts.operations) {
     if (operation.status !== "succeeded") continue;
     const requested = new Map<string, string[]>();
-    if (operation.outputBindings !== undefined) {
-      for (const binding of operation.outputBindings) requested.set(binding.targetId,
-        [...(requested.get(binding.targetId) ?? []), binding.path]);
-    }
-    // Registration explicitly selects user files. Ambiguity is between logical
-    // deliveries, not between the instances of one requested file collection.
-    if (operation.source.toolName === "register_artifacts") {
-      for (const observation of input.facts.observations.filter(item => item.source.toolCallId === operation.source.toolCallId)) {
-        const compatible = input.targets.filter(target => artifactMatchesExpectedTarget({ path: observation.path }, target.kind, target.format));
-        const groups = [...new Set(compatible.map(target => target.deliveryTargetId ?? target.targetId))];
-        if (groups.length !== 1) continue;
-        const groupId = groups[0]!;
-        if (input.targets.filter(target => (target.deliveryTargetId ?? target.targetId) === groupId).length > 1) {
-          // Registration publishes snapshots independently, possibly in several
-          // calls. It is not an atomic replacement instruction for a target.
-          const members = registeredGroups.get(groupId) ?? new Map();
-          members.set(observation.path, observation);
-          registeredGroups.set(groupId, members);
-        } else requested.set(groupId, [...(requested.get(groupId) ?? []), observation.path]);
-      }
-    }
+    for (const binding of operation.outputBindings ?? []) requested.set(binding.targetId,
+      [...(requested.get(binding.targetId) ?? []), binding.path]);
     const assignments = new Map<string, string>();
     resolved.set(operation.source.toolCallId, assignments);
     const selections = [...requested].flatMap(([id, paths]) => resolveDeliveryTargetFileSet(input.targets, id, paths));
@@ -325,17 +308,6 @@ function deriveReceiptSelections(input: {
       const selectedPaths = conflicting.has(target.targetId) ? [] : paths;
       selected.set(target.targetId, { targetId: target.targetId, throughSeq: operation.source.seq, bindings: [], selectedPaths });
       for (const path of selectedPaths) assignments.set(path, target.targetId);
-    }
-  }
-  for (const [groupId, members] of registeredGroups) {
-    const selections = resolveDeliveryTargetFileSet(input.targets, groupId, [...members.keys()]);
-    if (selections.some(selection => selection.paths.length === 0)) continue;
-    for (const { target, paths } of selections) {
-      const observation = members.get(paths[0]!)!;
-      const previous = selected.get(target.targetId);
-      if (previous !== undefined && previous.throughSeq > observation.source.seq) continue;
-      selected.set(target.targetId, { targetId: target.targetId, throughSeq: observation.source.seq, bindings: [], selectedPaths: paths });
-      resolved.get(observation.source.toolCallId)!.set(observation.path, target.targetId);
     }
   }
   // Select from ALL committed incarnations first, then validate currentness.
@@ -362,9 +334,74 @@ function deriveReceiptSelections(input: {
       targetId: target.targetId, deliveryTargetId: target.deliveryTargetId ?? target.targetId,
       path: object!.path, versionId: version.id, bytes: version.bytes!, sha256: version.sha256,
       declarationId: `runtime:receipt-target:${digest(JSON.stringify([input.goalId, target.targetId, observation.source.seq, object!.path, version.id])).slice(0, 20)}`,
-      ...(observation.source.toolName === "register_artifacts" ? { registrationToolCallId: observation.source.toolCallId } : {}),
+
       observedByToolCallId: firstObservation.source.toolCallId, bindingAuthority: ["computer_run_command", "bind_delivery_target", "register_artifacts"].includes(observation.source.toolName) ? "runtime" : "model",
     });
+  }
+  // Independent writes of different paths for one instance leave an
+  // authoring choice. A command's complete outputBindings are atomic.
+  for (const [id, selection] of selected) {
+    if (selection.selectedPaths !== undefined || selection.bindings.length !== 1) continue;
+    const binding = selection.bindings[0]!;
+    const producers = input.facts.observations.filter(item => item.deliveryTargetId === id && item.operationStatus === "succeeded"
+      && item.basis === "receipt" && isDeliveryProducer(item.source.toolName)
+      && input.facts.objects.some(object => object.path === item.path && object.presence === "present"
+        && object.versions.some(version => version.id === object.currentVersionId && version.observationIds.includes(item.id))));
+    // A replacement leaf's production owns its new selection. Carried files
+    // remain readable and eligible for explicit selection when nothing is bound.
+    const current = producers.filter(item => item.source.origin === undefined);
+    const paths = new Set((current.length ? current : producers).map(item => item.path));
+    if (paths.size > 1) selected.delete(binding.targetId);
+  }
+  // Registration proves an immutable version. It cannot reassign a file
+  // already assigned by its producer, even if registration order differs.
+  const claimedPaths = new Set<string>();
+  for (const [id, selection] of selected) {
+    for (const path of selection.selectedPaths ?? selection.bindings.map(binding => binding.path)) claimedPaths.add(path);
+    selected.set(id, { ...selection, bindings: selection.bindings.map(binding => {
+      const version = input.facts.objects.find(object => object.path === binding.path)?.versions.find(item => item.id === binding.versionId);
+      const receipt = registrations.find(item => item.path === binding.path && version?.observationIds.includes(item.id));
+      return receipt === undefined ? binding : { ...binding, registrationToolCallId: receipt.source.toolCallId };
+    }) });
+  }
+  const groups = new Map<string, typeof registrations>();
+  for (const target of input.targets) {
+    const family = target.deliveryTargetId ?? target.targetId;
+    const members = input.targets.filter(item => (item.deliveryTargetId ?? item.targetId) === family);
+    if (members.some(member => selected.has(member.targetId)) || groups.has(family)) continue;
+    groups.set(family, []);
+  }
+  for (const receipt of registrations) {
+    if (claimedPaths.has(receipt.path)) continue;
+    const matches = input.targets.filter(target => artifactMatchesExpectedTarget(receipt, target.kind, target.format));
+    const families = [...new Set(matches.map(target => target.deliveryTargetId ?? target.targetId))];
+    if (families.length !== 1) continue;
+    groups.get(families[0]!)?.push(receipt);
+  }
+  for (const [family, receipts] of groups) {
+    if (!receipts.length) continue;
+    const byPath = new Map(receipts.map(receipt => [receipt.path, receipt]));
+    // Several independent registration calls do not define one singleton
+    // bundle. An explicit candidate can choose the intended set of handles.
+    const count = input.targets.filter(target => (target.deliveryTargetId ?? target.targetId) === family).length;
+    if (count === 1 && byPath.size > 1
+      && new Set([...byPath.values()].map(receipt => receipt.source.toolCallId)).size !== 1) continue;
+    for (const { target, paths } of resolveDeliveryTargetFileSet(input.targets, family, [...byPath.keys()])) {
+      if (!paths.length) continue;
+      const bindings = paths.flatMap(path => {
+        const receipt = byPath.get(path)!;
+        const version = input.facts.objects.find(object => object.path === path)?.versions
+          .find(item => item.observationIds.includes(receipt.id));
+        const origin = input.facts.observations.find(item => item.id === version?.observationIds[0]);
+        if (!version || !origin) return [];
+        return [{ targetId: target.targetId, deliveryTargetId: family, path, versionId: version.id,
+          bytes: receipt.bytes!, sha256: receipt.sha256!, declarationId: `runtime:registration-target:${receipt.id}`,
+          registrationToolCallId: receipt.source.toolCallId, observedByToolCallId: origin.source.toolCallId,
+          bindingAuthority: "runtime" as const }];
+      });
+      selected.set(target.targetId, { targetId: target.targetId, throughSeq: Math.max(...paths.map(path => byPath.get(path)!.source.seq)),
+        bindings, selectedPaths: paths });
+    }
   }
   return selected;
 }

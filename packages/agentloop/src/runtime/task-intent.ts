@@ -294,18 +294,18 @@ export function classifyTaskIntent(input: TaskIntentInput): TaskIntentClassifica
     // The resolver owns the delivery surface. A semantic kind such as
     // `document` may describe a conversational report; it does not imply a
     // workspace file. The complete ordered set remains authoritative below.
-    const deliverable = [...input.resolvedTaskIntent.deliverables].reverse().find((item) =>
+    const deliverable = input.resolvedTaskIntent.deliverables.find((item) =>
       item.surface === "workspace_artifact" && item.kind !== "none"
     );
     const wantsArtifact = deliverable !== undefined && input.responseOnly !== true;
     return {
       deliverySurface: wantsArtifact ? "workspace_artifact" : "conversation",
-      artifactAction: wantsArtifact ? deliverable.action : "none",
-      artifactKind: wantsArtifact ? deliverable!.kind : "none",
+      artifactAction: wantsArtifact && input.resolvedTaskIntent.deliverables.filter(item => item.surface === "workspace_artifact").every(item => item.action === deliverable!.action) ? deliverable!.action : "none",
+      artifactKind: wantsArtifact ? (input.resolvedTaskIntent.deliverables.filter(item => item.surface === "workspace_artifact").every(item => item.kind === deliverable!.kind) ? deliverable!.kind : "generic_file") : "none",
       sourceNeed,
       ...(researchPolicy === undefined ? {} : { researchPolicy }),
       wantsArtifact,
-      wantsConversationAnswer: !wantsArtifact,
+      wantsConversationAnswer: input.resolvedTaskIntent.deliverables.some(item => item.surface === "conversation"),
       signals,
     };
   }
@@ -391,7 +391,7 @@ export function understandTask(input: TaskIntentInput & {
   if (workflow.length > 0 || intent.wantsConversationAnswer) workflow.push("deliver");
   const resolvedOutputFormat = input.resolvedTaskIntent === undefined
     ? undefined
-    : [...input.resolvedTaskIntent.deliverables].reverse().find((item) => item.kind !== "none")?.format;
+    : uniqueResolvedOutputFormat(input.resolvedTaskIntent);
   const outputFormat = input.resolvedTaskIntent ? resolvedOutputFormat
     : structuredOutputFormat(displayObjective, intent, input.userConstraints) ?? implicitNativeFormat;
   const task = structuredTaskText(displayObjective, intent);
@@ -979,4 +979,10 @@ function normalize(value: string): string {
 
 function normalizePreservingCase(value: string): string {
   return value.replace(/\s+/gu, " ").trim();
+}
+
+/** A mixed inventory has no single encoding. Never select one by array order. */
+function uniqueResolvedOutputFormat(intent: ConversationTaskIntent): string | undefined {
+  const files = intent.deliverables.filter(item => item.surface === "workspace_artifact");
+  return files.length && files.every(item => item.format === files[0]!.format) ? files[0]!.format : undefined;
 }

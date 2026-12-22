@@ -20,7 +20,7 @@ const CONVERSATION_RECONSTRUCTION_PROMPT = [
 
 const steeringInstructions = [
   "Interpret one user message steering an active Run. Return exactly one submit_run_input_decision call.",
-  "amend: the user changes or supplements the goal, scope, or execution constraints. Requests to finish, summarize now using existing evidence, or stop further acquisition change subsequent execution even when the delivery goal stays the same. Preserve every prior obligation unless the user explicitly supersedes it; retain missing facts as explicit caveats without claiming them verified. Provide the updated effectiveGoal and the full userConstraints. Preserve delivery identities for unchanged outputs. The Runtime revises and re-admits work before acting.",
+  "amend: the user changes or supplements the goal, scope, or execution constraints. Requests to finish, summarize now using existing evidence, or stop further acquisition change subsequent execution even when the delivery goal stays the same. Preserve every prior obligation unless the user explicitly supersedes it; retain missing facts as explicit caveats without claiming them verified. Submit only changed semantic fields. Use goalChange only for a changed subject, outcome or business scope. Put presentation changes, including brevity and answer structure, in userConstraints. A changed taskIntent contains the complete fileRequests after the change, never canonical deliverables. Preserve delivery identities for unchanged outputs. Skill instructions and catalog examples are method guidance, not user constraints. The Runtime revises and re-admits work before acting.",
   "progress_question: the user asks for information about the Run without directing future work. Answer only from persisted facts. An acknowledgement of a correction cannot answer a question.",
   "clarify: the message is ambiguous, contradicts an open HIL request, or requires a new attachment, source, permission, account or Runtime. Explain the precise missing decision. Never treat ordinary input as approval or an answer to a structured HIL request.",
   "cancel: only an explicit request to stop the current Run.",
@@ -57,7 +57,7 @@ function conversationTurnResolverPrompt(): string {
 
 export function createDefaultResolver(): ResolverModule {
   return {
-    descriptor: { id: "agentloop.resolver", version: "7", kind: "model", contract: "resolver/v4",
+    descriptor: { id: "agentloop.resolver", version: "9", kind: "model", contract: "resolver/v4",
       purposes: ["first_decision", "conversation", "run_input", "input_conflict"] },
     prepare(view) {
       const instructions = view.purpose === "input_conflict"

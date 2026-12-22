@@ -411,8 +411,7 @@ export class LocalRuntimeFactory {
         try { if (shouldRetainRestoredRunActivity(await runs.get(row.owner_user_id, row.remote_run_id), restoredAt)) activeRunIds.add(row.remote_run_id); }
         catch { /* Orphaned ledger rows are not active admissions. */ }
       }
-      await runs.reconcilePlanningRecoveries();
-      await runs.reconcileRunInputs();
+      await runs.reconcileInterruptedRuns();
       planningRecoveryTimer = setInterval(() => {
         void runs.reconcilePlanningRecoveries().then(() => runs.reconcileRunInputs()).catch((error) => {
           if (process.env.AGENTLOOP_DEBUG_ERRORS === "1") console.error(error);

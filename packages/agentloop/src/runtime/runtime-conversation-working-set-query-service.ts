@@ -94,6 +94,7 @@ export class RuntimeConversationWorkingSetQueryService {
     const sourceSummaries: ConversationSourceSummary[] = [];
     const outcomeRelations: ConversationOutcomeRelation[] = [];
     const resolvedIntents: ConversationResolvedIntent[] = [];
+    const unresolvedRequests = new Set<string>();
     const userDecisions: NonNullable<ConversationWorkingSet["userDecisions"]>[number][] = [];
     let activeGoal: ConversationWorkingSet["activeGoal"] | undefined;
 
@@ -129,6 +130,11 @@ export class RuntimeConversationWorkingSetQueryService {
       const failure = this.input.failedBoundary(run, outcome, events);
       if (failure !== undefined) failedBoundaries.push(failure);
       const plan = await this.input.plan(run.id);
+      if (run.status === "failed" && !resolution && !plan
+        && events.some(event => event.type === "conversation.turn.attempt_started")
+        && !events.some(event => event.type === "conversation.turn.resolved")) {
+        unresolvedRequests.add(run.id);
+      }
       if (plan !== undefined) {
         for (const step of plan.steps) {
           const sourceSummary = this.input.sourceSummary(run.id, plan.id, step);
@@ -197,6 +203,7 @@ export class RuntimeConversationWorkingSetQueryService {
     return {
       schema: "conversation.workset/v1", conversationId, runCount: allRuns.length,
       priorRuns: recentRuns.map((run) => ({ runId: run.id, input: run.input, status: run.status,
+        ...(unresolvedRequests.has(run.id) && { unresolvedRequest: true as const }),
         position: positions.get(run.id), resultCatalogVersion: versions.get(run.id) })),
       ...(activeGoal === undefined ? {} : { activeGoal }), planCursors,
       ...(resolvedIntents.length === 0 ? {} : { resolvedIntents }), resultCards: boundedResultCards,

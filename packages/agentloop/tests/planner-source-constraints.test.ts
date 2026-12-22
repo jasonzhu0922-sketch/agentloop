@@ -12,7 +12,7 @@ import type { ModelAdapter } from "../src/runtime/contracts.ts";
 import { understandTask } from "../src/runtime/task-intent.ts";
 import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
 import type { PrivateSkill } from "../src/skills/skill-service.ts";
-import { planningCapabilitiesFromTools, planningCapabilitiesFromSkills, skillSourceProviderCapabilityId } from "../src/planning/step-execution-binding.ts";
+import { planningCapabilitiesFromTools, planningCapabilitiesFromSkills, skillOperationCapabilityId } from "../src/planning/step-execution-binding.ts";
 import { ModelRecoveryPlanner } from "../src/runtime/recovery-planning.ts";
 import { TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
 import { AppError } from "../src/shared/errors.ts";
@@ -352,15 +352,16 @@ test("ToolSource IDs cannot masquerade as uploaded files or visible directories"
 });
 test("selected Skill capability closure excludes an unselected provider even when its schema is visible", () => {
   const make = (id: string) => ({ id, name: id, description: "Read source records",
+    executionEntrypoints: [{ schemaVersion: "agentloop.skillExecutors/v2", id: "source", description: "Fixture acquisition operation", command: "node", script: "read.mjs", actions: [{ id: "read", description: "Read the fixture source", inputs: [], args: ["read"], result: "Source evidence", effect: "read", replayPolicy: "safe", sourceKinds: ["database"], producesEvidenceKinds: ["source_summary"] }] }],
     agentLoop: { roles: ["source_provider"], artifactKinds: ["none"], sourceKinds: ["database"], qaKinds: [],
-      executionProfiles: ["local_script"], producesEvidenceKinds: ["source_summary"] } }) as PrivateSkill;
+      executionProfiles: ["local_script"],  } }) as PrivateSkill;
   const skills = [make("chosen"), make("unselected")];
   const goal = "Read the selected provider records.";
   const canonicalState = createCanonicalRunState({ runId: "closure-v2", userInput: goal, understanding: understandTask({ objective: goal }) });
   const task: TaskSpec = { runId: canonicalState.runId, canonicalState, availableSkills: skills,
     availableToolNames: ["load_skill", "computer_run_command"], availableTools: registeredTestTools(["load_skill", "computer_run_command"]),
     availableCapabilities: [...planningCapabilitiesFromTools(registeredTestTools(["load_skill", "computer_run_command"])), ...planningCapabilitiesFromSkills(skills)] };
-  const chosen = skillSourceProviderCapabilityId("chosen", "database"), forbidden = skillSourceProviderCapabilityId("unselected", "database");
+  const chosen = skillOperationCapabilityId("chosen", "source", "read"), forbidden = skillOperationCapabilityId("unselected", "source", "read");
   const draft: PlanDraftV2Input = { schema: "agentloop.planDraft/v2", leaves: [{ key: "read", objective: goal,
     role: "fact_acquisition", targetIds: [], execution: { kind: "skills", bindings: [
       { skillId: "chosen", role: "source_provider", reason: "Read the selected source" }],

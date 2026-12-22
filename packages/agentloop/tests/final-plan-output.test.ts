@@ -1,6 +1,6 @@
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
-import { HOST_WORK_POLICY } from "../src/runtime/work-policy.ts";
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import { registeredTestTools } from "./registered-runtime-tools.ts";
 import { ModelRecoveryPlanner } from "../src/runtime/recovery-planning.ts";
 import { readLoopStepFrame } from "./fixtures/prompt-context.ts";
@@ -44,7 +44,11 @@ function outputFixture(outputs: readonly (string | undefined)[]) {
   const plan: ExecutionPlan = { ...admitted, status: "completed", steps: admitted.steps.map((step, index) => ({
     ...step, status: "completed", output: outputs[index], finishedAt: 100 - index,
   })) };
-  return { plan, state };
+  const targets = Object.fromEntries(Object.entries(state.targets).map(([id, target], index) => [id, outputs[index]?.trim() ? {
+    ...target, status: "accepted" as const,
+    claims: [{ stepId: plan.steps[index]!.id, assessmentId: "assessment-" + index, output: outputs[index], evidenceRefs: [], acceptedAt: 1 }],
+  } : target]));
+  return { plan, state: { ...state, targets } };
 }
 
 test("terminal outputs use plan order, omit empty text and keep Markdown intact", () => {
@@ -66,13 +70,13 @@ test("one terminal output retains its original whitespace and Markdown bytes", (
   assert.equal(finalPlanOutput(plan, state), original);
 });
 
-test("only active terminal leaves contribute text after step retirement", () => {
+test("accepted target bodies survive dependent steps and retirement without adding auxiliary text", () => {
   const { plan, state } = outputFixture(["中间结果", "结果 A", "结果 B"]);
   const retired = { ...plan.steps[1], id: "retired", retiredAt: 1, output: "过时的末端正文" };
   const milestone = { ...plan.steps[1], id: "milestone", kind: "milestone" as const, output: "内部里程碑" };
   const revised = { ...plan, steps: [retired, milestone, plan.steps[0],
     { ...plan.steps[1], dependencies: [plan.steps[0].id] }, plan.steps[2]] };
-  assert.equal(finalPlanOutput(revised, state), "结果 A\n\n结果 B");
+  assert.equal(finalPlanOutput(revised, state), "中间结果\n\n结果 A\n\n结果 B");
 });
 
 for (const outputs of [["结果 A", "结果 B"], ["相同结果", "相同结果"], ["## 单个结果\n\n正文"]]) {
@@ -84,7 +88,7 @@ for (const outputs of [["结果 A", "结果 B"], ["相同结果", "相同结果"
     const executionCalls: string[] = [];
     const goal = "分别给出每个独立目标的结果。";
     try {
-      const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, workspaceRoot: root, skills: new SkillService(database),
+      const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, workspaceRoot: root, skills: new SkillService(database),
         compiledPlan: () => ({ plan: async () => ({ goal, selectedSkillIds: [], steps: stepIds.map((id, index) => ({
           id, objective: deliverables[index].purpose, dependencies: [], skillIds: [],
           requiredCapabilities: ["conversation_delivery"], targetIds: [deliverables[index].targetId],
@@ -96,7 +100,7 @@ for (const outputs of [["结果 A", "结果 B"], ["相同结果", "相同结果"
             id: "resolve", name: "resolve_conversation_turn", arguments: {
               mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
               evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-              taskIntent: { operation: "analysis", deliverables: [], conversationOutputs: deliverables.map(d => d.purpose) },
+              taskIntent: { operation: "analysis", fileRequests: [], conversationOutputs: deliverables.map(d => d.purpose) },
             },
           }] };
           const frame = readLoopStepFrame(request.runtimeContext?.content)!;
@@ -142,7 +146,7 @@ for (const recovery of [false, true]) {
         dependencies: [], skillIds: [], requiredCapabilities: ["workspace_artifact_write", "artifact_acceptance", "conversation_delivery"],
         targetIds: [id, `answer-${index}`], successCriteria: [{ id: "delivery", description: "交付文件和说明。", source: "task" as const }],
       }));
-      const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: HOST_WORK_POLICY }, database, workspaceRoot: root, skills: new SkillService(database), maxSteps: 6,
+      const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, workspaceRoot: root, skills: new SkillService(database), maxSteps: 6,
         compiledPlan: () => ({ plan: async () => ({ goal, selectedSkillIds: [], steps: recovery ? [{
           ...steps[0], id: "mixed", objective: goal, targetIds: deliverables.map(target => target.targetId),
         }] : steps }) }),
@@ -172,7 +176,7 @@ for (const recovery of [false, true]) {
             id: "resolve", name: "resolve_conversation_turn", arguments: {
               mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
               evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-              taskIntent: { deliverables: artifacts.map(({ targetId, purpose, kind }) => ({ targetId, purpose, kind, format: "html" })),
+              taskIntent: { fileRequests: artifacts.map(({ targetId, purpose, kind }) => ({ targetId, purpose, requestQuote: goal, kind, format: "html" })),
                 conversationOutputs: conversationDeliverables(2).map(d => d.purpose) },
             },
           }] };
@@ -231,7 +235,7 @@ test("multiple accepted files use version-matched registration titles and reject
   const updated = { ...state, targets: { file: { targetId: "file", status: "accepted",
     surface: "workspace_artifact", expectedCount: 1, purpose: "documents",
     artifactBindings: files.map(f => ({ ...f, targetId: "file" })),
-    claims: [{ assessmentId: "review", artifacts: files }],
+    claims: [{ stepId: plan.steps[0]!.id, assessmentId: "review", artifacts: files }],
   } } } as unknown as typeof state;
   const registered = files.map(f => ({ ...f, runId: state.runId, title: "stale" }));
   assert.equal(finalPlanOutput(plan, updated, [
@@ -248,7 +252,7 @@ test("a plain filename never suppresses the accepted download, existing links ar
   const updated = { ...state, targets: { file: { targetId: "file", status: "accepted",
     surface: "workspace_artifact", expectedCount: 3, purpose: "documents",
     artifactBindings: files.map((f, index) => ({ ...f, targetId: "file." + (index+1) })),
-    claims: [{ assessmentId: "review", artifacts: files }],
+    claims: [{ stepId: plan.steps[0]!.id, assessmentId: "review", artifacts: files }],
   } } } as unknown as typeof state;
   const output = finalPlanOutput(plan, updated);
   assert.equal(output.split("](a.docx)").length, 2);
