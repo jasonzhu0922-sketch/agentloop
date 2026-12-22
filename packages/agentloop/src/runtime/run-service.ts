@@ -72,12 +72,6 @@ import { resolveCapabilityRequirements, unavailableCapabilityOutput } from "../p
 import type { AssessmentProfileId, ConversationStepContext, ConversationFailedBoundary, ConversationReusableArtifact, ConversationSourceFact, ConversationSourceReference, ConversationSourceSummary, ConversationTurnResolution, ConversationWorkingSet, ExecutionPlan, FailedBoundary, PlanningWorkspaceFacts, PlanProposal, PlanStep, PlanningDriver, PlanningToolSummary, PlanningExtensionContext, SelectedSkillRole, RoundResultCard, SkillComplianceAssessment, StepAssessor, StepEvidence, TaskSpec, ToolEvidence } from "../planning/contracts.ts";
 import { selectedTurnResults, mergeRuntimeResultBindings, parseRuntimeResult, parseRuntimeResultRef, runtimeResultBindingsForConversationTurn } from "./runtime-result.ts";
 import { ContextCompactionStore } from "./context-compaction-store.ts";
-import type {
-  PlanAdmissionObservation,
-  PlanningExtension,
-  PlanningExtensionInput,
-  RuntimeOutcomeObservation,
-} from "../planning/extensions.ts";
 import { compilePlanDraft } from "../planning/plan-compiler.ts";
 import { freezeWorkPolicy, type WorkPolicy } from "./work-policy.ts";
 import { DEFAULT_MAX_PLANNING_TURNS } from "../planning/planner.ts";
@@ -563,7 +557,6 @@ export class RunService {
   private readonly activeRunControllers = new Map<string, AbortController>();
   /** Provider waits can stop for Steer without cancelling dispatched Tool effects. */
   private readonly executionModelControllers = new Map<string, Set<AbortController>>();
-  private readonly planningExtensions: readonly PlanningExtension[];
   private readonly domainContextMode: DomainContextMode;
   private readonly domainContextProvider?: DomainContextProvider;
   private readonly stepExecutionStrategy?: StepExecutionStrategy;
@@ -643,7 +636,6 @@ export class RunService {
     eventBatching?: RunEventBatchOptions;
     /** Independent, best-effort Runtime performance diagnostics. Never persisted as Run events. */
     performanceDiagnostics?: RuntimePerformanceDiagnostics;
-    planningExtensions?: readonly PlanningExtension[];
     /** Opt-in for newly created Runs; the selected mode is persisted on CanonicalRunState. */
     domainContextMode?: DomainContextMode;
     /** Host-owned domain projection provider. Required when focused mode is enabled. */
@@ -678,6 +670,7 @@ export class RunService {
     this.runtimeCapabilitySnapshotProvider = options.runtimeCapabilitySnapshotProvider;
     this.timeZone = options.timeZone;
     this.clock = options.clock ?? Date.now;
+    if (Object.hasOwn(options, "planningExtensions")) throw new TypeError("RunService planningExtensions has been removed");
     this.workPolicy = freezeWorkPolicy(options.decisions?.workPolicy);
     this.decisions = bindResolver(options.decisions, this.workPolicy);
     this.plannerModule = bindPlanner(options.decisions.planner, this.workPolicy);
@@ -893,7 +886,6 @@ export class RunService {
       if (!this.eventJournal) this.logRunEvent(event.runId, event.seq, { type: event.type, data: event.data }, event.createdAt);
     };
     this.recovery = new RecoveryRepository(options.database, recoveryEventLogSink);
-    this.planningExtensions = options.planningExtensions ?? [];
     this.domainContextMode = options.domainContextMode ?? "off";
     this.domainContextProvider = options.domainContextProvider;
     if (this.domainContextMode === "focused" && this.domainContextProvider === undefined) {
@@ -3298,7 +3290,6 @@ export class RunService {
         ...(resumePlanning?.context.targetScopeIds === undefined ? {} : { targetScopeIds: resumePlanning.context.targetScopeIds }),
         ...(resumePlanning?.context.priorRoundResult === undefined ? {} : { priorRoundResult: resumePlanning.context.priorRoundResult }),
       };
-      let hasExtensionFacts = false;
       const unavailableSources = unavailableCapabilitySources(runtimeCapabilitySnapshots);
       const priorPlanningEvents = resumeEvents ?? [];
       const initialPlanning = new InitialPlanning(planner, priorPlanningEvents,
@@ -3333,12 +3324,6 @@ export class RunService {
         const selected = planningSelection(planningTask);
         const current = { ...selected, workspaceFacts: await planningWorkspaceFacts(
           runWorkspaceRoot, selected.visibleDirectories ?? [], conversationId, selected.sources) };
-        const { contexts } = await this.resolvePlanningExtensions({
-          task: current, actorUserId, responseOnly, emit,
-          ...(modelKey === undefined ? {} : { modelKey }),
-          ...(conversationId === undefined ? {} : { conversationId }),
-        });
-        hasExtensionFacts = contexts.length > 0;
         const unchanged = !canonicalState.intent.amendments?.length && !current.priorRoundResult;
         initialTask = await this.preparePlanningTask({
           ...current,
@@ -3348,7 +3333,7 @@ export class RunService {
           planningExtensionContexts: [
             ...(unavailableSources.length ? [{ schema: "agentloop.planningExtensionContext/v1" as const,
               extensionName: "runtime-capabilities", kind: "capability_availability", content: { unavailableSources } }] : []),
-            ...contexts],
+          ],
         });
         return initialPlanning.propose(initialTask, runController.signal, emit);
       };
@@ -3417,13 +3402,6 @@ export class RunService {
           try {
             plan = await admitProposedPlan(proposal);
           } catch (error) {
-            await this.notifyPlanningExtensionsAfterAdmission({
-              runId,
-              proposal,
-              admitted: false,
-              errorCode: error instanceof AppError ? error.code : "PLAN_NOT_ADMITTED",
-              errorMessage: error instanceof Error ? error.message : "Plan was not admitted",
-            }, emit);
             if (!(error instanceof AppError) || !["PLAN_NOT_ADMITTED", "PLANNING_ERROR"].includes(error.code)) throw error;
             await this.checkDecisionAccess(runId, initialTask.availableSkills);
             proposal = bindRequiredSkillCompanions(await initialPlanning.reject(initialTask, proposal, error, runController.signal, emit), privateSkills);
@@ -3459,12 +3437,6 @@ export class RunService {
       }
       planId = plan.id;
       actionScope.planId = plan.id;
-      await this.notifyPlanningExtensionsAfterAdmission({
-        runId,
-        proposal,
-        admitted: true,
-        planId: plan.id,
-      }, emit);
       await emit({
         type: "plan.admitted",
         data: { planId: plan.id, version: plan.version, goal: plan.goal, steps: plan.steps, ...(plan.admission ? { admission: plan.admission } : {}) },
@@ -3490,7 +3462,7 @@ export class RunService {
       // The candidate is still uncommitted. Only unchanged current work can consume it.
       const firstStep = plan.steps.length === 1 ? plan.steps[0] : undefined;
       const firstCandidate = responseOnly && opening?.candidate && isGoalExecutionProposal(proposal)
-        && !hasExtensionFacts && firstStep && !firstStep.skillIds.length
+        && firstStep && !firstStep.skillIds.length
         && !firstStep.executionBinding.artifactTargets?.length && !canonicalState.intent.amendments?.length
         ? opening.candidate : undefined;
       let pendingCandidate = firstCandidate;
@@ -3556,12 +3528,6 @@ export class RunService {
         }
       }
       const stoppedRun = await this.runs.get(runId);
-      if (stoppedRun?.status === "cancelled" && appError.code === "CANCELLED" && appError.details?.inputMessageId) {
-        await this.notifyPlanningExtensionsAfterOutcome({
-          runId, status: "cancelled", reasonCode: stoppedRun.error_code ?? appError.code,
-          ...(planId === undefined ? {} : { planId }),
-        }, emit);
-      }
       if (stoppedRun?.status === "running") {
         if (planId === undefined && appError.code === "HUMAN_LOOP_REQUIRED" && appError.details?.planningInput === true) {
           const requirement = appError.details.requirement as HumanLoopRequirement;
@@ -3625,12 +3591,6 @@ export class RunService {
         if ((await this.runs.get(runId))?.status !== "running") return this.get(actorUserId, runId);
         await this.terminal.commitStopped({ runId, planId, status, reasonCode: appError.code, output,
           diagnostics: { message: appError.message, details: appError.details } });
-        await this.notifyPlanningExtensionsAfterOutcome({
-          runId,
-          status,
-          ...(planId === undefined ? {} : { planId }),
-          reasonCode: appError.code,
-        }, emit);
       }
       throw new AppError(appError.code, appError.message, appError.status, {
         ...(appError.details ?? {}),
@@ -3659,7 +3619,6 @@ export class RunService {
             { incompleteStepIds: progress.incompleteStepIds });
         }
         const reasonCode = await this.terminal.commitCompleted(runId, plan.id, output);
-        await this.notifyPlanningExtensionsAfterOutcome({ runId, status: "completed", planId: plan.id, output, reasonCode }, emit);
         return { plan, output, reasonCode, nextRound: false };
       } catch (error) {
         if (!(error instanceof AppError) || error.code !== "STEER_PENDING") throw error;
@@ -3865,101 +3824,6 @@ export class RunService {
     return { ...task, planningExtensionContexts: [...(task.planningExtensionContexts ?? []),
       { schema: knowledge.schema, extensionName: knowledge.extensionName, kind: knowledge.kind,
         content: structuredClone(knowledge.content), advisory: true }] };
-  }
-
-  private async resolvePlanningExtensions(input: {
-    task: TaskSpec;
-    actorUserId: string;
-    responseOnly: boolean;
-    modelKey?: string;
-    conversationId?: string;
-    emit: (event: RuntimeEvent) => Promise<void>;
-  }): Promise<{
-    contexts: PlanningExtensionContext[];
-  }> {
-    if (this.planningExtensions.length === 0) return { contexts: [] };
-    const contexts: PlanningExtensionContext[] = [];
-    for (const extension of this.planningExtensions) {
-      try {
-        const extensionInput: PlanningExtensionInput = {
-          actorUserId: input.actorUserId,
-          canonicalState: input.task.canonicalState,
-          responseOnly: input.responseOnly,
-          ...(input.modelKey === undefined ? {} : { modelKey: input.modelKey }),
-          ...(input.conversationId === undefined ? {} : { conversationId: input.conversationId }),
-          availableSkills: input.task.availableSkills,
-          selectedSkillRoles: input.task.selectedSkillRoles ?? [],
-          availableToolNames: input.task.availableToolNames,
-          availableTools: input.task.availableTools ?? [],
-          ...(input.task.workspaceFacts === undefined ? {} : { workspaceFacts: input.task.workspaceFacts }),
-          visibleDirectories: input.task.visibleDirectories ?? [],
-          sources: input.task.sources ?? [],
-          ...(input.task.conversationWorkingSet === undefined ? {} : { conversationWorkingSet: input.task.conversationWorkingSet }),
-        };
-        const decision = await extension.beforePlanning(structuredClone(extensionInput));
-        await input.emit({
-          type: "planning.extension.decision",
-          data: {
-            extensionName: extension.name,
-            kind: decision.kind,
-            ...(decision.kind === "planner_context" ? planningExtensionContextTelemetry(decision.context) : {}),
-          },
-        });
-        if (decision.kind === "planner_context") contexts.push(structuredClone(decision.context));
-        else if (decision.kind !== "none") throw new TypeError("Unsupported planning contribution");
-      } catch (error) {
-        await input.emit({
-          type: "planning.extension.failed",
-          data: {
-            extensionName: extension.name,
-            message: error instanceof Error ? error.message : "Planning extension failed",
-          },
-        });
-      }
-    }
-    return { contexts };
-  }
-
-  private async notifyPlanningExtensionsAfterAdmission(
-    observation: PlanAdmissionObservation,
-    emit: (event: RuntimeEvent) => Promise<void>,
-  ): Promise<void> {
-    for (const extension of this.planningExtensions) {
-      if (extension.afterPlanAdmission === undefined) continue;
-      try {
-        await extension.afterPlanAdmission(structuredClone(observation));
-      } catch (error) {
-        await emit({
-          type: "planning.extension.feedback_failed",
-          data: {
-            extensionName: extension.name,
-            phase: "afterPlanAdmission",
-            message: error instanceof Error ? error.message : "Planning extension feedback failed",
-          },
-        });
-      }
-    }
-  }
-
-  private async notifyPlanningExtensionsAfterOutcome(
-    observation: RuntimeOutcomeObservation,
-    emit: (event: RuntimeEvent) => Promise<void>,
-  ): Promise<void> {
-    for (const extension of this.planningExtensions) {
-      if (extension.afterOutcome === undefined) continue;
-      try {
-        await extension.afterOutcome(structuredClone(observation));
-      } catch (error) {
-        await emit({
-          type: "planning.extension.feedback_failed",
-          data: {
-            extensionName: extension.name,
-            phase: "afterOutcome",
-            message: error instanceof Error ? error.message : "Planning extension feedback failed",
-          },
-        });
-      }
-    }
   }
 
   private async drainPausedInputs(actorUserId: string, runId: string): Promise<void> {
@@ -7279,7 +7143,6 @@ const TERMINAL_EVENT_TYPES = new Set([
   "run.failed",
   "run.cancelled",
   "planning.started",
-  "planning.extension.decision",
   "planning.skills.candidates",
   "planning.turn.started",
   "planning.turn.completed",
@@ -7399,14 +7262,6 @@ function terminalEventDetails(type: string, data: Readonly<Record<string, unknow
     addNumber(details, "availableTools", data.availableToolCount);
     addNumber(details, "availableCapabilities", data.availableCapabilityCount);
     addNumber(details, "baseOperations", data.baseOperationCount);
-  }
-  if (type === "planning.extension.decision") {
-    addString(details, "extension", data.extensionName);
-    addString(details, "kind", data.kind);
-    addString(details, "contextKind", data.contextKind);
-    addString(details, "templateId", data.templateId);
-    addNumber(details, "score", data.score);
-    addNumber(details, "steps", data.stepCount);
   }
   if (type === "planning.skills.candidates") {
     addNumber(details, "skills", data.candidateCount);
@@ -7626,17 +7481,6 @@ function appendModelRequestDetails(details: string[], data: Readonly<Record<stri
   addNumber(details, "requestProviderMessages", request.providerMessageCount);
   addNumber(details, "requestProviderItems", request.providerInputItemCount);
   addBoolean(details, "requestSentinel", request.insertedEmptyInputSentinel);
-}
-
-function planningExtensionContextTelemetry(
-  context: PlanningExtensionContext,
-): Record<string, unknown> {
-  const content = asRecord(context.content);
-  return {
-    contextKind: context.kind,
-    ...(content?.templateId === undefined ? {} : { templateId: content.templateId }),
-    ...(content?.score === undefined ? {} : { score: content.score }),
-  };
 }
 
 function addString(details: string[], label: string, value: unknown): void {

@@ -140,12 +140,9 @@ for (const source of ["button", "steer", "failed commit", "failed event"] as con
 for (const resumed of [false, true]) test(`Steer during a tool batch preserves the in-flight receipt and stops the remaining work (resumed=${resumed})`, { timeout: 5000 }, async () => {
   const database = new AppDatabase(":memory:");
   let executions = 0, turns = 0;
-  const observed: string[] = [];
   try {
     const runs: RunService = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
       database, skills: new SkillService(database), compiledPlan: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
-      planningExtensions: [{ name: "observer", beforePlanning: async () => ({ kind: "none" }),
-        afterOutcome: async outcome => { observed.push(outcome.status); } }],
       tools: [{ name: "lookup", description: "Look up one record", inputSchema: { type: "object" },
         executionMode: "exclusive", replaySafe: true, parse: value => value, execute: async context => {
           executions++;
@@ -174,8 +171,6 @@ for (const resumed of [false, true]) test(`Steer during a tool batch preserves t
       assert.ok(request);
       await runs.respondHumanLoop("owner", run.id, request.id, true, request.revision);
       await runs.whenRunIdle(run.id);
-    } else {
-      assert.deepEqual(observed, ["cancelled"]);
     }
     assert.equal((await runs.get("owner", run.id)).status, "cancelled");
     assert.equal(executions, 1);

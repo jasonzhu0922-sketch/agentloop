@@ -1,5 +1,7 @@
 # Plan Template 操作手册
 
+> 状态：PlanTemplate 模块及规划生命周期插件入口已移除。本文仅保留历史设计与操作记录，其中的开关、CLI 和包路径不再可用。见[移除记录](plan-template-removal.md)。
+
 这份文档只放常用运维命令：
 
 - 查看最新 10 条 `observed`

@@ -84,7 +84,7 @@ Host 装配浏览器验证器时探测实际 Chromium 启动路径。
 
 新 Run 默认使用 `model`：模型只按用户要求评估候选结果集，不执行过程审查或 Skill QA。显式设置 `AGENTLOOP_STEP_ASSESSMENT_MODE=auto_approve` 才会跳过模型语义评估；Runtime 的产物、证据、交付绑定和 evaluation contract 校验仍会执行。模式会持久化在 Canonical Run State；缺少该字段的历史 Run 继续走模型评估。
 
-管理端 **运行设置**（`/admin/evaluation`）统一配置“答案评估”和“前缀缓存”，保存到 Router 的 SQL 管理库并记录审计。评估方式包括自动批准/模型评估，前缀布局包括兼容布局/稳定指令前缀/长历史前缀。保存后需重启 Runtime Host 才用于新任务；页面按有效心跳显示每个实例的实际配置，未上报、离线及待重启的实例不会显示为已生效。不会自动重启或切换正在运行的任务。
+管理端 **运行设置**（`/admin/evaluation`）配置答案评估方式；前缀缓存由 Runtime 统一使用最新的长历史与工作契约布局（`history-prefix-v2`），不再提供布局下拉或接受保存请求中的 `promptLayout`。旧保存值在 Router 启动时一次性迁移并记录审计。相同设置重复保存不增加配置修订号。实际策略变化后需重启 Runtime Host 才用于新任务；页面按有效心跳中的实际策略判断是否生效，同时保留宿主真实上报的修订号。未上报、离线的实例不会显示为已生效，不自动中断正在运行的任务。
 
 首次保存前继续沿用 Host 环境变量与旧模型配置，不自动调整默认策略；首次保存后中央 Runtime 配置优先于环境变量及旧模型布局（包括显式 `legacy`）。模型编辑页不能单独修改布局，旧字段保留读取兼容且不删除。非兼容布局与 `user-envelope` 冲突时拒绝保存；Host 对独立模型配置也在启动/刷新时检查。旧 Router 不支持此接口时，更新后的 Host 记录明确提示并继续原部署策略；授权失败、无效响应和网络错误不会静默降级。前缀布局只是复用条件，不保证供应商实际缓存命中。
 
@@ -193,24 +193,6 @@ SQLite 事务、PostgreSQL advisory transaction lock 或 TiDB advisory lock 串�
 ### Step execution policy
 
 每个 Runtime Host 在启动时从 `config/step-execution-strategy.json` 读取内置执行策略；默认已设为 `action-aware`。它根据当前证据和下一动作收缩可见工具，并保留必要的回执、诊断和产物引用。若需要为一组 Host 使用另一份策略文件，设置 `STEP_EXECUTION_STRATEGY_CONFIG_PATH` 并重启这些 Host；不会影响正在执行或已完成的 Run。
-
-### PlanTemplate Observe
-
-云端 Runtime Host 仅在 `.env` 中显式设置 `PLAN_TEMPLATE_ENABLED=true` 时，才在 Planner 前加载 `@zhujun/agentloop-plan-template`。未设置或设为 `false` 时，Host 不加载插件、不创建模板库，也不记录 Observe 数据。启用后当前仍强制处于 Observe 模式：每次 Run 只记录 task fingerprint、PlanAdmission 和 Outcome，不向 Planner 注入 context，也不会生成模板 Plan。Router 不加载或匹配模板；它仍只依据 Host profile、能力和容量分配 Run。Local Runtime Agent 也不加载该插件。
-
-默认配置为 `config/plan-template.observe.json`，本地单机开发写入 `data/local/agentloop-plan-template.db`。多 Host 的生产部署必须让所有 Cloud Host 使用同一份、只允许 Observe 的 PostgreSQL/TiDB 配置文件，并通过 `PLAN_TEMPLATE_CONFIG_PATH` 指向它；不要在 RWX/NFS 上共享 SQLite。例如 TiDB 配置可使用 Runtime database 中由插件拥有的独立表：
-
-```json
-{
-  "storage": {
-    "type": "tidb",
-    "connectionString": "mysql://user:password@tidb:4000/agentloop_runtime",
-    "migrateOnStart": true
-  }
-}
-```
-
-Host 会强制覆盖 `enabled=true`、`observeEnabled=true`、`mode=observe` 和 `allowDirectUse=false`。因此 `PLAN_TEMPLATE_ENABLED=true` 只能开启 Observe，配置文件不能提前开启 `planner_context` 或 `direct_use`；后续放量必须改变 Host 装配策略并经过独立验证。
 
 ```json
 {

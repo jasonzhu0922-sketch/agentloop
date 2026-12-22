@@ -7,7 +7,6 @@ import { contextValueSource } from "./context-presentation.ts";
 import { projectUserAuthorityForPrompt } from "./user-authority.ts";
 import type { ConversationWorkingSet, ExecutionPlan, EvidenceKind, StepEvidence } from "../planning/contracts.ts";
 import { stepHasSourceKind, stepResolvedToolNames } from "../planning/step-execution-binding.ts";
-import { formatAvailableSkills } from "../skills/skill-context.ts";
 import type { PrivateSkill } from "../skills/skill-service.ts";
 import { skillExecutionRootEnvName } from "../tools/skill-loader.ts";
 import type { DynamicPromptProfile, TaskProfile } from "./dynamic-prompt.ts";
@@ -199,7 +198,7 @@ export function buildStepRuntimeContextSnapshot(input: {
   } } satisfies Parameters<typeof assembleStageContext>[0];
   const stageInputs = assembleStageContext(stageInput);
   const selected = stageInputs.view;
-  const suffix = [formatDynamicPromptContext(input.taskProfile, input.systemProfileGuidanceProvided === true), formatAvailableSkills(input.skills)].filter(Boolean).join("\n");
+  const suffix = formatDynamicPromptContext(input.taskProfile, input.systemProfileGuidanceProvided === true);
   const renderExecutionContext = (view: Readonly<Record<string, unknown>>, primaryKeys: readonly string[],
     copies: readonly import("./stage-context-sharing.ts").StageContextCopy[], root = "execution_context") => {
     const encoded: Readonly<Record<string, unknown>> = encodeSelectedContext(view, primaryKeys, [...USER_AUTHORITY_COPIES,
@@ -249,7 +248,9 @@ export function buildStepRuntimeContextSnapshot(input: {
     contextSources: stageInputs.sources, content: render(selected, stageInputs.primaryKeys, []),
     historyPrefixV2: renderWorkSplit(selected, stageInputs.primaryKeys, []) },
     { key: "runtime.execution-guidance", stability: "stable", content: EXECUTION_GUIDANCE },
-    { key: "runtime.profile", content: suffix, contextSources: [contextValueSource(
+    // Selected profile guidance contains no grants or live execution state. Rebuild it
+    // from the current typed selection; a changed profile must change the prefix.
+    { key: "runtime.profile", stability: "stable", content: suffix, contextSources: [contextValueSource(
       "execution:profile-guidance", projectTaskProfileForPrompt(input.taskProfile, input.systemProfileGuidanceProvided === true),
       { runId: input.plan.runId, planId: input.plan.id, stepId: input.step.id, phase: "execution" }),
     ] },
@@ -266,14 +267,14 @@ export function buildStepRuntimeContextSnapshot(input: {
 
 /**
  * A completed Runtime result is immutable textual input, not a native
- * document artifact.  When the admitted step has the generic write/convert/
- * accept capability set, preserve that distinction in the execution prompt:
+ * document artifact. When the admitted step has the write/convert path,
+ * preserve that distinction in the execution prompt:
  * materialize the text as Markdown first, then use the shared converter.
  *
  * This is deliberately derived from persisted Plan bindings and the admitted
  * Step binding, rather than a broad PDF/Skill heuristic.  It is absent for
  * ordinary artifact generation, native file transformations, and any step
- * that lacks the complete conversion/acceptance path.
+ * that lacks the conversion path. Runtime file checks are independent.
  */
 function boundOutcomeConversionDirective(input: {
   readonly step: ExecutionPlan["steps"][number];
@@ -284,25 +285,22 @@ function boundOutcomeConversionDirective(input: {
   readonly schema: "agentloop.boundOutcomeConversion/v1";
   readonly source: "runtime_result";
   readonly sourceMaterializationFormat: "markdown";
-  readonly requiredWorkflow: readonly ["computer_write_file", "convert_artifact", "verify_artifact_acceptance"];
+  readonly requiredWorkflow: readonly ["computer_write_file", "convert_artifact"];
   readonly instruction: string;
 } | undefined {
   const resolvedTools = new Set(stepResolvedToolNames(input.step));
-  const needsArtifactAcceptance = input.step.evidenceContract?.requiredKinds.includes("artifact_acceptance") === true;
   if (
     !input.requiresFileOutput
     || input.taskProfile.deliverySurface !== "workspace_artifact"
-    || !needsArtifactAcceptance
     || !resolvedTools.has("computer_write_file")
     || !resolvedTools.has("convert_artifact")
-    || !resolvedTools.has("verify_artifact_acceptance")
   ) return undefined;
   return {
     schema: "agentloop.boundOutcomeConversion/v1",
     source: "runtime_result",
     sourceMaterializationFormat: "markdown",
-    requiredWorkflow: ["computer_write_file", "convert_artifact", "verify_artifact_acceptance"],
-    instruction: "This step transforms a bound prior Runtime result. Read the required result content, create one non-empty reusable .md workspace artifact with computer_write_file, convert that exact artifact with convert_artifact to the requested target format, then verify the converted output with verify_artifact_acceptance. Do not bypass this conversion boundary with a custom renderer or direct target-format generator.",
+    requiredWorkflow: ["computer_write_file", "convert_artifact"],
+    instruction: "This step transforms a bound prior Runtime result. Read the required result content, create one non-empty reusable .md workspace artifact with computer_write_file, convert that exact artifact with convert_artifact to the requested target format. Do not bypass this conversion boundary with a custom renderer or direct target-format generator.",
   };
 }
 

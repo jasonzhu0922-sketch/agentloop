@@ -1,5 +1,7 @@
 # Plan Template 插件配置说明
 
+> 状态：PlanTemplate 模块及规划生命周期插件入口已移除。本文仅保留历史设计与操作记录，其中的开关、CLI 和包路径不再可用。见[移除记录](plan-template-removal.md)。
+
 日期：2026-09-02
 适用范围：`agentloop-app` 参考应用 + `@zhujun/agentloop-plan-template` 可选规划插件
 

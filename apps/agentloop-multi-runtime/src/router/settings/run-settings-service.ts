@@ -1,7 +1,7 @@
 import type { SqlConnection } from "@zhujun/agentloop";
 import { AgentRegistry } from "../../platform/registry.ts";
 import { canonicalJson, PlatformError } from "../../platform/contracts.ts";
-import { parseRunSettings, assertRunSettingsPlacement, type RuntimeRunSettings, type RunSettingsSnapshot } from "../../shared/run-settings-contracts.ts";
+import { PLATFORM_PROMPT_LAYOUT, parseRunSettings, assertRunSettingsPlacement, type RuntimeRunSettings, type RunSettingsSnapshot } from "../../shared/run-settings-contracts.ts";
 
 /** SQL policy for next-start Hosts. Saving never mutates a live RunService. */
 export class RunSettingsService {
@@ -9,33 +9,39 @@ export class RunSettingsService {
   private readonly registry: AgentRegistry;
   private readonly defaults: RuntimeRunSettings;
   constructor(database: SqlConnection, registry: AgentRegistry,
-    defaults: RuntimeRunSettings = { assessmentMode: "advisory", promptLayout: "legacy" }) {
-    this.database = database; this.registry = registry; this.defaults = parseRunSettings(defaults);
+    defaults: Pick<RuntimeRunSettings, "assessmentMode"> = { assessmentMode: "advisory" }) {
+    this.database = database; this.registry = registry; this.defaults = parseRunSettings({ ...defaults, promptLayout: PLATFORM_PROMPT_LAYOUT });
   }
-  /** Run once at Router startup. Preserve the full previous policy in the audited CAS update. */
-  async migrateReviewMode(): Promise<void> {
+  /** One-time audited migration; live Hosts retain their previously loaded policy. */
+  async migratePolicy(): Promise<void> {
     const saved = await this.registry.get<{ schema: string; revision: number; assessmentMode: string; promptLayout: string }>("runtime-run-settings", "current");
-    if (!saved || saved.schema === "agentloop.platformRunSettings/v2") return;
-    if (saved.schema !== "agentloop.platformRunSettings/v1" || !["model", "auto_approve"].includes(saved.assessmentMode))
+    if (!saved) return;
+    const mode = saved.schema === "agentloop.platformRunSettings/v1" && saved.assessmentMode === "model"
+      ? "advisory" : saved.assessmentMode;
+    if (!["agentloop.platformRunSettings/v1", "agentloop.platformRunSettings/v2"].includes(saved.schema)
+      || !["advisory", "auto_approve"].includes(mode)
+      || !["legacy", "stable-prefix-v1", "history-prefix-v1", PLATFORM_PROMPT_LAYOUT].includes(saved.promptLayout))
       throw new PlatformError("invalid_run_settings", 400);
-    await this.save({ expectedRevision: saved.revision, promptLayout: saved.promptLayout,
-      assessmentMode: saved.assessmentMode === "model" ? "advisory" : "auto_approve" }, "runtime-settings-migration");
+    if (saved.schema === "agentloop.platformRunSettings/v2" && saved.promptLayout === PLATFORM_PROMPT_LAYOUT) return;
+    await this.save({ expectedRevision: saved.revision, assessmentMode: mode }, "runtime-settings-migration");
   }
   async snapshot(): Promise<RunSettingsSnapshot> {
     return await this.registry.get<RunSettingsSnapshot>("runtime-run-settings", "current")
       ?? { schema: "agentloop.platformRunSettings/v2", revision: 0, saved: false, ...this.defaults };
   }
   async save(body: unknown, actor: string): Promise<RunSettingsSnapshot> {
-    const value = body as RuntimeRunSettings & { expectedRevision: number };
+    const value = body as Pick<RuntimeRunSettings, "assessmentMode"> & { expectedRevision: number };
     if (!value || typeof value !== "object" || Array.isArray(value)
-      || Object.keys(value).some(key => !["expectedRevision", "assessmentMode", "promptLayout"].includes(key))
+      || Object.keys(value).some(key => !["expectedRevision", "assessmentMode"].includes(key))
       || !Number.isSafeInteger(value.expectedRevision) || value.expectedRevision < 0) throw new PlatformError("invalid_run_settings", 400);
     let settings: RuntimeRunSettings;
-    try { settings = parseRunSettings(value); } catch { throw new PlatformError("invalid_run_settings", 400); }
+    try { settings = parseRunSettings({ ...value, promptLayout: PLATFORM_PROMPT_LAYOUT }); } catch { throw new PlatformError("invalid_run_settings", 400); }
     await this.database.transaction(async () => {
       if (this.database.dialect === "postgres") await this.database.prepare("SELECT pg_advisory_xact_lock(hashtext(?))").get("agentloop.platform.model-catalog");
       const current = await this.snapshot();
       if (current.revision !== value.expectedRevision) throw new PlatformError("run_settings_revision_conflict", 409);
+      if (current.saved && current.schema === "agentloop.platformRunSettings/v2"
+        && current.assessmentMode === settings.assessmentMode && current.promptLayout === settings.promptLayout) return;
       for (const catalog of await this.registry.list<{ configuration: unknown }>("model-catalog-revision")) {
         try { assertRunSettingsPlacement(settings, catalog.configuration); } catch { throw new PlatformError("run_settings_placement_conflict", 400); }
       }

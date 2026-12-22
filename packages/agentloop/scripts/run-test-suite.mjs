@@ -176,7 +176,7 @@ const suites = Object.freeze({
     "tests/provider-registry-config.test.ts",
     "tests/ai-sdk-provider-contract.test.ts",
     "tests/multi-agent.test.ts",
-    "tests/planning-extension.test.ts",
+    "tests/planning-host-knowledge.test.ts",
     "tests/plan-draft-continuity.test.ts",
     "tests/plan-draft-evidence-contract.test.ts",
     "tests/recovery-context-budget.test.ts",

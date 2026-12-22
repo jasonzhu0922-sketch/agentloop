@@ -19,7 +19,6 @@ COPY packages/agentloop/package.json ./packages/agentloop/package.json
 COPY packages/agentloop-artifact-preview/package.json ./packages/agentloop-artifact-preview/package.json
 COPY packages/agentloop-resolver-default/package.json ./packages/agentloop-resolver-default/package.json
 COPY packages/agentloop-planner-default/package.json ./packages/agentloop-planner-default/package.json
-COPY packages/agentloop-plan-template/package.json ./packages/agentloop-plan-template/package.json
 COPY packages/agentloop-skills/package.json ./packages/agentloop-skills/package.json
 COPY packages/agentloop-memory/package.json ./packages/agentloop-memory/package.json
 COPY packages/agentloop-local-runtime/package.json ./packages/agentloop-local-runtime/package.json
@@ -49,7 +48,6 @@ RUN npm run build --workspace @zhujun/agentloop \
   && npm run build --workspace @zhujun/agentloop-artifact-preview \
   && npm run build --workspace @zhujun/agentloop-resolver-default \
   && npm run build --workspace @zhujun/agentloop-planner-default \
-  && npm run build --workspace @zhujun/agentloop-plan-template \
   && npm run build --workspace @zhujun/agentloop-skills \
   && npm run build --workspace @zhujun/agentloop-memory \
   && npm run build --workspace @zhujun/agentloop-identity \
@@ -97,7 +95,7 @@ COPY --from=application /app /app
 WORKDIR /app/apps/agentloop-multi-runtime
 ENV RUNTIME_REQUIRED_COMMANDS=markitdown,pandoc,pdftoppm,pdftotext,pdfinfo,qpdf,gs,tesseract,ffmpeg,unzip,zip
 ENV RUNTIME_REQUIRED_PYTHON_MODULES=anthropic,defusedxml,imageio,lxml,mcp,numpy,openpyxl,pandas,pdf2image,pdfplumber,PIL,pymysql,pypdf,pytesseract,reportlab
-ENV RUNTIME_REQUIRED_NODE_MODULES=docx,pptxgenjs,react,react-dom,react-icons,sharp,@zhujun/agentloop-plan-template
+ENV RUNTIME_REQUIRED_NODE_MODULES=docx,pptxgenjs,react,react-dom,react-icons,sharp
 CMD ["npm", "run", "start:runtime-host"]
 
 FROM application AS web

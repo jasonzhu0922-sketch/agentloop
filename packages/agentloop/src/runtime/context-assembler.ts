@@ -1785,9 +1785,6 @@ export class ContextAssembler {
         "The summary never substitutes for exact Skill instructions. Use the exact current bodies in active_skill_instructions; when no current body is present, load the Skill before applying it. Historical load messages do not select a Skill.",
         "</skill_disclosure_rule>",
       ]),
-      ...(this.decisionContextProtocol === undefined ? [] : [
-        '<runtime_decision_context_protocol source="server">', this.decisionContextProtocol, '</runtime_decision_context_protocol>',
-      ]),
       ...(combineFrame || this.runtimeStepFrame === undefined ? [] : [
         "<loop_step_frame source=\"server\">",
         this.runtimeStepFrame,
@@ -1875,6 +1872,11 @@ export class ContextAssembler {
         ? replacement.promptSections.sections[0]! : section);
       blocks[0] = { key: "runtime.base", content: sections.map(section => section.content).join("\n"), sections };
     }
+    if (this.decisionContextProtocol !== undefined) blocks.push({
+      key: "runtime.decision-context-protocol", stability: "stable",
+      content: ['<runtime_decision_context_protocol source="server">', this.decisionContextProtocol,
+        '</runtime_decision_context_protocol>'].join("\n"),
+    });
     if (hasFixedDecisionGuidance) blocks.push({
       key: "runtime.current-decision-guidance", stability: "stable", content: CURRENT_DECISION_VIEW_INSTRUCTION,
     });

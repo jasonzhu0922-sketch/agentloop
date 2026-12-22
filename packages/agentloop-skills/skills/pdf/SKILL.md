@@ -42,14 +42,14 @@ Preferred workflow:
   smoke test on API exploration before switching to ReportLab.
 - Keep smoke-test files separate from the final deliverable. A test PDF does not
   satisfy the task unless it is the requested report content and output path.
-- After writing the final `.pdf`, run `verify_artifact_acceptance` with
-  `artifactKind` or `profileId` set to `pdf`. Also check page count and
-  extractable text with `pypdf`, `pdfplumber`, or `pdftotext`.
+- After writing the final `.pdf`, check page count and extractable text with
+  `pypdf`, `pdfplumber`, or `pdftotext`. Inspect the rendered pages when layout
+  quality is part of the task.
 
 For "beautiful", "polished", or "professional" PDF reports, create visible
 structure in the final file: cover page, concise summary, section headings,
 tables styled with consistent colors, headers/footers or page numbers, and
-readable margins. Do not let visual refinement replace the acceptance evidence.
+readable margins. Keep content and rendering checks grounded in the final PDF.
 
 ## Bundled Font Contract
 

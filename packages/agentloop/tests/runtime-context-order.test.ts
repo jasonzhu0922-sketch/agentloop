@@ -10,6 +10,9 @@ import { encodeOpenAICompatiblePrompt } from "../src/runtime/prompt-protocol.ts"
 import { legacyModelInvocation, renderPromptBlocks } from "../src/runtime/prompt-sections.ts";
 import { DECISION_WORKING_SET_INSTRUCTION } from "../src/runtime/decision-working-set.ts";
 import { createHash } from "node:crypto";
+import { decisionContextToolDefinitions } from "../src/runtime/decision-context-transport.ts";
+import type { TaskProfile } from "../src/runtime/dynamic-prompt.ts";
+import type { PrivateSkill } from "../src/skills/skill-service.ts";
 import type { ExecutionPlan, PlanStep } from "../src/planning/contracts.ts";
 import type { ModelInvocation, ModelResponse } from "../src/runtime/contracts.ts";
 
@@ -76,7 +79,7 @@ test(`${Model.name} ${layout}: snapshot changes preserve the entire exact Runtim
   }
 });
 
-function workContext(authority: string, objective = "EXACT_WORK_CONTRACT") {
+function workContext(authority: string, objective = "EXACT_WORK_CONTRACT", profile?: TaskProfile, skills: PrivateSkill[] = []) {
   const criterion = { id: "fixture", source: "task" as const, description: "Current exact acceptance criterion", blocking: true };
   const input: Omit<PlanStep, "executionBinding"> = { id: "work", kind: "leaf", position: 0,
     objective: (objective + " ").repeat(300), dependencies: [], role: "produce", refinementState: "not_refinable",
@@ -88,8 +91,8 @@ function workContext(authority: string, objective = "EXACT_WORK_CONTRACT") {
   } } };
   const plan: ExecutionPlan = { id: "plan", runId: base.runId, canonicalStateRef: { stateId: "state", runId: base.runId, intentId: "intent", revision: 1 }, version: 1, goal: input.objective, selectedSkillIds: [],
     status: "running", steps: [step], createdAt: 1, updatedAt: 1 };
-  return buildStepRuntimeContextSnapshot({ step, plan, skills: [], workspaceRoot: "/workspace",
-    taskProfile: buildTaskProfile({ phase: "execution", intent: "execute" }), operationProfile: { id: "general" },
+  return buildStepRuntimeContextSnapshot({ step, plan, skills, workspaceRoot: "/workspace",
+    taskProfile: profile ?? buildTaskProfile({ phase: "execution", intent: "execute" }), operationProfile: { id: "general" },
     requiresFileOutput: false, contractEncoding: "references", userAuthority: { schema: "agentloop.userAuthority/v1", instruction: "Apply the current authority",
       originalUserInput: "Complete the current work", currentUserInput: authority, amendments: [], humanLoopAnswers: [], decisionLedger: [] } });
 }
@@ -230,4 +233,55 @@ test("history-prefix-v2 refuses malformed work splits at admission", () => {
   assert.equal(complete.runtimeContext!.content, runtime.content);
   assert.equal(complete.runtimeContext!.promptSections, undefined);
   assert.match(complete.runtimeContext!.content, /WORK_A/);
+});
+
+
+for (const Model of [OpenAICompatibleModel, ResponsesModel]) for (const layout of ["history-prefix-v1", "history-prefix-v2"] as const)
+test(`${Model.name} ${layout}: current profile and optional protocol precede history without retaining revoked instructions`, async t => {
+  const bodies: any[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+    bodies.push(JSON.parse(String(init.body)));
+    return Response.json(Model === ResponsesModel ? { status: "completed", output_text: "OK" }
+      : { choices: [{ finish_reason: "stop", message: { content: "OK" } }] });
+  });
+  const model = new Model({ ...settings, promptLayout: layout });
+  const skill: PrivateSkill = { id: "bound", name: "bound", description: "DISCOVERY_CATALOG_ONLY", version: 1,
+    sourceKind: "inline", contentHash: "skill-version", updatedAt: 1, ownerUserId: "owner", instructions: "CURRENT_EXACT_SKILL" };
+  for (const revision of [1, 2, 3]) {
+    const profile = buildTaskProfile({ phase: "execution", intent: "execute", operations: [{ id: "fixture",
+      executionRules: [revision === 3 ? "UPDATED_PROFILE_GUIDANCE" : "FIXED_PROFILE_GUIDANCE"], successEvidence: ["EXACT_EVIDENCE_REQUIRED"] }] });
+    const runtime = workContext(`CURRENT_AUTHORITY_${revision}`, "CURRENT_WORK", profile, revision === 3 ? [] : [skill]);
+    const assembler = new ContextAssembler({ runId: base.runId, model, systemPrompt: base.systemPrompt,
+      systemPromptSections: base.systemPromptSections, runtimeContext: runtime,
+      currentSkillInstructions: () => revision === 3 ? [] : [{ name: skill.name, body: skill.instructions,
+        bodySha256: skill.contentHash, sourceToolCallId: "bound-load", activation: {
+          skillId: skill.id, contentHash: skill.contentHash, actorUserId: "owner", runId: base.runId } }],
+      policy: { executionHistoryProjection: "current" } });
+    assembler.setDecisionContextProtocol(revision === 3 ? undefined : decisionContextToolDefinitions(tools).protocol);
+    assembler.setRuntimeDirective(`CURRENT_DIRECTIVE_${revision}`);
+    const messages = revision === 1 ? base.messages : [...base.messages,
+      { role: "assistant" as const, content: "EXACT_COMMITTED_RECEIPT" }];
+    const selectedTools = revision === 3 ? [] : tools;
+    const context = await assembler.assemble(messages, selectedTools);
+    const invocation = { ...base, tools: selectedTools, messages: context.messages, runtimeContext: context.runtimeContext };
+    assert.equal(context.estimatedInputTokens, model.estimateInputTokens(invocation));
+    assert.doesNotMatch(context.runtimeContext.content, /available_skills|DISCOVERY_CATALOG_ONLY/);
+    const response = await model.complete(invocation);
+    assert.equal((response.promptDiagnostics!.attempts[0].contextPresentation as { wireVerified: boolean }).wireVerified, true);
+  }
+  const heads = bodies.map(wire => Model === ResponsesModel ? wire.instructions : text(wire.messages[0]));
+  const items = bodies.map(wire => Model === ResponsesModel ? wire.input : wire.messages);
+  const tails = items.map(list => envelope(text(list.at(-1))).content);
+  assert.equal(heads[0], heads[1], "changing state and appending evidence must preserve fixed guidance");
+  assert.equal(heads[1].split("FIXED_PROFILE_GUIDANCE").length - 1, 1);
+  assert.equal(heads[1].split("runtime_decision_context_protocol source=").length - 1, 1);
+  assert.match(heads[1], /CURRENT_EXACT_SKILL/);
+  assert.doesNotMatch(heads[1], /CURRENT_AUTHORITY_|CURRENT_DIRECTIVE_/);
+  assert.doesNotMatch(tails[1], /FIXED_PROFILE_GUIDANCE|runtime_decision_context_protocol|available_skills/);
+  assert.match(tails[1], /CURRENT_AUTHORITY_2|CURRENT_DIRECTIVE_2/);
+  assert.match(JSON.stringify(items[1].slice(0, -1)), /EXACT_COMMITTED_RECEIPT/);
+  assert.match(heads[2], /UPDATED_PROFILE_GUIDANCE/);
+  assert.doesNotMatch(heads[2], /FIXED_PROFILE_GUIDANCE|runtime_decision_context_protocol|CURRENT_EXACT_SKILL/);
+  assert.equal(bodies[2].tools?.length ?? 0, 0);
+  assert.ok(items.every(list => ["system", "developer"].includes(list.at(-1).role)));
 });

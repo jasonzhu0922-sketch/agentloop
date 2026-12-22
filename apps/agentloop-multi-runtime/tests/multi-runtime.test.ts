@@ -10,7 +10,6 @@ import { FileAttachmentBroker } from "../src/router/attachments/attachment-broke
 import { SharedFilesystemAttachmentBroker } from "../src/router/attachments/shared-filesystem-attachment-broker.ts";
 import { MultiRuntimeRouter, RuntimeCapacityError } from "../src/router/service/in-memory-router.ts";
 import { RuntimeHostService } from "../src/runtime-host/service/runtime-host-service.ts";
-import { loadOptionalPlanTemplateObserver, planTemplateEnabled } from "../src/runtime-host/plan-template-observer.ts";
 import {
   assertRequiredRuntimeCommands,
   assertRequiredRuntimeNodeModules,
@@ -152,52 +151,6 @@ test("shared state configuration switches between SQLite, PostgreSQL, and role-s
   );
 });
 
-test("cloud Runtime Host enables PlanTemplate only through its deployment switch", async () => {
-  const root = await mkdtemp(join(tmpdir(), "agentloop-plan-template-observe-"));
-  const configPath = join(root, "plan-template.json");
-  await writeFile(configPath, JSON.stringify({
-    storage: { type: "sqlite", databasePath: ":memory:", migrateOnStart: true },
-    config: { enabled: true, observeEnabled: false, mode: "direct_use", allowDirectUse: true },
-  }), "utf8");
-  assert.equal(planTemplateEnabled(undefined), false);
-  assert.equal(planTemplateEnabled("false"), false);
-  assert.equal(planTemplateEnabled("true"), true);
-  assert.throws(() => planTemplateEnabled("yes"), /PLAN_TEMPLATE_ENABLED/);
-  assert.equal(await loadOptionalPlanTemplateObserver({
-    appRoot: root,
-    configPath: join(root, "missing-config.json"),
-    enabled: "false",
-  }), undefined);
-
-  const plugin = await loadOptionalPlanTemplateObserver({ appRoot: root, configPath, enabled: "true" });
-  assert.notEqual(plugin, undefined);
-  if (plugin === undefined) return;
-  try {
-    const decision = await plugin.extension().beforePlanning({
-      actorUserId: "owner",
-      canonicalState: createCanonicalRunState({
-        runId: "observe-only-run",
-        userInput: "Summarize the supplied evidence",
-        understanding: understandTask({ objective: "Summarize the supplied evidence" }),
-        now: 1,
-      }),
-      responseOnly: false,
-      availableSkills: [],
-      selectedSkillRoles: [],
-      availableToolNames: [],
-      availableTools: [],
-      visibleDirectories: [],
-      sources: [],
-    });
-    assert.deepEqual(decision, { kind: "none" });
-    const matches = await (await plugin.store()).matchesByRun("observe-only-run");
-    assert.equal(matches.length, 1);
-    assert.equal(matches[0]?.decision, "observed");
-  } finally {
-    await plugin.close();
-    await rm(root, { recursive: true, force: true });
-  }
-});
 
 test("Docker Compose shares Router SQL with native Redis Runtime history", async () => {
   const [compose, tidbExample, packageJson] = await Promise.all([
@@ -484,7 +437,7 @@ test("local launcher provisions a fixed MarkItDown contract and exposes it to Ru
     PATH: `${toolsBin}:/application/data/dev-tools:/usr/bin`,
     RUNTIME_REQUIRED_COMMANDS: "markitdown,pandoc,pdftoppm,pdftotext,pdfinfo,qpdf,gs,tesseract,ffmpeg,unzip,zip",
     RUNTIME_REQUIRED_PYTHON_MODULES: "anthropic,defusedxml,fastapi,imageio,lxml,mcp,numpy,openpyxl,pandas,pdf2image,pdfplumber,PIL,pymysql,psycopg,psycopg_pool,sqlglot,pypdf,pytesseract,reportlab,uvicorn",
-    RUNTIME_REQUIRED_NODE_MODULES: "docx,pptxgenjs,react,react-dom,react-icons,sharp,@zhujun/agentloop-plan-template",
+    RUNTIME_REQUIRED_NODE_MODULES: "docx,pptxgenjs,react,react-dom,react-icons,sharp",
   });
   assert.equal(localRuntimeHostEnvironment({ PATH: "/usr/bin", RUNTIME_REQUIRED_COMMANDS: "markitdown,soffice" }, toolsBin).RUNTIME_REQUIRED_COMMANDS, "markitdown,soffice");
   assert.deepEqual(requiredLocalRuntimePythonModules(), [
@@ -1030,17 +983,13 @@ test("Web uses the shared format-aware preview component instead of text-only ar
   assert.match(dockerfile, /FROM runtime-host AS local-runtime/);
 });
 
-test("Runtime Host images build and verify the Plan Template workspace they import at startup", async () => {
-  const [runtimeHost, dockerfile, overlay] = await Promise.all([
-    readFile(new URL("../src/runtime-host/plan-template-observer.ts", import.meta.url), "utf8"),
-    readFile(new URL("../Dockerfile", import.meta.url), "utf8"),
-    readFile(new URL("../Dockerfile.runtime-host-overlay", import.meta.url), "utf8"),
-  ]);
-  assert.match(runtimeHost, /from "@zhujun\/agentloop-plan-template"/);
-  assert.match(dockerfile, /npm run build --workspace @zhujun\/agentloop-plan-template/);
-  assert.match(dockerfile, /RUNTIME_REQUIRED_NODE_MODULES=.*@zhujun\/agentloop-plan-template/);
-  assert.match(overlay, /COPY packages\/agentloop-plan-template \.\/packages\/agentloop-plan-template/);
-  assert.match(overlay, /npm run build --workspace @zhujun\/agentloop-plan-template/);
+test("Runtime Host deployment has no template dependency or observer entrypoint", async () => {
+  const files = ["../src/runtime-host/main.ts", "../Dockerfile", "../Dockerfile.runtime-host-overlay", "../package.json",
+    "../scripts/local-runtime-tools.mjs", "../../agentloop-desktop/scripts/local-runtime-tools.mjs"];
+  for (const file of files) {
+    const content = await readFile(new URL(file, import.meta.url), "utf8");
+    assert.doesNotMatch(content, /agentloop-plan-template|PLAN_TEMPLATE_|planTemplateObserver/);
+  }
 });
 
 test("Web follows Desktop process folding and attaches compact artifacts to terminal replies", async () => {

@@ -152,7 +152,7 @@ export interface PlanningMemoryProjection extends MemoryProjectionBase {
   readonly planningPriors: readonly {
     readonly schema: "agentloop.planningPrior/v1";
     readonly id: string;
-    readonly source: "plan_template" | "experience_procedure" | "experience_episode";
+    readonly source: "experience_procedure" | "experience_episode";
     readonly applicability: string;
     readonly strategy: string;
     readonly suggestedSteps: readonly Readonly<Record<string, unknown>>[];

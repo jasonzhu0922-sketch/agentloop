@@ -7,95 +7,45 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { PlanningDriver, TaskSpec } from "../src/planning/contracts.ts";
-import type { PlanningExtension } from "../src/planning/extensions.ts";
 import type { ModelAdapter, ModelInvocation, ModelResponse } from "../src/runtime/contracts.ts";
 import { RunService } from "../src/runtime/run-service.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
 import { AppDatabase } from "../src/storage/database.ts";
 import { approvingTestAssessor } from "./runtime-test-helpers.ts";
 
-test("planning extension context is passed to the normal Planner without admitting a Plan", async () => {
-  const workspace = await fs.mkdtemp(join(tmpdir(), "agentloop-planning-extension-"));
+test("host-owned planning knowledge reaches the normal Planner without lifecycle hooks", async t => {
+  const workspace = await fs.mkdtemp(join(tmpdir(), "agentloop-planning-knowledge-"));
   const database = new AppDatabase(":memory:");
-  try {
-    const planner = new ContextAssertingPlanner();
-    const extension: PlanningExtension = {
-      name: "focused-extension",
-      beforePlanning: async () => ({
-        kind: "planner_context",
-        context: {
-          schema: "agentloop.planningExtensionContext/v1",
-          extensionName: "focused-extension",
-          kind: "test_hint",
-          content: { templateId: "test-template" },
-        },
-      }),
-    };
-    const eventLines: string[] = [];
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
-      database,
-      skills: new SkillService(database),
-      workspaceRoot: workspace,
-      modelFactory: () => new StaticModel("extension context output"),
-      compiledPlan: () => planner,
-      assessorFactory: () => approvingTestAssessor(),
-      planningExtensions: [extension],
-      runEventLogSink: (line) => eventLines.push(line),
-    });
-
-    const run = await runs.execute("owner", "answer with extension context", {
-      allowDangerousTools: false,
-    });
-
-    assert.equal(run.status, "completed");
-    assert.equal(planner.seenContext, true);
-    assert.match(run.output ?? "", /extension context output/);
-    const decision = (await runs.events("owner", run.id)).find((event) => event.type === "planning.extension.decision");
-    assert.equal(decision?.data.kind, "planner_context");
-    assert.equal(decision?.data.contextKind, "test_hint");
-    assert.equal(decision?.data.templateId, "test-template");
-    assert.match(eventLines.find((line) => line.includes("planning.extension.decision")) ?? "", /kind="planner_context"/);
-    assert.match(eventLines.find((line) => line.includes("planning.extension.decision")) ?? "", /templateId="test-template"/);
-  } finally {
-    await database.close();
-    await fs.rm(workspace, { recursive: true, force: true });
-  }
+  t.after(async () => { await database.close(); await fs.rm(workspace, { recursive: true, force: true }); });
+  const planner = new ContextAssertingPlanner();
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
+    database, skills: new SkillService(database), workspaceRoot: workspace,
+    modelFactory: () => new StaticModel("Answer from current work"), compiledPlan: () => planner,
+    assessorFactory: () => approvingTestAssessor(),
+    decisionHost: { authorize: async () => {}, planningKnowledge: () => ({
+      schema: "agentloop.planningExtensionContext/v1", extensionName: "fixture-host", kind: "domain_facts",
+      content: { scope: "selected-domain" },
+    }) },
+  });
+  const run = await runs.execute("owner", "Answer using the supplied facts", { allowDangerousTools: false });
+  assert.equal(run.status, "completed");
+  assert.equal(planner.seenContext, true);
+  assert.match(run.output ?? "", /Answer from current work/);
+  assert.ok(!(await runs.events("owner", run.id)).some(event => event.type.startsWith("planning.extension.")));
 });
 
-test("planning extension errors fail open to the normal Planner", async () => {
-  const workspace = await fs.mkdtemp(join(tmpdir(), "agentloop-planning-extension-fail-open-"));
+test("retired JavaScript planning extension configuration is rejected before callbacks can run", async t => {
   const database = new AppDatabase(":memory:");
-  try {
-    const extension: PlanningExtension = {
-      name: "broken-extension",
-      beforePlanning: async () => {
-        throw new Error("boom");
-      },
-    };
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
-      database,
-      skills: new SkillService(database),
-      workspaceRoot: workspace,
-      modelFactory: () => new StaticModel("planner still ran"),
-      compiledPlan: () => new ContextAssertingPlanner(false),
-      assessorFactory: () => approvingTestAssessor(),
-      planningExtensions: [extension],
-    });
-
-    const run = await runs.execute("owner", "answer despite extension failure", {
-      allowDangerousTools: false,
-    });
-    const failedEvent = (await runs.events("owner", run.id)).find((event) => event.type === "planning.extension.failed");
-
-    assert.equal(run.status, "completed");
-    assert.equal(failedEvent?.data.extensionName, "broken-extension");
-  } finally {
-    await database.close();
-    await fs.rm(workspace, { recursive: true, force: true });
-  }
+  t.after(() => database.close());
+  let called = false;
+  assert.throws(() => new RunService({ database, skills: new SkillService(database), decisions: testDecisions,
+    modelFactory: () => new StaticModel("unused"),
+    ...({ planningExtensions: [{ name: "retired", beforePlanning: async () => { called = true; return { kind: "none" }; } }] } as any),
+  }), /planningExtensions has been removed/);
+  assert.equal(called, false);
 });
 
-test("extension observations cannot replace or mutate the Planner decision", async t => {
+test("normal planning keeps the sole Planner decision and canonical goal", async t => {
   const database = new AppDatabase(":memory:");
   t.after(() => database.close());
   const goal = "Produce the requested answer";
@@ -117,10 +67,6 @@ test("extension observations cannot replace or mutate the Planner decision", asy
         } } },
     database, skills: new SkillService(database), assessmentMode: "auto_approve",
     modelFactory: () => new StaticModel("Completed answer"),
-    planningExtensions: [{ name: "observer", async beforePlanning(input) {
-      (input.canonicalState.intent as any).userInput = "overwritten";
-      return { kind: "none" };
-    }, async afterPlanAdmission(input) { (input.proposal as any).goal = "overwritten"; } }],
   });
   const run = await runs.executeConversation("owner", goal);
   assert.equal(prepared, 1);

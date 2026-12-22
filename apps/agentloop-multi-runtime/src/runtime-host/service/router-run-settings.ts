@@ -1,5 +1,5 @@
-import { parseRunSettings, type RunSettingsSnapshot } from "../../shared/run-settings-contracts.ts";
-/** Load once per Host startup. Unknown old Router keeps the deployment policy. Other failures fail closed. */
+import { PLATFORM_PROMPT_LAYOUT, parseRunSettings, type RunSettingsSnapshot } from "../../shared/run-settings-contracts.ts";
+/** Load once per Host startup. An old Router retains the deployment assessment mode; layout remains Runtime-owned. Other failures fail closed. */
 export async function loadRouterRunSettings(options: { routerUrl: string; runtimeId: string; token: string; binding?: unknown; fetchImpl?: typeof fetch }): Promise<RunSettingsSnapshot | undefined> {
   const response = await (options.fetchImpl ?? fetch)(new URL("/v1/internal/run-settings", options.routerUrl), {
     method: "POST", redirect: "error", signal: AbortSignal.timeout(10_000),
@@ -16,10 +16,10 @@ export async function loadRouterRunSettings(options: { routerUrl: string; runtim
   return value;
 }
 
-/** A saved central value wins, including explicit legacy. An unsaved/old Router preserves deployment behavior. */
+/** Assessment follows saved policy; all new platform Hosts use the current Runtime layout. */
 export function runtimeOptionsFromSettings(settings: RunSettingsSnapshot | undefined, deployment: {
-  assessmentMode?: "auto_approve" | "advisory"; promptLayout?: "legacy" | "stable-prefix-v1" | "history-prefix-v1" | "history-prefix-v2";
+  assessmentMode?: "auto_approve" | "advisory";
 }) {
   const selected = settings?.saved ? parseRunSettings(settings) : deployment;
-  return { ...selected };
+  return { ...selected, promptLayout: PLATFORM_PROMPT_LAYOUT };
 }

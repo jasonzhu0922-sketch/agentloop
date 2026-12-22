@@ -1,5 +1,7 @@
 # Plan Template Fast Path 设计方案
 
+> 状态：PlanTemplate 模块及规划生命周期插件入口已移除。本文仅保留历史设计与操作记录，其中的开关、CLI 和包路径不再可用。见[移除记录](plan-template-removal.md)。
+
 版本：v0.1
 日期：2026-09-02
 状态：设计稿

@@ -108,6 +108,8 @@ for (const prematureCandidate of [true, false]) test(`automatic approval deliver
         execution: { kind: "capabilities", capabilityIds: ["workspace_artifact_write"] } }],
     });
     assert.notEqual(input.phase, "assessment");
+    assert.ok(!input.tools.some(tool => tool.name === "verify_artifact_acceptance"),
+      "ordinary file delivery does not expose a separate acceptance operation");
     turn++;
     if (turn === 1) return { content: "<tool_call_placeholder>", finishReason: "stop", toolCalls: [] };
     if (turn === 2) {
@@ -136,6 +138,9 @@ for (const prematureCandidate of [true, false]) test(`automatic approval deliver
   assert.equal(run.status, "completed", run.errorCode);
   assert.equal(resolverAttempts, 1);
   assert.ok(!events.some(event => event.type === "conversation.turn.resolution_rejected"));
+  assert.ok(!events.some(event => event.data.toolName === "verify_artifact_acceptance"
+    || event.type === "runtime.artifact_acceptance.scheduled"),
+    "file publication completes from producer and registration receipts without an acceptance call");
   for (const name of ["computer_write_file", "register_artifacts"]) {
     assert.equal(events.filter(event => event.type === "tool.completed" && event.data.toolName === name).length, 1);
   }

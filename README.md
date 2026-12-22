@@ -31,8 +31,6 @@ agentloop/
 ├── packages/agentloop/           Runtime 内核：planning/runtime/tools/storage
 ├── packages/agentloop-skills/    可发布的内置 Skills 包
 ├── packages/agentloop-identity/  独立账号权威与共享认证协议
-├── packages/agentloop-plan-template/
-│                                 可选的 Plan Template / fast-path 插件
 ├── apps/agentloop-multi-runtime/ 多 Runtime 参考应用：Web、Router 与云端 Runtime Host
 ├── apps/agentloop-desktop/       Desktop App：标准 Local Runtime 的独立本机宿主
 ├── apps/agentloop-account-service/ Desktop 独立云端账号服务（本机可联调）
@@ -193,7 +191,7 @@ Skill 更新、撤权、用户纠正、历史释放和压缩立即生效，允�
 - **评估与有界修复。** Assessment 对照目标、成功条件、有效 Skill 和实际证据判断；支持模型评估及宿主配置的批准策略。拒绝反馈、重复失败与无进展进入修复、恢复或明确停止，结构纠正不会自动批准业务结论。
 - **持久化与恢复。** Action、checkpoint、用户修订、HIL 和终态有独立提交边界；恢复根据已知效果和 replay policy 决定后续动作。执行状态支持 SQLite 或原生 Redis；长期历史与文件归档有独立接口，切换配置不自动迁移数据。详见[执行状态契约](docs/RUNTIME-NATIVE-RECORDS-STATUS.md)与[长期历史](docs/RUNTIME-HISTORY-STORAGE.md)。
 - **模型协议与观测。** 适配器承担 Chat Completions / Responses 编码、流式事件和 reasoning continuation，保留原生调用配对与能力声明。请求用量、阶段预算、压缩尝试、当前决策和缓存诊断可关联审查，运行事件通过持久化 SSE 向宿主投影。
-- **可选扩展。** 内置 Skills 独立发布；Plan Template 插件支持历史观察、候选模板审核和低风险 fast-path；记忆、连接器、模型和存储由宿主按需装配。账号认证、HTTP 路由和 Web UI 由应用拥有。
+- **可选扩展。** 内置 Skills 独立发布；记忆、连接器、模型和存储由宿主按需装配。账号认证、HTTP 路由和 Web UI 由应用拥有。
 
 ### 验证入口与当前边界
 
@@ -278,13 +276,11 @@ Skill 加载边界：
 
 更多 Skill 设计见 [APP-DEVELOPMENT-GUIDE.md](docs/APP-DEVELOPMENT-GUIDE.md) 和 [INTEGRATION.md](docs/INTEGRATION.md)。
 
-## Plan Template 插件
-
-`packages/agentloop-plan-template/` 是可选的独立规划扩展，由宿主显式配置和启用。离线挖掘产生候选模板，需要显式审核后才能启用；使用方式见 [插件 README](packages/agentloop-plan-template/README.md)。
-
 ## API 与集成
 
 Desktop 的本机 API 和账号边界见 [Desktop README](apps/agentloop-desktop/README.md)，Multi Runtime 的接入与部署见 [Multi Runtime README](apps/agentloop-multi-runtime/README.md)。第三方宿主可直接集成 headless 内核，参见 [内核 README](packages/agentloop/README.md) 和 [集成指南](docs/INTEGRATION.md)。
+
+PlanTemplate 及规划生命周期插件入口已移除，接口与外部宿主的迁移边界见[移除记录](docs/plan-template-removal.md)。
 
 ## 常用脚本
 
@@ -292,7 +288,6 @@ Desktop 的本机 API 和账号边界见 [Desktop README](apps/agentloop-desktop
 npm run build
 npm run build:kernel
 npm run build:skills
-npm run build:plan-template
 npm run test                         # 内核、宿主与 Multi Runtime 契约测试
 npm run test:unit
 npm run test:kernel

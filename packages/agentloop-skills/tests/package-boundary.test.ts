@@ -34,5 +34,7 @@ test("every bundled Skill keeps AgentLoop metadata in a sidecar, not SKILL.md", 
     assert.equal(declaration.schema, "agentloop.skillDeclaration/v1", child.name);
     assert.equal(declaration.identity?.name, child.name, child.name);
     assert.doesNotMatch(instructions, /^agentloop:\s*$/mu, child.name);
+    assert.doesNotMatch(instructions, /\bverify_artifact_acceptance\b/u,
+      `${child.name}: ordinary file delivery must not require a model-side Runtime file check`);
   }
 });

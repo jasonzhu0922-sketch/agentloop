@@ -52,8 +52,8 @@ handoff to later actions in the same step, enabling the existing asynchronous
 per-knowledge application review. Retrieval itself does not establish adoption,
 new support or an efficiency benefit.
 
-This package deliberately keeps the Memory boundary separate from Skills,
-Tools and PlanTemplate. It provides:
+This package deliberately keeps the Memory boundary separate from Skills and
+Tools. It provides:
 
 - append-only `MemoryRevision` records owned by `tenantId + ownerUserId`;
 - policy checks that prevent secrets and unconfirmed sensitive data from being

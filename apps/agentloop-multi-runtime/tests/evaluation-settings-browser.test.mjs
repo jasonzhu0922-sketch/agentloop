@@ -15,7 +15,7 @@ import { platformAdminRequest } from '../src/router/admin/service/platform-admin
 import { createRouterHttpServer } from '../src/router/api/router-api.ts';
 import { createWebServer } from '../web/server.mjs';
 const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const evidence = fileURLToPath(new URL('../../../docs/verification/evaluation-settings-20261206/', import.meta.url));
+const evidence = fileURLToPath(new URL('../../../verification/runtime-tail-cache-b416e67e/browser/', import.meta.url));
 async function listen(server) { server.listen(0, '127.0.0.1'); await once(server, 'listening'); return 'http://127.0.0.1:' + server.address().port; }
 async function close(server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
 test('admin evaluation page saves real SQL settings, shows pending and active states, handles stale saves and fits mobile', { skip: !existsSync(chrome) }, async () => {
@@ -39,22 +39,35 @@ test('admin evaluation page saves real SQL settings, shows pending and active st
   await page.getByRole('heading', { name: '答案评估', exact: true }).waitFor();
   assert.equal(await page.locator('#assessment-mode').inputValue(), 'advisory');
   await page.locator('#assessment-mode').selectOption('auto_approve');
-  await page.locator('#runtime-prompt-layout').selectOption('history-prefix-v1');
+  assert.equal(await page.locator('select#runtime-prompt-layout').count(), 0);
+  await page.getByText('长历史与工作契约前缀', { exact: true }).waitFor();
   await page.getByRole('button', { name: '保存运行设置', exact: true }).click();
-  await page.getByText('已保存 v1', { exact: true }).waitFor();
+  await page.getByText('已保存 · 配置修订 1', { exact: true }).waitFor();
   await page.getByText('待重启应用', { exact: true }).waitFor();
-  assert.equal((await settings.snapshot()).promptLayout, 'history-prefix-v1');
+  assert.equal((await settings.snapshot()).promptLayout, 'history-prefix-v2');
   await page.screenshot({ path: evidence + 'pending-desktop.png', fullPage: true });
   await page.reload(); await page.locator('#assessment-mode').waitFor();
   assert.equal(await page.locator('#assessment-mode').inputValue(), 'auto_approve');
-  await heartbeat({ revision: 1, assessmentMode: 'auto_approve', promptLayout: 'history-prefix-v1' });
-  await page.locator('#refresh').click(); await page.getByText('已生效 v1', { exact: true }).waitFor();
+  await heartbeat({ revision: 1, assessmentMode: 'auto_approve', promptLayout: 'history-prefix-v2' });
+  await page.locator('#refresh').click(); await page.getByText('已生效 · 配置修订 1', { exact: true }).waitFor();
+  await settings.save({ expectedRevision: 1, assessmentMode: 'auto_approve' }, 'same-policy');
+  assert.equal((await settings.snapshot()).revision, 1);
+  // A previous administrator may have saved identical values under a later revision.
+  const samePolicy = { ...await settings.snapshot(), revision: 2 };
+  await registry.put('runtime-run-settings', 'current', samePolicy);
+  await page.locator('#refresh').click();
+  await page.getByText('已保存 · 配置修订 2', { exact: true }).waitFor();
+  await page.getByText('已生效 · 配置修订 1', { exact: true }).waitFor();
+  assert.equal(await page.getByText('待重启应用', { exact: true }).count(), 0);
+  await registry.put('runtime-run-settings', 'current', { ...samePolicy, revision: 1 });
+  await page.locator('#refresh').click();
+
   await page.screenshot({ path: evidence + 'active-desktop.png', fullPage: true });
-  await settings.save({ expectedRevision: 1, assessmentMode: 'advisory', promptLayout: 'stable-prefix-v1' }, 'another-admin');
+  await settings.save({ expectedRevision: 1, assessmentMode: 'advisory' }, 'another-admin');
   await page.getByRole('button', { name: '保存运行设置', exact: true }).click();
   await page.locator('#evaluation-error').getByText('运行设置已被其他管理员更新，请刷新后重新编辑。', { exact: true }).waitFor();
   assert.equal((await settings.snapshot()).revision, 2);
-  await page.locator('#refresh').click(); await page.getByText('已保存 v2', { exact: true }).waitFor();
+  await page.locator('#refresh').click(); await page.getByText('已保存 · 配置修订 2', { exact: true }).waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForFunction(() => document.querySelector('#sidebar').getBoundingClientRect().right <= 1);
   await page.locator('#toast').waitFor({ state: 'hidden' });

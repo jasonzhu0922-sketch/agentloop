@@ -33,7 +33,7 @@ RUN if \
 ENV PATH="/opt/agentloop-runtime-tools/bin:${PATH}"
 ENV RUNTIME_REQUIRED_COMMANDS=markitdown,pandoc,pdftoppm,pdftotext,pdfinfo,qpdf,gs,tesseract,ffmpeg,unzip,zip
 ENV RUNTIME_REQUIRED_PYTHON_MODULES=anthropic,defusedxml,imageio,lxml,mcp,numpy,openpyxl,pandas,pdf2image,pdfplumber,PIL,pymysql,pypdf,pytesseract,reportlab
-ENV RUNTIME_REQUIRED_NODE_MODULES=docx,pptxgenjs,react,react-dom,react-icons,sharp,@zhujun/agentloop-plan-template
+ENV RUNTIME_REQUIRED_NODE_MODULES=docx,pptxgenjs,react,react-dom,react-icons,sharp
 
 WORKDIR /app
 # npm workspaces in the base image link this package from /app/node_modules;
@@ -46,7 +46,6 @@ COPY packages/agentloop ./packages/agentloop
 COPY packages/agentloop-artifact-preview ./packages/agentloop-artifact-preview
 COPY packages/agentloop-resolver-default ./packages/agentloop-resolver-default
 COPY packages/agentloop-planner-default ./packages/agentloop-planner-default
-COPY packages/agentloop-plan-template ./packages/agentloop-plan-template
 COPY packages/agentloop-skills ./packages/agentloop-skills
 COPY packages/agentloop-memory ./packages/agentloop-memory
 COPY packages/agentloop-local-runtime ./packages/agentloop-local-runtime
@@ -59,7 +58,6 @@ RUN npm install --workspace agentloop-multi-runtime --ignore-scripts --no-audit 
   && npm run build --workspace @zhujun/agentloop-artifact-preview \
   && npm run build --workspace @zhujun/agentloop-resolver-default \
   && npm run build --workspace @zhujun/agentloop-planner-default \
-  && npm run build --workspace @zhujun/agentloop-plan-template \
   && npm run build --workspace @zhujun/agentloop-skills \
   && npm run build --workspace @zhujun/agentloop-memory \
   && npm run build --workspace @zhujun/agentloop-identity \

@@ -189,8 +189,8 @@ export interface TaskSpec {
    */
   readonly conversationWorkingSet?: ConversationWorkingSet;
   /**
-   * Compact, bounded hints supplied by optional planning extensions. These are
-   * Planner inputs only; they cannot admit a Plan or claim completion.
+   * Host-owned planning facts and advisory knowledge. These are read-only
+   * Planner inputs; they do not register callbacks, admit a Plan or claim completion.
    */
   readonly planningExtensionContexts?: readonly PlanningExtensionContext[];
   /**

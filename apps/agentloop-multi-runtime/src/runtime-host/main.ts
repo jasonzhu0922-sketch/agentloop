@@ -21,7 +21,6 @@ import {
   requiredRuntimeNodeModules,
   requiredRuntimePythonModules,
 } from "./service/runtime-command-preflight.ts";
-import { loadOptionalPlanTemplateObserver } from "./plan-template-observer.ts";
 import { RouterSkillCatalog } from "./service/router-skill-catalog.ts";
 import { RouterModelCatalog } from "./service/router-model-catalog.ts";
 
@@ -63,14 +62,12 @@ const platformRunSettings = await loadRouterRunSettings({ routerUrl, runtimeId, 
 });
 if (!platformRunSettings) process.stderr.write(`${runtimeId}: Router does not support runtime settings; using deployment policy.\n`);
 const deploymentAssessmentMode = configuredAssessmentMode(process.env.AGENTLOOP_STEP_ASSESSMENT_MODE);
-if (process.env.AGENTLOOP_PROMPT_LAYOUT !== undefined) assertPromptLayout(process.env.AGENTLOOP_PROMPT_LAYOUT);
 const { assessmentMode, promptLayout } = runtimeOptionsFromSettings(platformRunSettings, {
   ...(deploymentAssessmentMode === undefined ? {} : { assessmentMode: deploymentAssessmentMode }),
-  ...(process.env.AGENTLOOP_PROMPT_LAYOUT === undefined ? {} : { promptLayout: process.env.AGENTLOOP_PROMPT_LAYOUT as "legacy" | "stable-prefix-v1" | "history-prefix-v1" | "history-prefix-v2" }),
 });
 const activeRunSettings = { revision: platformRunSettings?.saved ? platformRunSettings.revision : 0,
-  assessmentMode: assessmentMode ?? "advisory", ...(promptLayout === undefined ? {} : { promptLayout: promptLayout as "legacy" | "stable-prefix-v1" | "history-prefix-v1" | "history-prefix-v2" }) };
-if (promptLayout !== undefined) assertPromptLayout(promptLayout);
+  assessmentMode: assessmentMode ?? "advisory", promptLayout };
+assertPromptLayout(promptLayout);
 const heartbeatIntervalMs = positiveInteger(process.env.HEARTBEAT_INTERVAL_MS, 5_000);
 const logColorOptions = terminalLogColorOptions();
 const runtimeLogLabel = colorizeTerminalLogLabel(`[${runtimeId}]`, runtimeId, logColorOptions);
@@ -118,7 +115,7 @@ if (agentHostConfig && !centralModels) {
   if (!prior) await runtimeState.records.insert("runtime_observations", { scope, id, category: "config", created_at: Date.now(), payload_json: JSON.stringify({ fingerprint: policyFingerprint }) });
 }
 let providers = initialCentralProviders ?? await LlmProviderRegistry.fromConfigFile(providerConfigPath);
-if (platformRunSettings?.saved) assertRunSettingsPlacement(platformRunSettings, initialCentralProviders
+assertRunSettingsPlacement(activeRunSettings, initialCentralProviders
   ? (await centralModels!.configurationForValidation()) : JSON.parse(await readFile(providerConfigPath, "utf8")));
 let providerConfigMtimeMs = centralModels ? 0 : (await stat(providerConfigPath)).mtimeMs;
 // The Router owns registration/credentials; only the bound Host materializes MCP tools.
@@ -130,13 +127,6 @@ const hostIntegrations = await loadHostIntegrationTools({ client: integrationCli
   webDisabled: process.env.WEB_SEARCH_DISABLED === "1", webOptions: webToolsOptionsFromEnvironment(process.env),
   warn: message => process.stderr.write(`${runtimeId}: ${message}\n`) });
 const mcpIntegration = hostIntegrations.mcp;
-const planTemplateObserver = await loadOptionalPlanTemplateObserver({
-  appRoot,
-  enabled: process.env.PLAN_TEMPLATE_ENABLED,
-  ...(process.env.PLAN_TEMPLATE_CONFIG_PATH === undefined
-    ? {}
-    : { configPath: process.env.PLAN_TEMPLATE_CONFIG_PATH }),
-});
 const historyUrl = process.env.RUNTIME_HISTORY_DATABASE_URL ?? process.env.RUNTIME_HISTORY_TIDB_URL ?? process.env.RUNTIME_SUMMARY_TIDB_URL;
 const runtime = await createAgentRuntime({ runtimeId, state: runtimeState, catalogue: database,
   namespace: stateConfig.backend === "redis" ? stateConfig.namespace : stateConfig.filename, workspaceRoot,
@@ -149,13 +139,12 @@ const runtime = await createAgentRuntime({ runtimeId, state: runtimeState, catal
     },
     stepCandidateControl: true,
     ...(assessmentMode === undefined ? {} : { assessmentMode }),
-    ...(promptLayout === undefined ? {} : { promptLayout: promptLayout as "legacy" | "stable-prefix-v1" | "history-prefix-v1" | "history-prefix-v2" }),
+    promptLayout,
     requireExplicitModel: true,
     ...(process.env.AGENT_TIME_ZONE ? { timeZone: process.env.AGENT_TIME_ZONE } : {}),
     modelFactory: (onRetry, modelKey) => { if (!modelKey) throw new Error("model_required"); return centralModels ? centralModels.create(modelKey, onRetry) : providers.create(modelKey, onRetry); },
     maxPlanningTurns: planningMaxTurns, maxSteps: stepMaxTurns, modelKeys: providers.modelKeys(),
     stepExecutionStrategy, practiceProfileCatalog,
-    ...(planTemplateObserver === undefined ? {} : { planningExtensions: [planTemplateObserver.extension()] }),
     runEventLogSink: line => process.stdout.write(`${runtimeLogLabel} ${colorizeTerminalLogLine(line, logColorOptions)}\n`),
   },
   executorRequirements: {
@@ -185,11 +174,11 @@ const routerSkills = agentHostConfig ? new RouterSkillCatalog({ routerUrl,
   warn: message => process.stderr.write(`${runtimeLogLabel} ${message}\n`),
 }) : undefined;
 async function refreshProviderConfiguration(): Promise<LlmProviderRegistry> {
-  if (centralModels) { providers = await centralModels.refresh(); if (promptLayout) assertRunSettingsPlacement({ assessmentMode: assessmentMode ?? "advisory", promptLayout }, centralModels.configurationForValidation()); runs.setModelKeys(providers.modelKeys()); return providers; }
+  if (centralModels) { providers = await centralModels.refresh(); assertRunSettingsPlacement(activeRunSettings, centralModels.configurationForValidation()); runs.setModelKeys(providers.modelKeys()); return providers; }
   const currentMtimeMs = (await stat(providerConfigPath)).mtimeMs;
   if (currentMtimeMs === providerConfigMtimeMs) return providers;
   if (agentHostConfig && modelPolicyFingerprint(JSON.parse(await readFile(providerConfigPath, "utf8"))) !== policyFingerprint) throw new Error("immutable_release_model_policy_changed");
-  if (promptLayout) assertRunSettingsPlacement({ assessmentMode: assessmentMode ?? "advisory", promptLayout }, JSON.parse(await readFile(providerConfigPath, "utf8")));
+  assertRunSettingsPlacement(activeRunSettings, JSON.parse(await readFile(providerConfigPath, "utf8")));
   const next = await LlmProviderRegistry.fromConfigFile(providerConfigPath);
   providers = next;
   providerConfigMtimeMs = currentMtimeMs;
@@ -243,7 +232,7 @@ function shutdown(): void {
       if (!ready) return;
       clearInterval(drainTimer); clearInterval(heartbeatTimer); clearInterval(reconciliationTimer);
       server.close(() => {
-        void runtime.close().then(() => mcpIntegration.close?.()).then(() => planTemplateObserver?.close()).then(() => runtimeState.close()).then(() => database.close())
+        void runtime.close().then(() => mcpIntegration.close?.()).then(() => runtimeState.close()).then(() => database.close())
           .then(() => { process.exitCode = 0; }).catch(error => { process.stderr.write(`Runtime retained: ${String(error)}\n`); process.exitCode = 1; });
       });
     }).catch(error => process.stderr.write(`Runtime drain check failed: ${String(error)}\n`));

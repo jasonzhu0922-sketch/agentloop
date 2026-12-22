@@ -613,7 +613,7 @@ test("execution context binds dependency evidence before downstream reacquisitio
   assert.equal(handoff.handoffContract.reusableEvidenceKinds.includes("artifact_acceptance"), true);
 });
 
-test("execution context dynamically requires Markdown materialization for bound Outcome conversions", () => {
+for (const declaredCheck of [false, true]) test(`bound Outcome conversion preserves materialization without a model verification obligation (declared check: ${declaredCheck})`, () => {
   const conversionStep = planStep({
     inputResultRefs: [{ schema: "agentloop.resultRef/v1", resultId: "rr_00000000-0000-4000-8000-000000000010" }],
     id: "convert-prior-result",
@@ -625,9 +625,9 @@ test("execution context dynamically requires Markdown materialization for bound 
     refinementState: "not_refinable",
     requiredFacts: [],
     skillIds: [],
-    requiredCapabilities: ["workspace_artifact_write", "artifact_acceptance"],
+    requiredCapabilities: ["workspace_artifact_write", ...(declaredCheck ? ["artifact_acceptance"] : [])],
     evidenceContract: {
-      requiredKinds: ["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"],
+      requiredKinds: ["artifact_path", "artifact_non_empty", ...(declaredCheck ? ["artifact_acceptance" as const] : [])],
       caveatPolicy: "none",
     },
     successCriteria: [],
@@ -679,7 +679,10 @@ test("execution context dynamically requires Markdown materialization for bound 
   assert.equal(directive.schema, "agentloop.boundOutcomeConversion/v1");
   assert.equal(directive.source, "runtime_result");
   assert.equal(directive.sourceMaterializationFormat, "markdown");
-  assert.deepEqual(directive.requiredWorkflow, ["computer_write_file", "convert_artifact", "verify_artifact_acceptance"]);
+  assert.deepEqual(directive.requiredWorkflow, ["computer_write_file", "convert_artifact"]);
+  assert.doesNotMatch(directive.instruction, /verify_artifact_acceptance/);
+  assert.equal(conversionStep.executionBinding.resolvedToolNames.includes("verify_artifact_acceptance"), declaredCheck);
+  assert.equal(conversionStep.evidenceContract?.requiredKinds.includes("artifact_acceptance"), declaredCheck);
   assert.match(directive.instruction, /Do not bypass this conversion boundary/);
 });
 

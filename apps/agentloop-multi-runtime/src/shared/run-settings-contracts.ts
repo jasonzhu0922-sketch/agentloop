@@ -1,3 +1,6 @@
+/** Current platform layout is Runtime-owned, not an administrator choice. */
+export const PLATFORM_PROMPT_LAYOUT = "history-prefix-v2" as const;
+
 /** Platform Runtime policy; independent of model profiles and provider parameters. */
 export interface RuntimeRunSettings {
   assessmentMode: "auto_approve" | "advisory";
