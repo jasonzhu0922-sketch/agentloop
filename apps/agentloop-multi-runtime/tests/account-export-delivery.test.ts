@@ -100,8 +100,7 @@ for (const via of ["initial", "transition"] as const) test(`Report export via ${
         assert.ok(generate, "admitted XLSX target should expose the chosen generate operation");
         if (!outputId) {
           outputId = generate.name;
-          return call(generate.name, { request: { period: month }, "input-file": "input.json", output: "accounts.xlsx",
-            deliveryBindings: [{ targetId: "accounts", outputId: "report" }] });
+          return call(generate.name, { request: { period: month }, "input-file": "input.json", output: "accounts.xlsx" });
         }
         return { content: "已导出账套清单。", finishReason: "stop", toolCalls: [] };
       },

@@ -88,9 +88,8 @@ export function bindHistory(workset: ConversationWorkingSet | undefined, relatio
     if (scopes !== undefined && (!upload || !Array.isArray(scopes) || scopes.some(scope =>
         !scope || Object.keys(scope).some(key => key !== "kind" && key !== "quote"))))
       issue("Supply only requested whole-content operations on selected uploads.");
-    if (editTargets !== undefined && (card || !Array.isArray(editTargets) || !editTargets.length ||
-        new Set(editTargets).size !== editTargets.length))
-      issue("Associate originals only with affected file deliverables.");
+    if (editTargets !== undefined && card)
+      issue("Result inputs cannot be originals for file edits.");
     const use = { ...(quote && { quote }), ...(editTargets && { editTargets }) };
     if (card) {
       inputs.push({ kind: "result", result: card.result, ...(card.payloadSha256 && { payloadSha256: card.payloadSha256 }), ...(quote && { quote }) });
@@ -145,20 +144,28 @@ export function bindHistory(workset: ConversationWorkingSet | undefined, relatio
     }
   }
   const edits = editTargetsForGoal(targetRunId, requestTexts);
-  if (originals.some(item => Array.isArray(item.editTargets) && item.editTargets.some(target => !edits.includes(target))))
-    issue("Associate originals only with affected file deliverables.");
+  if (originals.length > 1) for (const item of originals) if (item.editTargets !== undefined && (!Array.isArray(item.editTargets)
+      || !item.editTargets.length || new Set(item.editTargets).size !== item.editTargets.length
+      || item.editTargets.some(target => !edits.includes(target)))) {
+    localIssues.push({ ...planDiagnosticAt(["inputs", selections.indexOf(item), "editTargets"], item.editTargets,
+      "Use affected delivery target IDs, never file paths. Available targets: " + edits.join(", ")),
+      code: "HISTORY_SELECTION" });
+  }
   if (edits.length && !originals.length && originalAvailable) issue("Select the original for the file operation. A reply provides text only.", "FILE_SOURCE_REQUIRED");
-  if (originals.length > 1 && edits.some(id => !originals.some(item => item.editTargets?.includes(id))))
+  if (originals.length > 1 && edits.some(id => !originals.some(item => Array.isArray(item.editTargets) && item.editTargets.includes(id))))
     issue("Assign each file edit to its original(s) using editTargets. Leave supplemental inputs unassigned.");
-  if (originals.length === 1 && edits.length) {
-    const only = originals[0]!;
-    if (only.editTargets && edits.some(id => !only.editTargets!.includes(id))) issue("Every edit requires its original.");
-    if (!only.editTargets) {
-      if (workspaceIds.length) workspaceIds[0] = { ...only, editTargets: edits };
-      else {
-        const index = inputs.findIndex(item => item.kind !== "result");
-        const source = inputs[index];
-        if (source && source.kind !== "result") inputs[index] = { ...source, editTargets: edits };
+  if (originals.length === 1) {
+    // The sole selected original determines the mapping. Consume only the
+    // formal file targets, ignoring redundant model-proposed IDs or paths.
+    if (workspaceIds.length) {
+      const { editTargets: _mapping, ...source } = workspaceIds[0]!;
+      workspaceIds[0] = { ...source, ...(edits.length && { editTargets: edits }) };
+    } else {
+      const index = inputs.findIndex(item => item.kind !== "result");
+      const boundInput = inputs[index];
+      if (boundInput && boundInput.kind !== "result") {
+        const { editTargets: _mapping, ...source } = boundInput;
+        inputs[index] = { ...source, ...(edits.length && { editTargets: edits }) };
       }
     }
   }

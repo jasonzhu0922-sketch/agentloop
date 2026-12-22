@@ -129,8 +129,8 @@ function bindDeliveryIdentities(outputs: unknown[], prior: ConversationTaskInten
   });
 }
 
-/** A format is never authority for a file obligation. An unchanged formal
- * output may be inherited; all new choices require the Resolver's user quote. */
+/** The inventory inherits the decision's authoritative request. Optional
+ * narrower source claims are verified without deciding the inventory again. */
 export function fileRequestDiagnostics(task: ConversationTaskIntent, proposal: unknown, userTexts: readonly string[],
   prior?: ConversationTaskIntent): PlanDiagnostic[] {
   if (!isRecord(proposal) || !Array.isArray(proposal.fileRequests)) return [];
@@ -139,11 +139,19 @@ export function fileRequestDiagnostics(task: ConversationTaskIntent, proposal: u
     if (item.surface === "conversation") return [];
     const inherited = prior?.deliverables.some(output => output.surface === item.surface && output.targetId === item.targetId
       && output.purpose === item.purpose && output.kind === item.kind && output.action === item.action
-      && output.expectedArtifactCount === item.expectedArtifactCount);
+      && output.expectedArtifactCount === item.expectedArtifactCount
+      && output.format === item.format && output.recommendedFormat === item.recommendedFormat);
     if (inherited || requestQuote(proposal, index, userTexts)) return [];
-    return [{ ...planDiagnosticAt(["taskIntent", "fileRequests", index], files[index],
-      "This new or changed output requires requestQuote containing the exact user clause requesting or accepting it. Input encodings and suggested formats do not establish an output request. Remove unrequested helper files."),
-      code: "UNSUPPORTED_FILE_REQUEST", removable: true }];
+    const quote = files[index]?.requestQuote;
+    // The Resolver's inventory is the semantic decision. Its authority is the
+    // current request/accepted answers already bound to the decision, not a
+    // second copy of the same user words on every file. Optional quotes select
+    // a narrower source (notably an encoding instruction); explicit conflicts
+    // still return to the owner of that choice.
+    if (quote === undefined) return [];
+    return [{ ...planDiagnosticAt(["taskIntent", "fileRequests", index, "requestQuote"], quote,
+      "requestQuote does not match the current user request or accepted answer. Only a resumed unexecuted request admits its original clause. Select the exact current clause; do not concatenate history or quote the prior assistant. Correct this source field; preserve the file inventory and unrelated decisions."),
+      code: "INVALID_OUTPUT_SOURCE" }];
   });
 }
 

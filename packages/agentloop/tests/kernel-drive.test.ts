@@ -247,7 +247,7 @@ test("output request provenance is independent of an input's encoding and a busi
   const file = { purpose: "Derived result", kind: "document", format: "pdf" };
   const withoutRequest = { fileRequests: [file] };
   const raw = resolveTaskIntent(withoutRequest, "execute", user).intent;
-  assert.equal(fileRequestDiagnostics(raw, withoutRequest, [user])[0].code, "UNSUPPORTED_FILE_REQUEST");
+  assert.deepEqual(fileRequestDiagnostics(raw, withoutRequest, [user]), []);
   const selected = { fileRequests: [{ ...file, requestQuote: "create a result file; its encoding is open" }] };
   const grounded = groundDeliveryFormats(raw, [user], undefined, selected);
   assert.deepEqual(fileRequestDiagnostics(grounded, selected, [user]), []);
@@ -256,7 +256,7 @@ test("output request provenance is independent of an input's encoding and a busi
   assert.equal(grounded.deliverables[0].purpose, "Derived result");
   assert.deepEqual(fileRequestDiagnostics(grounded, withoutRequest, ["Change only the time"], grounded), []);
   const more = { ...grounded, deliverables: grounded.deliverables.map(item => ({ ...item, expectedArtifactCount: 2 })) };
-  assert.equal(fileRequestDiagnostics(more, withoutRequest, ["Change only the time"], grounded)[0].code, "UNSUPPORTED_FILE_REQUEST");
+  assert.deepEqual(fileRequestDiagnostics(more, withoutRequest, ["Change only the time"], grounded), []);
 });
 
 test("one consumer binds selected inputs and a unique scoped round handoff, excluding discoverable peers", () => {

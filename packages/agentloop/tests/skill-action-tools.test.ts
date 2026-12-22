@@ -41,7 +41,7 @@ function manifest(producesEvidenceKinds = ["source_summary"], readSafe = false) 
       ], args: ["execute", "{{request}}", "{{text}}", "{{source}}", "{{optional}}"], result: "Exact producer arguments with source evidence", producesEvidenceKinds }],
   }] };
 }
-async function setup(t: test.TestContext, options: ComputerExecutorOptions = {}, plugins: ToolExecutionPlugin[] = [], fixture: { optionalSource?: boolean; script?: string; timeoutMs?: number; delivery?: boolean; bundle?: boolean; partialEvidence?: boolean; computation?: boolean; readSafe?: boolean } = {}) {
+async function setup(t: test.TestContext, options: ComputerExecutorOptions = {}, plugins: ToolExecutionPlugin[] = [], fixture: { optionalSource?: boolean; script?: string; timeoutMs?: number; delivery?: boolean; bundle?: boolean; deliveryTargets?: import("../src/planning/contracts.ts").ArtifactTarget[]; deliverySlots?: NonNullable<import("../src/skills/skill-execution-manifest.ts").SkillExecutionAction["deliveryOutputs"]>; partialEvidence?: boolean; computation?: boolean; readSafe?: boolean } = {}) {
   const root = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "skill-actions-")));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const workspace = join(root, "workspace"); await fs.mkdir(workspace);
@@ -62,6 +62,7 @@ async function setup(t: test.TestContext, options: ComputerExecutorOptions = {},
       declared.executors[0]!.actions[0]!.inputs[3]!.required = true;
       (declared.executors[0]!.actions[0] as any).deliveryOutputs = [{ id: "report", pathInputs: ["text", "optional"] }];
     }
+    if (fixture.deliverySlots) (declared.executors[0]!.actions[0] as any).deliveryOutputs = fixture.deliverySlots;
     if (fixture.timeoutMs !== undefined) (declared.executors[0]!.actions[0] as any).timeoutMs = fixture.timeoutMs;
     if (fixture.computation) (declared.executors[0]!.actions[0] as any).computationInputs = ["source"];
     await fs.writeFile(join(packageRoot, "agentloop.executors.json"), JSON.stringify(declared));
@@ -75,9 +76,10 @@ process.stdout.write(JSON.stringify({domainReceipt:{argv, fixtureKind:'${name}'}
   }
   const manifests = new Map(await Promise.all(skills.map(async skill => [skill.id, await readSkillExecutionManifest(skill.package!.root)] as const)));
   const base = new ToolRegistry(createComputerTools(new ComputerExecutor(workspace, { executableAliases: { "fixture-node": process.execPath }, ...options })), { plugins });
-  const actions = createSkillActionTools({ commandTool: base.getTool("computer_run_command"), skills, manifests, scope });
+  const deliveryTargets = fixture.deliveryTargets ?? (fixture.delivery || fixture.bundle ? [{ id: "report", kind: "document" as const }] : []);
+  const actions = createSkillActionTools({ commandTool: base.getTool("computer_run_command"), skills, manifests, scope, deliveryTargets });
   const grant = createCapabilityGrant({ ...scope, depth: 0, workspaceRoot: workspace, allowedSkillIds: skills.map(skill => skill.id),
-    ...(fixture.delivery || fixture.bundle ? { artifactTargetIds: ["report"] } : {}),
+    ...(deliveryTargets.length ? { artifactTargetIds: deliveryTargets.map(target => target.id) } : {}),
     allowedToolNames: ["load_skill", "computer_run_command", ...actions.map(tool => tool.name)],
     workflowEvidenceBindings: resolveSkillWorkflowEvidenceBindings({ skills, manifests }),
     skillExecutionRoots: skills.map(skill => ({ id: `skill:${skill.id}`, skillId: skill.id, name: skill.name, path: skill.package!.root, cwd: `@skills/${skill.name}` })),
@@ -479,9 +481,8 @@ test("a formal Skill output binds the real version in one execution, leaving sup
 fs.writeFileSync(path.join(process.env.AGENTLOOP_WORKSPACE_ROOT,'generated.txt'),'same artifact');
 fs.writeFileSync(path.join(process.env.AGENTLOOP_WORKSPACE_ROOT,'support.txt'),'support material');` });
   const schema = f.actions[0]!.inputSchema as any;
-  assert.match(schema.properties.deliveryBindings.description, /"outputId":"report","pathInputs":\["text"\]/);
-  assert.match(schema.properties.deliveryBindings.description, /Registration does not approve delivery/);
-  const prepared = f.tools.prepare({ id: "publish", name: f.actions[0]!.name, arguments: { ...parameters(), text: "generated.txt", deliveryBindings: [{ targetId: "report", outputId: "report" }] } });
+  assert.ok(!Object.hasOwn(schema.properties, "deliveryBindings"), "Runtime owns the determined binding");
+  const prepared = f.tools.prepare({ id: "publish", name: f.actions[0]!.name, arguments: { ...parameters(), text: "generated.txt" } });
   const result = await prepared.execute({ grant: f.grant }) as any;
   assert.deepEqual(result.outputBindings, [{ targetId: "report", path: "generated.txt" }]);
   assert.equal(result.outputArtifacts[0].bytes, 13);
@@ -495,14 +496,13 @@ fs.writeFileSync(path.join(process.env.AGENTLOOP_WORKSPACE_ROOT,'support.txt'),'
   assert.equal(facts.semantics.deliveryTargets![0].versionId, facts.observations.objects.find(object => object.path === "generated.txt")!.currentVersionId);
   assert.equal(facts.semantics.declarations.length, 0);
   assert.throws(() => f.tools.prepare({ id: "duplicate", name: f.actions[0]!.name, arguments: { ...parameters(), text: "generated.txt", deliveryBindings: [{ targetId: "report", outputId: "report" }, { targetId: "report", outputId: "report" }] } }));
-  const unknown = f.tools.prepare({ id: "unknown", name: f.actions[0]!.name, arguments: { ...parameters(), text: "generated.txt", deliveryBindings: [{ targetId: "other", outputId: "report" }] } });
-  await assert.rejects(() => unknown.execute({ grant: f.grant }), /not admitted/);
+  assert.throws(() => f.tools.prepare({ id: "unknown", name: f.actions[0]!.name, arguments: { ...parameters(), text: "generated.txt", deliveryBindings: [{ targetId: "other", outputId: "report" }] } }));
 });
 
 for (const failure of ["missing", "failed"]) test(`formal output ${failure} stays unbound`, async t => {
   const { WorkProductContext } = await import("../src/runtime/work-product-context.ts");
   const f = await setup(t, {}, [], { delivery: true, script: failure === "failed" ? "process.exit(2)" : "process.stdout.write('success')" });
-  const result = await f.tools.prepare({ id: "publish", name: f.actions[0]!.name, arguments: { ...parameters(), text: "missing.txt", deliveryBindings: [{ targetId: "report", outputId: "report" }] } }).execute({ grant: f.grant });
+  const result = await f.tools.prepare({ id: "publish", name: f.actions[0]!.name, arguments: { ...parameters(), text: "missing.txt" } }).execute({ grant: f.grant });
   const products = new WorkProductContext("run", { workspaceId: f.workspace, goalId: "goal", goal: "Report", deliveryTargets: [{ targetId: "report", purpose: "Report", kind: "document" }], storeSnapshot: async () => { throw new Error("not needed"); } });
   products.capture({ type: "tool.completed", data: { toolCallId: "publish", toolName: "computer_run_command", result: JSON.stringify(result), isError: false } });
   assert.equal(products.derive().semantics.deliveryTargets?.length, 0);
@@ -516,7 +516,7 @@ fs.writeFileSync(p,fs.existsSync(p)?'second report revision':'first report revis
 const a=path.join(w,'attachment.md');if(!fs.existsSync(a))fs.writeFileSync(a,'fixed attachment');` });
   const products = new WorkProductContext("run", { workspaceId: f.workspace, goalId: "goal", goal: "Report and attachment", deliveryTargets: [{ targetId: "report", purpose: "Report", kind: "document", format: "markdown" }], storeSnapshot: async () => { throw new Error("not needed"); } });
   const invoke = async (n: number) => {
-    const result = await f.tools.prepare({ id: `publish-${n}`, name: f.actions[0]!.name, arguments: { ...parameters(), text: "report.md", optional: "attachment.md", deliveryBindings: [{ targetId: "report", outputId: "report" }] } }).execute({ grant: f.grant });
+    const result = await f.tools.prepare({ id: `publish-${n}`, name: f.actions[0]!.name, arguments: { ...parameters(), text: "report.md", optional: "attachment.md" } }).execute({ grant: f.grant });
     products.capture({ type: "tool.completed", data: { toolCallId: `publish-${n}`, toolName: "computer_run_command", result: JSON.stringify(result), isError: false } });
   };
   await invoke(1);
@@ -543,7 +543,7 @@ for (const p of ['first.md','second.md']) fs.writeFileSync(path.join(process.env
     deliveryTargets: [1, 2].map(i => ({ targetId: `report.${i}`, deliveryTargetId: "report", purpose: "Two parts", kind: "document", format: "markdown" })),
     storeSnapshot: content => new ComputerExecutor(f.workspace).storeContentReference(content) });
   const result = await f.tools.prepare({ id: "publish", name: f.actions[0]!.name, arguments: { ...parameters(), text: "first.md", optional: "second.md",
-    deliveryBindings: [{ targetId: "report", outputId: "report" }] } }).execute({ grant: f.grant }) as any;
+    } }).execute({ grant: f.grant }) as any;
   assert.equal(result.exitCode, 0, result.stderr);
   products.capture({ type: "tool.completed", data: { toolCallId: "publish", toolName: "computer_run_command", invokedToolName: f.actions[0]!.name,
     result: JSON.stringify(result), isError: false } });
@@ -566,7 +566,7 @@ test("one formal Skill execution is bound and independently verified before the 
     model: { limits: TEST_MODEL_LIMITS, complete: async request => {
       calls++;
       if (calls === 1) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "load", name: "load_skill", arguments: { name: f.skills[0]!.name } }] };
-      if (calls === 2) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "publish", name: f.actions[0]!.name, arguments: { ...parameters(), text: "generated.txt", deliveryBindings: [{ targetId: "report", outputId: "report" }] } }] };
+      if (calls === 2) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "publish", name: f.actions[0]!.name, arguments: { ...parameters(), text: "generated.txt" } }] };
       assert.ok(events.some(event => event.type === "runtime.artifact_acceptance.completed"), JSON.stringify(events.filter(event => /tool\.(completed|rejected|failed)/.test(event.type))));
       const view = readLoopStepFrame(request.runtimeContext?.content)!.currentDecisionView;
       assert.deepEqual(view.currentGap.unboundDeliveryTargetIds, []);
@@ -651,4 +651,58 @@ for (const streaming of [true, false]) test(`named Skill -> command -> persisted
   assert.equal(await reader.readHistoryAuthorized({ ...input, actorUserId: "foreign-owner" }), undefined);
   assert.equal(await reader.readHistoryAuthorized({ ...input, stepId: "other-leaf" }), undefined);
   assert.equal((await reader.readHistoryAuthorized({ ...input, toolCallId: undefined }) as any).entries.some((entry: any) => entry.toolCallId === "named"), true);
+});
+
+
+test("an action schema exposes only unresolved slot-target pairs and inherits the determined subset", async t => {
+  const f = await setup(t, {}, [], { bundle: true,
+    deliverySlots: [{ id: "figure", pathInputs: ["text"], kind: "image" }, { id: "report", pathInputs: ["optional"], kind: "document" }],
+    deliveryTargets: [{ id: "chart", kind: "image" }, { id: "one", kind: "document" }, { id: "two", kind: "document" }],
+  });
+  const tool = f.actions[0]!;
+  const schema = tool.inputSchema as any;
+  assert.ok(schema.required.includes("deliveryBindings"));
+  assert.deepEqual(schema.properties.deliveryBindings.items.enum, [{ outputId: "report", targetId: "one" }, { outputId: "report", targetId: "two" }]);
+  const args = { ...parameters(), text: "figure.svg", optional: "report.md" };
+  assert.throws(() => tool.parse(args));
+  assert.throws(() => tool.parse({ ...args, deliveryBindings: [] }));
+  assert.throws(() => tool.parse({ ...args, deliveryBindings: [{ outputId: "figure", targetId: "chart" }] }));
+  assert.throws(() => tool.parse({ ...args, deliveryBindings: [{ outputId: "report", targetId: "chart" }] }));
+  const prepared = tool.parse({ ...args, deliveryBindings: [{ outputId: "report", targetId: "two" }] }) as any;
+  assert.deepEqual(prepared.outputBindings, [{ targetId: "chart", path: "figure.svg" }, { targetId: "two", path: "report.md" }]);
+});
+
+for (const protocol of ["chat", "responses"] as const) test(`${protocol} sends the same determined action schema and refreshes its choice surface with the admission`, async t => {
+  const { OpenAICompatibleModel, ResponsesModel } = await import("../src/runtime/models.ts");
+  const f = await setup(t, {}, [], { delivery: true });
+  const sent: any[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+    sent.push(JSON.parse(String(init.body)));
+    return Response.json(protocol === "responses" ? { status: "completed", output_text: "ok" }
+      : { choices: [{ finish_reason: "stop", message: { role: "assistant", content: "ok" } }] });
+  });
+  const Model = protocol === "chat" ? OpenAICompatibleModel : ResponsesModel;
+  const provider = new Model({ baseUrl: "https://fixture.invalid/v1", apiKey: "fixture", model: "fixture", maxAttempts: 1,
+    contextWindowTokens: 128000, maxOutputTokens: 1024 });
+  const invoke = (tools: any) => provider.complete({ runId: "run", phase: "execution", systemPrompt: "Use current admitted tools", messages: [{ role: "user", content: "Deliver" }], tools, promptLayout: "history-prefix-v2" } as any);
+  await invoke(f.tools.definitions);
+  const definitions = sent[0].tools.map((tool: any) => tool.function ?? tool);
+  assert.ok(!Object.hasOwn(definitions.find((tool: any) => tool.name === f.actions[0]!.name).parameters.properties, "deliveryBindings"));
+  const actions = createSkillActionTools({ commandTool: f.base.getTool("computer_run_command"), skills: f.skills,
+    manifests: f.manifests, scope, deliveryTargets: [{ id: "one", kind: "document" }, { id: "two", kind: "document" }] });
+  await invoke(actions.map(tool => ({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema })));
+  const changed = sent[1].tools.map((tool: any) => tool.function ?? tool).find((tool: any) => tool.name === f.actions[0]!.name).parameters;
+  assert.deepEqual(changed.properties.deliveryBindings.items.enum, [{ outputId: "report", targetId: "one" }, { outputId: "report", targetId: "two" }]);
+  assert.ok(changed.required.includes("deliveryBindings"));
+  const revoked = { ...f.grant, allowedToolNames: new Set(["computer_run_command"]) };
+  assert.ok(!f.registry.materialize(revoked).definitions.some(tool => tool.name === f.actions[0]!.name));
+});
+
+test("a derived output binding never restores a target revoked after preparation", async t => {
+  const f = await setup(t, {}, [], { delivery: true });
+  const prepared = f.tools.prepare({ id: "prepared", name: f.actions[0]!.name,
+    arguments: { ...parameters(), text: "generated.txt" } });
+  assert.deepEqual((prepared.input as any).outputBindings, [{ targetId: "report", path: "generated.txt" }]);
+  await assert.rejects(() => prepared.execute({ grant: { ...f.grant, artifactTargetIds: [] } }), /not admitted/);
+  await assert.rejects(() => fs.access(join(f.workspace, "generated.txt")));
 });

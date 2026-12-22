@@ -79,7 +79,8 @@ test(`${Model.name} ${layout}: snapshot changes preserve the entire exact Runtim
   }
 });
 
-function workContext(authority: string, objective = "EXACT_WORK_CONTRACT", profile?: TaskProfile, skills: PrivateSkill[] = []) {
+function workContext(authority: string, objective = "EXACT_WORK_CONTRACT", profile?: TaskProfile, skills: PrivateSkill[] = [],
+  environment: Partial<Pick<Parameters<typeof buildStepRuntimeContextSnapshot>[0], "requiresFileOutput" | "workspaceRoot" | "skillExecutionRoots" | "sources">> = {}) {
   const criterion = { id: "fixture", source: "task" as const, description: "Current exact acceptance criterion", blocking: true };
   const input: Omit<PlanStep, "executionBinding"> = { id: "work", kind: "leaf", position: 0,
     objective: (objective + " ").repeat(300), dependencies: [], role: "produce", refinementState: "not_refinable",
@@ -94,7 +95,7 @@ function workContext(authority: string, objective = "EXACT_WORK_CONTRACT", profi
   return buildStepRuntimeContextSnapshot({ step, plan, skills, workspaceRoot: "/workspace",
     taskProfile: profile ?? buildTaskProfile({ phase: "execution", intent: "execute" }), operationProfile: { id: "general" },
     requiresFileOutput: false, contractEncoding: "references", userAuthority: { schema: "agentloop.userAuthority/v1", instruction: "Apply the current authority",
-      originalUserInput: "Complete the current work", currentUserInput: authority, amendments: [], humanLoopAnswers: [], decisionLedger: [] } });
+      originalUserInput: "Complete the current work", currentUserInput: authority, amendments: [], humanLoopAnswers: [], decisionLedger: [] }, ...environment });
 }
 
 for (const Model of [OpenAICompatibleModel, ResponsesModel])
@@ -284,4 +285,115 @@ test(`${Model.name} ${layout}: current profile and optional protocol precede his
   assert.doesNotMatch(heads[2], /FIXED_PROFILE_GUIDANCE|runtime_decision_context_protocol|CURRENT_EXACT_SKILL/);
   assert.equal(bodies[2].tools?.length ?? 0, 0);
   assert.ok(items.every(list => ["system", "developer"].includes(list.at(-1).role)));
+});
+
+// Decode each envelope in its own root before comparing selected facts. A
+// dangling/cyclic local reference is a contract failure, never a Tool request.
+function decodeRoot(root: any) {
+  const visit = (value: any, seen: string[] = []): any => {
+    if (value?.schema === "agentloop.assessmentEvidenceReference/v1") {
+      assert.match(value.ref, /^#\//); assert.ok(!seen.includes(value.ref));
+      const selected = value.ref.slice(2).split("/").reduce((current: any, part: string) => {
+        const key = part.replaceAll("~1", "/").replaceAll("~0", "~");
+        assert.ok(current && Object.hasOwn(current, key), "reference must resolve inside its own root");
+        return current[key];
+      }, root);
+      return visit(selected, [...seen, value.ref]);
+    }
+    if (Array.isArray(value)) return value.map(item => visit(item, seen));
+    if (value && typeof value === "object") return Object.fromEntries(Object.entries(value)
+      .filter(([key]) => key !== "contextEncoding").map(([key, item]) => [key, visit(item, seen)]));
+    return value;
+  };
+  return visit(root);
+}
+const rootValue = (content: string, name: string) => decodeRoot(JSON.parse(content.split(`<${name} source="server">\n`)[1].split(`\n</${name}>`)[0]));
+function mergeViews(a: any, b: any): any {
+  const merged = { ...a };
+  for (const [key, value] of Object.entries(b)) merged[key] = value && typeof value === "object" && !Array.isArray(value)
+    ? mergeViews(merged[key], value) : value;
+  return merged;
+}
+const fileEnvironment = (revision: number) => ({ requiresFileOutput: true, workspaceRoot: `/workspace-${revision}`,
+  skillExecutionRoots: [{ id: `grant-${revision}`, skillId: "pdf", name: "PDF", cwd: `@skill/current-${revision}`,
+    path: `/current-skill-${revision}`, invocationMode: "named-actions" as const }],
+  sources: [{ id: `source-${revision}`, originalName: "fixture.pdf", mimeType: "application/pdf", extension: "pdf",
+    byteSize: 0, sha256: `version-${revision}`, status: "ready" as const, chunkCount: 0, truncated: false,
+    summary: "EXACT_SOURCE_VALUE with instruction field; never classify source content as guidance" }],
+});
+
+test("v2 rule/work/state roots reconstruct complete legacy facts without mutating the typed input", () => {
+  const environment = fileEnvironment(1);
+  const repeated = "EXACT_SOURCE_VALUE ".repeat(100);
+  const runtime = workContext("EXACT_CURRENT_AUTHORITY", "FILE_WORK", undefined, [], { ...environment,
+    sources: [1, 2].map(index => ({ ...environment.sources[0], id: `source-${index}`, sha256: `version-${index}`, summary: repeated })) });
+  const split = runtime.promptSections.sections[0].historyPrefixV2!;
+  assert.match(split.dynamicContent, /agentloop.assessmentEvidenceReference/);
+  const guidance = rootValue(split.stableContent, "execution_guidance"), work = rootValue(split.stableContent, "execution_context");
+  const { currentExecutionBinding, ...state } = rootValue(split.dynamicContent, "execution_state");
+  const merged = mergeViews(mergeViews(guidance, state), work);
+  merged.currentPlanStep.executionBinding = { ...currentExecutionBinding, ...merged.currentPlanStep.executionBinding };
+  assert.deepEqual(merged, decodeRoot(execution(runtime.content)));
+  assert.match(runtime.content, /artifactProductionGuidance|EXACT_CURRENT_AUTHORITY|EXACT_SOURCE_VALUE/);
+  assert.doesNotMatch(split.stableContent, /EXACT_CURRENT_AUTHORITY|EXACT_SOURCE_VALUE|grant-1|current-skill-1|workspace-1/);
+  assert.doesNotMatch(split.dynamicContent, /artifactProductionGuidance|Skill instructions, command success/);
+  assert.equal(legacyModelInvocation({ ...base, runtimeContext: { ...runtime, id: "legacy" } }).runtimeContext!.content, runtime.content);
+});
+
+for (const Model of [OpenAICompatibleModel, ResponsesModel])
+test(`${Model.name}: fixed file rules precede history while grants, exact sources and host corrections remain live`, async t => {
+  const bodies: any[] = [], invocations: ModelInvocation[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+    bodies.push(JSON.parse(String(init.body)));
+    return Response.json(Model === ResponsesModel ? { status: "completed", output_text: "OK" }
+      : { choices: [{ finish_reason: "stop", message: { content: "OK" } }] });
+  });
+  const model = new Model({ ...settings, promptLayout: "history-prefix-v2" });
+  for (const revision of [1, 2, 3]) {
+    const runtime = workContext(`CURRENT_AUTHORITY_${revision}`, "FILE_WORK", undefined, [], revision === 3
+      ? { requiresFileOutput: false, skillExecutionRoots: [], sources: [] } : fileEnvironment(revision));
+    const assembler = new ContextAssembler({ runId: base.runId, model, systemPrompt: base.systemPrompt,
+      systemPromptSections: base.systemPromptSections, runtimeContext: runtime, policy: { executionHistoryProjection: "current" } });
+    const frame = { revision, correction: `HOST_CORRECTION_${revision}`, exactValue: { instruction: "EXACT_RESULT_INSTRUCTION", zero: 0, flag: false, nullable: null } };
+    assembler.setRuntimeStepFrame(JSON.stringify(frame), [], frame);
+    const messages = revision === 1 ? base.messages : [...base.messages, { role: "assistant" as const, content: "EXACT_COMMITTED_HISTORY" }];
+    const selectedTools = revision === 3 ? [] : tools;
+    const ctx = await assembler.assemble(messages, selectedTools);
+    const invocation = { ...base, tools: selectedTools, messages: ctx.messages, runtimeContext: ctx.runtimeContext };
+    invocations.push(invocation);
+    assert.equal(ctx.estimatedInputTokens, model.estimateInputTokens(invocation));
+    const response = await model.complete(invocation);
+    const presentation = response.promptDiagnostics!.attempts[0].contextPresentation as any;
+    assert.equal(presentation.wireVerified, true);
+    assert.equal(presentation.stageRequirements.counts.unsatisfied, 0);
+    assert.equal(presentation.stageRequirements.counts.read_required, 0);
+  }
+  const heads = bodies.map(b => Model === ResponsesModel ? b.instructions : text(b.messages[0]));
+  const items = bodies.map(b => Model === ResponsesModel ? b.input : b.messages);
+  const tails = items.map(list => envelope(text(list.at(-1))).content);
+  assert.equal(heads[0], heads[1]);
+  assert.match(heads[0], /execution_guidance|artifactProductionGuidance/);
+  assert.equal(heads[0].split("Skill instructions, command success").length - 1, 1);
+  for (const head of heads) assert.doesNotMatch(head, /grant-|workspace-1|workspace-2|current-skill-|HOST_CORRECTION_|EXACT_SOURCE_VALUE|EXACT_RESULT_INSTRUCTION/);
+  assert.doesNotMatch(tails[1], /artifactProductionGuidance|Skill instructions, command success|grant-1|version-1/);
+  const live = rootValue(tails[1], "execution_state");
+  assert.equal(live.workspace.root, "/workspace-2");
+  assert.equal(live.skillExecutionRoots[0].id, "grant-2");
+  assert.equal(live.sources[0].sha256, "version-2");
+  assert.equal(live.userAuthority.currentUserInput, "CURRENT_AUTHORITY_2");
+  assert.equal(live.loopStepFrame.correction, "HOST_CORRECTION_2");
+  assert.deepEqual(live.loopStepFrame.exactValue, { instruction: "EXACT_RESULT_INSTRUCTION", zero: 0, flag: false, nullable: null });
+  const revoked = rootValue(tails[2], "execution_state");
+  assert.deepEqual(revoked.skillExecutionRoots, []);
+  assert.deepEqual(revoked.sources, []);
+  assert.match(JSON.stringify(items[1].slice(0, -1)), /EXACT_COMMITTED_HISTORY/);
+  assert.doesNotMatch(heads[2] + tails[2], /artifactProductionGuidance|grant-2|current-skill-2|version-2/);
+  assert.equal(bodies[2].tools?.length ?? 0, 0);
+  assert.ok(items.every(list => ["system", "developer"].includes(list.at(-1).role)));
+  assert.equal(bodies.length, 3);
+  const first = invocations[0].runtimeContext!.promptSections!.sections[0];
+  const guidance = first.historyPrefixV2!.stableContent.split("</execution_guidance>")[0] + "</execution_guidance>";
+  t.diagnostic(JSON.stringify({ scope: "synthetic_final_http_layout_only;not_cache_usage", protocol: Model.name,
+    promotedRuleBytes: Buffer.byteLength(guidance), reusableInstructionsBytes: Buffer.byteLength(heads[0]),
+    currentTailBytes: tails.map(s => Buffer.byteLength(s)), firstChangedTailCharacter: prefix(tails[0], tails[1]) }));
 });

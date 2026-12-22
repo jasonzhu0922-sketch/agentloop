@@ -1,3 +1,4 @@
+import { CATALOG_NEEDS_SCHEMA } from "./catalog-needs.ts";
 import { RESOLVER_CONSTRAINTS_SCHEMA } from "./resolver-constraints.ts";
 import type { ModelToolDefinition } from "../shared/model-tool-definition.ts";
 import { RESOLVER_METHODS_SCHEMA } from "./method-references.ts";
@@ -7,6 +8,7 @@ import { CONVERSATION_MEMORY_ACTION_SCHEMA, CONVERSATION_MEMORY_INTENTS_SCHEMA }
 import { operationScopes } from "./upload-schema.ts";
 
 export const CONVERSATION_TURN_TOOL_NAME = "resolve_conversation_turn";
+export const ORIGINAL_INPUT_SCHEMA_TITLE = "Original input";
 
 export const turnRelations = {
   refine_prior: "Retain applicable prior requirements while changing scope, method or delivery. A wider query may retain the period without using any old data.",
@@ -44,12 +46,15 @@ export function resolverControl({ choices, visibleDirectoryIds, uploads, current
   const earlier = uploads.filter(id => !current.has(id));
   const reference = { quote: { type: "string", minLength: 1, maxLength: 500,
     description: "Exact words in the current request or accepted answer referring to this prior input. Required when combining products with uploads or overriding current attachments." } };
-  const selection = (values: string[], options: Record<string, unknown>) => ({
+  const selection = (values: string[], options: Record<string, unknown>, original = true) => ({
+    title: original ? ORIGINAL_INPUT_SCHEMA_TITLE : "Result text",
     type: "object", required: ["id"], additionalProperties: false,
     properties: { id: { type: "string", enum: values }, ...options },
   });
-  const editTargets = { type: "array", minItems: 1, uniqueItems: true, items: { type: "string" },
-    description: "Only with competing original files, identify the deliverable target IDs modified from this input. Other inputs supply context." };
+  const originalMapping = files.length + uploads.length > 1 ? { editTargets: {
+    type: "array", minItems: 1, uniqueItems: true, items: { type: "string" },
+    description: "Only when selecting multiple originals, identify the deliverable target IDs modified from each input. Omit for one original; Runtime binds it to all affected targets. Other inputs supply context.",
+  } } : {};
   return {
     name: CONVERSATION_TURN_TOOL_NAME,
     description: "Resolve the effective user request and select only the materials it uses.",
@@ -66,10 +71,10 @@ export function resolverControl({ choices, visibleDirectoryIds, uploads, current
         inputs: { type: "array", maxItems: ids.length, uniqueItems: true,
           description: "Select each source once. [] for no materials, including goal-only inheritance. Replies supply their own text, never file bytes.",
           items: ids.length ? { oneOf: [
-            ...(current.size ? [selection([...current], { scopes: operationScopes, editTargets })] : []),
-            ...(earlier.length ? [selection(earlier, { scopes: operationScopes, editTargets, ...(current.size && reference) })] : []),
-            ...(files.length ? [selection(files, { editTargets, ...(uploads.length && reference) })] : []),
-            ...(choices.results.size ? [selection([...choices.results], uploads.length ? reference : {})] : []),
+            ...(current.size ? [selection([...current], { scopes: operationScopes, ...originalMapping })] : []),
+            ...(earlier.length ? [selection(earlier, { scopes: operationScopes, ...originalMapping, ...(current.size && reference) })] : []),
+            ...(files.length ? [selection(files, { ...originalMapping, ...(uploads.length && reference) })] : []),
+            ...(choices.results.size ? [selection([...choices.results], uploads.length ? reference : {}, false)] : []),
           ] } : {} },
         relation: choices.goals.size ? {
           type: "string", description: "Choose which user context applies, independently of what evidence will be acquired.",
@@ -93,6 +98,7 @@ export function resolverControl({ choices, visibleDirectoryIds, uploads, current
           },
         },
         taskIntent: RESOLVER_TASK_INTENT_SCHEMA,
+        catalogNeeds: { ...CATALOG_NEEDS_SCHEMA, description: "Select descriptive catalogs only when needed for the effective answer. Omit when no catalog evidence is needed, including ordinary replies and business-source reads alone. Tool availability alone does not require a catalog; invocation authority is independent." },
         evidenceStrategy: { type: "string", enum: ["none", "lookup_lite", "source_grounded", "strict_user_source"],
           description: "Additional observation beyond the selected materials. Omit when supplied facts suffice. Explicit source restrictions remain binding." },
         userConstraints: RESOLVER_CONSTRAINTS_SCHEMA,

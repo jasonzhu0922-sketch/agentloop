@@ -29,13 +29,11 @@ for (const explicit of [false, true]) test("8ffeda78: a catalog method and its o
   const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills,
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       requests.push(request);
-      const args = requests.length === 1 ? { ...selection, effectiveGoal: input + "，生成手册和矢量图",
+      const args = requests.length === 1 ? { ...selection, effectiveGoal: input,
         requiredCapabilityReferences: [{ kind: "skill", reference: "itinerary" }],
-        taskIntent: { operation: "composite", fileRequests: [
-          { purpose: "行程手册", requestQuote: input + "，生成手册和矢量图", format: "markdown" }, { purpose: "矢量图", requestQuote: input + "，生成手册和矢量图", format: "svg" },
-          ...(explicit ? [{ purpose: "路书", requestQuote: "另交付 PDF 路书", format: "pdf" }] : [])] } }
-        : requests.length === 2 ? { edits: [{ pointer: "/requiredCapabilityReferences/0", remove: true }] }
-        : { edits: [{ pointer: "/effectiveGoal", value: input }, ...[0, 1].map(i => ({ pointer: "/taskIntent/fileRequests/" + i, remove: true }))] };
+        taskIntent: { operation: "composite", fileRequests: explicit
+          ? [{ purpose: "路书", requestQuote: "另交付 PDF 路书", format: "pdf" }] : [] } }
+        : { edits: [{ pointer: "/requiredCapabilityReferences/0", remove: true }] };
       return { content: "", finishReason: "tool_calls", toolCalls: [{ id: String(requests.length), name: request.tools[0].name, arguments: args }] };
     } }),
     compiledPlan: () => ({ plan: async task => {
@@ -46,12 +44,10 @@ for (const explicit of [false, true]) test("8ffeda78: a catalog method and its o
   });
   t.after(() => service.closeRunEvents());
   await assert.rejects(service.executeConversation("owner", input), /verified inventory/);
-  assert.equal(requests.length, 3, "removing only the method must not commit disputed files");
+  assert.equal(requests.length, 2, "method correction inherits the Resolver inventory without deciding delivery again");
   for (const repair of requests.slice(1)) {
-    assert.doesNotMatch(repair.runtimeContext!.content, /"availableSkills"|"availableTools"/);
     const schema = JSON.stringify(repair.tools[0].inputSchema);
-    assert.match(schema, /\/taskIntent\/fileRequests\/0/);
-    assert.doesNotMatch(schema, /\/taskIntent\/fileRequests\/2/);
+    assert.doesNotMatch(schema, /\/taskIntent/);
   }
 });
 
@@ -260,8 +256,8 @@ for (const [subject, repair] of [["季度检测报告", false], ["月度设备�
         calls++;
         if (calls === 2) assert.doesNotMatch(JSON.stringify(request.tools), /\/effectiveGoal/);
         const args = calls === 1 ? { mode: "execute", effectiveGoal: goal, taskIntent: { fileRequests: [
-          repair ? { ...file, format: "docx", expectedArtifactCount: 3, purpose: subject + "和两个附表", requestQuote: goal } : file] } }
-          : { edits: [{ pointer: "/taskIntent/fileRequests/0", value: file }] };
+          repair ? { ...file, requestQuote: goal } : file] } }
+          : { edits: [{ pointer: "/taskIntent/fileRequests/0/requestQuote", value: input }] };
         return { content: "", finishReason: "tool_calls", toolCalls: [{ id: String(calls), name: request.tools[0].name, arguments: args }] };
       } }),
       compiledPlan: () => ({ plan: async task => {

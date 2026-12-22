@@ -155,6 +155,7 @@ test("reply can select a generic service reader and then a visible file without 
           return call("select_methods", { skillIds: [], capabilityIds: ["catalog.observe"] });
         }
         assert.equal(request.phase, "execution");
+        assert.doesNotMatch(request.runtimeContext!.content, /runtime_capability_inventory|available_skill_catalog/);
         const names = request.tools.map(item => item.name);
         assert.ok(names.includes("observe_catalog"));
         assert.ok(names.includes("visible_read_file"));

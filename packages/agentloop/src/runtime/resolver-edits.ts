@@ -1,3 +1,4 @@
+import { ORIGINAL_INPUT_SCHEMA_TITLE } from "./resolver-control.ts";
 import { METHOD_CONFIRMATION_SCHEMA, METHOD_ROLE_CONFLICT } from "./method-references.ts";
 import { fieldEditsSchema as edits, applyPlanFieldEdits, type PlanDiagnostic } from "../planning/plan-diagnostics.ts";
 
@@ -39,10 +40,10 @@ function retainedAction(checkpoint: ResolverCheckpoint, pointer: string) {
 }
 
 function correctionValue(schema: unknown, checkpoint: ResolverCheckpoint, pointer: string, code: string) {
-  const field = fieldSchema(schema, pointer) as { items?: { oneOf?: { properties?: { editTargets?: unknown } }[] };
+  const field = fieldSchema(schema, pointer) as { items?: { oneOf?: { title?: string }[] };
     required?: string[]; properties?: Record<string, unknown> };
   if (code === "FILE_SOURCE_REQUIRED") {
-    const originals = field.items?.oneOf?.filter(choice => choice.properties?.editTargets);
+    const originals = field.items?.oneOf?.filter(choice => choice.title === ORIGINAL_INPUT_SCHEMA_TITLE);
     if (originals?.length) return { ...field, minItems: 1, contains: { oneOf: originals } };
   }
   const action = retainedAction(checkpoint, pointer);
@@ -93,6 +94,8 @@ export function resolverCorrectionTool(checkpoint: ResolverCheckpoint, replaceme
 function requiresLocalEdit(checkpoint: ResolverCheckpoint) {
   return checkpoint.diagnostics.some(d => isHistoryDiagnostic(d) || d.pointer === "/inputs" || d.pointer.startsWith("/inputs/")
     || d.code === METHOD_ROLE_CONFLICT
+    || d.pointer === "/catalogNeeds" || d.pointer.startsWith("/catalogNeeds/")
+    || d.pointer === "/memoryAction" || d.pointer === "/memoryIntents"
     || d.pointer === "/taskIntent" || d.pointer.startsWith("/taskIntent/"))
     || checkpoint.diagnostics.every(d => d.removable);
 }

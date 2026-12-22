@@ -8,10 +8,10 @@ import { AppError } from "../shared/errors.ts";
 
 export const FIRST_DECISION_TOOL_NAME = "submit_first_decision";
 
-const direct = z.strictObject({ output: z.string().trim().min(1) });
+const direct = z.strictObject({ output: z.string().trim().min(1).describe("The complete user-visible answer to deliver, not a task classification or instructions for another model.") });
 const answer: ModelToolDefinition = {
   name: "answer",
-  description: "Finish only with the requested answer itself. A question, limitation notice, substitute or offer to work later cannot complete the request. Use methods to proceed when optional preferences are unspecified.",
+  description: "Submit the complete requested conversation answer now when the supplied information suffices. The output becomes the candidate inherited by Execution for formal verification and delivery; no second answer generation is needed. Respect current instructions and supplied memory. Use constraints for a mandated method, memory proposal, time condition or source requirement that still needs binding; use methods for remaining acquisition or actions. A clarification, unsupported claim of action, substitute or offer to work later is not a completed answer.",
   inputSchema: z.toJSONSchema(direct, { target: "draft-7" }),
 };
 
@@ -23,15 +23,15 @@ export interface FirstDecision {
   candidate?: ModelResponse;
 }
 
-export type FirstMethodDraft = MethodDraft & { evidenceStrategy: string; taskIntent: unknown; effectiveGoal?: string };
+export type FirstMethodDraft = MethodDraft & { evidenceStrategy: string; taskIntent: unknown; effectiveGoal?: string; catalogNeeds?: unknown };
 
-export function firstMethodInput(input: string, { taskIntent, evidenceStrategy, effectiveGoal }: Pick<FirstMethodDraft, "taskIntent" | "evidenceStrategy" | "effectiveGoal">) {
-  return { effectiveGoal: effectiveGoal ?? input, mode: "execute", requiredCapabilityReferences: [], taskIntent, evidenceStrategy };
+export function firstMethodInput(input: string, { taskIntent, evidenceStrategy, effectiveGoal, catalogNeeds }: Pick<FirstMethodDraft, "taskIntent" | "evidenceStrategy" | "effectiveGoal" | "catalogNeeds">) {
+  return { effectiveGoal: effectiveGoal ?? input, mode: "execute", requiredCapabilityReferences: [], taskIntent, evidenceStrategy, ...(catalogNeeds === undefined ? {} : { catalogNeeds }) };
 }
 
 export function stoppedFirstDecision(input: string, draft: FirstMethodDraft, reason: "no_progress" | "correction_budget"): FirstDecision {
-  const { taskIntent, evidenceStrategy, effectiveGoal, ...selection } = draft;
-  return { resolutionInput: firstMethodInput(input, { taskIntent, evidenceStrategy, effectiveGoal }),
+  const { taskIntent, evidenceStrategy, effectiveGoal, catalogNeeds, ...selection } = draft;
+  return { resolutionInput: firstMethodInput(input, { taskIntent, evidenceStrategy, effectiveGoal, catalogNeeds }),
     stoppedMethods: { ...selection, reason } };
 }
 
@@ -50,24 +50,24 @@ export function firstDecisionOptions({ skillIds, capabilityIds, skillOperations 
   const work: ModelToolDefinition = {
     ...selection,
     name: "methods",
-    description: "Start work with chosen methods and the requested outputs, including files. Use constraints for user-mandated methods or conditions requiring interpretation.",
+    description: "Choose optional methods for work that remains, including evidence acquisition, actions and file delivery. An empty selection can leave local execution work; it does not submit an answer. Use answer when the complete response is already available, or constraints for user-mandated methods and conditions requiring interpretation.",
     inputSchema: { ...schema, required: ["taskIntent", ...schema.required, "evidenceStrategy", ...(needsGoalSummary ? ["effectiveGoal"] : [])], properties: {
       ...(needsGoalSummary ? { effectiveGoal: semantic.properties.effectiveGoal } : {}),
-      taskIntent: semantic.properties.taskIntent, ...schema.properties,
+      taskIntent: semantic.properties.taskIntent, catalogNeeds: semantic.properties.catalogNeeds, ...schema.properties,
       evidenceStrategy: { type: "string", enum: evidence.options } } },
   };
   // The same file contract applies whether or not methods can be selected now.
   const { scopeChanges, inputs, relation, ...properties } = semantic.properties;
   const resolve: ModelToolDefinition = { ...resolver,
     name: "constraints",
-    description: "Record user mandates even when impossible to execute, including a required service missing from the catalog. Also record known time conditions and memory.",
+    description: "Bind user-mandated methods and conditions requiring interpretation, including unavailable required services, time conditions, source requirements and durable memory proposals. Preserve every requested output even when execution is impossible. This branch records task semantics, not answer text: mode=reply alone does not submit a candidate. Use answer when the response is complete and no such binding remains.",
     inputSchema: { ...semantic, properties, required: semantic.required.filter(key => key !== "effectiveGoal") },
   };
   // These are mutually exclusive decisions, not independently invocable
   // operations. Derive each alternative from its owning contract and expose
   // one callable entry, so required choice does not depend on multi-tool
   // selection support in a Responses-compatible service.
-  const alternatives = [resolve, ...(policy.allowFirstAnswer ? [{ ...answer, inputSchema: z.toJSONSchema(answerShape, { target: "draft-7" }) }] : []), ...(policy.allowFirstMethods ? [work] : []), { ...INTENT_INPUT_TOOL, name: "clarification" }];
+  const alternatives = [...(policy.allowFirstAnswer ? [{ ...answer, inputSchema: z.toJSONSchema(answerShape, { target: "draft-7" }) }] : []), resolve, ...(policy.allowFirstMethods ? [work] : []), { ...INTENT_INPUT_TOOL, name: "clarification" }];
   const controls: ModelToolDefinition[] = [{
     name: FIRST_DECISION_TOOL_NAME,
     description: "Submit one first decision using exactly one available schema alternative.",
@@ -96,16 +96,16 @@ export function firstDecisionOptions({ skillIds, capabilityIds, skillOperations 
       const args = call.arguments as Record<string, unknown>;
       const effectiveGoal = draft?.effectiveGoal ?? (needsGoalSummary && typeof args.effectiveGoal === "string" ? args.effectiveGoal.trim() : input);
       const common = { effectiveGoal, requiredCapabilityReferences: [], taskIntent: { fileRequests: [] } };
-      const choose = (methods: unknown, evidenceStrategy: string, taskIntent: unknown) => {
+      const choose = (methods: unknown, evidenceStrategy: string, taskIntent: unknown, catalogNeeds?: unknown) => {
         if (!policy.allowFirstMethods) return { feedback: "Method selection is unavailable. Use an offered alternative." };
         if (needsGoalSummary && (!effectiveGoal || effectiveGoal.length > goalSchema.maxLength || effectiveGoal === input))
           return { feedback: "Use /effectiveGoal for the current business outcome within the declared goal limit; preserve the original requirements." };
         const result = checkMethods(methods, { skillIds, capabilityIds }, undefined, draft);
-        if (!result.diagnostics.length) return { resolutionInput: firstMethodInput(input, { taskIntent, evidenceStrategy, ...(needsGoalSummary ? { effectiveGoal } : {}) }), methods: result.candidate };
-        const repair = { ...methodDraft(result, draft), evidenceStrategy, taskIntent, ...(needsGoalSummary ? { effectiveGoal } : {}) };
+        if (!result.diagnostics.length) return { resolutionInput: firstMethodInput(input, { taskIntent, evidenceStrategy, ...(catalogNeeds === undefined ? {} : { catalogNeeds }), ...(needsGoalSummary ? { effectiveGoal } : {}) }), methods: result.candidate };
+        const repair = { ...methodDraft(result, draft), evidenceStrategy, taskIntent, ...(catalogNeeds === undefined ? {} : { catalogNeeds }), ...(needsGoalSummary ? { effectiveGoal } : {}) };
         return { repair, feedback: repair.diagnostics.map(d => FIRST_DECISION_TOOL_NAME + d.pointer + ": " + d.expected).join("\n") };
       };
-      if (draft) return choose(args, draft.evidenceStrategy, draft.taskIntent);
+      if (draft) return choose(args, draft.evidenceStrategy, draft.taskIntent, draft.catalogNeeds);
       if (Object.hasOwn(args, "output")) {
         if (!policy.allowFirstAnswer) return { feedback: "Answer is unavailable. Use an offered alternative." };
         const parsed = answerShape.safeParse(args);
@@ -130,10 +130,10 @@ export function firstDecisionOptions({ skillIds, capabilityIds, skillOperations 
         if (mixed.length) return { feedback: "Choose one schema alternative; method selections cannot be mixed into a constraint decision: " + mixed.map(key => "/" + key).join(", ") };
         return { resolutionInput: { effectiveGoal: input, ...args } };
       }
-      const { evidenceStrategy, taskIntent, effectiveGoal: _goal, ...methods } = args;
+      const { evidenceStrategy, taskIntent, catalogNeeds, effectiveGoal: _goal, ...methods } = args;
       const strategy = evidence.safeParse(evidenceStrategy);
       if (!strategy.success) return { feedback: FIRST_DECISION_TOOL_NAME + "/evidenceStrategy: " + strategy.error.issues[0]!.message };
-      return choose(methods, strategy.data, taskIntent);
+      return choose(methods, strategy.data, taskIntent, catalogNeeds);
     },
   };
 }

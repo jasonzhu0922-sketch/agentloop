@@ -10,6 +10,7 @@ import { join } from "node:path";
 import test from "node:test";
 import type { PlanProposal, PlanningDriver, TaskSpec } from "../src/planning/contracts.ts";
 import type { ModelAdapter, ModelInvocation, ModelResponse } from "../src/runtime/contracts.ts";
+import { ORIGINAL_INPUT_SCHEMA_TITLE } from "../src/runtime/resolver-control.ts";
 import { RunService } from "../src/runtime/run-service.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
 import { AppDatabase } from "../src/storage/database.ts";
@@ -477,12 +478,12 @@ test("6d150825: RunService retains the PPTX output when resolving an existing HT
   } finally { database.close(); await fs.rm(workspace, { recursive: true, force: true }); }
 });
 
-test("a prior-artifact transform keeps implementation artifacts out of canonical terminal deliverables", async () => {
+test("a prior-artifact transform inherits the Resolver terminal inventory unchanged", async () => {
   const workspace = await fs.mkdtemp(join(tmpdir(), "agentloop-terminal-deliverable-boundary-"));
   const database = new AppDatabase(":memory:");
   try {
     const owner = testOwner();
-    const model = new ProcessArtifactPollutingResolverModel();
+    const model = new TerminalInventoryResolverModel();
     const initialPlanner = singleStepTestPlanner();
     let capturedTask: TaskSpec | undefined;
     const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
@@ -508,8 +509,8 @@ test("a prior-artifact transform keeps implementation artifacts out of canonical
       conversationId: prior.conversationId,
     }), /Run failed/);
 
-    assert.equal(model.resolverAttempts, 2);
-    assert.match(model.repairPrompts[0] ?? "", /requestQuote/);
+    assert.equal(model.resolverAttempts, 1);
+    assert.deepEqual(model.repairPrompts, []);
     assert.equal(capturedTask?.canonicalState.intent.turnResolution?.relation, "refine_prior");
     assert.match(capturedTask?.canonicalState.intent.turnResolution?.effectiveGoal ?? "", /平均拆分为 4 份/);
     assert.doesNotMatch(capturedTask?.canonicalState.intent.turnResolution?.effectiveGoal ?? "", /合并为一个/);
@@ -1957,7 +1958,7 @@ class ErroneousSourceStrategyArtifactTransformModel extends ConversationWriteMod
   }
 }
 
-class ProcessArtifactPollutingResolverModel extends ConversationWriteModel {
+class TerminalInventoryResolverModel extends ConversationWriteModel {
   resolverAttempts = 0;
   readonly repairPrompts: string[] = [];
 
@@ -1983,7 +1984,7 @@ class ProcessArtifactPollutingResolverModel extends ConversationWriteModel {
           relation: "continue_prior",
           inputs: [{ id: "artifact_candidate_1" }],
           effectiveGoal: "将 merged_output.pdf 平均拆分为 4 份 PDF 子文件并交付。",
-          taskIntent: { fileRequests: [{ targetId: "split_pdf_parts", purpose: "将合并 PDF 平均拆分为四份 PDF 子文件并交付。", requestQuote: userRequestQuote(request), expectedArtifactCount: 4, action: "transform", kind: "document", format: "pdf" }, { targetId: "split_pdfs_script", purpose: "生成用于执行拆分的 Python 脚本。", action: "create", kind: "code" as const, format: "py" }] },
+          taskIntent: { fileRequests: [{ targetId: "split_pdf_parts", purpose: "将合并 PDF 平均拆分为四份 PDF 子文件并交付。", requestQuote: userRequestQuote(request), expectedArtifactCount: 4, action: "transform", kind: "document", format: "pdf" }] },
           evidenceStrategy: "none",
           userConstraints: [{ op: "add", id: "u1" }], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         },
@@ -2123,7 +2124,7 @@ class PriorArtifactLineageDriftModel extends ConversationWriteModel {
     const schema = request.tools[0]?.inputSchema as { readonly properties?: Readonly<Record<string, unknown>> };
     const properties = schema.properties ?? {};
     assert.equal(properties.targetGoalCandidateId, undefined);
-    const targetArtifact = (properties.inputs as any).items.oneOf.find((item: any) => item.properties?.editTargets);
+    const targetArtifact = (properties.inputs as any).items.oneOf.find((item: any) => item.title === ORIGINAL_INPUT_SCHEMA_TITLE);
     assert.deepEqual(targetArtifact?.properties.id.enum,
       ["artifact_candidate_1"],
     );

@@ -228,7 +228,8 @@ export function buildStepRuntimeContextSnapshot(input: {
   };
   const render: Parameters<typeof bindStageContextSection>[2] = renderExecutionContext;
   const renderWorkSplit: NonNullable<Parameters<typeof bindStageContextSection>[3]> = (view, primaryKeys, copies) => {
-    const { currentPlanStep: _combined, ...current } = view;
+    const { guidance, state } = splitExecutionGuidance(view);
+    const { currentPlanStep: _combined, ...current } = state;
     const { executionBinding, ...work } = view.currentPlanStep as {
       executionBinding: { evaluationContract?: unknown } & Readonly<Record<string, unknown>>;
     } & Readonly<Record<string, unknown>>;
@@ -238,7 +239,8 @@ export function buildStepRuntimeContextSnapshot(input: {
     const admitted = { currentPlanStep: { ...work,
       ...(evaluationContract === undefined ? {} : { executionBinding: { evaluationContract } }) } };
     return {
-      stableContent: renderExecutionContext(admitted, ["currentPlanStep"], []),
+      stableContent: [renderExecutionContext(guidance, [], [], "execution_guidance"),
+        renderExecutionContext(admitted, ["currentPlanStep"], [])].join("\n"),
       dynamicContent: renderExecutionContext({ currentExecutionBinding, ...current },
         primaryKeys.filter(key => key !== "currentPlanStep"),
         copies.filter(copy => copy.primary[0] !== "currentPlanStep" && copy.duplicate[0] !== "currentPlanStep"), "execution_state"),
@@ -263,6 +265,45 @@ export function buildStepRuntimeContextSnapshot(input: {
     ...(input.resolvedOperationBindings === undefined || input.resolvedOperationBindings.length === 0 ? {} : { resolvedOperationBindings: input.resolvedOperationBindings }),
     ...blocks,
   };
+}
+
+// Only producer-owned rule paths belong here. Never classify arbitrary
+// "instruction" fields, user authority, grants, Result content or host additions.
+// Re-select on every assembly; changing applicability/text rebuilds the prefix.
+const EXECUTION_GUIDANCE_PATHS: readonly (readonly string[])[] = [
+  ["artifactProductionGuidance"], ["admissionBoundary"], ["stageEvidencePrecedence"],
+  ["structuredArtifactConsumptionDiscipline"], ["researchDiscipline"],
+  ["visibleSourceDiscipline"], ["uploadedSourceDiscipline"],
+  ["contextOrganization", "instruction"],
+  ["boundOutcomeConversion", "instruction"],
+  ["skillArtifactWorkflowDiscipline", "instruction"],
+  ["skillArtifactWorkflowDiscipline", "rules"],
+  ["stepSemanticFrame", "outcomePolicy", "currentStepInstruction"],
+  ["stepSemanticFrame", "outcomePolicy", "earlyDownstreamArtifactInstruction"],
+  ["planStepHandoffFrame", "instruction"],
+  ["planStepHandoffFrame", "handoffContract", "resultPublicationPolicy"],
+  ["planStepHandoffFrame", "handoffContract", "nextStepBoundary"],
+  ["planStepHandoffFrame", "handoffContract", "earlyDownstreamArtifactPolicy"],
+  ["stepDependencyContexts", "instruction"],
+];
+
+function splitExecutionGuidance(view: Readonly<Record<string, unknown>>) {
+  const state: Record<string, unknown> = { ...view }, guidance: Record<string, unknown> = {};
+  for (const path of EXECUTION_GUIDANCE_PATHS) {
+    let source: Record<string, unknown> = state, target = guidance;
+    // Copy only the selected path's ancestors. Exact values and all unselected
+    // fields remain unchanged; encode each resulting root independently below.
+    for (const [index, key] of path.entries()) {
+      if (!Object.hasOwn(source, key)) break;
+      const value = source[key];
+      if (index === path.length - 1) { target[key] = value; delete source[key]; break; }
+      if (!value || typeof value !== "object" || Array.isArray(value)) break;
+      source[key] = { ...value };
+      source = source[key] as Record<string, unknown>;
+      target = (target[key] ??= {}) as Record<string, unknown>;
+    }
+  }
+  return { state, guidance };
 }
 
 /**

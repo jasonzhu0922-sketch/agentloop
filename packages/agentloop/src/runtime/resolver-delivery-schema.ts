@@ -53,7 +53,7 @@ export const resolverFileFields = {
     description: "Exact encoding requested by the user (including a retained requirement). Use null only when the encoding is open, and then provide kind." },
   purpose: { ...fields.purpose, description: "Identify the requested file at the user's granularity. This business purpose may be a paraphrase." },
   requestQuote: { type: "string", minLength: 1, maxLength: 1000,
-    description: "Exact user clause requesting or accepting this output, independent of input formats and method names. Required for a new or changed file request; omit only for an unchanged inherited output. Include an encoding instruction here only when it applies to this output." },
+    description: "Exact clause from the current user request or accepted user answer requesting or accepting this output. A resumed unexecuted request may use its original clause; other historical user messages are not current authority. Optional narrower source selection, especially to distinguish a user-required output encoding from an input encoding or a suggested default. The file inventory itself decides the requested outputs; do not repeat the user request merely to establish that a file exists. Include an encoding instruction here only when it applies to this output." },
   acceptedOfferQuote: { type: "string", minLength: 1, maxLength: 1000,
     description: "Only when the current user accepts a file offer in the selected prior goal: quote that offer from its formal Result. requestQuote must still quote the user's acceptance. This can retain the offered encoding." },
   expectedArtifactCount: { ...fields.expectedArtifactCount,

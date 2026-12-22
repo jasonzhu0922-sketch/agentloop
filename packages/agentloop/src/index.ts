@@ -117,8 +117,6 @@ export {
   createRuntimeCapabilitySnapshot,
   createRuntimeCapabilitySnapshotFromSources,
   freezeRuntimeCapabilitySnapshot,
-  requestedRuntimeCapabilityScope,
-  requestsCurrentCapabilityInventory,
 } from "./runtime/capability-snapshot.ts";
 export type {
   RuntimeCapabilitySnapshot,

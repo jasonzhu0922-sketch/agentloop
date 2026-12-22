@@ -36,3 +36,15 @@ test("history discovery, restricted review and reconstruction stay separate", ()
   assert.match(review, /only the disputed historical input/);
   assert.doesNotMatch(review, /memoryIntents/);
 });
+
+test("first decision owns a complete answer without turning classification into delivery", () => {
+  const opening = prompt({ purpose: "first_decision" });
+  assert.match(opening, /answer alternative submits the complete response itself/);
+  assert.match(opening, /constraints reply only records task semantics/);
+  assert.match(opening, /by what remains to be done/);
+  assert.match(opening, /Preserve user-mandated methods regardless of availability/);
+  assert.match(opening, /source requirements, time conditions and supplied prior preferences/);
+  assert.match(opening, /durable memory, choose constraints/);
+  assert.match(opening, /controls whose schema exposes them/);
+  assert.doesNotMatch(opening, /Classify the requested outcome before considering feasibility/);
+});

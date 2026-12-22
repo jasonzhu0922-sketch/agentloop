@@ -1,10 +1,8 @@
 import type { RuntimeTool, ToolCapability } from "../tools/tool-registry.ts";
 
 /** The authority boundary represented by a capability inventory. */
-export type RuntimeCapabilitySnapshotScope =
-  | "run_authorized"
-  | "runtime_configured"
-  | "platform_catalog";
+export const RUNTIME_CAPABILITY_SNAPSHOT_SCOPES = ["run_authorized", "runtime_configured", "platform_catalog"] as const;
+export type RuntimeCapabilitySnapshotScope = typeof RUNTIME_CAPABILITY_SNAPSHOT_SCOPES[number];
 
 /** A source's observed state within the snapshot's scope; this never grants invocation authority. */
 export type RuntimeCapabilitySourceState =
@@ -158,25 +156,6 @@ export function freezeRuntimeCapabilitySnapshot(
       operations: source.operations,
     })),
   });
-}
-
-/**
- * Deterministically chooses the factual scope requested by the user. This is
- * vocabulary about scope, never a provider-name router: new services inherit
- * the same behavior without Planner branches.
- */
-export function requestedRuntimeCapabilityScope(input: string): RuntimeCapabilitySnapshotScope | undefined {
-  const inventory = /(?:能力|功能|服务|工具|权限|支持|能做什么|可以做什么|目录|清单|capabilit(?:y|ies)|feature|service|tool|permission|catalog|what\s+can|what.*available)/iu.test(input);
-  if (!inventory) return undefined;
-  if (/(?:产品|平台|可安装|支持哪些|supported|installable|product\s+catalog)/iu.test(input)) return "platform_catalog";
-  if (/(?:所有|系统|已接入|已配置|已安装|mcp|目录|catalog|configured|installed|connected|system[-\s]?wide|all\s+(?:mcp|tools|services))/iu.test(input)) return "runtime_configured";
-  if (/(?:当前|现在|本次|已授权|授权的|已启用|可用的|currently|current|authorized|enabled|available)/iu.test(input)) return "run_authorized";
-  return undefined;
-}
-
-/** Compatibility helper for callers that only care about the selected-Run scope. */
-export function requestsCurrentCapabilityInventory(input: string): boolean {
-  return requestedRuntimeCapabilityScope(input) === "run_authorized";
 }
 
 function neutralSourceLabel(transport: string | undefined): string {

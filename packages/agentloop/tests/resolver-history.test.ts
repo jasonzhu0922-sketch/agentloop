@@ -99,14 +99,14 @@ test("resume grounds one undecided goal, its methods, clauses and original uploa
     const result = bind(changes, override);
     assert.ok(!result.valid && result.fieldDiagnostics?.some(d => d.code === code), JSON.stringify(result));
   };
-  rejects({ targetGoalCandidateId: second.candidateId }, "UNSUPPORTED_FILE_REQUEST");
+  rejects({ targetGoalCandidateId: second.candidateId }, "INVALID_OUTPUT_SOURCE");
   rejects({ userConstraints: [{ op: "add", id: second.resumeClauses![0].id }] }, "UNSUPPORTED_USER_CONSTRAINT");
   rejects({ inputs: [{ id: "b", scopes }] }, "UNGROUNDED_UPLOAD_COVERAGE");
   rejects({ inputs: [{ id: "a", quote: "读取全文" }] }, "INPUT_COMBINATION",
     { submissionRunIds: { a: ["original"], b: ["now"] } });
   assert.equal(bind({}, { sources: [] }).valid, false);
   for (const relation of ["new_goal", "correct_prior", "refine_prior", "challenge_prior"])
-    rejects({ relation }, "UNSUPPORTED_FILE_REQUEST");
+    rejects({ relation }, "INVALID_OUTPUT_SOURCE");
   for (const changes of [
     { priorRuns: [{ ...prior, unresolvedRequest: undefined }, other] },
     { runCount: 3 },
@@ -115,7 +115,7 @@ test("resume grounds one undecided goal, its methods, clauses and original uploa
     { resolvedIntents: [{ runId: other.runId, resolution: accepted.resolution }] },
     { resolvedIntents: [{ runId: prior.runId, resolution: { ...accepted.resolution,
       taskIntent: { ...accepted.resolution.taskIntent, deliverables: [] } } }] },
-  ]) rejects({}, "UNSUPPORTED_FILE_REQUEST", { conversationWorkingSet: { ...workset, ...changes } });
+  ]) rejects({}, "INVALID_OUTPUT_SOURCE", { conversationWorkingSet: { ...workset, ...changes } });
 });
 
 test("goal aliases remain stable while the actual order, failures, materials and outputs stay distinct", () => {

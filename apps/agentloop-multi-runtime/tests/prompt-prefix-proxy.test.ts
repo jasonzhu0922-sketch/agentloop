@@ -106,3 +106,60 @@ test("a v1 Host receives complete legacy content for an explicit v2 request", as
   assert.equal(sent.invocation.runtimeContext.content, content);
   assert.equal(result.promptDiagnostics?.fallbackReason, "peer_legacy_only");
 });
+
+for (const protocol of ["chat-completions", "responses"] as const) for (const modern of [true, false])
+test(`typed execution guidance → ${modern ? "v2" : "legacy-only"} proxy → ${protocol} retains complete current work`, async t => {
+  // Production producer fixture; the proxy/model consumption uses the built public package.
+  const { buildStepRuntimeContextSnapshot } = await import("../../../packages/agentloop/dist/runtime/execution-context-policy.js");
+  const { buildTaskProfile } = await import("../../../packages/agentloop/dist/runtime/dynamic-prompt.js");
+  const { createStepExecutionBinding } = await import("../../../packages/agentloop/dist/planning/step-execution-binding.js");
+  const { LlmProviderRegistry } = await import("@zhujun/agentloop");
+  const work = { id: "work", kind: "leaf" as const, refinementState: "not_refinable" as const, position: 0, objective: "Deliver the exact current file", dependencies: [],
+    skillIds: [], requiredCapabilities: [], successCriteria: [], status: "running" as const };
+  const step = { ...work, executionBinding: createStepExecutionBinding({ step: work, availableToolNames: new Set(), availableTools: [], availableCapabilities: [] }) };
+  const runtime = buildStepRuntimeContextSnapshot({ step, plan: { id: "plan", runId: "run", canonicalStateRef: { stateId: "state", runId: "run", intentId: "intent", revision: 1 }, version: 1, goal: work.objective,
+    selectedSkillIds: [], status: "running", steps: [step], createdAt: 1, updatedAt: 1 }, skills: [], workspaceRoot: "/LIVE_WORKSPACE",
+    taskProfile: buildTaskProfile({ phase: "execution", intent: "execute" }), operationProfile: { id: "general" }, requiresFileOutput: true });
+  const original: ModelInvocation = { ...invocation, promptLayout: "history-prefix-v2", runtimeContext: { ...runtime, id: "live-snapshot" } };
+  let sent: any, wire: any;
+  t.mock.method(globalThis, "fetch", async (url: unknown, init?: RequestInit) => {
+    if (String(url).endsWith("/v1/models")) return Response.json({ models: [{ key: "fixture", displayName: "Fixture",
+      ...(modern ? { supportsRuntimePromptLayout: true, supportedPromptLayouts: ["legacy", "history-prefix-v2"] } : {}) }] });
+    if (String(url).endsWith("/v1/model-completions")) {
+      sent = JSON.parse(String(init?.body));
+      const received = invocationFrom(sent.invocation);
+      const registry = LlmProviderRegistry.fromConfigObject({ defaultProvider: "test", providers: { test: {
+        kind: "openai-compatible", baseUrl: "https://execution-layout.example.test/v1", apiKey: "fixture", defaultModel: "fixture",
+        protocol, maxAttempts: 1, contextWindowTokens: 128000, maxOutputTokens: 128,
+      } }, models: { fixture: { providerKey: "test", providerModel: "fixture" } } });
+      const response = await registry.create("fixture").complete(received);
+      return new Response(JSON.stringify({ type: "result", response }) + "\n");
+    }
+    assert.match(String(url), /^https:\/\/execution-layout.example.test\//);
+    wire = JSON.parse(String(init?.body));
+    return Response.json(protocol === "responses" ? { status: "completed", output_text: "OK" }
+      : { choices: [{ finish_reason: "stop", message: { content: "OK" } }] });
+  });
+  const result = await new HttpRuntimeControl("https://execution-host.example.test").completeModel("fixture", original);
+  assert.equal(sent.invocation.runtimeContext.content, runtime.content);
+  assert.doesNotMatch(JSON.stringify(wire), /promptLayout|legacyContentSha256|historyPrefixV2/);
+  const head = protocol === "responses" ? wire.instructions : wire.messages[0].content;
+  const items = protocol === "responses" ? wire.input : wire.messages;
+  for (const marker of ["LIVE_WORKSPACE", "Deliver the exact current file", "artifactProductionGuidance"]) assert.ok(JSON.stringify(wire).includes(marker));
+  if (modern) {
+    assert.deepEqual(sent.invocation.runtimeContext.promptSections, JSON.parse(JSON.stringify(runtime.promptSections)));
+    assert.match(head, /execution_guidance|artifactProductionGuidance/);
+    assert.doesNotMatch(head, /LIVE_WORKSPACE/);
+    assert.doesNotMatch(JSON.stringify(items.at(-1)), /artifactProductionGuidance/);
+    assert.match(JSON.stringify(items.at(-1)), /LIVE_WORKSPACE/);
+    assert.ok(["system", "developer"].includes(items.at(-1).role));
+  } else {
+    assert.equal(sent.invocation.runtimeContext.promptSections, undefined);
+    assert.equal(result.promptDiagnostics?.fallbackReason, "peer_legacy_only");
+    assert.match(head, /artifactProductionGuidance/);
+    assert.match(head, /LIVE_WORKSPACE/);
+  }
+  const proof = result.promptDiagnostics!.attempts.at(-1)!.contextPresentation as any;
+  assert.equal(proof.wireVerified, true);
+  assert.equal(proof.stageRequirements.coverage, "unknown", "JSON transport cannot manufacture process-local source witnesses");
+});

@@ -115,7 +115,6 @@ import { planningMemoryPromptAugmentation } from "./memory-guidance.ts";
 import {
   createRuntimeCapabilitySnapshot,
   freezeRuntimeCapabilitySnapshot,
-  requestedRuntimeCapabilityScope,
   type RuntimeCapabilitySnapshot,
 } from "./capability-snapshot.ts";
 import { deriveStepSemanticFrame } from "./step-semantic-frame.ts";
@@ -2913,17 +2912,6 @@ export class RunService {
         });
       }
       let responseOnly = isResponseOnly(turnResolution);
-      const requestedCapabilityScope = requestedRuntimeCapabilityScope(input);
-      const runtimeCapabilitySnapshot = requestedCapabilityScope === undefined
-        // A direct capability answer needs descriptive evidence. Evidence
-        // acquisition already has the admitted native tools for its work.
-        ? responseOnly && turnResolution?.mode === "reply" ? runCapabilitySnapshot : undefined
-        : runtimeCapabilitySnapshots.find((snapshot) => snapshot.scope === requestedCapabilityScope);
-      const runtimeCapabilityInventory = requestedCapabilityScope === undefined ? undefined : {
-        requestedScope: requestedCapabilityScope,
-        availability: runtimeCapabilitySnapshot === undefined ? "not_provided" as const : "available" as const,
-      };
-      const replyNeedsCapabilityInventory = turnResolution?.mode === "reply";
       model.setTemporalScope(turnResolution?.temporalScope, turnResolution?.recurringTime, turnResolution?.pendingTemporalRequirements, turnResolution?.decisionObligations, turnResolution?.temporalRoles);
       await throwIfRunCancelled(this.runs, runId, runController.signal);
       if (conversationEntry && !turnResolutionWasPersisted) {
@@ -3446,18 +3434,10 @@ export class RunService {
       const registry = new ToolRegistry(allTools, { plugins: this.toolExecutionPlugins });
       const runtimeSkillCatalog = privateSkills.map(({ id, name, description }) => ({ id, name, description }));
       const methodMemoryAugmentation = memoryProjection?.target === "planner" ? planningMemoryPromptAugmentation(memoryProjection) : undefined;
-      const unavailableCapabilities = capabilityAvailabilityAugmentation(runtimeCapabilitySnapshots);
       const initialRuntimePromptAugmentations = [
-        ...(unavailableCapabilities === undefined ? [] : [unavailableCapabilities]),
         ...(methodMemoryAugmentation === undefined ? [] : [methodMemoryAugmentation]),
         ...(responseMemoryProjection === undefined ? [] : [interactionMemoryPromptAugmentation(responseMemoryProjection)]),
         ...(currentTurnMemoryCommit === undefined ? [] : [currentTurnMemoryCommitPromptAugmentation(currentTurnMemoryCommit)]),
-        ...(responseOnly ? [{
-          schema: "agentloop.promptAugmentation/v1" as const,
-          id: "runtime:available-skill-catalog",
-          source: "runtime_skill_catalog",
-          content: `<available_skill_catalog scope="runtime" source="server">\n${JSON.stringify({ skills: runtimeSkillCatalog, instruction: "This is the Runtime's available Skill metadata for answering capability questions. It does not mean a Skill was invoked and does not grant execution authority." })}\n</available_skill_catalog>`,
-        }] : []),
       ];
       // The candidate is still uncommitted. Only unchanged current work can consume it.
       const firstStep = plan.steps.length === 1 ? plan.steps[0] : undefined;
@@ -3490,15 +3470,12 @@ export class RunService {
           ...(conversationWorkingSet === undefined ? {} : { conversationWorkingSet }),
           ...(initialRuntimePromptAugmentations.length === 0 ? {} : { initialRuntimePromptAugmentations }),
           memoryContextPrepared: !canonicalState.intent.amendments?.length,
-          ...(responseOnly ? { runtimeSkillCatalog } : {}),
+          runtimeSkillCatalog,
+          runtimeCapabilitySnapshots,
           ...(responseMemoryProjection === undefined
             ? {}
             : { confirmedResponseMemory: responseMemoryProjection }),
           ...(currentTurnMemoryCommit === undefined ? {} : { currentTurnMemoryCommit }),
-          ...(replyNeedsCapabilityInventory ? {
-            ...(runtimeCapabilitySnapshot === undefined ? {} : { runtimeCapabilitySnapshot }),
-            runtimeCapabilityInventory,
-          } : {}),
           signal: runController.signal,
           onStepChanged: (stepId) => {
             runningStepId = stepId;
@@ -4279,7 +4256,14 @@ export class RunService {
     const existingController = this.activeRunControllers.get(input.runId);
     const controller = existingController ?? new AbortController();
     if (existingController === undefined) this.activeRunControllers.set(input.runId, controller);
-    let current = { ...input, signal: input.signal === undefined ? controller.signal : AbortSignal.any([input.signal, controller.signal]) };
+    // Reopen/recovery consume the same recorded knowledge documents. They do
+    // not regain Tool authority and do not substitute a different scope.
+    const runtimeCapabilitySnapshots = input.runtimeCapabilitySnapshots ?? (await this.runtimeEvents(input.runId))
+      .flatMap(event => event.type === "runtime.capability_snapshot.created"
+        ? [event.data.snapshot as unknown as RuntimeCapabilitySnapshot] : []);
+    let current = { ...input, runtimeCapabilitySnapshots,
+      runtimeSkillCatalog: input.runtimeSkillCatalog ?? input.privateSkills.map(({ id, name, description }) => ({ id, name, description })),
+      signal: input.signal === undefined ? controller.signal : AbortSignal.any([input.signal, controller.signal]) };
     let refreshMemory = input.initialRecovery !== undefined || input.memoryContextPrepared !== true;
     try {
       for (;;) {
@@ -4332,14 +4316,9 @@ export class RunService {
     memoryContextPrepared?: boolean;
     confirmedResponseMemory?: InteractionMemoryProjection;
     currentTurnMemoryCommit?: CurrentTurnMemoryCommitState;
-    /** Informational, frozen source metadata for a response-only capability reply. */
-    runtimeCapabilitySnapshot?: RuntimeCapabilitySnapshot;
+    /** Frozen knowledge sources; each current Step projects only Resolver-selected inputs. */
+    runtimeCapabilitySnapshots?: readonly RuntimeCapabilitySnapshot[];
     runtimeSkillCatalog?: readonly Pick<PrivateSkill, "id" | "name" | "description">[];
-    /** Availability of the requested capability-knowledge scope; it never grants a Tool. */
-    runtimeCapabilityInventory?: {
-      readonly requestedScope: import("./capability-snapshot.ts").RuntimeCapabilitySnapshotScope;
-      readonly availability: "available" | "not_provided";
-    };
     initialRecovery?: Readonly<{
       resumeStepId?: string;
       steps: ReadonlyMap<string, Readonly<{
@@ -4890,10 +4869,20 @@ export class RunService {
         const use = consumedInputs.find(item => item.kind === "upload" && item.id === source.id);
         return use?.kind === "upload" ? { ...source, scopes: use.scopes, editTargets: use.editTargets } : source;
       });
+      const catalogNeeds = canonicalState.intent.turnResolution?.catalogNeeds;
+      const requestedScope = catalogNeeds?.capabilities;
+      const runtimeCapabilitySnapshot = requestedScope === undefined ? undefined
+        : input.runtimeCapabilitySnapshots?.find(snapshot => snapshot.scope === requestedScope);
+      const runtimeCapabilityInventory = requestedScope === undefined ? undefined : { requestedScope,
+        availability: runtimeCapabilitySnapshot === undefined ? "not_provided" as const : "available" as const };
+      const runtimeSkillCatalog = catalogNeeds?.skills ? input.runtimeSkillCatalog : undefined;
+      const unavailableCapabilities = capabilityAvailabilityAugmentation(isResponseOnly(canonicalState.intent.turnResolution)
+        ? (input.runtimeCapabilitySnapshots ?? []).filter(snapshot => snapshot.scope === requestedScope)
+        : input.runtimeCapabilitySnapshots ?? []);
       const stepContext = buildStepRuntimeContext(
         activeStep, plan, stepSkills, input.rootGrant.workspaceRoot ?? this.workspaceRoot, readableResultIds,
         directoryViews, sourceViews, skillExecutionRoots, stepTaskProfile, input.conversationWorkingSet,
-        decisionLedger, resolvedOperationBindings, input.runtimeCapabilitySnapshot, input.runtimeCapabilityInventory,
+        decisionLedger, resolvedOperationBindings, runtimeCapabilitySnapshot, runtimeCapabilityInventory,
         userAuthority, this.executionContractEncoding, priorArtifactInputs, input.rootGrant.depth,
       );
       const loopOptions: import("./agent-loop.ts").AgentLoopOptions = {
@@ -5040,7 +5029,13 @@ export class RunService {
         }),
         ...(initialToolEvidence.length === 0 ? {} : { initialToolEvidence }),
         ...(recovery?.toolCallUsage === undefined ? {} : { initialToolCallUsage: recovery.toolCallUsage }),
-        initialRuntimePromptAugmentations: [...(input.initialRuntimePromptAugmentations ?? []), ...(requiredMethodsAtStepStart.length ? [{
+        initialRuntimePromptAugmentations: [...(input.initialRuntimePromptAugmentations ?? []),
+          ...(unavailableCapabilities === undefined ? [] : [unavailableCapabilities]),
+          ...(runtimeSkillCatalog === undefined ? [] : [{
+            schema: "agentloop.promptAugmentation/v1" as const,
+            id: "runtime:available-skill-catalog", source: "runtime_skill_catalog",
+            content: `<available_skill_catalog scope="runtime" source="server">\n${JSON.stringify({ skills: runtimeSkillCatalog, instruction: "This is the Runtime's available Skill metadata for answering capability questions. It does not mean a Skill was invoked and does not grant execution authority." })}\n</available_skill_catalog>`,
+          }]), ...(requiredMethodsAtStepStart.length ? [{
           schema: "agentloop.promptAugmentation/v1" as const, id: `runtime:required-methods:${plan.version}:${activeStep.id}`,
           source: "runtime_user_methods", content: JSON.stringify({ pendingAtStepStart: requiredMethodsAtStepStart, unavailable: unavailableMethods,
             instruction: "The user explicitly selected these methods. Available tool names are bound by Runtime; unavailable entries remain gaps. Their successful Runtime receipts are still required before final delivery. Use existing applicable Results for their inputs; do not repeat completed acquisition. Runtime checks this obligation separately from result assessment.",
@@ -5394,9 +5389,9 @@ export class RunService {
             decisionWorkingSet: candidate.decisionWorkingSet,
             openEvidenceConcerns,
             ...(temporalScopeGap === undefined ? {} : { temporalEvidenceGap: temporalScopeGap }),
-            ...(input.runtimeCapabilitySnapshot === undefined ? {} : { runtimeCapabilitySnapshot: input.runtimeCapabilitySnapshot }),
-            ...(input.runtimeSkillCatalog === undefined ? {} : { runtimeSkillCatalog: input.runtimeSkillCatalog }),
-            ...(input.runtimeCapabilityInventory === undefined ? {} : { runtimeCapabilityInventory: input.runtimeCapabilityInventory }),
+            ...(runtimeCapabilitySnapshot === undefined ? {} : { runtimeCapabilitySnapshot }),
+            ...(runtimeSkillCatalog === undefined ? {} : { runtimeSkillCatalog }),
+            ...(runtimeCapabilityInventory === undefined ? {} : { runtimeCapabilityInventory }),
             decisionLedger,
             userAuthority,
           });
@@ -5599,9 +5594,9 @@ export class RunService {
               currentTurnMemoryCommit: input.currentTurnMemoryCommit,
             }),
             runtimeEvidenceBundles,
-            ...(input.runtimeCapabilitySnapshot === undefined ? {} : { runtimeCapabilitySnapshot: input.runtimeCapabilitySnapshot }),
-            ...(input.runtimeSkillCatalog === undefined ? {} : { runtimeSkillCatalog: input.runtimeSkillCatalog }),
-            ...(input.runtimeCapabilityInventory === undefined ? {} : { runtimeCapabilityInventory: input.runtimeCapabilityInventory }),
+            ...(runtimeCapabilitySnapshot === undefined ? {} : { runtimeCapabilitySnapshot }),
+            ...(runtimeSkillCatalog === undefined ? {} : { runtimeSkillCatalog }),
+            ...(runtimeCapabilityInventory === undefined ? {} : { runtimeCapabilityInventory }),
             ...(candidate.contextSummary === undefined ? {} : { contextSummary: candidate.contextSummary }),
             assessmentProfile,
             ...(canonicalState.intent.understanding.practiceProfiles === undefined ? {} : { practiceProfiles: canonicalState.intent.understanding.practiceProfiles }),

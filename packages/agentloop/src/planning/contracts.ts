@@ -298,6 +298,8 @@ export interface ConversationTurnResolution {
    * still validates references and Admission still validates capabilities.
    */
   readonly taskIntent: ConversationTaskIntent;
+  /** Current decision's descriptive input selection, made once by Resolver. */
+  readonly catalogNeeds?: import("../runtime/catalog-needs.ts").CatalogNeeds;
   readonly evidenceStrategy: ConversationEvidenceStrategy;
   /** Runtime-derived invariant of evidenceStrategy; the model never chooses it independently. */
   readonly evidenceDemand: SourceNeed;

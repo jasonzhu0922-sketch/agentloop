@@ -6,11 +6,13 @@ import test from "node:test";
 import { LocalRuntimeFactory } from "@zhujun/agentloop-local-runtime/host";
 import { greetingModel, modelPort } from "./fixtures/models.ts";
 
-test("shared Factory carries configured MCP knowledge into a reply without invoking services", async t => {
+for (const needsCatalog of [false, true]) test(needsCatalog
+  ? "shared Factory carries configured MCP knowledge into a reply without invoking services"
+  : "shared Factory excludes descriptive inventories from an ordinary reply while retaining readers", async t => {
   const root = await mkdtemp(join(tmpdir(), "shared-capability-inventory-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const skills = join(root, "skills"); await mkdir(skills);
-  const goal = "列出所有已配置的 MCP 服务及其能力。";
+  const goal = needsCatalog ? "列出所有已配置的 MCP 服务及其能力。" : "你好";
   const requests: string[] = [];
   t.mock.method(globalThis, "fetch", async (_input: unknown, init?: RequestInit) => {
     const request = JSON.parse(String(init?.body));
@@ -39,6 +41,7 @@ test("shared Factory carries configured MCP knowledge into a reply without invok
         const toolCalls = response.toolCalls.map(call => ({ ...call, arguments: {
           ...(call.arguments as Record<string, unknown>), effectiveGoal: goal,
           taskIntent: { fileRequests: [], operation: "answer" },
+          ...(needsCatalog ? { catalogNeeds: { capabilities: "runtime_configured" } } : {}),
         } }));
         return { ...response, toolCalls };
       }
@@ -47,6 +50,11 @@ test("shared Factory carries configured MCP knowledge into a reply without invok
       assert.ok(!input.tools.some(tool => tool.name === "computer_write_file"), "inventory reply needs no writer");
       assert.ok(!input.tools.some(tool => tool.name.endsWith("archive_search")), "inventory knowledge does not select a search method");
       const content = input.runtimeContext!.content;
+      if (!needsCatalog) {
+        assert.doesNotMatch(content, /runtime_capability_inventory|available_skill_catalog/);
+        replySawInventory = true;
+        return { content: "你好。", finishReason: "stop", toolCalls: [] };
+      }
       assert.match(content, /runtime_configured/);
       assert.match(content, /loaded_for_runtime/);
       assert.match(content, /Archive service/);

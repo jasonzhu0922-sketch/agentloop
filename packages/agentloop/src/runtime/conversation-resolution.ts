@@ -8,7 +8,7 @@ import { resolverToolView, capabilityInventoryView } from "../tools/tool-catalog
 import { encodeSelectedContext } from "./selected-context-encoding.ts";
 import { assembleStageContext } from "./stage-context-assembly.ts";
 import { renderPromptBlocks } from "./prompt-sections.ts";
-import { bindNativeContextSources, contextValueSource } from "./context-presentation.ts";
+import { bindNativeContextSources } from "./context-presentation.ts";
 import type { ContextProjectionNeed } from "./context-projection.ts";
 import { type PlanDiagnostic } from "../planning/plan-diagnostics.ts";
 import { INTENT_INPUT_TOOL, requirePlanningInput } from "../planning/planning-input.ts";
@@ -175,13 +175,14 @@ export async function decideConversationWork(
     } : context;
     const resolverContext = formatConversationTurnContext(decisionContext, input, files, reconstructing && !inputDetailOnly,
       { runId: context.runId, phase: "intent", resolverBasis, runtimeContextId }, assembled => { resolverInputs = assembled; },
-      methodReview || inputDetailOnly || historyReviewOnly || draft?.diagnostics.some(d => d.code === "UNSUPPORTED_FILE_REQUEST") === true, openingOptions, resolverKnowledge);
+      methodReview || inputDetailOnly || historyReviewOnly || draft?.diagnostics.some(d => d.code === "INVALID_OUTPUT_SOURCE") === true, openingOptions, resolverKnowledge);
     const purpose = openingOptions ? "first_decision" : "conversation";
     const correction = draft ? {
       candidate: methodReview ? methodReviewCandidate(draft.candidate, draft.diagnostics) : draft.candidate,
       diagnostics: draft.diagnostics,
     } : methodCorrection ? {
-      candidate: { ...methodCorrection.candidate, evidenceStrategy: methodCorrection.evidenceStrategy, taskIntent: methodCorrection.taskIntent },
+      candidate: { ...methodCorrection.candidate, evidenceStrategy: methodCorrection.evidenceStrategy, taskIntent: methodCorrection.taskIntent,
+        ...(methodCorrection.catalogNeeds === undefined ? {} : { catalogNeeds: methodCorrection.catalogNeeds }) },
       diagnostics: methodCorrection.diagnostics,
     } : undefined;
     const prepared = prepareResolver(resolver, {
@@ -219,10 +220,7 @@ export async function decideConversationWork(
       ...(repairFeedback === undefined ? [] : [{ key: "resolver.feedback", content: 'The previous turn-resolution response was invalid.\n' + repairFeedback }]),
     ]);
     const runtime = renderPromptBlocks([
-      { key: "runtime.base", content: resolverContext, contextNeeds: resolverInputs!.needs, contextSources: [
-        ...resolverInputs!.sources,
-        contextValueSource("resolver:selected-context", resolverContext, { runtimeContextId }),
-      ] },
+      { key: "runtime.base", content: resolverContext.content, sections: resolverContext.promptSections.sections },
       ...(correction ? [{ key: "resolver.correction", content: JSON.stringify({
         ...(draft && { schema: "agentloop.resolverDraft/v1" }), ...correction,
       }) }] : []),
@@ -407,7 +405,7 @@ export async function decideConversationWork(
         // The method control owns only the unresolved arrays. Its original
         // request remains the source of the pending selection across reopen.
         const corrected = optionalRecord(effectiveResponse.toolCalls[0]?.arguments);
-        methodCorrection = { ...methodCorrection, taskIntent: corrected.taskIntent };
+        methodCorrection = { ...methodCorrection, taskIntent: corrected.taskIntent, catalogNeeds: parsed.resolution.catalogNeeds };
         const exhausted = attempt === CONVERSATION_TURN_RESOLUTION_ATTEMPTS;
         await emit({ type: "conversation.turn.resolution_rejected", data: { category: "first_decision",
           resolverAttempt: attempt, resolverBasis, ...savedMethods(), fieldDiagnostics: methodCorrection.diagnostics,
@@ -523,7 +521,7 @@ function conversationTurnResolutionAttemptSummary(response: ModelResponse, input
 function formatConversationTurnContext(context: ConversationIntentExternalContext, input: string,
   files: ReturnType<typeof uploadContextInputs>, reconstructing = false,
   scope: unknown, collectInput: (input: ReturnType<typeof assembleStageContext>) => void, omitCapabilities: boolean, opening?: ReturnType<typeof firstDecisionOptions>,
-  resolverKnowledge?: ResolverDecisions["resolverKnowledge"]): string {
+  resolverKnowledge?: ResolverDecisions["resolverKnowledge"]) {
   const workset = context.conversationWorkingSet;
   const { goals } = historyChoices(workset);
   const goalCandidateIdByRunId = new Map([...goals].map(([id, run]) => [run, id]));
@@ -531,7 +529,7 @@ function formatConversationTurnContext(context: ConversationIntentExternalContex
   const inputCandidates = resolverInputs(workset, uploads, context.visibleDirectories);
   const userTexts = [input, ...acceptedHumanLoopUserTexts(context.humanLoopAnswers ?? [])];
   const priorGoalCandidates = priorGoalView(workset, uploads, context.submissionRunIds, context.visibleDirectories, true);
-  const assembled = assembleStageContext({ scope, required: [
+  const stageInput: Parameters<typeof assembleStageContext>[0] = { scope, required: [
     { key: "userText", sourceId: "resolver:current-user-input", role: "input", carrier: "native", value: input },
     { key: "priorGoalCandidates", sourceId: "resolver:priorGoalCandidates", role: "input", value: priorGoalCandidates },
     { key: "currentUserClauses", sourceId: "resolver:currentUserClauses", role: "constraints",
@@ -576,13 +574,40 @@ function formatConversationTurnContext(context: ConversationIntentExternalContex
       failedBoundaryCount: workset?.failedBoundaries.length ?? 0,
       ...(workset === undefined ? {} : { recommendedCapabilities: workset.recommendedCapabilities }),
     },
-  } });
+  } };
+  const assembled = assembleStageContext(stageInput);
   collectInput(assembled);
-  return [
-    "<conversation_turn_context source=\"server\">",
-    JSON.stringify(encodeSelectedContext(assembled.view, assembled.primaryKeys).view),
-    "</conversation_turn_context>",
+  const render = (tag: string, view: Readonly<Record<string, unknown>>, primaryKeys: readonly string[]) => [
+    `<${tag} source="server">`, JSON.stringify(encodeSelectedContext(view, primaryKeys).view), `</${tag}>`,
   ].join("\n");
+  const content = render("conversation_turn_context", assembled.view, assembled.primaryKeys);
+  // These are the phase owner's selected descriptions, not a frozen catalog or
+  // an execution grant. Live inventories, user clauses and corrections remain
+  // dynamic. User-dependent names and revocation may rebuild this prefix.
+  const catalogKeys = new Set(["availableSkills", "availableTools", "availableSkillOperations"]);
+  const catalogInputs = stageInput.required.filter(item => catalogKeys.has(item.key));
+  if (!catalogInputs.length) return renderPromptBlocks([
+    { key: "runtime.base", content, contextNeeds: assembled.needs, contextSources: assembled.sources },
+  ]);
+  const catalogSourceIds = new Set(catalogInputs.map(item => item.sourceId));
+  const select = (catalog: boolean) => Object.fromEntries(Object.entries(assembled.view)
+    .filter(([key]) => catalogKeys.has(key) === catalog));
+  // Partition before encoding: local JSON pointers cannot cross the two roots.
+  const split = renderPromptBlocks([
+    { key: "resolver.capability-catalog", stability: "stable",
+      content: render("resolver_capability_catalog", select(true), assembled.primaryKeys.filter(key => catalogKeys.has(key))),
+      contextSources: assembled.sources.filter(source => catalogSourceIds.has(source.sourceId)) },
+    { key: "runtime.base",
+      content: render("conversation_turn_context", select(false), assembled.primaryKeys.filter(key => !catalogKeys.has(key))),
+      contextSources: assembled.sources.filter(source => !catalogSourceIds.has(source.sourceId)),
+      // Requirements and measurements describe the full phase selection,
+      // independently of which section carries each exact value.
+      contextNeeds: assembled.needs },
+  ]);
+  // Keep the complete legacy representation from the same typed selection.
+  // Do not claim the old aggregate string digest as a split source witness;
+  // exact per-input sources above cover both lossless representations.
+  return renderPromptBlocks([{ key: "runtime.base", content, sections: split.promptSections.sections }]);
 }
 
 export function usedResolverAttempts(events: readonly Pick<StoredRunEvent, "type" | "data">[]) {

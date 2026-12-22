@@ -671,7 +671,7 @@ test("a named action expands a selected output slot only from matching physical 
         ...(wrongVersion && index === 1 ? { sha256: "f".repeat(64) } : {}) })) }) }),
   });
   const grant = { ...f.grant, artifactTargetIds: ["report"] };
-  const input = tool!.parse({ input: paths[0], deliveryBindings: [{ targetId: "report", outputId: "report" }] });
+  const input = tool!.parse({ input: paths[0] });
   const receipt = await tool!.execute({ grant }, input) as any;
   assert.deepEqual(receipt.skillAction.deliveryOutputs, [{ id: "report", paths }]);
   assert.deepEqual(receipt.outputArtifacts, artifacts.map(file => ({ ...file, targetId: "report" })));
@@ -716,12 +716,12 @@ test("the same committed named-action output set drives automatic registration, 
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) return invoke("intent", "resolve_conversation_turn", {
           mode: "execute", effectiveGoal: goal, evidenceStrategy: "none", requiredCapabilityReferences: [],
-          taskIntent: { fileRequests: [{ targetId: "report", purpose: "含正文和附录的文本报告", format: "txt", requestQuote: goal }] },
+          taskIntent: { fileRequests: [{ targetId: "report", purpose: "含正文和附录的文本报告", format: "txt" }] },
         });
         const registration = request.messages.findLast(message => message.role === "tool" && message.name === "register_artifacts");
         if (!registration) {
           const action = request.tools.find(tool => tool.name.startsWith("skill_"))!;
-          return invoke("generate", action.name, { input: "main.txt", deliveryBindings: [{ targetId: "report", outputId: "report" }] });
+          return invoke("generate", action.name, { input: "main.txt" });
         }
         const receipt = JSON.parse(registration.content);
         assert.equal(receipt.artifacts.length, 2);

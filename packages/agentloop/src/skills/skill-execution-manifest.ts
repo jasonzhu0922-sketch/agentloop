@@ -66,21 +66,50 @@ export function skillDeliveryOutputTargets(
     .map(target => target.id);
 }
 
+export interface SkillDeliverySelection {
+  readonly outputId: string;
+  readonly targetId: string;
+}
+
+/** A view of the admitted targets and the package's formal output slots.
+ * No observed path, file name or model prose participates in this relation. */
+export function resolveSkillDeliveryOutputs(action: SkillExecutionAction,
+  targets: Parameters<typeof skillDeliveryOutputTargets>[1],
+): { kind: "incompatible" | "determined" | "choice_required"; bindings: readonly SkillDeliverySelection[] } {
+  const slots = action.deliveryOutputs ?? [];
+  const choices = slots.map(slot => skillDeliveryOutputTargets(slot, targets));
+  const match = (excluded?: SkillDeliverySelection) => {
+    const owners = new Map<string, number>();
+    const assigned = new Map<number, string>();
+    const occupy = (slot: number, seen: Set<string>): boolean => choices[slot]!.some(id => {
+      if (seen.has(id) || excluded?.outputId === slots[slot]!.id && excluded.targetId === id) return false;
+      seen.add(id);
+      const previous = owners.get(id);
+      if (previous !== undefined && !occupy(previous, seen)) return false;
+      owners.set(id, slot);
+      assigned.set(slot, id);
+      return true;
+    });
+    // Preserve mandatory output coverage while finding the maximal binding
+    // of the current work's other formal slots. Unmatched outputs in support
+    // work never acquire a user delivery obligation.
+    for (let i = 0; i < slots.length; i++) if (slots[i]!.required && !occupy(i, new Set())) return;
+    for (let i = 0; i < slots.length; i++) if (!slots[i]!.required) occupy(i, new Set());
+    return [...assigned].sort(([a], [b]) => a - b).map(([index, targetId]) => ({ outputId: slots[index]!.id, targetId }));
+  };
+  const bindings = match();
+  if (!bindings) return { kind: "incompatible", bindings: [] };
+  // Every distinct maximal mapping omits at least one edge from this one.
+  // Reuse the same matching constraints to prove uniqueness without choosing
+  // by registration order or enumerating a factorial number of assignments.
+  const determined = bindings.filter(edge => match(edge)?.length !== bindings.length);
+  return { kind: determined.length === bindings.length ? "determined" : "choice_required", bindings: determined };
+}
+
 export function canBindSkillDeliveryOutputs(action: SkillExecutionAction,
   targets: Parameters<typeof skillDeliveryOutputTargets>[1],
 ): boolean {
-  const required = (action.deliveryOutputs ?? []).filter(slot => slot.required)
-    .map(slot => skillDeliveryOutputTargets(slot, targets));
-  const owner = new Map<string, string[]>();
-  const occupy = (choices: string[], seen: Set<string>): boolean => choices.some(id => {
-    if (seen.has(id)) return false;
-    seen.add(id);
-    const previous = owner.get(id);
-    if (previous && !occupy(previous, seen)) return false;
-    owner.set(id, choices);
-    return true;
-  });
-  return required.every(choices => occupy(choices, new Set()));
+  return resolveSkillDeliveryOutputs(action, targets).kind !== "incompatible";
 }
 
 export interface SkillExecutionEntrypoint {

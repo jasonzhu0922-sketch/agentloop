@@ -10,6 +10,66 @@ license: Proprietary. LICENSE.txt has complete terms
 
 This guide covers essential PDF processing operations using Python libraries and command-line tools. For advanced features, JavaScript libraries, and detailed examples, see REFERENCE.md. If you need to fill out a PDF form, read FORMS.md and follow its instructions.
 
+## Page-only split and merge
+
+For an average split by page count or a merge in a known order, use the bundled
+`scripts/transform_pages.py` through the current Runtime command executor.
+This path copies pages; it does not need the document's extracted prose.
+
+- Use the exact selected workspace paths and SHA-256 values already supplied in
+  `priorArtifactInputs` or the source materialization receipt's
+  `evidenceReceipt.sourceRefs`. A binary preview
+  with no text is sufficient to identify a file, but is not a substitute for
+  reading its bytes. If an uploaded PDF has no local path yet, call
+  `materialize_source_file` once. Do not add `read_source`, OCR, text extraction,
+  or directory enumeration merely to perform page arithmetic. Discover or ask
+  only for missing inputs or an unresolved merge order; do not guess files.
+- The script imports pypdf, reads and checks all pinned inputs, processes pages,
+  and reopens the outputs for page count/order/geometry checks in one command.
+  Do not precede it with a separate pypdf version probe or write a task-specific
+  script for these supported operations. Use the Runtime-bound `python3`.
+- Invoke with `cwd: "@skills/pdf"`; pass each workspace path as a whole
+  `@workspace/<relative-path>` argument. Runtime resolves these aliases; they
+  are not OS paths. Pass output paths through the existing command
+  `outputBindings` for the current admitted targets. The examples below show
+  argument arrays, not shell commands; replace hashes with supplied values.
+
+Average split into two files (earlier parts receive any extra page; no empty parts):
+
+```json
+["scripts/transform_pages.py", "split", "--input", "@workspace/input.pdf",
+ "--sha256", "<bound-input-sha256>",
+ "--outputs", "@workspace/part1.pdf", "@workspace/part2.pdf"]
+```
+
+Merge in the explicitly selected order (never sort by filename):
+
+```json
+["scripts/transform_pages.py", "merge",
+ "--inputs", "@workspace/part1.pdf", "@workspace/part2.pdf",
+ "--sha256", "<bound-part1-sha256>", "<bound-part2-sha256>",
+ "--output", "@workspace/merged.pdf"]
+```
+
+The script returns a JSON processing receipt with input versions, pypdf version,
+output versions and page ranges. Its checks compare decoded page streams,
+resources (including images), page boxes, rotation and annotations in sequence;
+they do not extract or print the prose. This is page-level verification, not
+proof of document-level bookmarks, signatures, accessibility or interactive form
+behavior. If the request depends on those features, use the appropriate library
+workflow and additional checks rather than treating this path as sufficient.
+Content-based splitting still needs the relevant content; layout changes still
+need rendered inspection.
+
+Missing files/dependencies, changed versions, invalid/encrypted PDFs and failed
+checks exit nonzero with a JSON diagnostic. Resolve the indicated gap within
+current authorization; never substitute another file, install dependencies
+without authorization, retry unchanged inputs, or claim outputs were delivered.
+Existing outputs are not overwritten. After success, keep the existing
+`register_artifacts` and candidate/final-delivery path. Reuse a successful
+Runtime registration receipt rather than registering again; the processing
+receipt itself grants no permission and is not a registration or publication.
+
 ## Report Generation Workflow
 
 When the user asks to generate a polished PDF report from an existing Markdown,
@@ -104,29 +164,11 @@ for page in reader.pages:
 
 ### pypdf - Basic Operations
 
-#### Merge PDFs
-```python
-from pypdf import PdfWriter, PdfReader
+#### Merge and split PDFs
 
-writer = PdfWriter()
-for pdf_file in ["doc1.pdf", "doc2.pdf", "doc3.pdf"]:
-    reader = PdfReader(pdf_file)
-    for page in reader.pages:
-        writer.add_page(page)
-
-with open("merged.pdf", "wb") as output:
-    writer.write(output)
-```
-
-#### Split PDF
-```python
-reader = PdfReader("input.pdf")
-for i, page in enumerate(reader.pages):
-    writer = PdfWriter()
-    writer.add_page(page)
-    with open(f"page_{i+1}.pdf", "wb") as output:
-        writer.write(output)
-```
+Use the bundled page-only workflow above for ordered merges and average splits.
+For other page selections, use `PdfReader`/`PdfWriter` with explicit ranges and
+retain the same input version, page coverage/order and final-file checks.
 
 #### Extract Metadata
 ```python
@@ -403,8 +445,8 @@ with open("encrypted.pdf", "wb") as output:
 
 | Task | Best Tool | Command/Code |
 |------|-----------|--------------|
-| Merge PDFs | pypdf | `writer.add_page(page)` |
-| Split PDFs | pypdf | One page per file |
+| Merge PDFs | Bundled page transformer | `transform_pages.py merge` |
+| Average split | Bundled page transformer | `transform_pages.py split` |
 | Extract text | pdfplumber | `page.extract_text()` |
 | Extract tables | pdfplumber | `page.extract_tables()` |
 | Create PDFs | reportlab | Canvas or Platypus |

@@ -324,7 +324,7 @@ try {
             const file = materialized.evidenceReceipt.facts[0].path;
             assert.match(file, /^sources\/[a-f0-9-]+\.json$/);
             return call(actionName("generate"), { request, "input-file": "@workspace/" + file,
-              output: "@workspace/" + output, deliveryBindings: [{ targetId: "output-1", outputId: "report" }] });
+              output: "@workspace/" + output });
           }
           assert.equal(turns, 3);
           return call("submit_step_candidate", { output: exportList ? "已导出全部 189 条账套。" : "模拟预付账款报告已生成。", deliveries: [

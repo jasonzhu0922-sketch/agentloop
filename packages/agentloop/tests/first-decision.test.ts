@@ -7,13 +7,15 @@ import { RunService } from "../src/runtime/run-service.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
 import { PlanRepository } from "../src/planning/plan-repository.ts";
 import type { ModelInvocation, ModelResponse } from "../src/runtime/contracts.ts";
-import { TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
+import { approvingTestAssessor, TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
 import type { RuntimeTool } from "../src/tools/tool-registry.ts";
+import type { AgentLoopMemoryPlugin } from "../src/runtime/memory-plugin.ts";
 import { AppError } from "../src/shared/errors.ts";
 
 import { openingCheckpoint, resumeOpening, resumeOpeningCorrection } from "../src/runtime/first-decision-checkpoint.ts";
 import { publicRunEvent } from "../src/runtime/runtime-event-query-service.ts";
-import { conversationTurnResolutionFromEvents } from "../src/runtime/resolver-binding.ts";
+import { bindConversationChoice, conversationTurnResolutionFromEvents } from "../src/runtime/resolver-binding.ts";
+import { applyResolverFieldEdits, resolverCorrectionTool } from "../src/runtime/resolver-repair.ts";
 import { decideConversationWork } from "../src/runtime/conversation-resolution.ts";
 import { createRuntimeClock } from "../src/runtime/runtime-clock.ts";
 import { firstDecisionOptions } from "../src/runtime/first-decision.ts";
@@ -112,7 +114,7 @@ test("host work policy restricts both the first control and rejected out-of-poli
     const policy = freezeWorkPolicy({ ...OPEN_WORK_POLICY, allowFirstMethods, allowFirstAnswer: !allowFirstMethods });
     const first = firstDecisionOptions(catalog, resolver, undefined, policy);
     const titles = (first.controls[0]!.inputSchema as any).oneOf.map((choice: any) => choice.title);
-    assert.deepEqual(titles, ["constraints", allowFirstMethods ? "methods" : "answer", "clarification"]);
+    assert.deepEqual(titles, allowFirstMethods ? ["constraints", "methods", "clarification"] : ["answer", "constraints", "clarification"]);
     const forbidden = allowFirstMethods ? { output: "answer" } : { taskIntent: {}, skillIds: [], evidenceStrategy: "none" };
     const result = first.read(call("submit_first_decision", forbidden), "request", { id: "r", phase: "planning", content: "" });
     assert.ok("feedback" in result && result.feedback.includes("unavailable"));
@@ -132,11 +134,11 @@ const amount: RuntimeTool = {
   capabilities: [{ id: "books.amount", category: "business", description: "Read amount" }],
 };
 
-async function exercise(input: string, tools: RuntimeTool[], respond: (request: ModelInvocation, index: number) => ModelResponse, allowDangerousTools = false) {
+async function exercise(input: string, tools: RuntimeTool[], respond: (request: ModelInvocation, index: number) => ModelResponse, allowDangerousTools = false, memory?: AgentLoopMemoryPlugin) {
   const db = new AppDatabase(":memory:");
   const requests: ModelInvocation[] = [];
   try {
-    const runs = new RunService({ decisions: testDecisions, database: db, assessmentMode: "auto_approve", skills: new SkillService(db), tools,
+    const runs = new RunService({ decisions: testDecisions, database: db, assessmentMode: "auto_approve", skills: new SkillService(db), tools, memory,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         requests.push(request);
         return respond(request, requests.length);
@@ -196,6 +198,158 @@ test("first candidate reaches formal delivery once without a second model respon
   assert.equal(result.events.filter(e => e.type === "conversation.turn.resolved").length, 1);
   assert.equal(result.plans.length, 1);
   assert.ok(JSON.stringify(result.finished).includes(answer));
+});
+
+for (const [input, output] of [
+  ["你好", "你好！有什么我可以帮你的吗？"],
+  ["把‘会议改到周五’改得礼貌一点", "会议调整至周五，感谢您的理解与配合。"],
+  ["17 加 25 等于多少？", "42。"],
+  ["解释一下什么是递归", "递归是一个过程在求解时调用自身，并在满足终止条件时停止。"],
+]) test(`a complete first answer is inherited and formally delivered: ${input}`, async () => {
+  // Verify the decision boundary independently of RunService completion.
+  const decision = await decideConversationWork(testDecisions, { completeWithRequestTelemetry: async () =>
+    call("submit_first_decision", { output }) }, async () => {}, input, [], {
+    submissionRunIds: {}, sources: [], visibleDirectories: [], openingPolicy: OPEN_WORK_POLICY,
+    runtimeClock: createRuntimeClock(Date.UTC(2026, 11, 22), "UTC"),
+  });
+  assert.equal(decision.resolution.mode, "reply");
+  assert.equal(decision.opening?.candidate?.content, output);
+  assert.deepEqual(decision.opening?.candidate?.toolCalls, []);
+  assert.equal(decision.opening?.methods, undefined);
+
+  const result = await exercise(input, [amount], (_, index) => {
+    assert.equal(index, 1, "Execution must consume the submitted answer instead of generating it again");
+    return call("submit_first_decision", { output });
+  });
+  assert.equal(result.requests.length, 1);
+  assert.equal(result.finished.status, "completed");
+  assert.equal(result.finished.output, output);
+  assert.equal(result.plans.length, 1);
+  assert.equal(result.events.filter(e => e.type === "model.request.completed" && e.data.purpose === "first_decision").length, 1);
+  assert.equal(result.events.filter(e => e.type === "assistant.committed" && e.data.content === output).length, 1);
+  assert.equal(result.events.filter(e => e.type === "candidate.approved").length, 1);
+  assert.equal(result.events.filter(e => e.type === "plan.step.completed").length, 1);
+  assert.equal(result.events.filter(e => e.type === "run.completed" && e.data.output === output).length, 1);
+});
+
+test("run 2a7832c4 classification has no answer candidate and still requires execution", async () => {
+  const args = { mode: "reply", taskIntent: { fileRequests: [] }, evidenceStrategy: "none",
+    requiredCapabilityReferences: [], memoryAction: "none", memoryIntents: [] };
+  const decision = await decideConversationWork(testDecisions, { completeWithRequestTelemetry: async () =>
+    call("submit_first_decision", args) }, async () => {}, "你好", [], {
+    submissionRunIds: {}, sources: [], visibleDirectories: [], openingPolicy: OPEN_WORK_POLICY,
+  });
+  assert.equal(decision.resolution.mode, "reply");
+  assert.equal(decision.opening?.candidate, undefined);
+  const result = await exercise("你好", [], (_, index) => index === 1
+    ? call("submit_first_decision", args) : { content: "你好！", finishReason: "stop", toolCalls: [] });
+  assert.equal(result.requests.length, 2);
+  assert.equal(result.requests[1].phase, "execution");
+  assert.equal(result.finished.output, "你好！");
+  assert.equal(result.finished.status, "completed");
+});
+
+test("an inherited first answer still passes the application's formal delivery check", async t => {
+  const database = new AppDatabase(":memory:");
+  const checked: string[] = [];
+  let calls = 0;
+  const base = approvingTestAssessor();
+  const runs = new RunService({ decisions: testDecisions, database, skills: new SkillService(database), assessmentMode: "auto_approve",
+    assessorFactory: () => ({ assess: async input => {
+      const output = input.evidence.candidateOutput;
+      checked.push(output);
+      const result = await base.assess(input);
+      const approved = output === "42";
+      return { ...result, approved, feedback: approved ? "" : "The requested amount is missing from the candidate.",
+        criteria: result.criteria.map(criterion => ({ ...criterion, satisfied: approved })) };
+    } }),
+    modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => ++calls === 1
+      ? call("submit_first_decision", { output: "A number." }) : { content: "42", finishReason: "stop", toolCalls: [] } }),
+  });
+  t.after(async () => { await runs.closeRunEvents(); await database.close(); });
+  const run = await runs.executeConversation("owner", "Reply with the amount 42.");
+  assert.deepEqual(checked, ["A number.", "42"]);
+  assert.equal(calls, 2, "A real rejection, rather than a routine handoff, requires another generation");
+  assert.equal(run.status, "completed");
+  assert.equal(run.output, "42");
+  const events = await runs.events("owner", run.id);
+  assert.ok(events.some(e => e.type === "candidate.rejected" && e.data.output === "A number."));
+  assert.equal(events.filter(e => e.type === "run.completed").length, 1);
+});
+
+test("first methods perform required retrieval once before delivering the observed answer", async () => {
+  let reads = 0;
+  const reader = { ...amount, execute: async context => { reads++; return amount.execute(context); } };
+  const result = await exercise("检索当前账目金额，并根据来源回答。", [reader], (_, index) => index === 1
+    ? call("submit_first_decision", { taskIntent: { fileRequests: [] }, capabilityIds: ["books.amount"], evidenceStrategy: "source_grounded" })
+    : index === 2 ? call("read_amount", {}) : { content: "账目来源显示当前金额为 42。", finishReason: "stop", toolCalls: [] });
+  const resolution = result.events.find(e => e.type === "conversation.turn.resolved")!.data;
+  assert.equal(resolution.evidenceDemand, "source_grounded");
+  assert.equal(reads, 1);
+  assert.equal(result.requests.length, 3);
+  assert.equal(result.finished.status, "completed");
+  assert.equal(result.finished.output, "账目来源显示当前金额为 42。");
+});
+
+test("first constraints retain strict source and time requirements instead of supplying an answer", async () => {
+  const result = await decideConversationWork(testDecisions, { completeWithRequestTelemetry: async () =>
+    call("submit_first_decision", { mode: "reply", taskIntent: { fileRequests: [] }, evidenceStrategy: "strict_user_source",
+      requiredCapabilityReferences: [{ kind: "tool_source", reference: "books" }],
+      timeRequirements: [{ kind: "interval", expression: "2026年", period: "2026" }] }) }, async () => {},
+  "只从 books 查询2026年的账目，并核实来源。", [], {
+    submissionRunIds: {}, sources: [], visibleDirectories: [], openingPolicy: OPEN_WORK_POLICY, availableTools: [amount],
+    runtimeClock: createRuntimeClock(Date.UTC(2026, 11, 22), "UTC"),
+  });
+  assert.equal(result.opening?.candidate, undefined);
+  assert.equal(result.resolution.evidenceDemand, "strict_user_source");
+  assert.equal(result.resolution.requiredCapabilityReferences[0].reference, "books");
+  assert.equal(result.resolution.temporalScope?.startInclusive, "2026-01-01T00:00:00.000Z");
+  assert.equal(result.resolution.temporalScope?.endExclusive, "2027-01-01T00:00:00.000Z");
+});
+
+test("a first answer observes supplied memory preferences and retains the candidate", async () => {
+  const preferences = [{ memoryRevisionId: "address-v1", subtype: "interaction.address",
+    value: { preferredAddress: "俊爷" }, contentMarkdown: "回复时称呼用户为俊爷" }];
+  const memory: AgentLoopMemoryPlugin = {
+    name: "first-answer-memory", commitExplicit: async () => ({ kind: "not_applicable" }),
+    recall: async () => ({ schema: "agentloop.memoryProjection/v1", id: "address", runId: "test", target: "response",
+      memoryEpoch: 1, memoryRevisionIds: ["address-v1"], retrievalReasons: [], contentHash: "address-v1",
+      createdAt: 1, expiresAt: Number.MAX_SAFE_INTEGER, preferences,
+      guidance: { preferredAddress: "俊爷" }, promptMarkdown: "回复时称呼用户为俊爷" }),
+    enqueueSettlement: async () => ({ kind: "enqueued", settlementJobId: "settlement", enqueuedAt: 1 }),
+  };
+  const result = await exercise("你好", [], request => {
+    assert.match(request.runtimeContext!.content, /俊爷/);
+    return call("submit_first_decision", { output: "俊爷，你好！" });
+  }, false, memory);
+  assert.equal(result.requests.length, 1);
+  assert.equal(result.finished.output, "俊爷，你好！");
+  assert.equal(result.finished.status, "completed");
+  assert.ok(result.events.some(e => e.type === "memory.recalled" && e.data.phase === "intent"));
+});
+
+test("durable memory uses constraints and waits for its actual persistence outcome", async () => {
+  const input = "以后回复我请称呼我为俊爷";
+  let proposals: unknown;
+  const memory: AgentLoopMemoryPlugin = {
+    name: "first-memory-commit", recall: async () => undefined,
+    commitExplicit: async request => { proposals = request.memoryIntents; return { kind: "not_applicable" }; },
+    enqueueSettlement: async () => ({ kind: "enqueued", settlementJobId: "settlement", enqueuedAt: 1 }),
+  };
+  const memoryIntents = [{ schema: "agentloop.memoryIntentCandidate/v1", kind: "preference",
+    subtype: "interaction.address", canonicalKey: "interaction.address", value: { preferredAddress: "俊爷" },
+    sourceQuote: input, persistenceIntent: "explicit", sensitivity: "normal", applicationTargets: ["response", "human_loop"], confidence: 1 }];
+  const result = await exercise(input, [], (request, index) => {
+    if (index === 1) return call("submit_first_decision", { mode: "reply", taskIntent: { fileRequests: [] },
+      evidenceStrategy: "none", memoryAction: "commit", memoryIntents });
+    assert.match(request.runtimeContext!.content, /status: not_saved/);
+    return { content: "俊爷，这次偏好未能保存。", finishReason: "stop", toolCalls: [] };
+  }, false, memory);
+  assert.deepEqual(proposals, memoryIntents);
+  assert.equal(result.requests.length, 2);
+  assert.equal(result.finished.status, "completed");
+  assert.equal(result.finished.output, "俊爷，这次偏好未能保存。");
+  assert.ok(result.events.some(e => e.type === "memory.explicit_commit_outcome" && e.data.status === "not_saved"));
 });
 
 test("a text-only first response is retained as an unexecuted proposal and corrected by its owner", async () => {
@@ -556,4 +710,53 @@ for (const length of [1999, 2001]) test(`first decision semantics are independen
     assert.equal(calls, 1);
     await runs.closeRunEvents();
   } finally { await database.close(); }
+});
+
+
+test("opening shape repairs collect memory errors and retain the corrected delivery draft", async () => {
+  const goal = "你好";
+  const result = await exercise(goal, [], (request, index) => {
+    if (index === 1) return call("submit_first_decision", {
+      effectiveGoal: goal, mode: "reply", taskIntent: '{"fileRequests":[]}',
+      evidenceStrategy: "none", memoryAction: "none", memoryIntents: "[]",
+    });
+    if (index <= 3) {
+      assert.equal(request.tools[0].name, "submit_conversation_turn_correction");
+      const section = request.runtimeContext!.promptSections!.sections.find(s => s.key === "resolver.correction")!;
+      const { candidate, diagnostics } = JSON.parse(section.content);
+      assert.equal(candidate.effectiveGoal, goal);
+      if (index === 2) {
+        assert.deepEqual(diagnostics.map((d: any) => d.pointer).sort(), ["/memoryIntents", "/taskIntent"]);
+        return call("submit_conversation_turn_correction", {
+          edits: [{ pointer: "/taskIntent", value: { fileRequests: [] } }],
+        });
+      }
+      assert.deepEqual(candidate.taskIntent, { fileRequests: [] });
+      assert.deepEqual(diagnostics.map((d: any) => d.pointer), ["/memoryIntents"]);
+      assert.equal(Object.hasOwn((request.tools[0].inputSchema as any).properties, "replacement"), false);
+      return call("submit_conversation_turn_correction", { edits: [{ pointer: "/memoryIntents", value: [] }] });
+    }
+    return { content: "你好！", finishReason: "stop", toolCalls: [] };
+  });
+  assert.equal(result.finished.status, "completed");
+  assert.equal(result.requests.length, 4);
+  const rejected = result.events.filter(event => event.type === "conversation.turn.resolution_rejected");
+  assert.equal(rejected.length, 2);
+  assert.equal(result.events.filter(event => event.type === "conversation.turn.resolved").length, 1);
+});
+
+
+test("an inconsistent memory decision repairs only its two fields and preserves the goal", () => {
+  const candidate = { effectiveGoal: "你好", taskIntent: { fileRequests: [] }, memoryAction: "commit", memoryIntents: [] };
+  const context = { sources: [], visibleDirectories: [], submissionRunIds: {}, runtimeClock: createRuntimeClock(Date.UTC(2026, 11, 22), "UTC") };
+  const parsed = bindConversationChoice(candidate, context, "你好", false);
+  assert.equal(parsed.valid, false);
+  if (parsed.valid) return;
+  assert.deepEqual(parsed.fieldDiagnostics!.map(d => d.pointer), ["/memoryAction", "/memoryIntents"]);
+  const checkpoint = { candidate, basis: "memory-conflict", revision: 1, diagnostics: parsed.fieldDiagnostics! };
+  assert.equal(Object.hasOwn((resolverCorrectionTool(checkpoint).inputSchema as any).properties, "replacement"), false);
+  assert.throws(() => applyResolverFieldEdits(checkpoint, { replacement: { ...candidate, memoryAction: "none" } }), /Use edits/);
+  const corrected = applyResolverFieldEdits(checkpoint, { edits: [{ pointer: "/memoryAction", value: "none" }] }) as Record<string, unknown>;
+  assert.deepEqual(corrected, { ...candidate, memoryAction: "none" });
+  assert.equal(bindConversationChoice(corrected, context, "你好", true).valid, true);
 });

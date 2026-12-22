@@ -237,6 +237,7 @@ test("a question about an available Skill remains a tool-free reply with catalog
         if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{
           id: "intent", name: "resolve_conversation_turn", arguments: {
             mode: "reply", relation: "new_goal", inputs: [], effectiveGoal: "Answer whether directory-demo is available.",
+            catalogNeeds: { skills: true },
             taskIntent: { fileRequests: [], operation: "answer" },
             evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
           },

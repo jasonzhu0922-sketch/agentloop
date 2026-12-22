@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { isAbsolute, relative } from "node:path";
 import type { CapabilityGrant, JsonSchema } from "../runtime/contracts.ts";
 import type { PrivateSkill } from "../skills/skill-service.ts";
-import { canBindSkillDeliveryOutputs, skillDeliveryOutputTargets, type SkillExecutionAction, type SkillExecutionEntrypoint } from "../skills/skill-execution-manifest.ts";
+import { resolveSkillDeliveryOutputs, skillDeliveryOutputTargets, type SkillExecutionAction, type SkillExecutionEntrypoint } from "../skills/skill-execution-manifest.ts";
 import { inspectSkillPackage } from "../skills/skill-package.ts";
 import { materializeSkillInputSchema, validateSkillInput } from "../skills/skill-input-schema.ts";
 import { AppError, badRequest, forbidden } from "../shared/errors.ts";
@@ -60,13 +60,18 @@ export function createSkillActionTools(input: {
     const packageHash = skill.package.packageHash;
     for (const executor of input.manifests.get(skill.id) ?? []) for (const action of executor.actions) {
       const targets = input.deliveryTargets ?? [];
-      if (!canBindSkillDeliveryOutputs(action, targets)) continue;
+      const delivery = resolveSkillDeliveryOutputs(action, targets);
+      if (delivery.kind === "incompatible") continue;
       const outputTargets = new Map(action.deliveryOutputs?.map(slot => {
         const matches = new Set(skillDeliveryOutputTargets(slot, targets));
         return [slot.id, new Set(targets.filter(target => matches.has(target.id)).flatMap(target =>
           [target.id, target.deliveryTargetId ?? target.id]))];
       }));
-      const allTargetIds = [...new Set([...outputTargets.values()].flatMap(ids => [...ids]))];
+      const fixedSlots = new Set(delivery.bindings.map(binding => binding.outputId));
+      const fixedTargets = new Set(delivery.bindings.map(binding => binding.targetId));
+      const unresolvedPairs = [...outputTargets].flatMap(([outputId, targetIds]) => fixedSlots.has(outputId) ? []
+        : [...targetIds].filter(targetId => !targets.some(target => fixedTargets.has(target.id)
+          && (target.id === targetId || target.deliveryTargetId === targetId))).map(targetId => ({ outputId, targetId })));
       const identity = Object.freeze({ skillId: skill.id, packageHash, executorId: executor.id, actionId: action.id });
       const name = skillActionToolName(skill, executor.id, action.id);
       const observationParameters = new WeakMap<object, Readonly<Record<string, unknown>>>();
@@ -74,17 +79,15 @@ export function createSkillActionTools(input: {
         type: "object", additionalProperties: false,
         properties: { ...Object.fromEntries(action.inputs.map(entry => [entry.name, { ...materializeSkillInputSchema(entry.schema, entry.name), description: entry.evidenceInput === undefined
           ? entry.description : entry.description + " Workspace-relative file path from the receipt (optional @workspace/ prefix)." }])),
-          ...(action.deliveryOutputs === undefined ? {} : { deliveryBindings: {
-            type: "array", maxItems: action.deliveryOutputs.length,
-            description: `Select an admitted target and formal output slot before execution. Slot IDs and their complete file path inputs: ${JSON.stringify(action.deliveryOutputs.map(slot => ({ outputId: slot.id, pathInputs: slot.pathInputs })))}. Runtime can register a fully determined selection after commit. Registration does not approve delivery. Omit or use [] for support-only execution.`,
-            items: { type: "object", additionalProperties: false, required: ["targetId", "outputId"], properties: {
-              targetId: { type: "string", ...(allTargetIds.length ? { enum: allTargetIds } : {}) },
-              outputId: { type: "string", enum: action.deliveryOutputs.map(slot => slot.id) },
-            } },
+          ...(delivery.kind !== "choice_required" ? {} : { deliveryBindings: {
+            type: "array", minItems: 1, maxItems: action.deliveryOutputs!.length,
+            description: `Choose the unresolved correspondence between this operation's formal output slots and the admitted targets. Complete output slots: ${JSON.stringify(action.deliveryOutputs!.map(slot => ({ outputId: slot.id, pathInputs: slot.pathInputs })))}. Registration remains independent of publication.`,
+            items: { type: "object", additionalProperties: false, required: ["targetId", "outputId"],
+              properties: { targetId: { type: "string" }, outputId: { type: "string" } }, enum: unresolvedPairs },
           } }),
         },
         required: [...action.inputs.filter(entry => entry.required).map(entry => entry.name),
-          ...(action.deliveryOutputs?.some(slot => slot.required) ? ["deliveryBindings"] : [])],
+          ...(delivery.kind === "choice_required" ? ["deliveryBindings"] : [])],
       };
       const isBound = (grant: CapabilityGrant): boolean => grant.actorUserId === scope.actorUserId && grant.runId === scope.runId
           && grant.planId === scope.planId && grant.stepId === scope.stepId
@@ -188,13 +191,20 @@ export function createSkillActionTools(input: {
           try {
             validateSkillInput(value, schema);
             const parameters = { ...value as Record<string, unknown> };
-            const selections = (parameters.deliveryBindings ?? []) as { targetId: string; outputId: string }[];
+            const selections = [...delivery.bindings, ...(delivery.kind === "choice_required"
+              ? parameters.deliveryBindings as { targetId: string; outputId: string }[] : [])];
             if (new Set(selections.map(item => item.targetId)).size !== selections.length
               || new Set(selections.map(item => item.outputId)).size !== selections.length) throw badRequest("Select each target and complete output slot at most once");
             if ((action.deliveryOutputs ?? []).some(slot => slot.required && !selections.some(selection => selection.outputId === slot.id)))
               throw badRequest("This operation requires an admitted output binding. Select an existing target or change method; do not invent a file obligation.");
             if (input.deliveryTargets !== undefined && selections.some(selection => !outputTargets.get(selection.outputId)?.has(selection.targetId)))
               throw badRequest("The selected target does not satisfy this operation's output kind or format.");
+            const covered = new Set<string>();
+            for (const selection of selections) for (const target of targets.filter(target =>
+              target.id === selection.targetId || target.deliveryTargetId === selection.targetId)) {
+              if (covered.has(target.id)) throw badRequest("Output selections overlap an already bound target");
+              covered.add(target.id);
+            }
             const outputBindings = selections.flatMap(selection => action.deliveryOutputs!.find(slot => slot.id === selection.outputId)!.pathInputs.map(name => {
               const relative = workspaceFilePath(parameters[name] as string, name);
               return { targetId: selection.targetId, path: relative };
@@ -212,13 +222,14 @@ export function createSkillActionTools(input: {
               command: executor.command, cwd: `@skills/${skill.name}`, args,
               ...(action.timeoutMs === undefined ? {} : { timeoutMs: action.timeoutMs }),
               ...(computationPaths.length === 0 ? {} : { computationInputs: computationPaths }),
-              ...(parameters.deliveryBindings === undefined ? {} : { outputBindings }),
+              ...(outputBindings.length ? { outputBindings } : {}),
             });
             const parsed = { ...(commandInput as Record<string, unknown>), skillActionBinding: { ...identity,
               deliveryOutputs: (action.deliveryOutputs ?? []).map(slot => ({ id: slot.id,
                 paths: slot.pathInputs.map(name => String(parameters[name]).replace(/^@workspace\//u, "")) })),
             } };
-            observationParameters.set(parsed, JSON.parse(JSON.stringify(parameters)));
+            observationParameters.set(parsed, JSON.parse(JSON.stringify({ ...parameters,
+              ...(selections.length ? { deliveryBindings: selections } : {}) })));
             return freezeActionInput(parsed);
           } catch (error) {
             if (!(error instanceof AppError) || error.code !== "BAD_REQUEST") throw error;
