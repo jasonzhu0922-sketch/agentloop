@@ -13,6 +13,7 @@ import { artifactPreviewMode, openArtifactPreview, renderBlobPreview, renderMark
 import { isExecutionLogArtifact, isFinalDeliveryArtifact, artifactVerificationLabel } from "./presentation/artifact-display.js";
 import { prepareReplyArtifacts } from "./presentation/reply-artifacts.js";
 import { assistantMessagePresentation, completedArtifactSummary, terminalAwarePlanStepStatus } from "./presentation/assistant-message-presentation.js";
+import { fallbackToolLabel } from "./presentation/tool-label.js";
 import { runCacheUsageLabel } from "./presentation/run-cache-usage.js";
 import { humanLoopResponseText } from "./presentation/human-loop-response.js";
 import { submissionFailureMessage } from "./presentation/submission-failure-message.js";
@@ -1590,7 +1591,7 @@ function renderMessage(message) {
   const responseTiming = renderMessageFooter(message, escapeHtml(timingParts.join(" · ")), "回答", liveEventIndicator);
   const processOpen = message.processOpen === undefined ? isLive : message.processOpen === true;
   const planContent = plan.map(step => `<p>${formatText(step.objective || step.id || "未命名步骤")}</p>`).join("");
-  const process = renderProcess({ ...message, events: message.detailEvents || message.events || [], toolEvidence: message.commandEvidence }, message.processTools, message.processProtocol, processOpen, message.processToolDetails, liveProgressForEvent, { renderMarkdown, cacheOwner: message, planContent });
+  const process = renderProcess({ ...message, events: message.detailEvents || message.events || [], toolEvidence: message.commandEvidence }, message.processTools, message.processProtocol, processOpen, message.processToolDetails, liveProgressForEvent, { renderMarkdown, cacheOwner: message, planContent, fallbackToolLabel });
   const processHeading = `${stateLabel}${!isLive && duration ? ` · 耗时 ${duration}` : ""}`;
   const inlineArtifacts = renderInlineArtifacts(message, artifacts);
   return `<article class="msg assistant ${isLive ? "live" : "final"} ${isSelected ? "selected" : ""}" data-assistant-message="${escapeHtml(message.id)}"><img class="msg-avatar logo-image" src="/shared/assets/xuanwu-mascot-icon.png" alt="Runtime" /><div class="msg-body"><div class="live-card ${presentation.cardClass}"><div class="live-head"><span class="assistant-state ${message.status}">${stateIcon || (isLive ? `<span class="thinking"><i></i><i></i><i></i></span>` : "")}</span><button type="button" class="process-toggle" data-process-toggle="${escapeHtml(message.id)}" aria-expanded="${processOpen}" aria-controls="process-${escapeHtml(message.id)}">${escapeHtml(processHeading)}<span aria-hidden="true">${processOpen ? "⌄" : "›"}</span></button>${provenance}</div><div class="execution-process" id="process-${escapeHtml(message.id)}"${!processOpen && !(message.inputMessages || []).length ? " hidden" : ""}>${reasoning ? `<div${processOpen ? "" : " hidden"}>${reasoning}</div>` : ""}${process || (isLive ? emptyOutput : "")}</div>${isLive ? "" : `<div class="live-output-text md">${output}</div>`}${isLive ? humanLoop + recovery : ""}${inlineArtifacts}${responseTiming}</div></div></article>`;
@@ -1627,13 +1628,29 @@ function renderLiveEventIndicator(message) {
   if (seq === undefined && !type && !running) return "";
   const terminal = !running;
   const eventNumber = seq === undefined ? "进行中" : `#${seq}`;
-  const eventLabel = type ? eventTypeLabel(type) : "正在连接 Runtime";
-  return `<span class="live-event-indicator ${running ? "active" : ""} ${terminal ? "terminal" : ""} ${escapeHtml(message?.status || "")}" data-event-seq="${escapeHtml(seq ?? "pending")}" title="${running ? "当前运行进度" : "最新运行事件"}" ${running ? 'role="status" aria-live="polite"' : ""}><i class="live-event-pulse" aria-hidden="true"></i><span class="live-event-number">${escapeHtml(eventNumber)}</span><small>${escapeHtml(eventLabel)}</small></span>`;
+  const eventLabel = type ? eventTypeLabel(latest) : "正在连接 Runtime";
+  return `<span class="live-event-indicator ${running ? "active" : ""} ${terminal ? "terminal" : ""} ${escapeHtml(message?.status || "")}" data-event-seq="${escapeHtml(seq ?? "pending")}" title="${escapeHtml(type || eventLabel)}" ${running ? 'role="status" aria-live="polite"' : ""}><i class="live-event-pulse" aria-hidden="true"></i><span class="live-event-number">${escapeHtml(eventNumber)}</span><small>${escapeHtml(eventLabel)}</small></span>`;
 }
 
 
-function eventTypeLabel(type) {
-  return type.replaceAll(".", " ");
+function eventTypeLabel(event) {
+  switch (event.type) {
+    case "run.started": return "任务已开始";
+    case "run.completed": return "任务已完成";
+    case "run.failed": return "任务未完成";
+    case "run.cancelled": return "任务已取消";
+    case "assistant.streaming": return "正在生成回复";
+    case "assistant.committed": return event.data?.toolCalls?.length ? "准备调用工具" : "正在整理结果";
+    case "assistant.tool_call.committed":
+    case "tool.planned": return "准备调用工具";
+    case "tool.dispatched": return "正在使用工具";
+    case "tool.completed": return event.data?.isError === true ? "工具返回错误" : "工具已返回结果";
+    case "tool.failed": return "工具调用失败";
+    case "tool.rejected": return "工具调用被拒绝";
+    case "plan.step.started": return "步骤已开始";
+    case "plan.step.completed": return "当前步骤已完成";
+    default: return liveProgressForEvent(event) || "进度已更新";
+  }
 }
 
 

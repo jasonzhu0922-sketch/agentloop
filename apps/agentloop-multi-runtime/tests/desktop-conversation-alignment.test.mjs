@@ -7,6 +7,7 @@ import { renderProcess, visibleToolCalls } from '../../../packages/agentloop-con
 import { renderHumanLoop as renderInlineHumanLoop } from '../../../packages/agentloop-conversation-ui/human-loop.js';
 import { liveProgressForEvent, replayAssistantEvents } from '../web/user/projections/assistant-event-projection.js';
 import { assistantMessagePresentation, completedArtifactSummary } from '../web/user/presentation/assistant-message-presentation.js';
+import { fallbackToolLabel } from '../web/user/presentation/tool-label.js';
 import { isExecutionLogArtifact, isFinalDeliveryArtifact, artifactVerificationLabel } from '../web/user/presentation/artifact-display.js';
 
 const source = await readFile(new URL('../web/user/app.js', import.meta.url), 'utf8');
@@ -17,7 +18,7 @@ ${code('function eventTypeLabel(', 'function renderMessageFooter(')}
 ${code('function renderMessage(', '\nasync function copyConversationMessage')}
 ${code('function renderHumanLoop(message)', '\nasync function startFromCheckpoint')}
 renderMessage`, {
-  renderProcess, liveProgressForEvent, assistantMessagePresentation, completedArtifactSummary,
+  renderProcess, liveProgressForEvent, assistantMessagePresentation, completedArtifactSummary, fallbackToolLabel,
   isExecutionLogArtifact, isFinalDeliveryArtifact, artifactVerificationLabel,
   activeConversation: () => undefined, selectedAssistantMessage: () => undefined,
   projectPlanStatuses: plan => plan, executionProvenanceParts: () => [], availableModels: [],
@@ -223,6 +224,42 @@ test('tool purposes survive stripped execution arguments, parallel completion an
     assert.match(cancelled, /process-tool-call cancelled[\s\S]*获取可合并的原始 PDF[\s\S]*已取消/);
     assert.doesNotMatch(cancelled, /process-tool-activity running/);
   }
+});
+
+test('public batch purposes label only matching calls without creating or completing rows', () => {
+  const entry = (id, purpose) => ({ id, name: 'computer_run_command', arguments: { _agentloopContext: { decision: { purpose } } } });
+  const events = [
+    event(1, 'assistant.committed', { toolCalls: [entry('cmd', '核对每份 PDF 的页数'), entry('unused', '未执行的提案')] }),
+    event(2, 'assistant.committed', { responseVisibility: 'internal', toolCalls: [entry('cmd', '内部说明')] }),
+    event(3, 'tool.planned', { toolCallId: 'cmd', toolName: 'computer_run_command', arguments: { command: 'python3', args: ['-c', 'print(123)'] } }),
+    event(4, 'tool.dispatched', { toolCallId: 'cmd' }),
+  ];
+  const turn = message();
+  replayAssistantEvents(turn, events);
+  for (const current of [turn, JSON.parse(JSON.stringify(turn))]) {
+    const html = view(current);
+    assert.match(html, /data-tool-group="3"><summary>.*执行中.*>核对每份 PDF 的页数<.*工具调用 · 1 次/);
+    assert.match(html, /process-tool-title[^>]*>核对每份 PDF 的页数</);
+    assert.match(html, /\$ python3 -c print\(123\)/);
+    assert.doesNotMatch(html, /内部说明|未执行的提案|_agentloopContext|已完成/);
+  }
+});
+
+test('Multi Runtime uses concise action labels without inventing a purpose or exposing parameters in summaries', () => {
+  const events = [
+    event(1, 'tool.planned', { toolCallId: 'a', toolName: 'load_skill', arguments: { name: 'pdf' } }),
+    event(2, 'tool.planned', { toolCallId: 'b', toolName: 'computer_run_command', arguments: { command: 'python3', args: ['-c', 'print(123)'] } }),
+    event(3, 'tool.planned', { toolCallId: 'c', toolName: 'mcp_custom_lookup', arguments: { query: 'private-query' } }),
+    event(4, 'tool.planned', { toolCallId: 'd', toolName: 'verify_artifact_acceptance', arguments: { artifactPath: 'out/第三部分<1>.pdf' } }),
+    event(5, 'tool.dispatched', { toolCallId: 'd' }),
+  ];
+  const html = view(message({ detailEvents: events }));
+  const titles = [...html.matchAll(/class="process-tool-(?:activity-name|title)"[^>]*>([^<]*)</g)].map(match => match[1]);
+  assert.deepEqual(titles, ['检查交付文件 第三部分&lt;1&gt;.pdf', '加载技能 pdf', '运行 Python 程序', '调用外部服务', '检查交付文件 第三部分&lt;1&gt;.pdf']);
+  assert.doesNotMatch(html, /调用目的|<1>/);
+  assert.match(html, /<pre>\$ python3 -c print\(123\)<\/pre>/);
+  assert.match(html, /private-query/);
+  assert.match(html, /<small>正在使用工具<\/small>/);
 });
 
 test('missing or malformed purpose keeps legacy labels and hydrated evidence can supply a purpose', () => {

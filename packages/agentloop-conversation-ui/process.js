@@ -17,11 +17,24 @@ function domainArguments(args) {
   return parameters;
 }
 
+const toolEvents = new Set(['tool.planned', 'assistant.tool_call.committed', 'tool.dispatched', 'tool.effect_pending', 'tool.completed', 'tool.failed', 'tool.rejected']);
+
 export function visibleToolCalls(events, runStatus) {
   const calls = new Map();
+  const committedPurposes = new Map();
   for (const event of events) {
     const data = event.data || {}; const id = data.toolCallId;
-    if (!id || !['tool.planned', 'assistant.tool_call.committed', 'tool.dispatched', 'tool.effect_pending', 'tool.completed', 'tool.failed', 'tool.rejected'].includes(event.type)) continue;
+    if (data.responseVisibility === 'internal') continue;
+    // A batch checkpoint can be the only public record of the original
+    // arguments. It supplies labels, never rows or execution status.
+    if (event.type === 'assistant.committed' && Array.isArray(data.toolCalls)) {
+      for (const entry of data.toolCalls) {
+        const purpose = toolPurpose(entry?.arguments);
+        if (entry?.id && purpose) committedPurposes.set(entry.id, purpose);
+      }
+      continue;
+    }
+    if (!id || !toolEvents.has(event.type)) continue;
     const call = calls.get(id) || { id, name: data.toolName || data.name || '工具', status: 'queued', arguments: {} };
     call.seq = event.seq;
     if (data.toolName || data.name) call.name = data.toolName || data.name;
@@ -45,18 +58,21 @@ export function visibleToolCalls(events, runStatus) {
     }
     calls.set(id, call);
   }
+  for (const [id, purpose] of committedPurposes) {
+    const call = calls.get(id);
+    if (call) call.purpose ??= purpose;
+  }
   return [...calls.values()].map(call => ({ ...call, status: runStatus === 'cancelled' && ['queued', 'running'].includes(call.status) ? 'cancelled' : call.status }));
 }
 
 function toolRow(call, open = false, evidence = {}, runStatus) {
-  if (evidence.arguments) call = { ...call, arguments: evidence.arguments };
-  call = { ...call, arguments: domainArguments(call.arguments) };
   // Preserve the event status; only the presentation of an unconfirmed call
   // changes once the Run is no longer executing.
   const status = runStatus !== 'running' && ['queued', 'running'].includes(call.status) ? 'unfinished' : call.status;
-  const parameters = Object.entries(call.arguments).filter(([key]) => !['input', 'content', 'body'].includes(key)).map(([key, value]) => `${key}=${typeof value === 'string' ? value : JSON.stringify(value)}`).join(' · ');
   const command = typeof call.arguments.command === 'string' ? [call.arguments.command, ...(Array.isArray(call.arguments.args) ? call.arguments.args : [])].join(' ') : undefined;
-  const title = call.purpose || command || [call.name, parameters].filter(Boolean).join(' · ');
+  const title = call.label || command || [call.name, ...Object.entries(call.arguments)
+    .filter(([key]) => !['input', 'content', 'body'].includes(key))
+    .map(([key, value]) => `${key}=${typeof value === 'string' ? value : JSON.stringify(value)}`)].join(' · ');
   const result = call.error || (status === 'completed' && call.exitCode !== undefined ? `已完成 · 退出码 ${call.exitCode}` : stepLabel(status));
   const summaryResult = status === 'failed' ? '调用未成功' : status === 'rejected' ? '调用被拒绝' : result;
   const format = value => typeof value === 'string' ? value : JSON.stringify(value, null, 2);
@@ -86,22 +102,28 @@ function toolGroupSummary(calls, runStatus) {
   const unfinished = hasActiveCalls ? 0 : calls.filter(call => ['queued', 'running'].includes(call.status)).length;
   const cancelled = hasActiveCalls ? 0 : calls.filter(call => call.status === 'cancelled').length;
   const counts = [`工具调用 · ${calls.length} 次`, ...(unsuccessful ? [`${unsuccessful} 次未成功`] : []), ...(unfinished ? [`${unfinished} 次未确认完成`] : []), ...(cancelled ? [`${cancelled} 次已取消`] : [])].join(' · ');
-  return `<span class="process-tool-activity ${escape(status)}" role="status" aria-live="polite" aria-atomic="true"><span class="process-tool-activity-dot" aria-hidden="true"></span><span class="process-tool-activity-label">${escape(label)}</span><span class="process-tool-activity-name" title="${escape(latest.purpose ? `${latest.purpose} · ${latest.name}` : latest.name)}">${escape(latest.purpose || latest.name)}</span></span><span class="process-tool-count${unsuccessful || unfinished || cancelled ? ' warning' : ''}">${escape(counts)}</span>`;
+  const tooltip = latest.label ? `${latest.label} · ${latest.name}` : latest.name;
+  return `<span class="process-tool-activity ${escape(status)}" role="status" aria-live="polite" aria-atomic="true"><span class="process-tool-activity-dot" aria-hidden="true"></span><span class="process-tool-activity-label">${escape(label)}</span><span class="process-tool-activity-name" title="${escape(tooltip)}">${escape(latest.label || latest.name)}</span></span><span class="process-tool-count${unsuccessful || unfinished || cancelled ? ' warning' : ''}">${escape(counts)}</span>`;
 }
 const processMarkdownCache = new WeakMap();
 
 // Streaming content is a cumulative snapshot until it is committed. Keep each
 // committed segment in event order instead of replacing it with the next one.
-export function renderProcess(turn, openTools = {}, openProtocol = {}, processOpen = true, openToolDetails = {}, liveProgressForEvent = () => undefined, { renderMarkdown, cacheOwner = turn, planContent = '' } = {}) {
+export function renderProcess(turn, openTools = {}, openProtocol = {}, processOpen = true, openToolDetails = {}, liveProgressForEvent = () => undefined, { renderMarkdown, cacheOwner = turn, planContent = '', fallbackToolLabel } = {}) {
   const renderProse = processOpen && renderMarkdown;
   const previous = renderProse ? processMarkdownCache.get(cacheOwner) : undefined;
   const previousSegments = previous?.renderer === renderProse ? previous?.segments : undefined;
   const renderedSegments = renderProse ? new Map() : undefined;
   if (renderedSegments) processMarkdownCache.set(cacheOwner, { renderer: renderProse, segments: renderedSegments });
 
-  const items = []; const tools = new Map(visibleToolCalls(turn.events, turn.status).map(call => [call.id, {
-    ...call, purpose: call.purpose || toolPurpose(turn.toolEvidence?.[call.id]?.arguments),
-  }]));
+  const items = [];
+  const tools = new Map(visibleToolCalls(turn.events, turn.status).map(call => {
+    const args = turn.toolEvidence?.[call.id]?.arguments || call.arguments;
+    const purpose = call.purpose || toolPurpose(args);
+    const parameters = domainArguments(args);
+    const label = purpose || fallbackToolLabel?.(call.name, parameters);
+    return [call.id, { ...call, arguments: parameters, purpose, label }];
+  }));
   const shownTools = new Set(); let segment; let previousContent = ''; let segmentPrefix = '';
   const messages = new Map((turn.inputMessages || []).map(message => [message.id, message]));
   const shownMessages = new Set();
@@ -145,7 +167,7 @@ export function renderProcess(turn, openTools = {}, openProtocol = {}, processOp
       if (event.type === 'assistant.committed') { segment = undefined; previousContent = ''; segmentPrefix = ''; }
       continue;
     }
-    const projected = visibleToolCalls([event], turn.status)[0];
+    const projected = toolEvents.has(event.type) ? tools.get(data.toolCallId) : undefined;
     // Each call occupies its first event position and reflects its latest state.
     // All lifecycle events remain available in the persisted Run history.
     if (projected && shownTools.has(projected.id)) continue;
@@ -158,7 +180,7 @@ export function renderProcess(turn, openTools = {}, openProtocol = {}, processOp
     segment = undefined; segmentPrefix = previousContent;
     if (projected) {
       shownTools.add(projected.id);
-      items.push({ kind: 'tool', call: tools.get(projected.id), seq: event.seq });
+      items.push({ kind: 'tool', call: projected, seq: event.seq });
       continue;
     }
     // Consecutive progress events describe the same stretch of work. Show its

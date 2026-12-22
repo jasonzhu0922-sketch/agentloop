@@ -24,7 +24,8 @@
 .execution-process { display:grid; gap:16px; min-width:0; }
 .process-text { min-width:0; color:var(--text); font-size:15px; line-height:1.8; overflow-wrap:anywhere; }
 .process-progress { display:flex; align-items:baseline; gap:10px; color:var(--text-3); font-size:13px; line-height:1.6; }
-.process-tool-group { min-width:0; color:var(--text-2); font-size:13px; }
+.process-tool-group { --tool-success:#18753d; --tool-warning:#906000; min-width:0; color:var(--text-2); font-size:13px; }
+:root[data-theme="dark"] .process-tool-group { --tool-success:#72d894; --tool-warning:#f2bf63; }
 .process-tool-group > summary,
 .process-tool-call > summary { display:flex; align-items:center; gap:8px; min-width:0; padding:5px 0; cursor:pointer; list-style:none; white-space:nowrap; }
 .process-tool-group > summary::-webkit-details-marker,
@@ -35,10 +36,10 @@
 .process-tool-call[open] > summary::after { transform:rotate(180deg); }
 .process-tool-group summary:focus-visible { outline:2px solid var(--brand); outline-offset:3px; border-radius:4px; }
 .process-tool-icon { flex:none; width:16px; color:var(--text-3); text-align:center; }
-.process-tool-activity { display:inline-flex; align-items:center; gap:8px; min-width:0; }
+.process-tool-activity { display:inline-flex; align-items:center; gap:8px; min-width:0; color:var(--tool-warning); }
 .process-tool-activity-dot { flex:none; width:6px; height:6px; margin:0 5px; border-radius:50%; background:currentColor; opacity:.55; }
-.process-tool-activity.running { color:var(--brand); }
-.process-tool-activity.failed,.process-tool-activity.rejected { color:#9a6700; }
+.process-tool-activity.completed,
+.process-tool-call.completed > summary .process-tool-status { color:var(--tool-success); }
 .process-tool-activity.running .process-tool-activity-dot { animation:tool-activity-pulse 1.4s ease-in-out infinite; }
 .process-tool-activity-label { flex:none; }
 .process-tool-activity-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -53,10 +54,11 @@
 .process-tool-list { display:grid; gap:2px; min-width:0; padding:4px 0 2px 22px; }
 .process-tool-call { min-width:0; }
 .process-tool-call > summary { line-height:22px; color:var(--text-3); }
-.process-tool-call.failed > summary,.process-tool-call.rejected > summary { color:#9a6700; }
+.process-tool-call.failed > summary,.process-tool-call.rejected > summary,
+.process-tool-count.warning { color:var(--tool-warning); }
 .process-tool-call > summary:hover { color:var(--text); }
 .process-tool-title { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.process-tool-status { flex:0 0 auto; max-width:24%; overflow:hidden; text-overflow:ellipsis; color:var(--text-3); font-size:11px; font-weight:400; }
+.process-tool-status { flex:0 0 auto; max-width:45%; overflow:hidden; text-overflow:ellipsis; color:var(--tool-warning); font-size:11px; font-weight:400; }
 .process-tool-detail { display:grid; gap:12px; min-width:0; margin:6px 0 10px; padding:12px 14px; border:1px solid var(--border); border-radius:12px; background:var(--bg-2); }
 .process-tool-detail section { min-width:0; }
 .process-tool-detail-label { margin-bottom:6px; color:var(--text-3); font-size:12px; }

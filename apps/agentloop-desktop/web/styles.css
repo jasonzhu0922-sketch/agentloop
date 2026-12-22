@@ -20,13 +20,6 @@
 .msg-text { overflow-wrap:anywhere; }
 .desktop-turn { display:grid; gap:24px; min-width:0; }
 .live-head { flex-wrap:wrap; }
-.process-tool-group { --tool-success:#18753d; --tool-warning:#906000; }
-:root[data-theme="dark"] .process-tool-group { --tool-success:#72d894; --tool-warning:#f2bf63; }
-.process-tool-activity.completed,
-.process-tool-call.completed > summary .process-tool-status { color:var(--tool-success); }
-.process-tool-activity:is(.running,.queued,.unfinished,.cancelled,.failed,.rejected),
-.process-tool-call:is(.running,.queued,.unfinished,.cancelled,.failed,.rejected) > summary .process-tool-status,
-.process-tool-count.warning { color:var(--tool-warning); }
 .execution-provenance { min-width:0; max-width:100%; flex-wrap:wrap; }
 .execution-provenance-chip.model { max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .live-output-text { overflow-wrap:anywhere; }

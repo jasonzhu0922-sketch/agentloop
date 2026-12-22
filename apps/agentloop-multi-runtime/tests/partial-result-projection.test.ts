@@ -61,7 +61,7 @@ test("failed message shows its report once with the failure status and no boiler
     renderMarkdown: (value: string) => `<p>${value}</p>`, formatText: String, escapeHtml: String,
     formatMessageTime: empty, formatConversationDuration: empty, renderLiveEventIndicator: empty,
     renderMessageFooter: empty, renderRoundHistory: empty, renderExecutionTrace: empty,
-    renderInlineArtifacts: empty, renderSteerMessages: empty, renderProcess: empty, liveProgressForEvent: empty,
+    renderInlineArtifacts: empty, renderSteerMessages: empty, renderProcess: empty, liveProgressForEvent: empty, fallbackToolLabel: empty,
   });
   const message = { id: "failed-report", status: "failed", error: "通用错误说明", partialText: report };
   const html = render(message);

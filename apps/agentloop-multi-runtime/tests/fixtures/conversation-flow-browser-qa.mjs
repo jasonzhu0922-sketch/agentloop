@@ -17,6 +17,7 @@ import { renderProcess, revealPlan } from './packages/agentloop-conversation-ui/
 import { renderHumanLoop as renderInlineHumanLoop, bindHumanLoop } from './packages/agentloop-conversation-ui/human-loop.js';
 import { liveProgressForEvent } from './apps/agentloop-multi-runtime/web/user/projections/assistant-event-projection.js';
 import { assistantMessagePresentation, completedArtifactSummary, terminalAwarePlanStepStatus } from './apps/agentloop-multi-runtime/web/user/presentation/assistant-message-presentation.js';
+import { fallbackToolLabel } from './apps/agentloop-multi-runtime/web/user/presentation/tool-label.js';
 import { isExecutionLogArtifact, isFinalDeliveryArtifact, artifactVerificationLabel } from './apps/agentloop-multi-runtime/web/user/presentation/artifact-display.js';
 import { isNearBottom, nextScrollTop } from './apps/agentloop-multi-runtime/web/user/ui/scroll-follow.js';
 import { hasSelectedTextWithin } from './apps/agentloop-multi-runtime/web/user/ui/message-selection.js';
@@ -116,11 +117,42 @@ try {
     qa.render();
   });
   assert.match(await toolSummary.textContent(), /失败.*补充候选线路的交通状况和预计时间/);
+  assert.equal(await toolSummary.locator('.process-tool-activity').evaluate(node => getComputedStyle(node).color), 'rgb(144, 96, 0)');
+  assert.equal(await toolSummary.locator('.process-tool-count').evaluate(node => getComputedStyle(node).color), 'rgb(144, 96, 0)');
   assert.equal(await toolSummary.locator('.process-tool-activity-dot').evaluate(node => getComputedStyle(node).animationName), 'none');
   assert.equal(await page.locator('[data-tool-group="2"]').evaluate(node => node.open), true);
   await page.locator('[data-tool-call="route"] > summary').click();
   assert.match(await page.locator('[data-tool-call="route"] .process-tool-detail').textContent(), /调用目的.*获取实际道路数据.*工具.*amap_route_planning/);
   assert.doesNotMatch(await page.locator('[data-tool-call="route"] .process-tool-detail').textContent(), /_agentloopContext|private-progress|private-remaining/);
+  await page.setViewportSize({ width: 1280, height: 960 });
+  await page.evaluate(() => {
+    const events = [];
+    const add = (type, data) => events.push({ seq: events.length + 1, type, data });
+    function call(name, args, purpose) {
+      const id = 'pdf-' + events.length;
+      if (purpose) add('assistant.committed', { toolCalls: [{ id, name, arguments: { ...args, _agentloopContext: { decision: { purpose } } } }] });
+      add('tool.planned', { toolCallId: id, toolName: name, arguments: args });
+      add('tool.completed', { toolCallId: id, result: args.command ? { exitCode: 0 } : {} });
+    }
+    call('load_skill', { name: 'pdf' });
+    call('materialize_source_file', {});
+    call('computer_run_command', { command: 'python3', args: ['inspect.py'] }, '读取 PDF 页数和章节起始页');
+    call('computer_run_command', { command: 'python3', args: ['split.py'] }, '按章节拆分 PDF，保留原始排版');
+    for (const part of ['一', '二', '三']) call('verify_artifact_acceptance', { artifactPath: 'out/第' + part + '部分.pdf' });
+    qa.conversation.messages = [{ id: 'pdf-preview', role: 'assistant', status: 'completed', processOpen: true, createdAt: 1, plan: [], events, text: '已拆分为三份 PDF。' }];
+    qa.render();
+  });
+  const pdf = page.locator('[data-tool-group="1"]');
+  await pdf.locator('> summary').click();
+  assert.equal(await pdf.locator('[data-tool-call]').count(), 7);
+  assert.match(await pdf.locator('> summary').textContent(), /已完成.*检查交付文件 第三部分.pdf.*工具调用 · 7 次/);
+  assert.match(await pdf.locator('.process-tool-title').nth(3).textContent(), /按章节拆分 PDF/);
+  for (const [theme, width] of [['light', 390], ['dark', 900], ['light', 900]]) {
+    await page.setViewportSize({ width, height: 960 });
+    await page.evaluate(value => document.documentElement.dataset.theme = value, theme);
+    assert.equal(await pdf.evaluate(node => node.scrollWidth > node.clientWidth), false);
+    await pdf.screenshot({ path: resolve(outputDir, `pdf-${theme}-${width}.png`), animations: 'disabled' });
+  }
   await page.setViewportSize({ width: 1280, height: 960 });
   await page.evaluate(() => {
     const e=(seq,type,data={})=>({seq,type,data,createdAt:seq});
@@ -130,6 +162,17 @@ try {
     qa.render(); globalThis.historyNode=document.querySelector('[data-assistant-message="history"]');
   });
   await page.locator('[data-tool-group]').click();
+  const group = page.locator('[data-tool-group] .process-tool-activity');
+  const row = page.locator('[data-tool-call] > summary');
+  assert.match(await group.textContent(), /已完成.*运行 Python 程序/);
+  assert.match(await row.textContent(), /运行 Python 程序.*已完成 · 退出码 0/);
+  assert.doesNotMatch(await row.textContent(), /report.py|computer_run_command/);
+  for (const [theme, success] of [['dark', 'rgb(114, 216, 148)'], ['light', 'rgb(24, 117, 61)']]) {
+    await page.evaluate(value => document.documentElement.dataset.theme = value, theme);
+    assert.equal(await group.evaluate(node => getComputedStyle(node).color), success);
+    assert.equal(await row.locator('.process-tool-status').evaluate(node => getComputedStyle(node).color), success);
+    await page.locator('[data-tool-group]').screenshot({ path: resolve(outputDir, `tool-completed-${theme}.png`) });
+  }
   await page.locator('[data-tool-call] summary').click();
   await page.evaluate(() => { qa.conversation.messages[2].events.push({seq:4,type:'assistant.committed',data:{content:'继续检查'}}); qa.render(); });
   assert.equal(await page.locator('[data-tool-call]').evaluate(node=>node.open), true);
