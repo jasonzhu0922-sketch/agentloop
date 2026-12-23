@@ -62,7 +62,7 @@ export const MODEL_CONFIGURATION_EDITOR_SCHEMA = {
     { key: "reasoning", label: "思考强度", type: "select", group: "common", hint: "由 Provider SDK 映射到厂商参数；相同档位在不同模型上的行为可能不同。", options: MODEL_REASONING_LEVELS.map((value, i) => ({ value, label: ["服务默认", "关闭思考", "最少", "低", "中", "高", "更高", "最高"][i]! })) },
     { key: "temperature", label: "温度", type: "number", group: "common", min: 0, max: 2, step: 0.1, placeholder: "服务默认", hint: "当前调用层仅对 Chat Completions 发送此参数；留空使用服务默认。" },
     { key: "topP", label: "Top P", type: "number", group: "advanced", min: 0, max: 1, step: 0.05 },
-    { key: "timeoutMs", label: "请求超时（毫秒）", type: "number", group: "advanced", min: 1000, max: 1800000, step: 1, hint: "留空使用 120000。" },
+    { key: "timeoutMs", label: "请求超时（毫秒）", type: "number", group: "advanced", min: 1000, max: 1800000, step: 1, placeholder: "默认 120000", hint: "留空继承连接配置，未配置时使用 120000（120 秒）；流式按首响应和连续无数据时长计，并受单次总时长上限约束；重试另计。" },
     { key: "maxAttempts", label: "最多尝试次数", type: "number", group: "advanced", min: 1, max: 5, step: 1 },
     { key: "retryDelayMs", label: "重试间隔（毫秒）", type: "number", group: "advanced", min: 0, max: 30000, step: 1 },
     { key: "reasoningVisibility", label: "思考过程展示", type: "select", group: "advanced", hint: "仅控制界面展示，不会关闭模型思考。", options: [{ value: "visible", label: "显示" }, { value: "hidden", label: "隐藏" }] },

@@ -15,7 +15,7 @@ description: 生成预付账款超期提示函；支持单账套和地区批量�
 2. 取数通过 `scripts/fetch_mcp_inputs.py` 的 Report Data MCP 完成。
 3. 用户给出的公司简称直接放入 `--company-name`；脚本内置映射会自动解析公司代码，不要读取 `abbr.py`、`name_abbr.xlsx` 或简称相关文档。
 4. 提供任一本地数据参数后强制离线；文件缺失时回到 client 取数，不得回退脚本联网。
-5. 当且仅当用户未给出完整年月时，先用 Runtime 上下文或 `time_service.get_current_datetime` 确认当前日期，再转换成 `YYYYMM`。调用格式：`{"arguments":{},"source":"time_service","operation":"get_current_datetime"}`。如果用户没有给出任何时间信息，则查询当前日期的前一个月。
+5. 期间统一遵守本包 `SKILL.md` 的“报告期间：首次查询前确定”；该节是当前宿主的期间规则来源，以下示例中的年月仅为命令示例。
 6. 读取必须按需且最小化：只在参数不足、当前命令失败或批量结论缺少 Top 风险时，读取与该问题直接相关的一个文件/片段；禁止预扫描、通读、枚举技能文件、脚本或浏览全部参考文档。
 7. 使用 managed Python 3.11+；只以脚本 `stdout` 的 `OUTPUT_FILE:<path>` 作为发布依据。DOCX 附表回退旧实现时设置 `PREPAY_DOCX_MODE=legacy`。
 8. `stdout` 出现 `AGENT_DELIVERY_MODE: opaque-zip` 时，批量 ZIP 是不透明交付物：只交付 `OUTPUT_FILE:<zip>` 指向的本体，禁止解压、列举、预览、读取、重打包或抽取内部 DOCX。ZIP 内部清单和文件名已由脚本校验。

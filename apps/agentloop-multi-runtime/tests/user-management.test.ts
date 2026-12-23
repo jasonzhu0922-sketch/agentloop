@@ -22,7 +22,7 @@ import { createRuntimeServices } from "../src/router/composition/runtime-service
 
 async function listen(server: Server) { server.listen(0, "127.0.0.1"); await once(server, "listening"); return `http://127.0.0.1:${(server.address() as { port: number }).port}`; }
 async function close(server: Server) { server.closeAllConnections(); await new Promise<void>(done => server.close(() => done())); }
-async function fixture(legacyThinkingOwner?: "model" | "provider", protocol = "chat-completions") {
+async function fixture(legacyThinkingOwner?: "model" | "provider", protocol = "chat-completions", timeoutMs?: number) {
   const root = await mkdtemp(join(tmpdir(), "platform-user-admin-"));
   const db = new SqliteConnection(join(root, "accounts.sqlite")), control = new AppDatabase(":memory:");
   const users = new AccountUserManagement(db), local = new IdentityService(db, undefined, undefined, users);
@@ -44,7 +44,7 @@ async function fixture(legacyThinkingOwner?: "model" | "provider", protocol = "c
   const legacyThinking = { enableThinking: false, reasoningEffort: "none", ...(protocol === "chat-completions" ? { thinkingMode: "enabled", thinkingEffort: "high", planningThinkingMode: "enabled" } : {}) };
   await models.seed({
     defaultProvider: "synthetic", defaultModelKey: "initial",
-    providers: { synthetic: { kind: "openai-compatible", baseUrl: "https://synthetic.invalid/v1", defaultModel: "initial", apiKeyEnv: "SYNTHETIC_KEY", ...(legacyThinkingOwner ? { protocol } : {}), ...(legacyThinkingOwner === "provider" ? legacyThinking : {}) } },
+    providers: { synthetic: { kind: "openai-compatible", baseUrl: "https://synthetic.invalid/v1", defaultModel: "initial", apiKeyEnv: "SYNTHETIC_KEY", ...(timeoutMs === undefined ? {} : { timeoutMs }), ...(legacyThinkingOwner ? { protocol } : {}), ...(legacyThinkingOwner === "provider" ? legacyThinking : {}) } },
     models: {
       initial: { providerKey: "synthetic", providerModel: "initial", displayName: "初始合成模型", ...(legacyThinkingOwner === "model" ? legacyThinking : {}) },
       ...(legacyThinkingOwner ? { sibling: { providerKey: "synthetic", providerModel: "sibling", displayName: "共享连接模型" } } : {}),
@@ -343,15 +343,21 @@ test("model console follows the model-centric editor through real account/Router
   await page.locator("#model-url").fill("https://synthetic-model.invalid/v1"); await page.locator("#model-secret").fill("synthetic-browser-key");
   await page.locator("#reasoning").selectOption("high"); await page.locator("details summary").click();
   await page.locator("#contextWindowTokens").fill("64000"); await page.locator("#maxOutputTokens").fill("4096");
+  assert.equal(await page.locator("#timeoutMs").inputValue(), "");
+  await page.locator("#timeoutMs").fill("300000");
   await page.locator("#model-options").fill('{"openai":{"store":false}}');
   await page.locator("#form-dialog button[type=submit]").click();
   const row = page.locator(".model-row").filter({ hasText: "推理测试模型" }); await row.waitFor();
   let snapshot = await f.models.adminSnapshot(); let key = Object.keys(snapshot.configuration.models).find(k => k !== "initial")!;
   assert.equal(snapshot.configuration.models[key].reasoning, "high");
+  assert.equal(snapshot.configuration.models[key].timeoutMs, 300000);
+  assert.equal((await f.models.forHost()).configuration.models[key].timeoutMs, 300000);
   assert.equal(snapshot.configuration.providers[String(snapshot.configuration.models[key].providerKey)].protocol, "responses");
   assert.ok(!JSON.stringify(await (await f.request("/models")).json()).includes("synthetic-browser-key"));
   await page.locator("#model-search").fill("推理测试"); assert.equal(await page.locator(".model-row").count(), 1);
   await row.getByRole("button", { name: "编辑", exact: true }).click(); assert.equal(await page.locator("#model-secret").inputValue(), "");
+  await page.locator("details summary").click();
+  assert.equal(await page.locator("#timeoutMs").inputValue(), "300000");
   await page.locator("#model-name").fill("推理测试模型更新"); await page.locator("#form-dialog button[type=submit]").click();
   await row.getByText("推理测试模型更新", { exact: true }).waitFor();
   assert.ok((await f.models.adminSnapshot()).configuration.models[key], "display-name edits retain model execution identity");
@@ -363,6 +369,19 @@ test("model console follows the model-centric editor through real account/Router
   snapshot = await f.models.adminSnapshot(); const providerKey = String(snapshot.configuration.models[key].providerKey);
   assert.ok(Object.values((await f.models.forHost()).credentials).includes("synthetic-rotated-key"));
   assert.equal(snapshot.credentialConfigured[providerKey], true);
+  // A timeout-only edit uses the same versioned model policy as other execution parameters.
+  const timeoutRevision = snapshot.revision, previousKey = key;
+  await page.locator(".model-row").filter({ hasText: "推理测试模型更新" }).getByRole("button", { name: "编辑", exact: true }).click();
+  await page.locator("details summary").click();
+  await page.locator("#timeoutMs").fill("450000");
+  await page.locator("#form-dialog button[type=submit]").click();
+  await page.locator("#form-dialog").waitFor({ state: "hidden" });
+  snapshot = await f.models.adminSnapshot(); key = snapshot.configuration.defaultModelKey;
+  assert.notEqual(key, previousKey);
+  assert.equal(snapshot.configuration.models[key].timeoutMs, 450000);
+  assert.equal(snapshot.configuration.models[key].providerModel, "synthetic-reasoner");
+  assert.equal((await f.models.forHost(timeoutRevision)).configuration.models[previousKey].timeoutMs, 300000);
+  assert.ok(Object.values((await f.models.forHost()).credentials).includes("synthetic-rotated-key"));
   // A semantic edit receives a new execution identity while the old revision remains readable.
   const priorRevision = snapshot.revision;
   await page.locator(".model-row").filter({ hasText: "推理测试模型更新" }).getByRole("button", { name: "编辑", exact: true }).click();
@@ -372,7 +391,7 @@ test("model console follows the model-centric editor through real account/Router
   assert.ok((await f.models.forHost(priorRevision)).configuration.models[key]);
   await page.locator(".model-row").filter({ hasText: "初始合成模型" }).getByRole("button", { name: "删除", exact: true }).click();
   await page.locator("#confirm-action").click(); await page.waitForFunction(() => document.querySelectorAll(".model-row").length === 1);
-  const evidence = "docs/verification/multi-agent-platform-20261205/model-management";
+  const evidence = join(f.root, "model-management");
   await mkdir(evidence, { recursive: true }); await page.screenshot({ path: evidence + "/models-desktop.png", fullPage: true });
   await page.locator(".model-row").getByRole("button", { name: "编辑", exact: true }).click(); await page.locator("details summary").click();
   await page.screenshot({ path: evidence + "/model-editor.png", fullPage: true });
@@ -381,4 +400,38 @@ test("model console follows the model-centric editor through real account/Router
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   await page.screenshot({ path: evidence + "/models-mobile.png", fullPage: true });
   assert.deepEqual(errors, []);
+});
+
+
+test("model timeout overrides can be cleared without changing a shared provider or historical policy", { skip: !existsSync(chrome) }, async t => {
+  const f = await fixture("provider", "chat-completions", 180000); t.after(() => f.close());
+  const original = await f.models.adminSnapshot();
+  const configuration = structuredClone(original.configuration);
+  configuration.models.configured = { ...configuration.models.initial, displayName: "超时配置模型", timeoutMs: 300000 };
+  configuration.defaultModelKey = "configured";
+  await f.models.save({ expectedRevision: original.revision, configuration }, "admin");
+  const prior = await f.models.adminSnapshot();
+  const web = createWebServer({ routerUpstreamUrl: f.routerUrl, platformModelCatalog: true });
+  const url = await listen(web); t.after(() => close(web));
+  const browser = await chromium.launch({ executablePath: chrome, headless: true }); t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto(url + "/login?next=/admin/models");
+  await page.locator("#auth-email").fill("admin-users@example.test");
+  await page.locator("#auth-password").fill(f.password); await page.locator("#auth-submit").click();
+  await page.locator(".model-row").filter({ hasText: "超时配置模型" }).getByRole("button", { name: "编辑", exact: true }).click();
+  await page.locator("details summary").click();
+  assert.equal(await page.locator("#timeoutMs").inputValue(), "300000");
+  await page.locator("#timeoutMs").fill("");
+  await page.locator("#form-dialog button[type=submit]").click();
+  await page.locator("#form-dialog").waitFor({ state: "hidden" });
+  const current = await f.models.adminSnapshot(), key = current.configuration.defaultModelKey;
+  assert.notEqual(key, "configured");
+  assert.equal(Object.hasOwn(current.configuration.models[key], "timeoutMs"), false);
+  assert.equal(current.configuration.providers[String(current.configuration.models[key].providerKey)].timeoutMs, 180000);
+  assert.deepEqual(current.configuration.models.sibling, prior.configuration.models.sibling);
+  assert.deepEqual(current.configuration.providers.synthetic, prior.configuration.providers.synthetic);
+  assert.equal((await f.models.forHost(prior.revision)).configuration.models.configured.timeoutMs, 300000);
+  await page.locator(".model-row").filter({ hasText: "超时配置模型" }).getByRole("button", { name: "编辑", exact: true }).click();
+  await page.locator("details summary").click();
+  assert.equal(await page.locator("#timeoutMs").inputValue(), "180000");
 });
