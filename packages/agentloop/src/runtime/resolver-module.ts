@@ -29,7 +29,7 @@ export function bindResolver(decisions: ResolverDecisions, policy: WorkPolicy): 
 
 export function resolverScope(module: ResolverModule, purpose: ResolverPurpose) {
   const { id, version, kind, contract } = module.descriptor;
-  return { id, version, kind, contract, purpose, ...(purpose === "first_decision" && { methods: "methods/v1" }) };
+  return { id, version, kind, contract, purpose, ...(purpose === "first_decision" && { methods: "methods/v1", firstDecision: "work/v2" }) };
 }
 
 function invalid(): never {

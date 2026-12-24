@@ -17,7 +17,7 @@ export function createArtifactRegistrationTool(service: ArtifactRegistrationServ
     } } },
   } };
   const tool: RuntimeTool<unknown> = {
-    name: "register_artifacts", scopeRole: "delivery", effect: "read", executionMode: "exclusive", replaySafe: true,
+    builtin: true, name: "register_artifacts", scopeRole: "base", effect: "read", executionMode: "exclusive", replaySafe: true,
     description: "Deliver selected workspace files to the user. Use only for selected files without a matching successful registration receipt, including conversation-only tasks. Atomically saves immutable versions for authorized preview/download/history, independent of task status. Same path/content retries are idempotent. Copy the returned artifactRef when citing this immutable file in assessment; do not author paths, hashes or version IDs for a claim. No targetId, observation, binding or acceptance tool is required. Registration does not approve content or complete the task; retain any required Skill content/render checks. Do not register internal evidence or temporary files unless intended for the user.",
     inputSchema,
     parse(value) { validateSkillInput(value, inputSchema); return value; },

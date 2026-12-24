@@ -1,3 +1,4 @@
+import { assertModelRequestCurrent } from "./model-request-guard.ts";
 import { createParser } from "eventsource-parser";
 import { AppError } from "../shared/errors.ts";
 import { assertInputTokens, estimateProviderInputTokens } from "./model-input-budget.ts";
@@ -107,6 +108,7 @@ export class ProviderTransport {
       // their final SDK representation. Reject before HTTP, never truncate.
       const inputBudget = this.options.invocation.phase === "planning" || this.options.invocation.phase === "assessment"
         ? assertInputTokens(estimateProviderInputTokens(wire, this.options.protocol), this.options.limits, this.options.invocation, "provider_wire") : undefined;
+      assertModelRequestCurrent(this.options.invocation);
       this.options.observeWire?.(wire, inputBudget);
       const headers = Object.fromEntries(new Headers(init?.headers).entries());
       this.diagnostics.transportRequestStartedAt ??= Date.now();

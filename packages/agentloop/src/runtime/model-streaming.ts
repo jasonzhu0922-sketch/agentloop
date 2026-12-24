@@ -1,3 +1,4 @@
+import { assertModelRequestCurrent } from "./model-request-guard.ts";
 import { promptDiagnosticsFromError } from "./prompt-cache-diagnostics.ts";
 import { mayContinueRuntimeContextEcho, publicAssistantContent } from "./internal-runtime-markup.ts";
 import { AppError } from "../shared/errors.ts";
@@ -183,6 +184,7 @@ export async function completeWithStreaming(options: ModelStreamingOptions): Pro
   };
   if (model.streamComplete === undefined) {
     try {
+      assertModelRequestCurrent(invocation);
       const response = await model.complete(invocation, signal);
       return await completed(suppressResponseReasoning ? withoutReasoningContent(response) : response);
     } catch (error) {
@@ -223,6 +225,7 @@ export async function completeWithStreaming(options: ModelStreamingOptions): Pro
   };
 
   try {
+    assertModelRequestCurrent(invocation);
     const response = await model.streamComplete(invocation, async (event) => {
       if (firstEventAt === undefined) {
         firstEventAt = Date.now();

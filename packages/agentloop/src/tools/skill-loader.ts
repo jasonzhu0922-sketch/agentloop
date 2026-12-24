@@ -31,7 +31,7 @@ export function createSkillLoader(skills: readonly PrivateSkill[]): RuntimeTool<
   };
   return {
     capabilities: builtinToolCapabilities("skill_instruction_load"),
-    name: SKILL_LOADER_TOOL_NAME,
+    builtin: true, name: SKILL_LOADER_TOOL_NAME,
     assessmentResult: { kind: "context" },
     effect: "read",
     description: [

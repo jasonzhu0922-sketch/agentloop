@@ -67,7 +67,7 @@ export interface DomainContextWriteResult {
  */
 export interface DomainContextProvider {
   readonly extensionId: string;
-  project(input: DomainContextProjectionInput): Promise<DomainContextProjection | undefined>;
+  project(input: DomainContextProjectionInput, captureToolFacts?: (facts: import("./model-tool-filter.ts").ModelToolFacts) => void): Promise<DomainContextProjection | undefined>;
   /** Host writes its durable state after the Runtime receipt has committed. */
   updateAfterToolCommit?(input: {
     readonly scope: DomainContextScope;

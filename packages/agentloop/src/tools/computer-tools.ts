@@ -279,7 +279,7 @@ export function createComputerTools(
     {
       scopeRole: "base",
       capabilities: builtinToolCapabilities("workspace_file_read"),
-      name: "computer_list_directory",
+      builtin: true, name: "computer_list_directory",
       effect: "read",
       description: "List entries under the configured workspace root or an authorized read-only @skills/<skill-name> root. path must be relative to an authorized root; absolute paths are rejected.",
       inputSchema: objectSchema(["path"], { path: { type: "string" },
@@ -434,7 +434,7 @@ export function createComputerTools(
     {
       scopeRole: "base",
       capabilities: builtinToolCapabilities("workspace_file_read"),
-      name: "computer_find_files",
+      builtin: true, name: "computer_find_files",
       effect: "read",
       description: "Find workspace or authorized read-only Skill files by glob before reading them. Enforces root containment and skips .git and node_modules.",
       inputSchema: objectSchema(["pattern"], {
@@ -459,7 +459,7 @@ export function createComputerTools(
     },
     {
       capabilities: builtinToolCapabilities("artifact_acceptance"),
-      name: "verify_artifact_acceptance",
+      builtin: true, name: "verify_artifact_acceptance",
       artifactVerification: acceptanceService.capabilities(),
       effect: "read",
       description: [
@@ -521,7 +521,7 @@ export function createComputerTools(
     {
       scopeRole: "base",
       capabilities: builtinToolCapabilities("workspace_file_read"),
-      name: "computer_search_text",
+      builtin: true, name: "computer_search_text",
       effect: "read",
       description: "Pure-text search in workspace or authorized read-only Skill files. For structured JSON use computer_read_file; for committed Runtime evidence use read_result.",
       inputSchema: objectSchema(["path", "query"], {
@@ -556,7 +556,7 @@ export function createComputerTools(
     {
       scopeRole: "base",
       capabilities: builtinToolCapabilities("workspace_artifact_write"),
-      name: "computer_write_file",
+      builtin: true, name: "computer_write_file",
       createsArtifactsFromContent: true,
       effect: "write",
       boundedContent: {
@@ -617,7 +617,7 @@ export function createComputerTools(
     {
       scopeRole: "base",
       capabilities: builtinToolCapabilities("workspace_artifact_write"),
-      name: "computer_patch_file",
+      builtin: true, name: "computer_patch_file",
       effect: "write",
       description: "Repair an existing workspace text file atomically with exact revision-bound line hunks. Validation failure leaves the file unchanged. Successful patches return the next revisionId; delivery registration is separate." ,
       inputSchema: objectSchema(["path", "hunks", "baseRevisionId"], {
@@ -691,7 +691,7 @@ export function createComputerTools(
     {
       scopeRole: "base",
       capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"),
-      name: "computer_run_command",
+      builtin: true, name: "computer_run_command",
       createsArtifactsFromContent: true,
       effect: "write",
       description: "Run an executable without a shell in the authorized standard executor. Inspect exitCode and fileChanges; recover omitted stdout/stderr from its committed Result instead of replaying an action. Unknown effects require reconciliation before retry." ,

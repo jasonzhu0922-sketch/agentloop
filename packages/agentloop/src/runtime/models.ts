@@ -1,3 +1,4 @@
+import { assertModelRequestCurrent, ModelRequestInvalidated } from "./model-request-guard.ts";
 import { assertSameToolCall, coalesceProviderToolCalls } from "./tool-call-protocol.ts";
 import { PromptCacheDiagnostics, providerCacheUsage, attachPromptDiagnostics } from "./prompt-cache-diagnostics.ts";
 import { assertInputTokens } from "./model-input-budget.ts";
@@ -375,6 +376,7 @@ class AiSdkModel implements ModelAdapter {
     const attempts: Record<string, unknown>[] = [];
     const maxAttempts = invocation.phase === "assessment" ? 1 : this.maxAttempts;
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      if (attempt > 1) assertModelRequestCurrent(invocation);
       const timeout = policy.createStreamingModelTimeout(this.timeoutMs, signal);
       const budget = policy.createModelResponseBudget(invocation, this.limits);
       const transport = new ProviderTransport({ protocol: this.protocol, invocation, request, apiKey: this.apiKey, model: this.model,
@@ -433,6 +435,7 @@ class AiSdkModel implements ModelAdapter {
           promptDiagnostics: { promptLayout: request.promptLayout ?? "legacy", attempts },
           performanceTiming: transport.performanceTiming() };
       } catch (caught) {
+        if (transport.failure instanceof ModelRequestInvalidated) throw transport.failure;
         // A sink/Runtime failure takes precedence over transport read-ahead.
         // SDK wrappers may otherwise obscure the original transport failure.
         let error = caught instanceof AppError || caught instanceof policy.StreamConsumptionError || transport.failure instanceof JsonProviderResponse

@@ -6,7 +6,7 @@ import { AppError } from "../shared/errors.ts";
 import { readPlanDiagnostics } from "../planning/plan-diagnostics.ts";
 
 type Pending = Pick<FirstDecision, "requestId" | "methods" | "stoppedMethods">;
-const schema = "agentloop.firstDecision/v1";
+const schema = "agentloop.firstDecision/v2";
 
 /** Native request telemetry retains identity, not response bodies. Save just
  * the unadmitted decision, excluding provider diagnostics and reasoning. */
@@ -37,8 +37,12 @@ export function resumeOpening(events: readonly RuntimeEvent[], basis: string, po
 export function resumeOpeningCorrection(events: readonly RuntimeEvent[], basis: string, catalog: MethodSelection):
   { requestId?: string; correction?: FirstMethodDraft; pending?: Pending; stopped?: "no_progress" | "correction_budget" } {
   const last = events.findLast(event => ["conversation.turn.resolved", "conversation.turn.resolution_rejected"].includes(event.type));
-  if (last?.type !== "conversation.turn.resolution_rejected" || last.data.resolverBasis !== basis) return {};
+  if (last?.type !== "conversation.turn.resolution_rejected") return {};
   const saved = last.data.privatePlanDraft as { correction?: FirstMethodDraft; pending?: Pending } | undefined;
+  if (saved?.correction && (!saved.correction.resolutionInput || typeof saved.correction.resolutionInput !== "object" || Array.isArray(saved.correction.resolutionInput)))
+    throw new AppError("PLANNING_ERROR", "Uncommitted first decision correction protocol is retired", 409,
+      { initialPlanningTechnicalFailure: true, reason: "retired_first_decision" });
+  if (last.data.resolverBasis !== basis) return {};
   if (!saved?.correction) return { pending: saved?.pending };
   const draft = saved.correction;
   // Invalid IDs are intentionally absent from the sanitized candidate. Keep

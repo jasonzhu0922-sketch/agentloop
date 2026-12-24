@@ -2,7 +2,7 @@ import { currentUserClauses } from "./resolver-constraints.ts";
 import { prepareResolver, resolverScope, type ResolverDecisions } from "./resolver-module.ts";
 import { checkDecisionCancellation, requestDecision } from "./decision-request.ts";
 import { resumeOpeningCorrection } from "./first-decision-checkpoint.ts";
-import { firstDecisionOptions, firstMethodInput, stoppedFirstDecision, type FirstDecision } from "./first-decision.ts";
+import { firstDecisionOptions, firstMethodInput, stoppedFirstDecision, firstSemanticTool, bindFirstMemory, type FirstDecision } from "./first-decision.ts";
 import { methodProgress } from "../planning/method-selection.ts";
 import { resolverToolView, capabilityInventoryView } from "../tools/tool-catalog-view.ts";
 import { encodeSelectedContext } from "./selected-context-encoding.ts";
@@ -63,6 +63,8 @@ export async function decideConversationWork(
   const openingEligible = context.openingPolicy && !context.sources.length
     && !context.visibleDirectories.length && !context.humanLoopAnswers?.length
     && !context.conversationWorkingSet?.runCount && !context.historyDiscovery?.status().runCount && !conversationHistory?.length;
+  const bindChoice = (candidate: Record<string, unknown>, editing: boolean) =>
+    bindConversationChoice(openingEligible ? bindFirstMemory(candidate) : candidate, context, input, editing);
   const scope = resolverScope(resolver, openingEligible ? "first_decision" : "conversation");
   const computeResolverBasis = () => {
     const { runId: _requestScope, historyDiscovery: _historyProvider, ...resolverFacts } = context;
@@ -80,7 +82,7 @@ export async function decideConversationWork(
   let candidateRevision = draft?.revision ?? 0;
   if (!draft && methodCorrection && savedOpening.stopped) {
     const stopped = { ...stoppedFirstDecision(input, methodCorrection, savedOpening.stopped), requestId: savedOpening.requestId };
-    const parsed = bindConversationChoice(stopped.resolutionInput, context, input, false);
+    const parsed = bindChoice(stopped.resolutionInput, false);
     if (parsed.valid) return { resolution: parsed.resolution, opening: stopped };
     if (!parsed.fieldDiagnostics?.length) throw new AppError("PLANNING_ERROR", parsed.feedback, 422, { initialPlanningTechnicalFailure: true });
     pendingMethods = { requestId: savedOpening.requestId, stoppedMethods: stopped.stoppedMethods };
@@ -88,7 +90,7 @@ export async function decideConversationWork(
     methodCorrection = undefined;
   }
   if (draft !== undefined) {
-    const parsed = bindConversationChoice(optionalRecord(draft.candidate), context, input, true);
+    const parsed = bindChoice(optionalRecord(draft.candidate), true);
     // Recompute diagnostics with the current parser; never trust saved paths.
     draft = !parsed.valid && parsed.fieldDiagnostics?.length
       ? { ...draft, diagnostics: parsed.fieldDiagnostics } : undefined;
@@ -151,7 +153,7 @@ export async function decideConversationWork(
   for (let attempt = used + 1; attempt <= CONVERSATION_TURN_RESOLUTION_ATTEMPTS; attempt += 1) {
     resolutionAttempts = attempt;
     await checkReadBasis();
-    const resolverTool = conversationTurnTool(context);
+    const resolverTool = openingEligible ? firstSemanticTool(conversationTurnTool(context)) : conversationTurnTool(context);
     const selectedTool = draft === undefined ? resolverTool : resolverCorrectionTool(draft, resolverTool.inputSchema);
     const openingOptions = openingEligible && !draft && !reconstructing && !historyReads
       ? firstDecisionOptions(openingCatalog!,
@@ -181,8 +183,7 @@ export async function decideConversationWork(
       candidate: methodReview ? methodReviewCandidate(draft.candidate, draft.diagnostics) : draft.candidate,
       diagnostics: draft.diagnostics,
     } : methodCorrection ? {
-      candidate: { ...methodCorrection.candidate, evidenceStrategy: methodCorrection.evidenceStrategy, taskIntent: methodCorrection.taskIntent,
-        ...(methodCorrection.catalogNeeds === undefined ? {} : { catalogNeeds: methodCorrection.catalogNeeds }) },
+      candidate: { ...methodCorrection.resolutionInput, ...methodCorrection.candidate },
       diagnostics: methodCorrection.diagnostics,
     } : undefined;
     const prepared = prepareResolver(resolver, {
@@ -359,7 +360,7 @@ export async function decideConversationWork(
     let semanticFailure: ReturnType<typeof bindConversationChoice> | undefined;
     if (selected && "feedback" in selected && selected.repair && !methodCorrection) {
       const resolutionInput = firstMethodInput(input, selected.repair);
-      const checked = bindConversationChoice(resolutionInput, context, input, false);
+      const checked = bindChoice(resolutionInput, false);
       if (!checked.valid && checked.fieldDiagnostics?.length) {
         semanticFailure = checked;
         methodCorrection = selected.repair;
@@ -394,9 +395,10 @@ export async function decideConversationWork(
     const opening = selected && { ...selected, requestId };
     if (opening) pendingMethods = opening.methods || opening.stoppedMethods
       ? { requestId, methods: opening.methods, stoppedMethods: opening.stoppedMethods } : undefined;
-    const parsed = opening ? semanticFailure ?? bindConversationChoice(opening.resolutionInput, context, input, false)
-      : parseConversationTurnResolution(effectiveResponse, context, input,
-        draft !== undefined && Array.isArray(optionalRecord(response.toolCalls[0]?.arguments).edits));
+    const parsed = opening ? semanticFailure ?? bindChoice(opening.resolutionInput, false)
+      : openingEligible && draft ? bindChoice(optionalRecord(effectiveResponse.toolCalls[0]?.arguments), true)
+        : parseConversationTurnResolution(effectiveResponse, context, input,
+          draft !== undefined && Array.isArray(optionalRecord(response.toolCalls[0]?.arguments).edits));
     draft = !parsed.valid && parsed.fieldDiagnostics?.length ? { revision: ++candidateRevision, basis: resolverBasis,
       candidate: parsed.reviewCandidate ?? opening?.resolutionInput ?? effectiveResponse.toolCalls[0].arguments, diagnostics: parsed.fieldDiagnostics } : undefined;
     lastFailureWasBinding = !parsed.valid && parsed.bindingFailure === true;
@@ -405,7 +407,7 @@ export async function decideConversationWork(
         // The method control owns only the unresolved arrays. Its original
         // request remains the source of the pending selection across reopen.
         const corrected = optionalRecord(effectiveResponse.toolCalls[0]?.arguments);
-        methodCorrection = { ...methodCorrection, taskIntent: corrected.taskIntent, catalogNeeds: parsed.resolution.catalogNeeds };
+        methodCorrection = { ...methodCorrection, resolutionInput: corrected };
         const exhausted = attempt === CONVERSATION_TURN_RESOLUTION_ATTEMPTS;
         await emit({ type: "conversation.turn.resolution_rejected", data: { category: "first_decision",
           resolverAttempt: attempt, resolverBasis, ...savedMethods(), fieldDiagnostics: methodCorrection.diagnostics,

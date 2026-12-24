@@ -1,3 +1,5 @@
+import { projectModelTools, toolFactsReceiver, type ModelToolFilter } from "./model-tool-filter.ts";
+import { guardModelRequest, ModelRequestInvalidated } from "./model-request-guard.ts";
 import { automaticRegistration } from "./automatic-registration.ts";
 import { supportsPinnedRegistration } from "../tools/artifact-registration-tool.ts";
 import { fulfillRequiredResultInputs } from "./required-result-inputs.ts";
@@ -128,6 +130,7 @@ export interface AgentLoopOptions {
   /** Run-pinned opt-in. Omitted and off preserve the historical path. */
   readonly domainContextMode?: DomainContextMode;
   /** Trusted host integration, required when domainContextMode is focused. */
+  readonly modelToolFilter?: ModelToolFilter;
   readonly domainContextProvider?: DomainContextProvider;
   /** Uses the same current leaf grant and repository as read_result. */
   readonly verifyDomainResultRead?: (input: { readonly resultId: string; readonly version: string;
@@ -610,28 +613,21 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     const context = options.currentDecisionContext?.();
     const inputs = workspaceInputs(toolEvidence, options.grant, name => options.tools.getTool(name),
       currentBoundResults(options.runId, context, options.runtimeContext?.resultBindings ?? []));
-    const authorized = options.tools.materialize(options.grant, { ...extra, workspaceInputs: inputs });
-    const project = (names: readonly string[]) => {
-      const visibleToolNames = new Set(names);
-      if (visibleToolNames.size === authorized.definitions.length) return authorized;
-      return options.tools.materialize(options.grant, { ...extra, workspaceInputs: inputs, visibleToolNames });
-    };
-    if (!context?.step) {
-      currentToolScopeTelemetry = { coverage: "unknown_current_work", authorizedToolCount: authorized.definitions.length };
-      return project(authorized.definitions.map(tool => tool.name));
-    }
-    if (context.step.id !== context.stepId) throw new AppError("INTERNAL_ERROR", "Current tool scope does not match its admitted work", 500);
-    const tools = authorized.definitions.flatMap(definition => {
-      const tool = options.tools.getTool(definition.name); return tool ? [tool] : [];
-    });
-    const scope = executionToolScope({ state: context.canonicalState, step: context.step, tools,
-      hasSupplementalUploads: context.hasSupplementalUploads });
-    currentToolScopeTelemetry = { coverage: "declared_current_work", basis: scope.basis,
-      fullCatalogExplicit: scope.fullCatalogExplicit, authorizedToolCount: authorized.definitions.length,
-      modelVisibleToolCount: scope.names.length, unknownOperationCount: scope.unknownOperations,
-      excluded: scope.excluded.slice(0, 32).map(item => ({ nameSha256: createHash("sha256").update(item.name).digest("hex"), reason: item.reason })),
-      omittedExclusions: Math.max(0, scope.excluded.length - 32) };
-    return project(scope.names);
+    return options.tools.materialize(options.grant, { ...extra, workspaceInputs: inputs, currentWorkScope(tools) {
+      if (!context?.step) {
+        currentToolScopeTelemetry = { coverage: "unknown_current_work", authorizedToolCount: tools.length };
+        return;
+      }
+      if (context.step.id !== context.stepId) throw new AppError("INTERNAL_ERROR", "Current tool scope does not match its admitted work", 500);
+      const scope = executionToolScope({ state: context.canonicalState, step: context.step, tools,
+        hasSupplementalUploads: context.hasSupplementalUploads });
+      currentToolScopeTelemetry = { coverage: "declared_current_work", basis: scope.basis,
+        fullCatalogExplicit: scope.fullCatalogExplicit, authorizedToolCount: tools.length,
+        modelVisibleToolCount: scope.names.length, unknownOperationCount: scope.unknownOperations,
+        excluded: scope.excluded.slice(0, 32).map(item => ({ nameSha256: createHash("sha256").update(item.name).digest("hex"), reason: item.reason })),
+        omittedExclusions: Math.max(0, scope.excluded.length - 32) };
+      return scope.names.length === tools.length ? undefined : new Set(scope.names);
+    } });
   };
   for (const event of options.initialWorkProductEvents ?? []) workProducts?.capture(event);
   const committedDecisionEvents: RuntimeEvent[] = [...(options.initialWorkProductEvents ?? [])];
@@ -1556,6 +1552,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   };
   // Presentation only: prior invocation names never supply definitions or
   // authority. Current materialization still owns every candidate and schema.
+  let previousVisibilityRejection = false;
   let previousModelToolNames: readonly string[] = [];
   let lastModelStep = 0;
   const artifactRepairProgress = new ArtifactRepairProgress();
@@ -1585,8 +1582,9 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     const stepEvidenceState = deriveRuntimeStepEvidenceState({
       policy: options.progressPolicy, evidence: toolEvidence,
     });
-    const decisionContext = options.currentDecisionContext?.();
-    const currentDecisionView = deriveCurrentDecisionView({ artifactRegistrationAvailable: options.tools.getTool("register_artifacts") !== undefined && options.grant.allowedToolNames.has("register_artifacts"),
+    let decisionContext = options.currentDecisionContext?.();
+    const initialStepId = decisionContext?.stepId, initialPlan = decisionContext?.canonicalState.plan;
+    const deriveDecision = () => deriveCurrentDecisionView({ artifactRegistrationAvailable: options.tools.getTool("register_artifacts") !== undefined && options.grant.allowedToolNames.has("register_artifacts"),
       runId: options.runId,
       resultBindings: options.runtimeContext?.resultBindings,
       ...(decisionContext === undefined ? {} : { context: decisionContext }),
@@ -1595,6 +1593,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       toolEvidence,
       ...(workProductFacts === undefined ? {} : { workProducts: workProductFacts }),
     });
+    let currentDecisionView = deriveDecision();
     const repairCheckpoint = artifactRepairProgress.observe({
       policy: options.progressPolicy, view: currentDecisionView,
       latestEvidence: toolEvidence.slice(repairEvidenceOffset),
@@ -1719,14 +1718,14 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       arguments: input, configuration: acceptanceConfiguration(posix.normalize(input.artifactPath.replaceAll("\\", "/")), resolveArtifactAcceptanceProfile(input)),
       observations: workProducts?.derive().observations ?? acceptanceObservations(options.runId, committedDecisionEvents),
     });
-    const prepareWithArtifactTarget = (call: ModelToolCall): PreparedToolCall => {
+    const prepareWithArtifactTarget = (call: ModelToolCall, modelExclusions?: ReadonlySet<string>, catalog = grantedMaterialized): PreparedToolCall => {
       call = toolCallWithoutDecisionContext(call, contextTransport.names);
       assertArtifactAcceptanceCallEligibility(
         call,
         options.progressPolicy,
         workProducts?.derive(),
       );
-      const prepared = grantedMaterialized.prepare(call);
+      const prepared = catalog.prepare(call, modelExclusions);
       const verifying = options.tools.operationNameOf(call.name) === "verify_artifact_acceptance";
       return { ...prepared,
         // A verifier and workspace mutations share a barrier. Check only after
@@ -1789,8 +1788,21 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     const candidateControlOffered = options.stepCandidateControl === true || candidateArtifactSelectionsEnabled
       || !!reviewed || !!firstCandidate || canRequestFollowup;
     const canKeep = reviewed !== undefined && reviewed.toolCount === toolEvidence.length;
+    const filter = !firstCandidate ? options.modelToolFilter : undefined;
+    let modelTools = grantedMaterialized;
+    let excluded = new Set<string>();
+    let filterDiagnostic: Record<string,unknown> | undefined;
+    let requestIsCurrent: (() => boolean) | undefined;
+    let transportRestarts = 0;
+    const modelBasis = () => {
+      const scope = options.currentDecisionContext?.();
+      return JSON.stringify([scope?.canonicalState.stateId, scope?.canonicalState.revision, scope?.canonicalState.plan,
+        scope?.stepId, scope?.step?.executionBinding, scope?.step?.skillIds, scope?.boundResults?.bindingDigest,
+        scope?.hasSupplementalUploads, options.runtimeContext?.resultBindings, options.runtimeContext?.boundResults?.bindingDigest,
+        options.grant, skillActivations(), toolEvidence.length], (_, v) => v instanceof Set ? [...v] : v);
+    };
     const transport = () => {
-      const definitions = grantedMaterialized.definitions;
+      const definitions = modelTools.definitions;
       return options.contextPolicy?.executionHistoryProjection === "canonical" || !definitions.length
         ? { names: new Set<string>(), definitions, protocol: undefined }
         : decisionContextToolDefinitions(definitions);
@@ -1798,7 +1810,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     let contextTransport = transport();
     const updateContext = () => {
       contextAssembler.setDecisionContextProtocol(contextTransport.protocol);
-      contextAssembler.setAuthoringContext(boundedAuthoringContext(grantedMaterialized.boundedContentTools, contentBudget, outputBudgetState, toolEvidence));
+      contextAssembler.setAuthoringContext(boundedAuthoringContext(modelTools.boundedContentTools, contentBudget, outputBudgetState, toolEvidence));
     };
     updateContext();
     const withCandidateControl = (original: typeof contextTransport.definitions) => {
@@ -1841,18 +1853,32 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     // Assembly/checkpoints can await durable facts or permission changes. A
     // request and its dispatch closure must share one stable identity snapshot.
     const assembleForModelStep = async () => {
+      let forceInherit = transportRestarts >= 2;
       for (let attempt = 0; attempt < 3; attempt++) {
         const current = materializeForStep();
         const key = JSON.stringify(skillActivations());
-        if (key !== materializedSkillKey || JSON.stringify(current.definitions) !== JSON.stringify(grantedMaterialized.definitions)) {
+        const basis = filter ? modelBasis() : undefined;
+        if (filter) {
+          decisionContext = options.currentDecisionContext?.();
+          if (decisionContext?.stepId !== initialStepId || decisionContext?.canonicalState.plan?.id !== initialPlan?.id
+            || decisionContext?.canonicalState.plan?.version !== initialPlan?.version) {
+            throw new AppError("TOOL_POLICY_DENIED","Admitted work changed during request assembly",409);
+          }
+          currentDecisionView = deriveDecision();
+          contextAssembler.setCurrentDecisionView(currentDecisionView);
           materializedSkillKey = key;
           grantedMaterialized = current;
+        } else if (key !== materializedSkillKey || JSON.stringify(current.definitions) !== JSON.stringify(grantedMaterialized.definitions)) {
+          materializedSkillKey = key;
+          grantedMaterialized = modelTools = current;
           contextTransport = transport();
           modelStepDefinitions = withCandidateControl(contextTransport.definitions);
           modelStepToolNames = new Set(modelStepDefinitions.map(tool => tool.name));
           updateContext();
           await applyStepPolicy();
         }
+        const capture = filter && current.definitions.length && domainContextMode === "focused" ? toolFactsReceiver() : undefined;
+        let projectionValid = false;
         if (domainContextMode === "focused") {
           const provider = options.domainContextProvider!;
           const currentView = contextAssembler.currentDecisionView;
@@ -1871,13 +1897,14 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
             const projection = await provider.project({ phase: "execution", scope,
               ...(currentView === undefined ? {} : { currentDecisionView: projectCurrentDecisionView(currentView) }),
               committedToolEvidence: toolEvidence, updates: domainContextUpdates, updateStatus: domainContextUpdateStatus,
-            });
+            }, ...(capture ? [capture.capture] as const : []));
             if (projection === undefined) {
               contextAssembler.setDomainContextProjection(lastDomainContextProjection, { extensionId: provider.extensionId,
                 status: lastDomainContextProjection === undefined ? "unavailable" : "stale" });
             } else {
               lastDomainContextProjection = validateDomainContextProjection(projection, { extensionId: provider.extensionId, scope });
               contextAssembler.setDomainContextProjection(lastDomainContextProjection, { status: domainContextUpdateStatus });
+              projectionValid = domainContextUpdateStatus === "current";
             }
           } catch {
             contextAssembler.setDomainContextProjection(lastDomainContextProjection, {
@@ -1885,7 +1912,58 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
             });
           }
         }
+        let fresh = () => true;
+        if (filter) {
+          const captured = capture?.close(projectionValid) ?? {status:"unavailable" as const};
+          const factsCurrent = () => {
+            try { return captured.status !== "current" || captured.isCurrent() === true; }
+            catch { return false; }
+          };
+          const candidates = current.definitions;
+          const controls = withCandidateControl([]).map(t=>t.name);
+          const stable = () => basis === modelBasis() && key === JSON.stringify(skillActivations());
+          if (!stable()) continue;
+          const invalid = !factsCurrent();
+          if (invalid && attempt < 2) continue;
+          const result = candidates.length && !invalid && !forceInherit ? projectModelTools({
+            filter, context:decisionContext, grant:options.grant, registry:options.tools, materialized:current,
+            decision:projectCurrentDecisionView(currentDecisionView), active:skillActivations(), facts:captured, controls,
+            fullCatalogExplicit:currentToolScopeTelemetry.fullCatalogExplicit === true, previousVisibilityRejection,
+          }) : undefined;
+          excluded = new Set(result?.excluded.keys());
+          const visible = (name:string) => !excluded.has(name);
+          modelTools = !excluded.size ? current : { ...current,
+            definitions:candidates.filter(t=>visible(t.name)),
+            completionPreparationDefinitions:current.completionPreparationDefinitions.filter(t=>visible(t.name)),
+            boundedContentTools:new Map([...current.boundedContentTools].filter(([name])=>visible(name))) };
+          contextTransport = transport();
+          modelStepDefinitions = withCandidateControl(contextTransport.definitions);
+          modelStepToolNames = new Set(modelStepDefinitions.map(tool => tool.name));
+          updateContext();
+          filterDiagnostic = candidates.length ? { ...result?.diagnostic, assemblyAttempt:attempt+1, transportRestarts,
+            ...(!result ? {reason:"stale_facts"} : {}), visible:modelStepDefinitions.length } : undefined;
+          await applyStepPolicy();
+          const expectedDefinitions = JSON.stringify(current.definitions);
+          fresh = () => stable() && (!excluded.size || factsCurrent())
+            && JSON.stringify(materializeForStep().definitions) === expectedDefinitions;
+          if (!stable() || (excluded.size && !factsCurrent())) {
+            if (attempt === 1 && !factsCurrent()) forceInherit = true;
+            continue;
+          }
+        }
         const assembled = await contextAssembler.assemble(messages, modelStepDefinitions, options.signal);
+        if (filter) {
+          if (fresh()) {
+            await options.checkpoint?.();
+            if (fresh()) {
+              requestIsCurrent = fresh;
+              readAdmission = contextAssembler.createReadAdmission();
+              return assembled;
+            }
+          }
+          if (attempt === 1) forceInherit = true;
+          continue;
+        }
         const after = materializeForStep();
         if (materializedSkillKey === JSON.stringify(skillActivations())
             && JSON.stringify(after.definitions) === JSON.stringify(grantedMaterialized.definitions)) {
@@ -1896,17 +1974,25 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       throw new AppError("TOOL_POLICY_DENIED", "Skill context changed repeatedly during request assembly; retry from current Runtime facts", 409);
     };
     const prepareForModelStep = (call: ModelToolCall): PreparedToolCall => {
+      if (excluded.has(call.name)) {
+        const live = materializeForStep();
+        try { return live.prepare(call, excluded); }
+        catch (error) {
+          if (error instanceof AppError && error.details?.policyCode === "not_exposed_this_turn") previousVisibilityRejection = true;
+          throw error;
+        }
+      }
       if (!modelStepToolNames.has(call.name)) {
         // Registry owns authorization diagnostics, including hidden delegates
         // and inactive actions. A strategy-only exclusion remains separate.
-        if (!grantedMaterialized.definitions.some(tool => tool.name === call.name)) grantedMaterialized.prepare(call);
+        if (!grantedMaterialized.definitions.some(tool => tool.name === call.name)) grantedMaterialized.prepare(call, excluded);
         throw new AppError(
           "TOOL_POLICY_DENIED",
           `Tool "${call.name}" is not available during this model step`,
           403,
         );
       }
-      return prepareWithArtifactTarget(call);
+      return prepareWithArtifactTarget(call, excluded);
     };
     // Runtime owns one current-state projection; strategies may recommend tools
     // but cannot replace this view with an alternate fact interpretation.
@@ -1917,7 +2003,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         maxSteps: options.maxSteps,
         hardLimit,
         convergenceOnly,
-        availableTools: grantedMaterialized.definitions,
+        availableTools: modelTools.definitions,
         priorToolEvidence: toolEvidence,
         stepEvidenceState,
         stepSemanticFrame: options.stepSemanticFrame,
@@ -1929,7 +2015,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         }) ? { currentDecisionView: projectCurrentDecisionView(currentDecisionView) } : {}),
       });
       validateToolRecommendations(
-        grantedMaterialized.definitions,
+        modelTools.definitions,
         stepExecutionDecision,
       );
       const projectedStepFrame = projectLoopStepFrameForPrompt(stepExecutionDecision,
@@ -1944,14 +2030,14 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       const preferredToolNameSet = new Set(stepExecutionDecision.toolCatalog.preferredToolNames);
       const preferredModelDefinitions = modelStepDefinitions.filter(tool => preferredToolNameSet.has(tool.name));
       const deprioritizedModelDefinitions = modelStepDefinitions.filter(tool =>
-        grantedMaterialized.definitions.some(available => available.name === tool.name) && !preferredToolNameSet.has(tool.name));
+        modelTools.definitions.some(available => available.name === tool.name) && !preferredToolNameSet.has(tool.name));
       await emit({
         type: "step_execution.policy_applied",
         data: {
           step,
           strategyId: stepExecutionDecision.strategyId,
           toolCatalogMode: stepExecutionDecision.toolCatalog.mode,
-          availableToolCount: grantedMaterialized.definitions.length,
+          availableToolCount: modelTools.definitions.length,
           preferredToolCount: stepExecutionDecision.toolCatalog.preferredToolNames.length,
           deprioritizedToolGroupCount: stepExecutionDecision.toolCatalog.deprioritizedToolGroups.length,
           modelToolScope: { ...currentToolScopeTelemetry, decision: "execution", modelVisibleToolCount: modelStepDefinitions.length },
@@ -1966,7 +2052,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
             deprioritizedAvailableDefinitionCharacters: JSON.stringify(deprioritizedModelDefinitions).length,
           },
           promptProjectionMode: stepExecutionDecision.promptProjection.mode,
-            ...(grantedMaterialized.boundedContentTools.size === 0 ? {} : { contentBudget }),
+            ...(modelTools.boundedContentTools.size === 0 ? {} : { contentBudget }),
           currentDecision: {
             ...currentDecisionView.identity,
             assessmentGapIds: currentDecisionView.currentGap.assessmentGaps.map((gap) => gap.id),
@@ -1975,7 +2061,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         },
       });
     };
-    await applyStepPolicy();
+    if (!filter) await applyStepPolicy();
 
     // Runtime verification uses the same current decision, Tool preparation,
     // Action and Result path as an explicit model check. It does not request
@@ -2158,31 +2244,38 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     }
     let assembly = await assembleForModelStep();
 
-    // Freeze request visibility before early dispatch can add current-turn receipts.
-    const requestEvidenceToolCallIds = new Set(toolEvidence.map(item => item.toolCallId));
-    const requestEvidenceBindings = decisionContextReferenceBindings((contextAssembler.decisionWorkingSet?.evidenceReferences ?? [])
-      .filter(ref => requestEvidenceToolCallIds.has(ref.toolCallId)));
-    // Host-prepared inputs are request-scoped provenance, never synthetic Tool
-    // observations. Freeze them before streaming can commit current-turn effects.
-    const preparedInputs = options.runtimeContext?.boundResults;
-    const requestInputResults = preparedInputs?.origin === "runtime_input"
-      && preparedInputs.scope.runId === currentDecisionView.identity.runId
-      && preparedInputs.scope.planId === currentDecisionView.identity.planId
-      && preparedInputs.scope.planVersion === currentDecisionView.identity.planVersion
-      && preparedInputs.scope.stepId === currentDecisionView.identity.stepId
-      && preparedInputs.scope.actorUserId === options.grant.actorUserId
-      && preparedInputs.scope.conversationId === options.grant.conversationId
-      && preparedInputs.bindingDigest === createHash("sha256").update(JSON.stringify(currentDecisionView.contract.resultBindings)).digest("hex")
-      ? preparedInputs.entries.filter(entry => entry.integrity === "verified" && entry.version
-        && (entry.characters === 0 || entry.windows.some(window => window.content.length > 0)))
-        .map(entry => ({ result: { ...entry.result }, version: entry.version!, scope: { ...preparedInputs.scope } })) : [];
+    const freezeRequest = () => {
+      // Freeze request visibility before early dispatch can add current-turn receipts.
+      const requestEvidenceToolCallIds = new Set(toolEvidence.map(item => item.toolCallId));
+      const requestEvidenceBindings = decisionContextReferenceBindings((contextAssembler.decisionWorkingSet?.evidenceReferences ?? [])
+        .filter(ref => requestEvidenceToolCallIds.has(ref.toolCallId)));
+      // Host-prepared inputs are request-scoped provenance, never synthetic Tool
+      // observations. Freeze them before streaming can commit current-turn effects.
+      const preparedInputs = options.runtimeContext?.boundResults;
+      const requestInputResults = preparedInputs?.origin === "runtime_input"
+        && preparedInputs.scope.runId === currentDecisionView.identity.runId
+        && preparedInputs.scope.planId === currentDecisionView.identity.planId
+        && preparedInputs.scope.planVersion === currentDecisionView.identity.planVersion
+        && preparedInputs.scope.stepId === currentDecisionView.identity.stepId
+        && preparedInputs.scope.actorUserId === options.grant.actorUserId
+        && preparedInputs.scope.conversationId === options.grant.conversationId
+        && preparedInputs.bindingDigest === createHash("sha256").update(JSON.stringify(currentDecisionView.contract.resultBindings)).digest("hex")
+        ? preparedInputs.entries.filter(entry => entry.integrity === "verified" && entry.version
+          && (entry.characters === 0 || entry.windows.some(window => window.content.length > 0)))
+          .map(entry => ({ result: { ...entry.result }, version: entry.version!, scope: { ...preparedInputs.scope } })) : [];
+      return {requestEvidenceToolCallIds,requestEvidenceBindings,requestInputResults};
+    };
+    let {requestEvidenceToolCallIds,requestEvidenceBindings,requestInputResults} = freezeRequest();
     let earlyOutcomes = new Map<string, ToolOutcome>();
     let requestTransitionBasis: WorkTransitionBasis | undefined;
     let response: ModelResponse | undefined;
     let responseRuntimeContext: import("./contracts.ts").RuntimeContextSnapshot | undefined;
     for (let candidateAttempt = 1; candidateAttempt <= EMPTY_CANDIDATE_REPAIR_ATTEMPTS; candidateAttempt += 1) {
-      await options.checkpoint?.();
-      if (materializedSkillKey !== JSON.stringify(skillActivations()) || JSON.stringify(materializeForStep().definitions) !== JSON.stringify(grantedMaterialized.definitions)) assembly = await assembleForModelStep();
+      if (!filter) {
+        await options.checkpoint?.();
+        if (materializedSkillKey !== JSON.stringify(skillActivations()) || JSON.stringify(materializeForStep().definitions) !== JSON.stringify(grantedMaterialized.definitions)) assembly = await assembleForModelStep();
+      }
+      if (candidateAttempt > 1) ({requestEvidenceToolCallIds,requestEvidenceBindings,requestInputResults} = freezeRequest());
       if (firstCandidate && candidateAttempt === 1) {
         response = firstCandidate;
         break;
@@ -2207,8 +2300,14 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       }
       earlyOutcomes = new Map<string, ToolOutcome>();
       // Record the invocation boundary, not provider receipt or cache success.
+      const priorOrder = previousModelToolNames;
       previousModelToolNames = invocation.tools.map(tool => tool.name);
+      const priorRejection = previousVisibilityRejection;
+      previousVisibilityRejection = false;
+      if (requestIsCurrent) guardModelRequest(invocation, requestIsCurrent);
+      try {
       response = await completeWithStreamingAndDispatch({
+        filterDiagnostic, excluded,
         model: options.model,
         invocation,
         protectedRuntimeContext: protectedRuntimeContexts,
@@ -2235,6 +2334,14 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         allowEarlyDispatch: !options.workTransition && !candidateControlOffered && !modelStepToolNames.has("resolve_temporal_scope"),
         beforeExecute: guardBeforeExecute,
       }, earlyOutcomes);
+      } catch (error) {
+        if (!(error instanceof ModelRequestInvalidated) || earlyOutcomes.size || ++transportRestarts >= 3) throw error;
+        previousModelToolNames = priorOrder;
+        previousVisibilityRejection = priorRejection;
+        assembly = await assembleForModelStep();
+        candidateAttempt--;
+        continue;
+      }
       await options.checkpoint?.();
       if (
         response.toolCalls.length === 0
@@ -2337,7 +2444,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     // cannot retain a truncated turn while losing its reduced authoring budget.
     if (response.finishReason === "length") {
       const committedProgress = [...earlyOutcomes.values()].some(outcome => !outcome.isError && outcome.operationStatus === "succeeded"
-        && (grantedMaterialized.boundedContentTools.size === 0 || options.tools.effectOf(outcome.call.name) === "write"));
+        && (modelTools.boundedContentTools.size === 0 || options.tools.effectOf(outcome.call.name) === "write"));
       outputBudgetState = {
         shrinkCount: outputBudgetState.shrinkCount + 1,
         consecutiveTruncations: committedProgress ? 0 : outputBudgetState.consecutiveTruncations + 1,
@@ -2761,7 +2868,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       const quotaRejectedOutcomes = new Map<string, ToolOutcome>();
       const admittedToolCalls = countEarlyAdmittedToolCalls(earlyOutcomes);
       for (const call of remainingCalls) {
-        const limit = toolCallLimits.get(call.name);
+        const limit = excluded.has(call.name) ? undefined : toolCallLimits.get(call.name);
         const priorCalls = countToolCallsByName([...(options.initialToolCallUsage ?? []), ...toolEvidence]).get(call.name) ?? 0;
         const admittedCalls = admittedToolCalls.get(call.name) ?? 0;
         if (limit !== undefined && priorCalls + admittedCalls >= limit) {
@@ -2792,6 +2899,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         admittedToolCalls.set(call.name, admittedCalls + 1);
         try {
           const normalizedCall = call;
+          if (excluded.has(call.name)) prepareForModelStep(call);
           const guard = guardBeforeExecute(normalizedCall);
           if (guard.decision !== "continue") {
             await emit({
@@ -2909,16 +3017,16 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     const seed = outcomes.length === 1 ? outcomes[0] : undefined;
     if (options.actionTracker && !convergenceOnly && response.finishReason !== "length"
         && !rejectedProviderToolCalls.length && decisionContext?.step && outcomes.length) {
-      const origin = decisionContext.step;
+      const origin = decisionContext.step, originState = decisionContext.canonicalState;
       const scope = options.currentDecisionContext!;
       const current = () => {
         const view = scope();
         return view.stepId === origin.id && view.stepId === options.grant.stepId
           && view.canonicalState.runId === options.grant.runId && view.canonicalState.plan?.id === options.grant.planId
-          && view.canonicalState.intent.id === decisionContext.canonicalState.intent.id
-          && view.canonicalState.intent.revision === decisionContext.canonicalState.intent.revision
-          && view.canonicalState.plan?.version === decisionContext.canonicalState.plan?.version
-          && view.canonicalState.plan?.id === decisionContext.canonicalState.plan?.id
+          && view.canonicalState.intent.id === originState.intent.id
+          && view.canonicalState.intent.revision === originState.intent.revision
+          && view.canonicalState.plan?.version === originState.plan?.version
+          && view.canonicalState.plan?.id === originState.plan?.id
           && JSON.stringify(skillActivations()) === materializedSkillKey ? view.step : undefined;
       };
       const available = (name: string) => {
@@ -2944,9 +3052,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
           await options.checkpoint?.();
           throwIfAborted(options.signal);
           if (!available(seed.call.name) || !available(call.name) || remaining(call.name) < 1) return;
-          grantedMaterialized = materializeForStep();
           let prepared: PreparedToolCall;
-          try { prepared = prepareWithArtifactTarget(call); }
+          try { prepared = prepareWithArtifactTarget(call, undefined, materializeForStep()); }
           catch (error) {
             await emit({ type: "tool.rejected", data: { step, toolCallId: call.id, toolName: call.name,
               runtimeOwned: true, reason: publicErrorMessage(error), ...publicErrorDetails(error),
@@ -3020,7 +3127,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       continue;
     }
     if (response.finishReason !== "length" && outcomes.some(outcome => !outcome.isError && outcome.operationStatus === "succeeded"
-      && (grantedMaterialized.boundedContentTools.size === 0 || options.tools.effectOf(outcome.call.name) === "write"))
+      && (modelTools.boundedContentTools.size === 0 || options.tools.effectOf(outcome.call.name) === "write"))
       && outputBudgetState.consecutiveTruncations > 0) {
       outputBudgetState = { ...outputBudgetState, consecutiveTruncations: 0 };
       await emit({ type: "loop.output_budget.updated", data: {
@@ -4169,6 +4276,8 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 }
 
 interface StreamingDispatchContext {
+  readonly filterDiagnostic?: Record<string,unknown>;
+  readonly excluded: ReadonlySet<string>;
   readonly model: ModelAdapter;
   readonly invocation: ModelInvocation;
   readonly protectedRuntimeContext?: import("./internal-runtime-markup.ts").RuntimeContextProvenance;
@@ -4218,7 +4327,7 @@ async function completeWithStreamingAndDispatch(
   const earlyAdmittedCalls = new Map<string, number>();
 
   const dispatchEarly = (call: ModelToolCall): void => {
-    const limit = context.toolCallLimits.get(call.name);
+    const limit = context.excluded.has(call.name) ? undefined : context.toolCallLimits.get(call.name);
     const priorCalls = context.priorToolCallCounts.get(call.name) ?? 0;
     const admittedCalls = earlyAdmittedCalls.get(call.name) ?? 0;
     if (limit !== undefined && priorCalls + admittedCalls >= limit) {
@@ -4253,6 +4362,7 @@ async function completeWithStreamingAndDispatch(
       let entry: PreparedEntry;
       try {
         const normalizedCall = call;
+        if (context.excluded.has(call.name)) context.prepare(call);
         const guard = context.beforeExecute?.(normalizedCall);
         if (guard !== undefined && guard.decision !== "continue") {
           await context.emit({
@@ -4332,6 +4442,7 @@ async function completeWithStreamingAndDispatch(
         contextRevision: context.contextRevision,
         contextEpoch: context.contextEpoch,
         runtimePromptAugmentationIds: context.runtimePromptAugmentationIds,
+        ...(context.filterDiagnostic ? {modelToolFilter:context.filterDiagnostic} : {}),
       },
       onToolCallReady: async (call) => {
         // Candidate-enabled batches are committed only after the complete

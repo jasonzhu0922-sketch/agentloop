@@ -132,6 +132,9 @@ export { committedDecisionRecords } from "./runtime/committed-decision-records.t
 export type { CommittedDecisionRecords } from "./runtime/committed-decision-records.ts";
 export type { DecisionContextItem, DecisionWorkingSet } from "./runtime/decision-working-set.ts";
 export { projectCanonicalDecisionBasis } from "./runtime/canonical-decision-basis.ts";
+export type { RunModelToolFilter } from "./runtime/run-service.ts";
+export type { ModelToolFilter, ModelToolFacts, ModelToolCandidate, ModelToolFilterInput, ModelToolFilterDecision } from "./runtime/model-tool-filter.ts";
+export { effectiveTemporalContext } from "./runtime/runtime-clock.ts";
 export { deriveCurrentDecisionView, projectCurrentDecisionView } from "./runtime/current-decision-view.ts";
 export type {
   CurrentDecisionContext,

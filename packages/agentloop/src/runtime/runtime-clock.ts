@@ -365,17 +365,18 @@ function validateOffsetPair(spec: Record<string, unknown>, startKey: string, end
   if (diagnostics.length) throw new TemporalScopeFieldError("Supply the diagnosed calendar or elapsed offsets together.", diagnostics);
 }
 
-type TemporalWindow = { kind: "rolling" | "calendar"; unit: keyof typeof temporalWindowUnitLimits; count: number; end: "instant" | "day_start" | "period_end"; offset?: number };
+type TemporalWindow = { kind: "rolling" | "calendar"; unit: keyof typeof temporalWindowUnitLimits; count: number; end: "instant" | "day_start" | "day_end" | "period_end"; offset?: number };
 
 export function readTemporalWindow(value: unknown): TemporalWindow {
   const invalid = () => new TemporalScopeFieldError("Select one complete rolling window or calendar-period window.", [
-    planDiagnostic("temporalScope.window", value, "rolling: kind, unit, count, end=instant|day_start; calendar: kind, unit, count, offset, end=period_end|instant (instant requires offset=0)")]);
+    planDiagnostic("temporalScope.window", value, "rolling: kind, unit, count, end=instant|day_start|day_end (day_end uses day or larger units); calendar: kind, unit, count, offset, end=period_end|instant (instant requires offset=0)")]);
   if (!value || typeof value !== "object" || Array.isArray(value)) throw invalid();
   const w = value as Record<string, unknown>;
   if (Object.keys(w).some(key => !["kind", "unit", "count", "end", "offset"].includes(key))
     || typeof w.unit !== "string" || typeof w.end !== "string" || !Object.hasOwn(temporalWindowUnitLimits, w.unit) || !Number.isSafeInteger(w.count) || Number(w.count) < 1 || Number(w.count) > (temporalWindowUnitLimits as Record<string, number>)[String(w.unit)]!) throw invalid();
   if (w.kind === "rolling") {
-    if (w.offset !== undefined || !["instant", "day_start"].includes(String(w.end))) throw invalid();
+    if (w.offset !== undefined || !["instant", "day_start", "day_end"].includes(String(w.end))
+      || w.end === "day_end" && ["second", "minute", "hour"].includes(String(w.unit))) throw invalid();
   } else if (w.kind === "calendar") {
     if (!["day", "month", "quarter", "year"].includes(String(w.unit)) || !Number.isSafeInteger(w.offset) || Math.abs(Number(w.offset)) > 1000
       || !["period_end", "instant"].includes(String(w.end)) || w.end === "instant" && w.offset !== 0) throw invalid();
@@ -554,7 +555,13 @@ function compileTemporalScope(submittedSpecification: Record<string, unknown>, c
         "alignment", spec.alignment, `the calendar unit ${obviousUnit} required by the preserved quote`);
       if (selectedWindow?.kind === "rolling") {
         const instant = Date.parse(clock.anchorDateTimeIso);
-        end = selectedWindow.end === "day_start" ? startOfLocalDay(localDateAt(instant, timeZone), timeZone) : instant;
+        if (selectedWindow.end === "instant") end = instant;
+        else {
+          const date = localDateAt(instant, timeZone);
+          // Advance the civil date, never the instant by 24 hours across DST.
+          const next = new Date(Date.parse(date + "T00:00:00Z") + 86_400_000).toISOString().slice(0, 10);
+          end = startOfLocalDay(selectedWindow.end === "day_end" ? next : date, timeZone);
+        }
         start = rollingWindowStart(end, selectedWindow, timeZone);
       } else if (["calendar_year", "calendar_quarter", "rolling_year"].includes(String(spec.alignment))) {
         if (["startDayOffset", "endDayOffset", "startMonthOffset", "endMonthOffset", "startSecondOffset", "endSecondOffset"].some(key => spec[key] !== undefined)) throw controlsError("Calendar units use period offsets only", ["startDayOffset", "endDayOffset", "startMonthOffset", "endMonthOffset", "startSecondOffset", "endSecondOffset"].filter(key => spec[key] !== undefined));

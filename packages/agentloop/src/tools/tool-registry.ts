@@ -88,6 +88,8 @@ export interface ToolSourceDescriptor {
 
 export interface RuntimeTool<TInput = unknown> extends Pick<ModelToolDefinition, "name" | "description" | "inputSchema"> {
   /** Operation-owned implementation declarations. Never an invocation grant. */
+  /** Explicit registration provenance. Never inferred from an operation name. */
+  readonly builtin?: true;
   readonly capabilities?: readonly ToolCapability[];
   readonly workspaceOutput?: WorkspaceOutput;
   /** Trusted host implementation of an already selected input preparation.
@@ -195,7 +197,7 @@ export interface MaterializedTools {
   readonly boundedContentTools: ReadonlyMap<string, BoundedToolContent>;
   readonly definitions: readonly ModelToolDefinition[];
   readonly completionPreparationDefinitions: readonly ModelToolDefinition[];
-  readonly prepare: (call: ModelToolCall) => PreparedToolCall;
+  readonly prepare: (call: ModelToolCall, excluded?: ReadonlySet<string>) => PreparedToolCall;
 }
 
 export class ToolRegistry {
@@ -247,7 +249,8 @@ export class ToolRegistry {
   materialize(
     grant: CapabilityGrant,
     options: { readonly workspaceInputs?: readonly WorkspaceInput[]; readonly decisionLedger?: readonly RuntimeDecisionCommit[]; readonly contentBudget?: ToolContentBudget; readonly skillActivations?: readonly SkillActivation[];
-      readonly currentSkillActivations?: () => readonly SkillActivation[]; readonly visibleToolNames?: ReadonlySet<string> } = {},
+      readonly currentSkillActivations?: () => readonly SkillActivation[]; readonly visibleToolNames?: ReadonlySet<string>;
+      readonly currentWorkScope?: (bound: readonly RuntimeTool<unknown>[]) => ReadonlySet<string> | undefined } = {},
   ): MaterializedTools {
     const available = (tool: RuntimeTool<unknown>, scope: CapabilityGrant, activations: readonly SkillActivation[] | undefined) =>
       scope.allowedToolNames.has(tool.name)
@@ -259,7 +262,7 @@ export class ToolRegistry {
       && (tool.isAvailableInGrant?.(scope) ?? true);
     const authorized = [...this.tools.values()].filter(tool => available(tool, grant, options.skillActivations));
     const missingInputs = new Set<string>();
-    const visible = authorized.flatMap(tool => {
+    const boundTools = authorized.flatMap(tool => {
       if (grant.directToolNames?.has(tool.name) === false) return [];
       const bound = tool.bindInputs?.((options.workspaceInputs ?? []).filter(input => inputStillGranted(input, grant)), grant);
       if (tool.bindInputs && !bound) missingInputs.add(tool.name);
@@ -267,7 +270,9 @@ export class ToolRegistry {
       if (!tool.bindInputs) return [tool];
       return bound ? [{ ...tool, inputSchema: bound.inputSchema, parse: bound.parse }] : [];
     });
-    const candidatesFor = (skillId?: string, scope = grant) => visible.filter(tool => tool.skillActionIdentity
+    const scopeNames = options.currentWorkScope?.(boundTools);
+    const visible = scopeNames ? boundTools.filter(tool => scopeNames.has(tool.name)) : boundTools;
+    const candidatesFor = (excluded?: ReadonlySet<string>, skillId?: string, scope = grant) => visible.filter(tool => !excluded?.has(tool.name) && tool.skillActionIdentity
       && (skillId === undefined || tool.skillActionIdentity.skillId === skillId)
       && scope.directToolNames?.has(tool.name) !== false
       && available(tool, scope, options.currentSkillActivations?.() ?? options.skillActivations))
@@ -287,7 +292,7 @@ export class ToolRegistry {
       completionPreparationDefinitions: visible
         .filter((tool) => tool.availableDuringCompletionPreparation === true)
         .map(definitionFor),
-      prepare: (call) => {
+      prepare: (call, excluded) => {
         const tool = byName.get(call.name);
         if (tool === undefined) {
           const registered = this.tools.get(call.name);
@@ -295,7 +300,7 @@ export class ToolRegistry {
             code: "missing_bound_input", phase: "prepare", toolName: call.name, operationToolName: call.name,
           });
           const hidden = authorized.some(tool => tool.name === call.name);
-          const outsideWork = hidden && options.visibleToolNames?.has(call.name) === false;
+          const outsideWork = hidden && (options.visibleToolNames?.has(call.name) === false || scopeNames?.has(call.name) === false);
           const delegatedOnly = hidden && !outsideWork;
           const required = registered?.requiresSkillActivation;
           const root = required && grant.skillExecutionRoots.find(root => root.skillId === required.skillId);
@@ -305,7 +310,7 @@ export class ToolRegistry {
           const unbound = registered?.isAvailableInGrant?.(grant) === false;
           const code = outsideWork ? "outside_current_work_scope" : delegatedOnly ? "direct_invocation_not_allowed" : !hostAllowed ? "tool_not_authorized"
             : changed ? "skill_package_changed" : unbound ? "skill_binding_unbound" : required ? "skill_binding_inactive" : "tool_not_authorized";
-          const candidates = delegatedOnly ? candidatesFor() : [];
+          const candidates = delegatedOnly ? candidatesFor(excluded) : [];
           throw invocationDenied(outsideWork ? "This operation is outside the current admitted work. Correct the current-work decision rather than retrying or widening its tools."
             : delegatedOnly ? "This interface is delegated-only; use a current named Skill action and its native schema. The original task and inputs remain valid."
             : `Tool "${call.name}" is not available in this run`, {
@@ -315,6 +320,14 @@ export class ToolRegistry {
             ...(delegatedOnly ? { candidates,
               binding: { state: candidates.length ? "active" : "inactive" },
             } : {}),
+          });
+        }
+        if (excluded?.has(call.name)) {
+          const allowed = available(tool, grant, options.currentSkillActivations?.() ?? options.skillActivations)
+            && grant.directToolNames?.has(call.name) !== false;
+          throw invocationDenied(allowed ? "Operation was not exposed in this request" : "Tool authorization changed", {
+            code: allowed ? "not_exposed_this_turn" : "tool_not_authorized", phase: "prepare",
+            toolName: call.name, operationToolName: this.operationNameOf(call.name),
           });
         }
         let input: unknown;
@@ -420,8 +433,8 @@ export class ToolRegistry {
                 ...(reportedSkill && existing?.code === "direct_invocation_not_allowed" ? { binding: { ...existing.binding!, state: reportedActive ? "active" as const : "inactive" as const } } : {}),
                 toolName: tool.name, operationToolName: operation.name,
                 // Suggestions are intersected with this request's actual authorized interfaces.
-                ...(existing?.candidates ? { candidates: candidatesFor(undefined, context.grant).filter(candidate => existing.candidates!.some(reported => reported.toolName === candidate.toolName)) }
-                  : existing?.code === "direct_invocation_not_allowed" ? { candidates: candidatesFor(existing.binding?.skillId, context.grant) } : {}),
+                ...(existing?.candidates ? { candidates: candidatesFor(excluded, undefined, context.grant).filter(candidate => existing.candidates!.some(reported => reported.toolName === candidate.toolName)) }
+                  : existing?.code === "direct_invocation_not_allowed" ? { candidates: candidatesFor(excluded, existing.binding?.skillId, context.grant) } : {}),
               });
               return markActionFailedBeforeEffect(new AppError(error.code, error.message, error.status, {
                 ...error.details, invocationDiagnostic: diagnostic, executionReceipt: preEffectReceipt(operation.name),

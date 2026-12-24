@@ -244,6 +244,9 @@ import {
   withRuntimePerformanceContext,
   type RuntimePerformanceDiagnostics,
 } from "../diagnostics/runtime-performance.ts";
+import type { ModelToolFilter } from "./model-tool-filter.ts";
+/** A host may resolve its already loaded Run configuration without doing I/O. */
+export type RunModelToolFilter = ModelToolFilter | ((runId:string, actorUserId:string) => ModelToolFilter | undefined);
 export type ModelFactory = (onRetry?: ModelRetryReporter, modelKey?: string) => ModelAdapter;
 export interface RunToolProvider {
   resolve(input: {
@@ -557,6 +560,7 @@ export class RunService {
   /** Provider waits can stop for Steer without cancelling dispatched Tool effects. */
   private readonly executionModelControllers = new Map<string, Set<AbortController>>();
   private readonly domainContextMode: DomainContextMode;
+  private readonly modelToolFilter?: RunModelToolFilter;
   private readonly domainContextProvider?: DomainContextProvider;
   private readonly stepExecutionStrategy?: StepExecutionStrategy;
   private readonly toolExecutionPlugins: readonly ToolExecutionPlugin[];
@@ -638,6 +642,7 @@ export class RunService {
     /** Opt-in for newly created Runs; the selected mode is persisted on CanonicalRunState. */
     domainContextMode?: DomainContextMode;
     /** Host-owned domain projection provider. Required when focused mode is enabled. */
+    modelToolFilter?: RunModelToolFilter;
     domainContextProvider?: DomainContextProvider;
     stepExecutionStrategy?: StepExecutionStrategy;
     toolExecutionPlugins?: readonly ToolExecutionPlugin[];
@@ -886,6 +891,7 @@ export class RunService {
     };
     this.recovery = new RecoveryRepository(options.database, recoveryEventLogSink);
     this.domainContextMode = options.domainContextMode ?? "off";
+    this.modelToolFilter = options.modelToolFilter;
     this.domainContextProvider = options.domainContextProvider;
     if (this.domainContextMode === "focused" && this.domainContextProvider === undefined) {
       throw new TypeError("domainContextProvider is required when domainContextMode is focused");
@@ -4467,12 +4473,7 @@ export class RunService {
       };
       const fixedMethodTools = canonicalState.executionProtocol?.orchestration === "goal-execution-v1"
         && activeStep.executionBinding.schema === "agentloop.stepExecutionBinding/v1"
-        ? new Set([...activeStep.executionBinding.resolvedToolNames, ...requiredToolNames, "request_human_loop",
-          // Delivery registration follows the admitted output surface, not a
-          // second model declaration of the already required delivery method.
-          ...(activeStep.executionBinding.targetIds.some(id => canonicalState.targets[id]?.surface === "workspace_artifact")
-            ? ["register_artifacts"] : []),
-        ])
+        ? new Set([...activeStep.executionBinding.resolvedToolNames, ...requiredToolNames, "request_human_loop"])
         : undefined;
       const readOnly = canonicalState.intent.turnResolution?.mode === "reply";
       const stepAllowedToolNames = [...input.rootGrant.allowedToolNames].filter(name => {
@@ -4889,6 +4890,8 @@ export class RunService {
         firstCandidate: input.takeFirstCandidate?.(activeStep.id),
         contextPolicy: this.contextPolicy,
         domainContextMode,
+        ...(this.modelToolFilter ? { modelToolFilter: typeof this.modelToolFilter === "function"
+          ? this.modelToolFilter(input.runId, stepGrant.actorUserId) : this.modelToolFilter } : {}),
         ...(canonicalState.executionProtocol?.domainContext?.mode === "focused-v1" && this.domainContextProvider !== undefined
           ? { domainContextProvider: this.domainContextProvider,
             verifyDomainResultRead: async ({ resultId, version, toolCallId, selections }) => {

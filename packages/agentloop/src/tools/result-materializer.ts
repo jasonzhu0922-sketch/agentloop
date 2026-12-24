@@ -27,7 +27,7 @@ export function createResultJsonMaterializer(
   return {
     scopeRole: "base",
     capabilities: builtinToolCapabilities("runtime_result_json_materialization"),
-    name: RESULT_JSON_MATERIALIZER_NAME,
+    builtin: true, name: RESULT_JSON_MATERIALIZER_NAME,
     workspaceOutput: "result_file",
     effect: "write",
     description: [
