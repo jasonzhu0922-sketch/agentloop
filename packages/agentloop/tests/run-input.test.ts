@@ -451,7 +451,7 @@ for (const entry of ["conversation", "direct"] as const) test(`a method-only ame
           requiredCapabilityReferences: [{ kind: "tool_source", reference: "alpha" }],
         });
         if (request.tools.some(tool => tool.name === "submit_run_input_decision")) return call("submit_run_input_decision", {
-          kind: "amend", explanation: "Replace only the source", userConstraints: [], requiredCapabilityReferences: [{ kind: "tool_source", reference: "beta", instructionQuote: "Use beta instead of alpha" }],
+          kind: "amend", explanation: "Replace only the source", userConstraints: [], requiredCapabilityReferences: [{ kind: "tool_source", reference: "beta", ...(entry === "direct" && { instructionQuote: "Use beta instead of alpha" }) }],
         });
         if (!injected) {
           injected = true;

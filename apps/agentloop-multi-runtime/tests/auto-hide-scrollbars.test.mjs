@@ -26,7 +26,7 @@ test('Web scrollbars hide after 800ms, reset on scrolling, and cover dynamic nes
           : path.endsWith('/conversations') ? { conversations: [], hasMore: false } : {};
       return route.fulfill({ json: body });
     });
-    await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    await page.goto(`http://127.0.0.1:${server.address().port}/app`);
     await page.waitForLoadState('networkidle');
     await page.evaluate(() => {
       document.querySelector('#sessions').innerHTML = '<div style="height:4000px">Scroll fixture</div>';

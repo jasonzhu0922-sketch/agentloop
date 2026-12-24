@@ -1,3 +1,4 @@
+import { REPEATED_OBSERVATION } from "./step-lifecycle.ts";
 import { toolEventOutcome, toolEventReceipt } from './tool-event-outcome.ts';
 import { createToolReceipt, projectToolReceipt, type ToolReceipt } from "./tool-output-protocol.ts";
 import { boundedResultReadDiagnostic, resultReadDiagnosticFromContent } from "../tools/result-read-diagnostic.ts";
@@ -425,7 +426,11 @@ export function reconstructRecoveryTranscript(input: {
     toolEvidence: [...new Map([...carriedEvidence, ...toolEvidence].map(item => [item.toolCallId, item])).values()]
       .map(item => ({ ...item, ...(admittedFacts.has(item.toolCallId) ? { admittedEvidenceKinds: admittedFacts.get(item.toolCallId)! } : {}) })),
     workProductEvents: scope.flatMap(event => event.type === "recovery.work_products_carried" && Array.isArray(event.data.events)
-      ? event.data.events as RuntimeEvent[] : [event]).filter(event => ["assistant.committed", "tool.result_committed", "tool.completed", "tool.failed", "tool.rejected", "recovery.work_product_observed", "runtime.observation_synthesis_requested"].includes(event.type) || isSkillLifecycleEvent(event)),
+      ? event.data.events as RuntimeEvent[] : [event]).filter(event => [
+        "assistant.committed", "tool.result_committed", "tool.completed", "tool.failed", "tool.rejected",
+        "recovery.work_product_observed", "runtime.observation_synthesis_requested",
+      ].includes(event.type) || isSkillLifecycleEvent(event)
+        || (event.type === "loop.convergence_requested" && event.data.reason === REPEATED_OBSERVATION)),
     facts: {
       stepId: input.stepId,
       ...(checkpointEventSeq === undefined ? {} : { checkpointEventSeq }),

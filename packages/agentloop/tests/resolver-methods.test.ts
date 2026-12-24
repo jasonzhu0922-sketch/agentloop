@@ -8,6 +8,10 @@ import test from "node:test";
 import { AppDatabase } from "../src/storage/database.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
 import { RunService } from "../src/runtime/run-service.ts";
+import { bindConversationChoice, conversationTurnTool } from "../src/runtime/resolver-binding.ts";
+import { applyResolverFieldEdits, resolverCorrectionTool } from "../src/runtime/resolver-edits.ts";
+import { decideConversationWork } from "../src/runtime/conversation-resolution.ts";
+import { catalogContext } from "./fixtures/resolver-catalog.ts";
 import { AppError } from "../src/shared/errors.ts";
 import { methodGroundingDiagnostics, METHOD_CONFIRMATION_SCHEMA, RESOLVER_METHODS_SCHEMA } from "../src/runtime/resolver-methods.ts";
 import { duplicateFileDiagnostics, resolveTaskIntent } from "../src/runtime/conversation-task-intent.ts";
@@ -30,26 +34,25 @@ for (const explicit of [false, true]) test("8ffeda78: a catalog method and its o
   const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills,
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       requests.push(request);
-      const args = requests.length === 1 ? { ...selection, effectiveGoal: input,
+      const args = { ...selection, effectiveGoal: input,
         requiredCapabilityReferences: [{ kind: "skill", reference: "itinerary" }],
         taskIntent: { operation: "composite", fileRequests: explicit
-          ? [{ purpose: "路书", requestQuote: "另交付 PDF 路书", format: "pdf" }] : [] } }
-        : { edits: [{ pointer: "/requiredCapabilityReferences/0", remove: true }] };
+          ? [{ purpose: "路书", requestQuote: "另交付 PDF 路书", format: "pdf" }] : [] } };
       return { content: "", finishReason: "tool_calls", toolCalls: [{ id: String(requests.length), name: request.tools[0].name, arguments: args }] };
     } }),
     compiledPlan: () => ({ plan: async task => {
       assert.equal(task.canonicalState.intent.turnResolution?.effectiveGoal, input);
+      assert.deepEqual(task.canonicalState.intent.turnResolution?.requiredCapabilityReferences, []);
+      assert.ok(task.availableSkills.some(s => s.name === "itinerary"));
+      assert.deepEqual(task.explicitlyRequiredSkillIds, []);
       assert.deepEqual(Object.values(task.canonicalState.targets).map(t => t.format ?? t.surface), explicit ? ["pdf"] : ["conversation"]);
       throw new AppError("PLANNING_ERROR", "verified inventory", 422);
     } }),
   });
   t.after(() => service.closeRunEvents());
   await assert.rejects(service.executeConversation("owner", input), /verified inventory/);
-  assert.equal(requests.length, 2, "method correction inherits the Resolver inventory without deciding delivery again");
-  for (const repair of requests.slice(1)) {
-    const schema = JSON.stringify(repair.tools[0].inputSchema);
-    assert.doesNotMatch(schema, /\/taskIntent/);
-  }
+  assert.equal(requests.length, 1, "no second decision for an unsupported catalog claim");
+  assert.doesNotMatch(requests[0].runtimeContext!.content, /itinerary/);
 });
 
 test("24493dde: repair only the mistaken provider before canonical state, leaving format and Skill choice to Plan", async t => {
@@ -273,3 +276,101 @@ for (const [subject, repair] of [["季度检测报告", false], ["月度设备�
     assert.equal(calls, repair ? 2 : 1);
   });
 }
+
+test("567bfcbc: both recorded method claims bind in one turn and the catalog stays a planning choice", async t => {
+  const input = "帮我规划从上海到台州临海紫阳街的行车路线";
+  const history = [{ role: "user" as const, content: "拆分后重新合并文件" }];
+  const context = catalogContext();
+  context.availableSkills = [{ ...context.availableSkills![0], id: "discovered:drive-planner",
+    name: "drive-planner", description: "规划自驾行程，可绘制路线图" }];
+  const requests: ModelInvocation[] = [];
+  const reference = { kind: "skill", reference: "drive-planner" };
+  for (const claim of [{ ...reference, instructionQuote: input }, reference]) {
+    const submitted = { catalogNeeds: { skills: true }, effectiveGoal: input, evidenceStrategy: "source_grounded",
+      mode: "execute", relation: "new_goal", inputs: [], taskIntent: { operation: "composite", fileRequests: [] },
+      requiredCapabilityReferences: [claim] };
+    const decision = await decideConversationWork(testDecisions, { completeWithRequestTelemetry: async request => {
+      requests.push(request);
+      assert.equal(request.tools[0].name, "resolve_conversation_turn");
+      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "turn", name: request.tools[0].name, arguments: submitted }] };
+    } }, async event => { assert.notEqual(event.type, "conversation.turn.resolution_rejected"); }, input, history, context);
+    assert.deepEqual(decision.resolution.requiredCapabilityReferences, []);
+    assert.equal(decision.resolution.source, "model_guarded");
+    assert.equal(decision.resolution.mode, "execute");
+    assert.deepEqual(decision.resolution.catalogNeeds, submitted.catalogNeeds);
+    assert.deepEqual(submitted.requiredCapabilityReferences, [claim]);
+    assert.deepEqual(decision.resolution.taskIntent.deliverables.map(item => item.surface), ["conversation"]);
+  }
+  assert.equal(requests.length, 2);
+  const bodies: any[] = [];
+  t.mock.method(globalThis, "fetch", async (url: unknown, init: RequestInit) => {
+    bodies.push(JSON.parse(String(init.body)));
+    return Response.json(String(url).includes("responses") ? { status: "completed", output_text: "ok" }
+      : { choices: [{ finish_reason: "stop", message: { role: "assistant", content: "ok" } }] });
+  });
+  for (const Model of [OpenAICompatibleModel, ResponsesModel]) {
+    const adapter = new Model({ baseUrl: "https://fixture.example.test/v1", apiKey: "test", model: "test",
+      ...TEST_MODEL_LIMITS, maxAttempts: 1, promptLayout: "history-prefix-v2" });
+    await adapter.complete(requests[0]);
+    const wire = JSON.stringify(bodies.at(-1));
+    assert.match(wire, /规划自驾行程/);
+    assert.doesNotMatch(wire, /drive-planner/);
+  }
+});
+
+test("binding keeps user-named unavailable and accepted methods, excluding other catalog claims by index", () => {
+  const context = catalogContext();
+  context.humanLoopAnswers = [{ responseId: "r", requestId: "q", requestRevision: 1, createdAt: 2, eventSeq: 1,
+    origin: "planner", resumeMode: "replan_step", question: { kind: "selection", title: "选择", prompt: "Use unselected?", responseType: "select" },
+    value: "chosen", selectedOptions: [{ id: "chosen", label: "Use selected-tool" }] }];
+  const retained = [{ kind: "tool_source", reference: "absent-provider" }, { kind: "tool", reference: "selected-tool" }];
+  const submitted = { mode: "reply", effectiveGoal: "说明", taskIntent: { operation: "answer", fileRequests: [] },
+    requiredCapabilityReferences: [{ kind: "skill", reference: "fixture-0" }, retained[0],
+      { kind: "tool_source", reference: "unselected" }, retained[1]] };
+  const result = bindConversationChoice(submitted, context, "Use absent-provider", false);
+  assert.ok(result.valid);
+  assert.deepEqual(result.resolution.requiredCapabilityReferences, retained);
+  assert.equal(result.resolution.mode, "reply");
+  assert.equal(result.resolution.taskIntent.requiresExecution, false);
+  assert.equal(submitted.requiredCapabilityReferences.length, 4);
+});
+
+test("mixed conflicts expose removal only for an ungrounded name and retain genuine role choices", () => {
+  const context = catalogContext();
+  const candidate = { ...selection, requiredCapabilityReferences: [{ kind: "skill", reference: "fixture-0" }, source] };
+  const result = bindConversationChoice(candidate, context, goal, false);
+  assert.ok(!result.valid && result.fieldDiagnostics);
+  const checkpoint = { revision: 1, basis: "test", candidate, diagnostics: result.fieldDiagnostics };
+  assert.deepEqual(checkpoint.diagnostics.map(item => item.code), ["UNGROUNDED_METHOD", "METHOD_ROLE_CONFLICT"]);
+  const tool = resolverCorrectionTool(checkpoint, conversationTurnTool(context).inputSchema);
+  const [remove, role] = (tool.inputSchema as any).properties.edits.items.anyOf;
+  assert.deepEqual(remove.required, ["pointer", "remove"]);
+  assert.equal(remove.properties.value, undefined);
+  assert.deepEqual(role.anyOf[0].properties.value, METHOD_CONFIRMATION_SCHEMA);
+  const pointer = "/requiredCapabilityReferences/0";
+  for (const edit of [{ pointer, value: candidate.requiredCapabilityReferences[0] },
+    { pointer: "/requiredCapabilityReferences", value: [source] }]) {
+    assert.throws(() => applyResolverFieldEdits(checkpoint, { edits: [edit] }), /Remove/);
+  }
+  const edited = applyResolverFieldEdits(checkpoint, { edits: [{ pointer, remove: true },
+    { pointer: "/requiredCapabilityReferences/1", remove: true }] });
+  assert.deepEqual(edited, { ...selection, requiredCapabilityReferences: [] });
+});
+
+test("opening work derives execution from retained mandates or an independent method choice", async () => {
+  for (const choice of ["none", "selected", "required"]) {
+    const context = catalogContext();
+    const selected = choice === "selected" ? ["archive.lookup"] : [];
+    const claim = { kind: "tool_source", reference: "archive" };
+    const result = await decideConversationWork(testDecisions, { completeWithRequestTelemetry: async request => {
+      assert.equal(request.tools[0].name, "submit_first_decision");
+      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "work", name: request.tools[0].name, arguments: {
+        taskIntent: { operation: "answer", fileRequests: [] }, requiredCapabilityReferences: [claim],
+        skillIds: [], capabilityIds: selected,
+      } }] };
+    } }, async () => {}, choice === "required" ? "Use archive" : "Explain the results", [], context);
+    assert.equal(result.resolution.mode, choice === "none" ? "reply" : "execute");
+    assert.deepEqual(result.resolution.requiredCapabilityReferences, choice === "required" ? [claim] : []);
+    assert.deepEqual(result.opening?.methods?.capabilityIds, selected);
+  }
+});

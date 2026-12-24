@@ -11,6 +11,9 @@ import { SkillService } from "../src/skills/skill-service.ts";
 import { conversationTurnTool, bindConversationChoice } from "../src/runtime/resolver-binding.ts";
 import { resolveTaskIntent } from "../src/runtime/conversation-task-intent.ts";
 import { createRuntimeClock } from "../src/runtime/runtime-clock.ts";
+import { reportPdf } from "./fixtures/turn-uploads.ts";
+import { CanonicalRunStateRepository } from "../src/runtime/canonical-run-state-repository.ts";
+import { PlanRepository } from "../src/planning/plan-repository.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
 import { conversationDecisionToolName, TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
 import type { ModelResponse } from "../src/runtime/contracts.ts";
@@ -31,6 +34,58 @@ async function setup(t: any, complete: any) {
   t.after(async () => { await runs.closeRunEvents(); await database.close(); await rm(root, { recursive: true, force: true }); });
   return runs;
 }
+
+test("0b7f3706: a file without a required type accepts the first registered PDF selection and survives reopen", async t => {
+  const root = await mkdtemp(join(tmpdir(), "open-output-"));
+  const db = join(root, "runtime.db");
+  const goal = "请交付对应的文件";
+  const path = "outputs/original.pdf";
+  const bytes = reportPdf();
+  let database = new AppDatabase(db);
+  let resolutions = 0, actions = 0;
+  const runs = new RunService({ decisions: testDecisions, database, workspaceRoot: root,
+    skills: new SkillService(database), assessmentMode: "auto_approve", stepCandidateControl: true, maxSteps: 5,
+    modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+      if (request.runId.startsWith("conversation-turn:")) {
+        assert.equal(++resolutions, 1);
+        return call(conversationDecisionToolName(request), conversationDecisionArguments(request, {
+          taskIntent: { fileRequests: [{ purpose: goal, format: null }] }, evidenceStrategy: "none",
+        }));
+      }
+      if (++actions === 1) return call("computer_write_file", { path, content: bytes.toString() });
+      if (actions === 2) return call("register_artifacts", { files: [{ path }] });
+      assert.equal(actions, 3);
+      const result = request.messages.findLast(m => m.role === "tool" && m.name === "register_artifacts");
+      assert.ok(result?.role === "tool");
+      const { artifactRef } = JSON.parse(result.content).artifacts[0];
+      return call("submit_step_candidate", { output: "文件已交付。", deliveries: [{ targetId: "output-1", artifactRefs: [artifactRef] }] });
+    } }),
+  });
+  t.after(async () => { await database.close(); await rm(root, { recursive: true, force: true }); });
+  const run = await runs.executeConversation("owner", goal, { allowDangerousTools: true });
+  const events = await runs.events("owner", run.id);
+  assert.equal(run.status, "completed", JSON.stringify(events.filter(e => /failed|rejected/.test(e.type))));
+  assert.equal(actions, 3);
+  assert.equal(events.filter(e => e.type === "terminal.delivery_committed").length, 1);
+  assert.equal(events.some(e => e.type === "candidate.control_rejected"), false);
+  await runs.closeRunEvents();
+  await database.close();
+  database = new AppDatabase(db);
+  const reopened = new RunService({ decisions: testDecisions, database, workspaceRoot: root, skills: new SkillService(database) });
+  const target = (await new CanonicalRunStateRepository(database).get(run.id)).targets["output-1"];
+  assert.equal(target.status, "accepted");
+  const binding = (await new PlanRepository(database).getByRun(run.id))!.steps[0].executionBinding;
+  for (const item of [target, binding.artifactTargets![0], binding.evaluationContract!.targets[0]]) {
+    assert.equal(Object.hasOwn(item, "kind"), false);
+    assert.equal(Object.hasOwn(item, "format"), false);
+  }
+  for (const check of ["artifact_path", "artifact_non_empty"])
+    assert.ok(binding.evaluationContract!.requirements.some(r => r.checks.includes(check)));
+  const [artifact] = (await reopened.processArtifacts("owner", run.id)).filter(a => a.role === "final");
+  assert.equal(artifact.mimeType, "application/pdf");
+  assert.deepEqual((await reopened.readProcessArtifact("owner", run.id, artifact.id)).content, bytes);
+  await reopened.closeRunEvents();
+});
 
 test("a sole new report request needs no copied authority clause and reaches registered downloadable bytes", async t => {
   const input = "生成本月提示报告";

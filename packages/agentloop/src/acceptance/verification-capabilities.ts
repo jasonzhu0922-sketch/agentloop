@@ -24,8 +24,9 @@ export function builtinArtifactVerificationCapabilities(): readonly ArtifactVeri
     checks: ["artifact_path", "artifact_non_empty", "artifact_integrity", "artifact_readable"] }];
 }
 
-export function verificationProfileForTarget(target: { readonly kind: string; readonly format?: string }): string {
-  const value = canonicalArtifactFormatFamily(target.format ?? target.kind);
+export function verificationProfileForTarget(target: { readonly kind?: string; readonly format?: string }): string {
+  // The file-facts verifier is independent of the output family.
+  const value = canonicalArtifactFormatFamily(target.format ?? target.kind ?? "file");
   if (value === "html_ppt") return value;
   if (["png", "jpg", "gif", "webp", "bmp", "svg"].includes(value)) return "image";
   if (["wav", "mp3", "ogg", "flac", "m4a", "aac"].includes(value)) return "audio";

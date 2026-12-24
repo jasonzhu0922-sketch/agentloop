@@ -689,7 +689,7 @@ test("model-authored task intent remains authoritative over lexical task classif
     objective: "节奏更欢快一些，音色更丰富一些",
     resolvedTaskIntent: taskIntent,
   });
-  assert.equal(classified.artifactKind, "generic_file");
+  assert.equal(classified.artifactKind, undefined);
   assert.equal(classified.artifactAction, "none");
   assert.equal(classified.deliverySurface, "workspace_artifact");
   assert.equal(classified.wantsArtifact, true);
@@ -698,7 +698,7 @@ test("model-authored task intent remains authoritative over lexical task classif
     resolvedTaskIntent: taskIntent,
   });
   assert.equal(understood.operation, "composite");
-  assert.equal(understood.deliverable.kind, "generic_file");
+  assert.equal(understood.deliverable.kind, undefined);
   assert.equal(understood.format, undefined);
   assert.deepEqual(understood.deliverables?.map((item) => item.kind), ["code", "audio"]);
 });

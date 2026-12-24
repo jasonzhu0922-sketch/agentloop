@@ -2,7 +2,7 @@
   "schema": "agentloop.skillDeclaration/v1",
   "identity": {
     "name": "prepay-overdue-report",
-    "description": "按账套和月份生成预付账款超期提示报告及统计洞察。"
+    "description": "按账套和单月期间生成预付账款超期提示报告：有业务记录时每账套交付一份 DOCX 文件；统计洞察交付 JSON 文件；报告范围无记录时仅返回零行结论。"
   },
   "activation": {
     "semanticTags": [

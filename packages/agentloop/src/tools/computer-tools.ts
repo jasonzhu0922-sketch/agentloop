@@ -5,7 +5,10 @@ import { jsonQueryReadState } from "../runtime/json-read-state.ts";
 import { jsonSourceRead, projectJsonQueryNavigation, type JsonSourceQuery } from "../runtime/json-read-continuation.ts";
 import { createTableTools, tableReadSchema, parseTableRead, readTables } from "./table-tools.ts";
 import { createHash } from "node:crypto";
-import { badRequest } from "../shared/errors.ts";
+import { posix } from "node:path";
+import { markActionFailedBeforeEffect } from "../runtime/action-effect.ts";
+import { inputStillGranted, type WorkspaceInput } from "../runtime/workspace-inputs.ts";
+import { AppError, badRequest } from "../shared/errors.ts";
 import { requireRecord, requireString } from "../shared/validation.ts";
 import { buildArtifactReceipt } from "../runtime/artifact-receipt.ts";
 import type { RuntimeTool, ToolExecutionContext } from "./tool-registry.ts";
@@ -34,10 +37,10 @@ const COMMAND_INPUT_SCHEMA = objectSchema(["command", "args"], {
   args: {
     type: "array",
     maxItems: MAX_COMMAND_ARGUMENTS,
-    description: "Separate argv values; no shell expansion. Use @workspace task paths and Runtime-provided AGENTLOOP_SKILL_ROOT_* for Skill assets, never @skills/@visible file arguments. Write scripts first instead of passing a large inline program; data artifacts are not interpreter entrypoints.",
+    description: "Separate argv values without shell expansion. For generated programs first use computer_write_file, then pass the saved script as args[0], e.g. @workspace/build.py. Use @workspace/path only as a whole argument. Data files cannot be interpreter entrypoints.",
     items: { type: "string", maxLength: MAX_COMMAND_ARGUMENT_CHARACTERS },
   },
-  cwd: { type: "string", description: "Relative authorized workspace/Skill/visible command root; defaults to ." },
+  cwd: { type: "string", description: "Omit for workspace scripts and inline code (default .). Use @skills/name only for scripts shipped in that package. Other working directories must be authorized workspace subdirectories or @visible roots." },
   timeoutMs: { type: "integer", minimum: MIN_COMMAND_TIMEOUT_MS, maximum: MAX_COMMAND_TIMEOUT_MS, description: `Milliseconds; defaults to ${DEFAULT_COMMAND_TIMEOUT_MS}.` },
   computationInputs: {
     type: "array",
@@ -275,6 +278,9 @@ export function createComputerTools(
   driver?: ComputerDriver,
   acceptanceService = new ArtifactAcceptanceService(),
 ): RuntimeTool<unknown>[] {
+  // Keep preflight provenance out of serializable tool arguments. Policies
+  // still inspect the actual write content and destination.
+  const draftWrites = new WeakMap<object, ToolExecutionContext["grant"]>();
   const tools: RuntimeTool<unknown>[] = [
     {
       scopeRole: "base",
@@ -557,22 +563,48 @@ export function createComputerTools(
       scopeRole: "base",
       capabilities: builtinToolCapabilities("workspace_artifact_write"),
       builtin: true, name: "computer_write_file",
+      workspaceOutput: "workspace_write",
       createsArtifactsFromContent: true,
       effect: "write",
       boundedContent: {
         field: "content", targetField: "path",
       },
-      description: "Write UTF-8 workspace files. Receipts prove file state; semantic acceptance and delivery registration are separate." ,
+      description: "Write UTF-8 workspace files, including generated script source. Wait for a committed write before executing a script by path." ,
       inputSchema: objectSchema(["path", "mode", "content"], {
         path: { type: "string" },
         mode: { type: "string", enum: ["create", "overwrite", "append"], description: "create requires a new path; overwrite replaces the whole file; append requires an existing file and adds the exact tail with no separator or newline. After a successful chunk, append only new content; never repeat committed bytes." },
         content: { type: "string", maxLength: MAX_WRITE_CONTENT_CHARACTERS, description: "UTF-8 text within the current output budget including JSON escaping. Split large content after each successful receipt; chunks form one file and may have incomplete syntax. Never repeat committed chunks." },
         deliveryTargetId: { type: "string", minLength: 1, maxLength: 128, description: "Existing admitted final target; omit for support files." },
       }),
+      bindInputs(_inputs, grant, draft) {
+        const ordinary = { inputSchema: this.inputSchema, parse: this.parse };
+        if (!draft || draft.name !== "computer_run_command") return ordinary;
+        const source = rejectedProgram(executor, draft.arguments);
+        if (!source) return ordinary;
+        // Only the explicit reference can select these bytes. Keep the rejected
+        // command invalid and never infer a write path or execute the source.
+        const properties = this.inputSchema.properties as Record<string, unknown>;
+        const reference = objectSchema(["fromRejectedCall"], {
+          fromRejectedCall: { type: "string", enum: [draft.id], description: "Reuse the complete unexecuted program from this rejected command. Set mode=create, omit deliveryTargetId. Execution is separate." },
+        });
+        return { inputSchema: { ...this.inputSchema, properties: { ...properties,
+          content: { anyOf: [properties.content, reference] } } }, parse(value) {
+          const record = requireRecord(value);
+          if (typeof record.content !== "object" || record.content === null) return ordinary.parse(value);
+          validateSkillInput(record.content, reference, "/content");
+          if (record.mode !== "create" || record.deliveryTargetId !== undefined) {
+            throw badRequest("A rejected program can only create a new support file. Use mode=create and omit deliveryTargetId.");
+          }
+          const parsed = ordinary.parse({ ...record, content: source }) as object;
+          draftWrites.set(parsed, grant);
+          return parsed;
+        } };
+      },
       executionMode: "exclusive",
       replaySafe: false,
       preflight: async (context, value) => {
         const input = value as { path: string; content: string; mode: WriteFileMode };
+        if (draftWrites.has(input) && draftWrites.get(input) !== context.grant) throw badRequest("The rejected program belongs to another grant");
         const scoped = executorForContext(executor, context);
         if (input.mode === "append") await scoped.inspectFile(input.path);
         await scoped.prepareWritableFile(input.path, input.mode === "append" ? "overwrite" : input.mode);
@@ -618,6 +650,7 @@ export function createComputerTools(
       scopeRole: "base",
       capabilities: builtinToolCapabilities("workspace_artifact_write"),
       builtin: true, name: "computer_patch_file",
+      workspaceOutput: "workspace_write",
       effect: "write",
       description: "Repair an existing workspace text file atomically with exact revision-bound line hunks. Validation failure leaves the file unchanged. Successful patches return the next revisionId; delivery registration is separate." ,
       inputSchema: objectSchema(["path", "hunks", "baseRevisionId"], {
@@ -709,30 +742,39 @@ export function createComputerTools(
       preflight: async (context, value) => executorForContext(executor, context).preflightRunCommand(
         withWorkflowEvidenceBinding(context, value as { command: string; args: string[]; cwd: string; timeoutMs: number; computationInputs?: Array<{ path: string }> }),
       ),
-      parse: (value) => {
-        validateSkillInput(value, COMMAND_INPUT_SCHEMA);
-        const record = requireRecord(value, "computer_run_command arguments");
-        const timeoutMs = record.timeoutMs === undefined ? DEFAULT_COMMAND_TIMEOUT_MS : record.timeoutMs;
-        if (!Number.isSafeInteger(timeoutMs) || (timeoutMs as number) < MIN_COMMAND_TIMEOUT_MS || (timeoutMs as number) > MAX_COMMAND_TIMEOUT_MS) {
-          throw badRequest(`timeoutMs must be an integer between ${MIN_COMMAND_TIMEOUT_MS} and ${MAX_COMMAND_TIMEOUT_MS}`);
-        }
-        return {
-          command: requireString(record.command, "command", { max: 200 }),
-          args: commandArguments(record.args),
-          cwd: record.cwd === undefined || record.cwd === "" ? "." : requireString(record.cwd, "cwd", { max: 4_000 }),
-          timeoutMs: timeoutMs as number,
-          ...(record.computationInputs === undefined ? {} : { computationInputs: commandComputationInputs(record.computationInputs) }),
-          ...(record.outputBindings === undefined ? {} : { outputBindings: commandOutputBindings(record.outputBindings) }),
-        };
-      },
-      execute: async (context, value) => annotateCommandOutputBindings(
-        context,
-        await executorForContext(executor, context).runCommand({
-          ...withWorkflowEvidenceBinding(context, value as { command: string; args: string[]; cwd: string; timeoutMs: number; computationInputs?: Array<{ path: string }>; outputBindings?: Array<{ targetId: string; path: string }> }),
+      parse: value => parseCommand(value, executor, []),
+      bindInputs: (inputs, grant) => ({
+        inputSchema: COMMAND_INPUT_SCHEMA,
+        parse: value => parseCommand(value, executor, inputs, grant),
+      }),
+      execute: async (context, value) => {
+        const scoped = executorForContext(executor, context);
+        const input = value as ReturnType<typeof parseCommand>;
+        const result = await scoped.runCommand({
+          ...withWorkflowEvidenceBinding(context, input),
           signal: context.signal,
-          beforeLaunch: () => revalidateDelegatedSkillAction(context),
-        }),
-      ),
+          beforeLaunch: async () => {
+            await revalidateDelegatedSkillAction(context);
+            if (!input.script) return;
+            try {
+              if (!inputStillGranted(input.script, context.grant)) throw badRequest("Workspace script binding is no longer authorized");
+              const [current] = await scoped.captureInputDependencies([input.script.source.path]);
+              if (current.path !== input.script.source.path || current.sha256 !== input.script.source.sha256) {
+                throw badRequest("Workspace script changed after its write receipt. Verify the current file and commit the intended revision before running.", {
+                  code: "invalid_tool_argument", phase: "preflight", path: "/args/0", keyword: "script_version_changed",
+                  requestedPaths: commandPaths(input.cwd, context.grant, input.script.source.path),
+                });
+              }
+            } catch (error) { throw markActionFailedBeforeEffect(error); }
+          },
+        });
+        const failed = result.exitCode !== 0 || result.timedOut || result.cancelled || result.signal !== null;
+        return annotateCommandOutputBindings(context, failed ? {
+          ...result,
+          executionReceipt: { ...result.executionReceipt,
+            paths: commandPaths(input.cwd, context.grant, input.workspaceCandidate) },
+        } : result);
+      },
     },
   ];
   if (driver !== undefined) tools.push(...createDriverTools(driver));
@@ -757,6 +799,89 @@ export function executorForContext(executor: ComputerExecutor, context: ToolExec
     return executor.withWorkspaceRoot(context.grant.workspaceRoot, { commandRoots, fileRevisionScope: context.grant.runId });
   }
   return executor.withWorkspaceRoot(executor.workspaceRoot, { commandRoots, fileRevisionScope: context.grant.runId });
+}
+
+function rejectedProgram(executor: ComputerExecutor, value: unknown): string | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return;
+  const record = value as Record<string, unknown>;
+  if (typeof record.command !== "string") return;
+  // A misnamed field is never an argv alias. Only an unambiguous source
+  // string can be selected for a separate write after the schema rejection.
+  const fields = COMMAND_INPUT_SCHEMA.properties as object;
+  const candidates = Object.keys(record).filter(key => key === "args" || !Object.hasOwn(fields, key));
+  if (candidates.length !== 1) return;
+  const argv = record[candidates[0]];
+  if (!Array.isArray(argv) || typeof argv[0] !== "string" || executor.commandEntry(record.command, argv)?.kind !== "inline") return;
+  const [flag, source] = argv;
+  if (argv.length !== 2 || flag === "-p" || flag === "--print" || typeof source !== "string"
+    || source.length > MAX_WRITE_CONTENT_CHARACTERS || source.includes("\0")) return;
+  return source;
+}
+
+// Only grant-relative coordinates. A selected input is not evidence of a read.
+function commandPaths(cwd: string, grant?: ToolExecutionContext["grant"], candidate?: string) {
+  const files = grant?.selectedFiles ?? [];
+  const selected = files.filter(file => file.path.length <= 256 && !posix.isAbsolute(file.path)
+    && !file.path.startsWith("@") && !file.path.includes("\\") && !file.path.split("/").includes("..")).slice(0, 6);
+  return {
+    cwd: cwd.length <= 256 && !cwd.startsWith("/") ? cwd : undefined,
+    workspaceCwd: ".",
+    selectedWorkspaceInputs: selected.map(file => file.path),
+    omittedInputs: files.length - selected.length,
+    ...(candidate && candidate.length <= 256 && { writtenWorkspaceScript: candidate }),
+    ...(candidate && { entrypoint: "For the written script omit cwd and pass @workspace/<path> as args[0]." }),
+    ...(cwd !== "." && { relativePaths: "Relative paths use cwd. Workspace files in code use AGENTLOOP_WORKSPACE_ROOT. @workspace/ is only expanded as a whole argv element." }),
+  };
+}
+
+function parseCommand(value: unknown, executor: ComputerExecutor, inputs: readonly WorkspaceInput[], grant?: ToolExecutionContext["grant"]) {
+  try {
+    validateSkillInput(value, COMMAND_INPUT_SCHEMA);
+  } catch (error) {
+    // Return both independent corrections in one rejection. A possible program
+    // is never parsed as an executable command under a misspelled field.
+    if (error instanceof AppError && error.details?.code === "invalid_tool_argument" && rejectedProgram(executor, value)) {
+      const requested = (value as Record<string, unknown>).cwd;
+      if (typeof requested === "string" && requested.startsWith("@skills/")) {
+        throw badRequest(error.message, { ...error.details, requestedPaths: commandPaths(requested, grant),
+          conflictingField: "/cwd", entrypoint: "Use the workspace for authored programs. Omit cwd." });
+      }
+    }
+    throw error;
+  }
+  const record = requireRecord(value, "computer_run_command arguments");
+  const command = requireString(record.command, "command", { max: 200 });
+  const args = commandArguments(record.args);
+  const cwd = record.cwd === undefined || record.cwd === "" ? "." : requireString(record.cwd, "cwd", { max: 4_000 });
+  const timeoutMs = record.timeoutMs === undefined ? DEFAULT_COMMAND_TIMEOUT_MS : record.timeoutMs;
+  if (!Number.isSafeInteger(timeoutMs) || (timeoutMs as number) < MIN_COMMAND_TIMEOUT_MS || (timeoutMs as number) > MAX_COMMAND_TIMEOUT_MS) {
+    throw badRequest(`timeoutMs must be an integer between ${MIN_COMMAND_TIMEOUT_MS} and ${MAX_COMMAND_TIMEOUT_MS}`);
+  }
+  const entry = executor.commandEntry(command, args);
+  const path = entry?.kind === "script" ? entry.path : undefined;
+  const explicitWorkspace = path?.startsWith("@workspace/");
+  const packageRoot = cwd.startsWith("@skills/");
+  const relative = path && !posix.isAbsolute(path) ? posix.normalize(explicitWorkspace
+    ? path.slice("@workspace/".length) : posix.join(packageRoot || cwd === "@workspace" ? "." : cwd.replace(/^@workspace\//u, ""), path)) : undefined;
+  const written = relative && !relative.startsWith("../") ? inputs.findLast(input =>
+    input.origin === "workspace_write" && input.source.path === relative) : undefined;
+  if (packageRoot && (entry?.kind === "inline" || (explicitWorkspace && written))) {
+    throw badRequest("Only bundled scripts use a Skill cwd. Omit cwd for this workspace entrypoint.", {
+      ...commandArgumentDiagnostic("/cwd", "entrypoint_root_conflict"), requestedPaths: commandPaths(cwd, grant, written?.source.path),
+    });
+  }
+  // Explicit package selection remains authoritative even for a same-name
+  // workspace file. Never fall back to that file if the package launch fails.
+  const workspaceCandidate = packageRoot ? written?.source.path : undefined;
+  const script = packageRoot ? undefined : written;
+  // Qualify an authored entry once. Preserve explicit package, visible and
+  // subdirectory semantics and the caller's original argv in the Action.
+  if (script && cwd === "." && !explicitWorkspace) args[0] = "@workspace/" + script.source.path;
+  return { command, args, cwd, timeoutMs: timeoutMs as number,
+    ...(script && { script }), ...(workspaceCandidate && { workspaceCandidate }),
+    ...(record.computationInputs === undefined ? {} : { computationInputs: commandComputationInputs(record.computationInputs) }),
+    ...(record.outputBindings === undefined ? {} : { outputBindings: commandOutputBindings(record.outputBindings) }),
+  };
 }
 
 function commandArguments(value: unknown): string[] {

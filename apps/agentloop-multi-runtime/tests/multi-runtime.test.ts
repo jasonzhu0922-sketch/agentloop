@@ -925,14 +925,14 @@ test("Web serves authentication as a dedicated page rather than sidebar controls
   assert.equal(staticFilePath("/register"), staticFilePath("/login"));
   assert.equal(staticFilePath("/pages/app.html"), staticFilePath("/app"));
   assert.equal(staticFilePath("/pages/login.html"), staticFilePath("/login"));
-  assert.equal(staticFilePath("/index.html"), staticFilePath("/app"));
+  assert.equal(staticFilePath("/index.html"), staticFilePath("/"));
   assert.equal(staticFilePath("/server.mjs"), undefined);
   assert.match(server, /pathname === "\/api" \|\| pathname\.startsWith\("\/api\/"\)/);
 });
 
 test("Web static entry aliases resolve after the modular directory migration", () => {
-  assert.equal(staticFilePath("/")?.endsWith("/web/user/index.html"), true);
-  assert.equal(staticFilePath("/index.html")?.endsWith("/web/user/index.html"), true);
+  assert.equal(staticFilePath("/")?.endsWith("/web/home/index.html"), true);
+  assert.equal(staticFilePath("/index.html")?.endsWith("/web/home/index.html"), true);
   assert.equal(staticFilePath("/app")?.endsWith("/web/user/index.html"), true);
   assert.equal(staticFilePath("/login")?.endsWith("/web/shared/auth/login.html"), true);
   assert.equal(staticFilePath("/login.html")?.endsWith("/web/shared/auth/login.html"), true);

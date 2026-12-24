@@ -1103,8 +1103,6 @@ function normalizeWorkspaceArtifactEvidenceContract(input: {
     !input.terminalLeaf
     || !input.fileProducingStep
     || input.taskIntent?.deliverySurface !== "workspace_artifact"
-    || input.taskIntent.artifactKind === undefined
-    || input.taskIntent.artifactKind === "none"
   ) return input.contract;
   return withWorkspaceArtifactDeliveryFacts(input.contract);
 }
@@ -1336,7 +1334,7 @@ function normalizeArtifactTargetsForStep(input: {
       id: target.id,
       deliveryTargetId: target.deliveryTargetId,
       purpose: target.purpose,
-      kind: target.kind,
+      ...(target.kind === undefined ? {} : { kind: target.kind }),
       ...(target.format === undefined ? {} : { format: target.format }),
       terminalRequired: true,
     };
@@ -1451,7 +1449,7 @@ function assertArtifactTargetCoverage(
 function countArtifactTargetShapes(values: readonly Pick<ArtifactTarget, "kind" | "format">[]): Map<string, number> {
   const counts = new Map<string, number>();
   for (const value of values) {
-    const shape = `${value.kind.trim().toLowerCase()}:${value.format?.trim().toLowerCase().replace(/^\./u, "") ?? "*"}`;
+    const shape = `${value.kind?.trim().toLowerCase() ?? "*"}:${value.format?.trim().toLowerCase().replace(/^\./u, "") ?? "*"}`;
     counts.set(shape, (counts.get(shape) ?? 0) + 1);
   }
   return counts;

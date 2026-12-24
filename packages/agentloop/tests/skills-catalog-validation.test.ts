@@ -174,7 +174,7 @@ test("loaded package Skills show the Runtime path contract before Skill instruct
     },
   );
   assert.ok(
-    loaded.indexOf("Runtime execution cwd for this Skill:") < loaded.indexOf(source.instructions),
+    loaded.includes("Bundled scripts only:") && loaded.indexOf("Bundled scripts only:") < loaded.indexOf(source.instructions),
     "Runtime package path contract must precede loaded Skill instructions",
   );
   assert.match(loaded, /set cwd to "@skills\/pdf"/);

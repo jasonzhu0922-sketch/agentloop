@@ -17,7 +17,7 @@ import { observationHash } from "./observation-identity.ts";
 import { resolverRepairMessages, RESOLVER_CORRECTION_TOOL, resolverCheckpointFromEvents, resolverCorrectionTool, applyResolverFieldEdits, type ResolverCheckpoint } from "./resolver-repair.ts";
 import { randomUUID } from "node:crypto";
 import { uploadContextInputs } from "./turn-uploads.ts";
-import { METHOD_ROLE_CONFLICT } from "./resolver-methods.ts";
+import { isMethodDiagnostic, UNGROUNDED_METHOD } from "./method-references.ts";
 import type { ConversationTurnResolution } from "../planning/contracts.ts";
 import { conversationReconstructionContext } from "./conversation-intent-reconstruction.ts";
 import { firstMethodCatalog } from "./work-policy.ts";
@@ -63,9 +63,10 @@ export async function decideConversationWork(
   const openingEligible = context.openingPolicy && !context.sources.length
     && !context.visibleDirectories.length && !context.humanLoopAnswers?.length
     && !context.conversationWorkingSet?.runCount && !context.historyDiscovery?.status().runCount && !conversationHistory?.length;
+  const decisionPurpose = openingEligible ? "first_decision" : "conversation";
   const bindChoice = (candidate: Record<string, unknown>, editing: boolean) =>
-    bindConversationChoice(openingEligible ? bindFirstMemory(candidate) : candidate, context, input, editing);
-  const scope = resolverScope(resolver, openingEligible ? "first_decision" : "conversation");
+    bindConversationChoice(openingEligible ? bindFirstMemory(candidate) : candidate, context, input, editing, decisionPurpose);
+  const scope = resolverScope(resolver, decisionPurpose);
   const computeResolverBasis = () => {
     const { runId: _requestScope, historyDiscovery: _historyProvider, ...resolverFacts } = context;
     return observationHash({ scope, resolverKnowledge, input, conversationHistory, decisionSchema: conversationTurnTool(context).inputSchema, context: { ...resolverFacts,
@@ -168,7 +169,7 @@ export async function decideConversationWork(
     let resolverInputs: ReturnType<typeof assembleStageContext>;
     const files = uploadContextInputs(resolverSourceCatalog(context));
     const currentUserAttachments = files.find(item => item.role === "input")?.value;
-    const methodReview = draft?.diagnostics.some(d => d.code === METHOD_ROLE_CONFLICT) === true;
+    const methodReview = draft?.diagnostics.some(isMethodDiagnostic) === true;
     const scopeOnly = inputDetailOnly && draft?.diagnostics.every(d => d.pointer.includes("/scopes/"));
     const decisionContext = scopeOnly ? {
       ...context, conversationWorkingSet: undefined, historyDiscovery: undefined, priorPreferences: undefined,
@@ -445,7 +446,7 @@ export async function decideConversationWork(
           fieldDiagnostics: draft.diagnostics, ...savedMethods() }),
         ...(parsed.bindingFailure ? { boundary: "prior_work_binding" } : {}),
         feedback: parsed.feedback,
-        ...conversationTurnResolutionAttemptSummary(effectiveResponse, input),
+        ...conversationTurnResolutionAttemptSummary(effectiveResponse, parsed.fieldDiagnostics),
       },
     });
     if (failure.reason) break;
@@ -468,9 +469,9 @@ export async function decideConversationWork(
 
 function methodReviewCandidate(candidate: unknown, diagnostics: readonly PlanDiagnostic[]) {
   const { requiredCapabilityReferences, taskIntent, targetGoalCandidateId, effectiveGoal, ...rest } = optionalRecord(candidate);
-  if (diagnostics.some(d => d.code !== METHOD_ROLE_CONFLICT)) return { ...rest, targetGoalCandidateId, taskIntent,
+  if (!diagnostics.every(isMethodDiagnostic)) return { ...rest, targetGoalCandidateId, taskIntent, effectiveGoal,
     requiredCapabilityReferences: Array.isArray(requiredCapabilityReferences)
-      ? requiredCapabilityReferences.map((entry, i) => diagnostics.some(d => d.code === METHOD_ROLE_CONFLICT
+      ? requiredCapabilityReferences.map((entry, i) => diagnostics.some(d => isMethodDiagnostic(d)
         && d.pointer === "/requiredCapabilityReferences/" + i) ? { reference: optionalRecord(entry).reference } : entry)
       : requiredCapabilityReferences };
   const { fileRequests } = optionalRecord(taskIntent);
@@ -485,7 +486,7 @@ function methodReviewCandidate(candidate: unknown, diagnostics: readonly PlanDia
   };
 }
 
-function conversationTurnResolutionAttemptSummary(response: ModelResponse, input: string): Readonly<Record<string, unknown>> {
+function conversationTurnResolutionAttemptSummary(response: ModelResponse, diagnostics?: readonly PlanDiagnostic[]): Readonly<Record<string, unknown>> {
   const call = response.toolCalls.find((item) => item.name === CONVERSATION_TURN_TOOL_NAME);
   const value = optionalRecord(call?.arguments);
   const intent = optionalRecord(value.taskIntent);
@@ -502,10 +503,7 @@ function conversationTurnResolutionAttemptSummary(response: ModelResponse, input
     capabilityReferenceShape: references === undefined ? "missing" : Array.isArray(references) ? "array" : "invalid_type",
     ...(Array.isArray(references) ? {
       capabilityReferenceCount: references.length,
-      capabilityReferenceUngroundedCount: references.filter((item) => {
-        const reference = optionalRecord(item).reference;
-        return typeof reference === "string" && !input.includes(reference.trim());
-      }).length,
+      ...(diagnostics && { capabilityReferenceUngroundedCount: diagnostics.filter(d => d.code === UNGROUNDED_METHOD).length }),
     } : {}),
     timeRequirementCount: Array.isArray(value.timeRequirements) ? value.timeRequirements.length : 0,
     timeRequirementKinds: Array.isArray(value.timeRequirements) ? value.timeRequirements.map(item => {
@@ -544,7 +542,11 @@ function formatConversationTurnContext(context: ConversationIntentExternalContex
     // a namesake in a different category must not bias the correction.
     ...(omitCapabilities ? [] : [
       { key: "availableSkills", sourceId: "resolver:availableSkills", role: "capabilities" as const,
-        value: (context.availableSkills ?? []).map(({ id, name, description }) => ({ ...(opening ? { id } : {}), name, description })) },
+        // A pure intent decision needs applicability, not candidate identifiers.
+        // Opening method selection and the later answer inventory own their full catalog.
+        value: (context.availableSkills ?? []).map(({ id, name, description }) => ({
+          ...(opening ? { id, name } : userTexts.some(text => text.includes(name)) ? { name } : {}), description,
+        })) },
       { key: "availableTools", sourceId: "resolver:availableTools", role: "capabilities" as const,
         value: (context.availableTools ?? []).map(tool => ({ ...resolverToolView(tool, userTexts),
           ...(opening ? { methods: tool.capabilities?.filter(c => opening.capabilityIds.has(c.id)).map(c => ({ id: c.id, description: c.description })) } : {}) })) },

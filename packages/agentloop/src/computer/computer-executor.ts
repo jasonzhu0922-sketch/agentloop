@@ -1626,6 +1626,20 @@ export class ComputerExecutor {
     return this.executableAliasTargets.get(name) ?? name;
   }
 
+  /** Classify only unambiguous direct interpreter entries. Never inspect program text. */
+  commandEntry(command: string, args: readonly string[]) {
+    const target = basename(this.executableAliasTargets.get(command) ?? command).replace(/\.exe$/iu, "");
+    const interpreter = isSourceFileInterpreter(target) ? target : command;
+    const first = args[0];
+    if (!first || !isSourceFileInterpreter(interpreter) || interpreter === "deno") return undefined;
+    if (!first.startsWith("-")) return { kind: "script" as const, path: first };
+    const inline = /^(?:python|pypy)/u.test(interpreter) ? ["-c"]
+      : ["node", "nodejs"].includes(interpreter) ? ["-e", "--eval", "-p", "--print"]
+      : ["ruby", "perl"].includes(interpreter) ? ["-e"]
+      : ["sh", "bash", "zsh", "ksh", "fish"].includes(interpreter) ? ["-c"] : [];
+    return inline.includes(first) ? { kind: "inline" as const } : undefined;
+  }
+
   async runCommand(input: {
     command: string;
     args: readonly string[];
@@ -1677,6 +1691,8 @@ export class ComputerExecutor {
   }
 
   async preflightRunCommand(input: {
+    /** Exact relative collision from a current write receipt, never a fallback. */
+    workspaceCandidate?: string;
     command: string;
     args: readonly string[];
     cwd: string;
@@ -1701,6 +1717,20 @@ export class ComputerExecutor {
     await this.assertCommandArgumentsDoNotEscape(pathInputs, cwdResolution);
     const cwd = cwdResolution.path;
     if (!(await fs.stat(cwd)).isDirectory()) throw badRequest("cwd must be a directory");
+    // A relative script plus an explicit package cwd selects the package.
+    // Distinguish a missing entry from a real collision before local spawn.
+    if (!this.commandRunner && input.workspaceCandidate && cwdResolution.readOnlyRoot?.id.startsWith("@skills/")) {
+      const entry = resolve(cwd, args[0]!);
+      assertInsideRoot(entry, cwdResolution.authorizationRoot, "Skill entrypoint");
+      const canonical = await fs.realpath(entry).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+        throw badRequest("The selected Skill has no such script. For the written workspace entry omit cwd and use its @workspace/ path in args[0].", {
+          code: "invalid_tool_argument", phase: "preflight", path: "/cwd", keyword: "entrypoint_root_conflict",
+          requestedPaths: { cwd: input.cwd.slice(0, 256), workspaceCwd: ".", writtenWorkspaceScript: input.workspaceCandidate?.slice(0, 256) },
+        });
+      });
+      assertInsideRoot(canonical, cwdResolution.authorizationRoot, "Skill entrypoint");
+    }
     // An explicit workspace script in argv[0] must already exist before a
     // local interpreter starts. Later path arguments can be outputs. Custom
     // transports own their entrypoint resolution and may stage files remotely.

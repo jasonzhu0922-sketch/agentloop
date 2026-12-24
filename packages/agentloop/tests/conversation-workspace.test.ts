@@ -799,7 +799,7 @@ for (const fixture of [
   { name: "oversized format", deliverable: { format: "x".repeat(33) }, feedback: /fileRequests\[0\]\.format must be/ },
   { name: "count exceeding the aggregate bound", deliverable: { expectedArtifactCount: 5 }, duplicate: true, distinctId: true, feedback: /at most 8 workspace artifacts in total/ },
   { name: "long multi-artifact ID", deliverable: { targetId: "a".repeat(127), expectedArtifactCount: 2 }, feedback: /targetId must be at most 126/ },
-  { name: "inferred capability", root: { requiredCapabilityReferences: [{ kind: "skill", reference: "presentations" }] }, feedback: /requiredCapabilityReferences must be/ },
+  { name: "malformed method array", root: { requiredCapabilityReferences: "presentations" }, feedback: /requiredCapabilityReferences must be/ },
   { name: "bound strategy without a directory", root: { evidenceStrategy: "bound_visible_sources" }, feedback: /additional observation/ },
   { name: "empty primary directory binding", root: { sourceBinding: { mode: "primary_data", visibleDirectoryIds: [] } }, feedback: /Unknown control fields/ },
   { name: "uploaded source used as a directory", root: { sourceBinding: { mode: "primary_data", visibleDirectoryIds: ["src_uploaded"] } }, feedback: /Unknown control fields/ },
@@ -836,7 +836,7 @@ for (const fixture of [
                 arguments: { edits } }] };
             }
             return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "fix", name: "submit_conversation_turn_correction",
-              arguments: { edits: [{ pointer: "/requiredCapabilityReferences/0", remove: true }] } }] };
+              arguments: { edits: [{ pointer: "/requiredCapabilityReferences", value: [] }] } }] };
           }
           if (attempts > 1) repairPrompts.push(request.systemPrompt);
           const repaired = attempts > 1 && fixture.feedback.test(request.systemPrompt);
@@ -910,10 +910,10 @@ test("conversation resolver preserves a concrete contract error when a rejection
         const response = draftSection ? undefined : await validModel.complete(request);
         const args = draftSection ? JSON.parse(draftSection.content).candidate : response!.toolCalls[0]!.arguments as any;
         args.taskIntent.fileRequests[0].expectedArtifactCount = 1;
-        args.requiredCapabilityReferences = [{ kind: "skill", reference: "invented-skill-" + attempts }];
+        args.requiredCapabilityReferences = "invented-skill-" + attempts;
         const draft = request.runtimeContext?.promptSections?.sections.find(section => section.key === "resolver.correction");
         if (draft) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "bad", name: "submit_conversation_turn_correction",
-          arguments: { edits: [{ pointer: "/requiredCapabilityReferences/0", value: args.requiredCapabilityReferences[0] }] } }] };
+          arguments: { edits: [{ pointer: "/requiredCapabilityReferences", value: args.requiredCapabilityReferences }] } }] };
         return response!;
       } }),
       compiledPlan: () => ({ plan: async () => { plannerCalls += 1; throw new Error("invalid resolution reached Planner"); } }),
@@ -924,6 +924,7 @@ test("conversation resolver preserves a concrete contract error when a rejection
     const events = await runs.events(owner.user.id, paused.id);
     assert.match(String(events.filter((event) => event.type === "conversation.turn.resolution_rejected").at(-1)?.data.feedback), /requiredCapabilityReferences must be/);
     assert.equal(attempts, 2);
+    assert.equal(events.filter(event => event.type === "conversation.turn.resolution_rejected").at(-1)?.data.reason, "no_progress");
     assert.equal(plannerCalls, 0);
   } finally {
     await database.close();

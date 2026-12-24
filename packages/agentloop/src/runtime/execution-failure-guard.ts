@@ -366,7 +366,7 @@ export class ExecutionFailureGuard {
     return this.result(next, observation, decision,
       next.state === "open" ? "The Gap reached the execution failure limit; stop the failed path and enter review or Recovery."
         : next.quarantinedOperationFingerprints.includes(fingerprint) ? "The same operation failed repeatedly and is quarantined before another side effect."
-          : next.sameFailureFamilyCount >= this.policy.sameFailureFamilyStrategyChangeAfter ? "The failure family repeated; change the execution approach or submit an honest incomplete candidate." : "The first execution failure is retained for bounded repair.",
+          : next.sameFailureFamilyCount >= this.policy.sameFailureFamilyStrategyChangeAfter ? "The failure family repeated; change the execution approach or submit an honest incomplete candidate." : "The failure is retained for bounded repair.",
       fingerprint, family, failureClass, false);
   }
 

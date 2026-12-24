@@ -1,6 +1,6 @@
 # AgentLoop Multi Runtime
 
-Multi Runtime 是云端应用，提供 Web、Router 和可独立扩缩容的 Runtime Host。Desktop 是唯一的设备端应用，持有本机账号数据、目录授权、Skills、模型、Connector、Memory 和本机 Runtime 生命周期。
+Multi Runtime 是云端应用，提供公共产品首页、Web 工作台、Router 和可独立扩缩容的 Runtime Host。Desktop 是唯一的设备端应用，持有本机账号数据、目录授权、Skills、模型、Connector、Memory 和本机 Runtime 生命周期。首页公开说明产品用途，并链接到在线账号入口和已发布的 Desktop 安装包；`/app` 保持 Web 工作台入口。
 
 ```text
 Browser Web → Router → Cloud Runtime Host A / B / N
@@ -32,6 +32,7 @@ HIL 补传统一覆盖规划、执行与恢复阶段，沿用同一上传和资�
 web/user/                   用户工作台、会话状态、事件投影、运行操作、样式
 web/admin/                  平台管理、云端模型/Skill/MCP 配置页面
 web/shared/                 登录、HTTP 客户端、品牌资源及公共样式
+web/home/                   公共产品首页、在线体验与 Desktop 下载入口
 web/server/admin/           服务端运维代理、开发控制器、Skill 上传校验
 web/server/shared/          静态 URL 兼容映射与安装包下载
 web/server.mjs              Web 服务装配入口

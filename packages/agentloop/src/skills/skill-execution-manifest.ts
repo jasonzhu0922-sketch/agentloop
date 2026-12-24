@@ -59,9 +59,9 @@ export interface SkillExecutionAction {
 /** One manifest output contract for Admission and the granted action schema. */
 export function skillDeliveryOutputTargets(
   slot: NonNullable<SkillExecutionAction["deliveryOutputs"]>[number],
-  targets: readonly { readonly id: string; readonly kind: string; readonly format?: string }[],
+  targets: readonly { readonly id: string; readonly kind?: string; readonly format?: string }[],
 ): string[] {
-  return targets.filter(target => (!slot.kind || target.kind === slot.kind)
+  return targets.filter(target => (!slot.kind || !target.kind || target.kind === slot.kind)
     && (!slot.format || !target.format || canonicalArtifactFormatFamily(slot.format) === canonicalArtifactFormatFamily(target.format)))
     .map(target => target.id);
 }

@@ -114,12 +114,12 @@ export function firstDecisionOptions({ skillIds, capabilityIds, skillOperations 
         const selected = methods as Partial<MethodSelection> | undefined;
         const execution = !!intent?.fileRequests?.length || !!intent?.operation && intent.operation !== "answer"
           || !!selected?.skillIds?.length || !!selected?.capabilityIds?.length
-          || !!(resolutionInput.requiredCapabilityReferences as unknown[] | undefined)?.length
           || !!resolutionInput.evidenceStrategy && resolutionInput.evidenceStrategy !== "none";
         // Reply work may acquire evidence and use Skills. Preserve that real
         // orchestration choice; downstream binding still derives mandatory
         // execution for files and explicitly required Skill workflows.
-        resolutionInput = { ...resolutionInput, mode: resolutionInput.mode === undefined ? (execution ? "execute" : "reply") : resolutionInput.mode };
+        // Only the binding of user-named requirements can derive their effect on mode.
+        if (resolutionInput.mode === undefined && execution) resolutionInput = { ...resolutionInput, mode: "execute" };
         if (!policy.allowFirstMethods) return { resolutionInput };
         const result = checkMethods(methods, { skillIds, capabilityIds }, undefined, draft);
         if (!result.diagnostics.length) return { resolutionInput, methods: result.candidate };

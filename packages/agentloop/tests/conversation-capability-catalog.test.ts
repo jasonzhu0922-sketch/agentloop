@@ -166,8 +166,8 @@ test("an unresolved target uses the current input control after seeing authorize
         assert.ok(request.runId.startsWith("conversation-turn:"));
         calls += 1;
         const context = contextPayload(request.runtimeContext!.content);
-        assert.ok(context.availableSkills.some((skill: { name: string; description: string }) =>
-          skill.name === "archive-search" && skill.description === "Search private catalog metadata"));
+        assert.deepEqual(context.availableSkills, [{ description: "Search private catalog metadata" }]);
+        assert.doesNotMatch(request.runtimeContext!.content, /archive-search/);
         assert.doesNotMatch(request.runtimeContext!.content, /PRIVATE SKILL BODY/);
         return conversationDecisionResponse(request, resolution("clarify", goal, conversationDecisionToolName(request)));
       } }),

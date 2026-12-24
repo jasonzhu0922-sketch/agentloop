@@ -33,7 +33,7 @@ test('personal settings edits only the profile, keeps conversation drafts, and t
     const origin = `http://127.0.0.1:${server.address().port}`;
     const startup = Promise.withResolvers();
     await page.route('**/user/app.js', async route => { await startup.promise; await route.continue(); });
-    await page.goto(origin, { waitUntil: 'commit' });
+    await page.goto(origin + '/app', { waitUntil: 'commit' });
     await page.locator('#user-settings-trigger').click();
     await page.getByRole('status').filter({ hasText: '正在加载账户资料' }).waitFor();
     startup.resolve();

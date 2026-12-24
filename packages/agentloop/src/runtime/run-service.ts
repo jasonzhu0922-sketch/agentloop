@@ -101,14 +101,15 @@ import { assembleRuntimeEventPersistence } from "./runtime-event-persistence.ts"
 import { RunRepository, type RunRow } from "../storage/repositories/run-repository.ts";
 import { SourceRepository } from "../storage/repositories/source-repository.ts";
 import { AppError, forbidden, notFound } from "../shared/errors.ts";
-import { artifactFormatFamilyForPath, canonicalArtifactFormatFamily, isConcreteArtifactFormat, semanticArtifactFamily } from "../shared/artifact-format.ts";
+import { artifactFormatFamilyForPath, canonicalArtifactFormatFamily, isConcreteArtifactFormat } from "../shared/artifact-format.ts";
+import { SKILL_AGENT_LOOP_ARTIFACT_KIND_VALUES } from "../shared/artifact-kinds.ts";
 import { optionalPositiveInteger, requireRecord, requireString } from "../shared/validation.ts";
 import { runAgentLoop, type ToolStepConvergenceContext } from "./agent-loop.ts";
 import { sameDomainContextUpdate, validateDomainContextUpdate, type DomainContextMode, type DomainContextProvider, type DomainContextUpdate,
   type DomainContextWriteResult } from "./domain-context.ts";
 import { completeWithRequestTelemetry } from "./model-streaming.ts";
 import { createCapabilityGrant } from "./capability-grant.ts";
-import { buildDynamicSystemPromptRepresentation, buildDynamicSystemPrompt, buildTaskProfile, formatPracticePromptAugmentation, type ArtifactKind, type DynamicPromptProfile, type TaskProfile } from "./dynamic-prompt.ts";
+import { buildDynamicSystemPromptRepresentation, buildDynamicSystemPrompt, buildTaskProfile, formatPracticePromptAugmentation, type DynamicPromptProfile, type TaskProfile } from "./dynamic-prompt.ts";
 import { resolvePracticeProfileResolution, type PracticeProfileCatalog, type PracticeProfileResolution } from "./practice-profiles.ts";
 import { buildStepRuntimeContextSnapshot, buildStepToolProgressPolicy } from "./execution-context-policy.ts";
 import { planningMemoryPromptAugmentation } from "./memory-guidance.ts";
@@ -9760,8 +9761,9 @@ function executionTaskProfileForStep(
   // A composite leaf has no single TaskProfile artifactKind. Its concrete
   // targets remain in the Runtime policy rather than being collapsed here.
   const ownsArtifactTarget = artifactTargets.length === 1;
-  const artifactTarget = artifactTargets[0];
-  const artifactKind = artifactTarget === undefined ? undefined : taskProfileArtifactKind(artifactTarget.kind);
+  const artifactKind = ownsArtifactTarget
+    ? SKILL_AGENT_LOOP_ARTIFACT_KIND_VALUES.find(kind => kind === artifactTargets[0].kind)
+    : undefined;
   const deliveryTarget = step.executionBinding.targetIds.length === 1
     ? taskSemantics?.deliverables?.find((target) => target.targetId === step.executionBinding.targetIds[0])
     : undefined;
@@ -9776,7 +9778,7 @@ function executionTaskProfileForStep(
       return (scope?.leafRoles === undefined || scope.leafRoles.includes(step.role ?? "deliver"))
         && (scope?.artifactKinds === undefined || artifactKind !== undefined && scope.artifactKinds.includes(artifactKind));
     }),
-    ...(ownsArtifactTarget && artifactKind !== undefined ? { artifactKind } : {}),
+    ...(artifactKind !== undefined ? { artifactKind } : {}),
     ...(ownsArtifactTarget && deliveryTarget !== undefined ? { artifactAction: deliveryTarget.action } : {}),
   };
   const owned = taskSemantics?.deliverables?.filter(target => step.executionBinding.targetIds.includes(target.targetId)) ?? [];
@@ -9785,23 +9787,9 @@ function executionTaskProfileForStep(
     skillBound: skills.length > 0, practices: input.practiceProfiles,
     sourceNeed: taskSemantics?.intent.sourceNeed, researchPolicy: taskSemantics?.intent.researchPolicy,
     deliverySurface: artifactTargets.length ? "workspace_artifact" : "conversation",
-    artifactKind: artifactTargets.length > 1 ? "generic_file" : artifactKind ?? "none",
+    artifactKind: artifactTargets.length ? artifactKind : "none",
     ...(actions.length === 1 ? { artifactAction: actions[0] } : {}),
   });
-}
-
-function taskProfileArtifactKind(value: string): ArtifactKind | undefined {
-  const semanticKind = semanticArtifactFamily(value);
-  return semanticKind === "html"
-    || semanticKind === "document"
-    || semanticKind === "presentation"
-    || semanticKind === "spreadsheet"
-    || semanticKind === "image"
-    || semanticKind === "audio"
-    || semanticKind === "code"
-    || semanticKind === "none"
-    ? semanticKind
-    : undefined;
 }
 
 /**

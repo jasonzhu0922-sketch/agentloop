@@ -102,3 +102,23 @@ export function committedDecisionRecords(events: readonly RuntimeEvent[]): Commi
 }
 
 function record(value: unknown): value is Record<string, unknown> { return value !== null && typeof value === "object" && !Array.isArray(value); }
+
+/** A draft belongs only to the immediately preceding complete decision.
+ * Never infer its bytes from a rejection preview or from provider history. */
+export function rejectedDraft(events: readonly RuntimeEvent[], evidence?: AgentLoopToolEvidence): ModelToolCall | undefined {
+  if (evidence?.failurePhase !== "prepare" || evidence.invocationStatus !== "rejected" || evidence.invokedToolName) return;
+  const latest = events.findLastIndex(event => event.type === "assistant.committed");
+  if (latest < 0) return;
+  const records = committedDecisionRecords(events);
+  const batch = records.checkpoints.at(-1);
+  if (!batch || batch.position !== latest || batch.toolCalls.length !== 1) return;
+  const [call] = batch.toolCalls;
+  if (call.id !== evidence.toolCallId || call.name !== evidence.toolName || records.ambiguousToolCallIds?.includes(call.id)
+    || records.checkpoints.some(other => other !== batch && other.toolCalls.some(item => item.id === call.id))) return;
+  const result = records.observations.find(item => item.toolCallId === call.id);
+  if (result?.name !== call.name || result.resultRef || result.executionOutcome?.invocationStatus !== "rejected"
+    || result.executionOutcome.failurePhase !== "prepare") return;
+  const rejection = events[result.position].data;
+  const receipt = rejection.executionReceipt;
+  if (rejection.code === "invalid_tool_argument" && record(receipt) && receipt.startState === "not_started") return call;
+}

@@ -2035,12 +2035,14 @@ test("computer_run_command preserves validated HIL signals from a registered Ski
       },
       resume: { mode: "continue_step" },
     };
+    await fs.writeFile(join(skillRoot, "signal.mjs"),
+      `process.stdout.write(${JSON.stringify(JSON.stringify({ schema: "skill-result/v1", humanLoopRequirement: requirement }))})`);
     const prepared = allowed.prepare({
       id: "skill-hil-output",
       name: "computer_run_command",
       arguments: {
         command: "trusted-node",
-        args: ["-e", `process.stdout.write(${JSON.stringify(JSON.stringify({ schema: "skill-result/v1", humanLoopRequirement: requirement }))})`],
+        args: ["signal.mjs"],
         cwd: "@skills/demo-skill",
         timeoutMs: 2_000,
       },

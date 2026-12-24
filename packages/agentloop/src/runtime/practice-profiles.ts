@@ -241,7 +241,7 @@ function matches(profile: PracticeProfile, task: StructuredTaskUnderstanding): b
   const appliesTo = profile.appliesTo;
   if (appliesTo === undefined) return true;
   if (appliesTo.operationProfiles !== undefined && !appliesTo.operationProfiles.some((item) => task.operationProfiles.includes(item))) return false;
-  if (appliesTo.artifactKinds !== undefined && !appliesTo.artifactKinds.includes(task.deliverable.kind)) return false;
+  if (appliesTo.artifactKinds !== undefined && !appliesTo.artifactKinds.some(kind => kind === task.deliverable.kind)) return false;
   if (appliesTo.sourceNeeds !== undefined && !appliesTo.sourceNeeds.includes(task.evidence.need)) return false;
   if (appliesTo.deliverySurfaces !== undefined && !appliesTo.deliverySurfaces.includes(task.deliverable.surface)) return false;
   if (appliesTo.inputFamilies !== undefined && !appliesTo.inputFamilies.some((family) => taskInputFamilies(task).has(family))) return false;
@@ -255,7 +255,7 @@ function matchingReason(profile: PracticeProfile, task: StructuredTaskUnderstand
   const dimensions: string[] = [];
   const appliesTo = profile.appliesTo;
   if (appliesTo?.operationProfiles?.some((item) => task.operationProfiles.includes(item))) dimensions.push("operation profile");
-  if (appliesTo?.artifactKinds?.includes(task.deliverable.kind)) dimensions.push("artifact kind");
+  if (appliesTo?.artifactKinds !== undefined) dimensions.push("artifact kind");
   if (appliesTo?.sourceNeeds?.includes(task.evidence.need)) dimensions.push("source need");
   if (appliesTo?.deliverySurfaces?.includes(task.deliverable.surface)) dimensions.push("delivery surface");
   if (appliesTo?.inputFamilies?.some((family) => taskInputFamilies(task).has(family))) dimensions.push("input family");

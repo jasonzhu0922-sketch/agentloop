@@ -48,7 +48,7 @@ function conversationTurnResolverPrompt(): string {
       "Select the object the user refers to by its source and role. An observation, a reply about an object, and the object itself are distinct inputs. Refresh only when new evidence is needed.",
       "Use runtimeContext as server-authored context and identity metadata, not as unverified source content.",
       "You cannot load or execute Skills or Tools in this resolver phase. Use availableSkills and availableTools only as capability metadata; input schemas, credentials, and source content are not exposed here. Actual discovery, workflow selection and invocation belong to Planner and execution.",
-      "A question about a Skill's presence, purpose, or declared capabilities can be answered from availableSkills metadata with mode=reply and evidenceStrategy=none. Mentioning a Skill does not request invocation; its sourceKinds and workflow describe what invocation would do, not evidence or execution obligations for this turn.",
+      "For Skill inventory questions use reply and request the Skill catalog as answer evidence. The intent view shows purposes and only names mentioned by the user. Asking about a Skill does not request invocation.",
       "When the latest turn explicitly asks to use an available Skill, return execute; do not request user input merely because no visible directory or uploaded source is bound.",
       CONVERSATION_MEMORY_INTAKE_INSTRUCTION,
       "Return one control call. Correct protocol fields yourself using the supplied diagnostics.",
@@ -57,7 +57,7 @@ function conversationTurnResolverPrompt(): string {
 
 export function createDefaultResolver(): ResolverModule {
   return {
-    descriptor: { id: "agentloop.resolver", version: "11", kind: "model", contract: "resolver/v4",
+    descriptor: { id: "agentloop.resolver", version: "12", kind: "model", contract: "resolver/v4",
       purposes: ["first_decision", "conversation", "run_input", "input_conflict"] },
     prepare(view) {
       const instructions = view.purpose === "input_conflict"

@@ -45,6 +45,16 @@ test("missing required output capacity makes the same operation inadmissible wit
   assert.deepEqual(targets, [{ id: "single", kind: "document" }]);
 });
 
+test("typed outputs can serve an open target without changing its constraints or choosing among peers", () => {
+  const operation = action([{ ...output("report", "document", true), format: "pdf" }]);
+  const open = { id: "original" };
+  assert.deepEqual(resolveSkillDeliveryOutputs(operation, [open]), {
+    kind: "determined", bindings: [{ outputId: "report", targetId: "original" }],
+  });
+  assert.equal(resolveSkillDeliveryOutputs(operation, [open, { id: "other" }]).kind, "choice_required");
+  assert.deepEqual(open, { id: "original" });
+});
+
 test("support work and incompatible encodings cannot acquire a new delivery obligation", () => {
   const operation = action([{ ...output("report", "document"), format: "docx" }]);
   assert.deepEqual(resolveSkillDeliveryOutputs(operation, []), { kind: "determined", bindings: [] });

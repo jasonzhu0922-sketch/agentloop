@@ -84,7 +84,7 @@ test('reply Markdown binds raw and encoded paths to the same assignment before b
       else if (path.endsWith('/messages')) body = { messages: [] };
       return route.fulfill({ json: body });
     });
-    await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    await page.goto(`http://127.0.0.1:${server.address().port}/app`);
     const reply = page.locator('.msg.assistant .live-output-text');
     for (const reload of [false, true]) {
       reloadOrder = reload;

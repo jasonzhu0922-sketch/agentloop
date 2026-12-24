@@ -7,6 +7,7 @@ import { isMemoryApplicability } from "./memory-plugin.ts";
 import { turnUploadCatalog, uploadChoices } from "./turn-uploads.ts";
 import { isAbsolute } from "node:path";
 import { parseCapabilityReferenceEntries, parseRequiredCapabilityReferences, uniqueCapabilityReferences } from "../planning/capability-requirements.ts";
+import { UNGROUNDED_METHOD } from "./method-references.ts";
 import { methodGroundingDiagnostics, priorMethodAuthority } from "./resolver-methods.ts";
 import type { ConversationTurnRelation, TurnInput, ConversationArtifactReference, ConversationTurnResolution, ConversationEvidenceStrategy, ConversationSourceBinding, ConversationWorkingSet, PlanningToolSummary, StructuredUserRequirement } from "../planning/contracts.ts";
 import { parseRuntimeResultRef, selectedTurnResults } from "./runtime-result.ts";
@@ -195,11 +196,6 @@ function strongerConversationEvidenceDemand(
   return rank[right] > rank[left] ? right : left;
 }
 
-export function draftMethodQuotes(candidate: unknown): Readonly<Record<string, unknown>>[] {
-  const entries = optionalRecord(candidate).requiredCapabilityReferences;
-  return Array.isArray(entries) ? entries.filter(item => typeof item?.instructionQuote === "string") : [];
-}
-
 export function parseConversationTurnResolution(
   response: ModelResponse,
   context: ConversationIntentExternalContext,
@@ -214,7 +210,27 @@ export function parseConversationTurnResolution(
 }
 
 export function bindConversationChoice(submitted: Record<string, unknown>, context: ConversationIntentExternalContext,
-  input: string, editingDraft: boolean
+  input: string, editingDraft: boolean, purpose: "conversation" | "first_decision" = "conversation",
+): ReturnType<typeof parseConversationTurnResolution> {
+  const checked = checkConversationChoice(submitted, context, input, editingDraft, purpose);
+  if (checked.valid || checked.reviewCandidate !== undefined || !checked.fieldDiagnostics?.length
+      || !checked.fieldDiagnostics.every(issue => issue.code === UNGROUNDED_METHOD)) return checked;
+
+  // A name absent from every applicable instruction cannot be a mandate.
+  // Only this single, unambiguous edit is derived. Rebind the entire proposal
+  // once, including any mode or delivery that depended on the rejected claim.
+  const methods = submitted.requiredCapabilityReferences;
+  if (!Array.isArray(methods)) return checked;
+  const removed = new Set(checked.fieldDiagnostics.map(issue => issue.pointer));
+  const retained = methods.filter((_, index) => !removed.has("/requiredCapabilityReferences/" + index));
+  const candidate = { ...submitted, requiredCapabilityReferences: retained };
+  const rebound = checkConversationChoice(candidate, context, input, editingDraft, purpose);
+  if (!rebound.valid) return { ...rebound, reviewCandidate: rebound.reviewCandidate ?? candidate };
+  return { ...rebound, resolution: { ...rebound.resolution, source: "model_guarded" } };
+}
+
+function checkConversationChoice(submitted: Record<string, unknown>, context: ConversationIntentExternalContext,
+  input: string, editingDraft: boolean, purpose: "conversation" | "first_decision",
 ): ReturnType<typeof parseConversationTurnResolution> {
   let reviewCandidate: unknown;
   const reject = (feedback: string) => ({ valid: false as const, feedback, reviewCandidate });
@@ -234,7 +250,9 @@ export function bindConversationChoice(submitted: Record<string, unknown>, conte
   const requirements = argumentsRecord.requirements === undefined ? [] : parseStructuredUserRequirements(argumentsRecord.requirements);
   const requiredCapabilityReferences = parseCapabilityReferenceEntries(argumentsRecord.requiredCapabilityReferences);
   const files = optionalRecord(argumentsRecord.taskIntent).fileRequests;
-  const mode = argumentsRecord.mode === undefined ? "reply" : argumentsRecord.mode;
+  const mode = argumentsRecord.mode === undefined
+    ? purpose === "first_decision" && requiredCapabilityReferences?.length ? "execute" : "reply"
+    : argumentsRecord.mode;
   const execution = Array.isArray(files) && files.length || requiredCapabilityReferences?.some(ref => ref.kind === "skill") ? "execute" : mode;
   const groundingDiagnostics: PlanDiagnostic[] = [];
   const catalogNeeds = catalogNeedsContract.optional().safeParse(argumentsRecord.catalogNeeds);
@@ -297,9 +315,10 @@ export function bindConversationChoice(submitted: Record<string, unknown>, conte
       reviewCandidate = { ...submitted, requiredCapabilityReferences };
     }
   }
-  const methods = methodGroundingDiagnostics(requiredCapabilityReferences ?? [],
-    taskIntent, requestTexts, history.retained, draftMethodQuotes(submitted), argumentsRecord.taskIntent, history);
-  groundingDiagnostics.push(...methods.filter(issue => !groundingDiagnostics.some(other => other.pointer === issue.pointer)));
+  // A malformed array needs its own shape repair before its member indices are authoritative.
+  if (requiredCapabilityReferences && !groundingDiagnostics.some(issue => issue.pointer === "/requiredCapabilityReferences"))
+    groundingDiagnostics.push(...methodGroundingDiagnostics(requiredCapabilityReferences, taskIntent, requestTexts,
+      history.retained, argumentsRecord.requiredCapabilityReferences as Record<string, unknown>[], argumentsRecord.taskIntent, history));
   const { constraints: userConstraints, diagnostics: constraintDiagnostics } = bindUserConstraints(
     argumentsRecord.userConstraints, [...currentUserClauses(userTexts), ...(resumedRequest?.clauses ?? [])],
     priorGoal && goalCandidate ? inheritedConstraintClauses(goalCandidate, priorGoal.userConstraints) : []);

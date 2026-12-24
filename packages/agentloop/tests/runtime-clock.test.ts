@@ -428,8 +428,8 @@ for (const simultaneous of [false, true]) test(`bounded resolver repair preserve
     });
     const run = await service.executeConversation("owner", goal);
     assert.equal(run.status, "completed");
-    assert.equal(attempts, 2);
+    assert.equal(attempts, simultaneous ? 2 : 1);
     const events = await service.events("owner", run.id);
-    assert.equal(events.filter(event => event.type === "conversation.turn.resolution_rejected").length, 1);
+    assert.equal(events.filter(event => event.type === "conversation.turn.resolution_rejected").length, simultaneous ? 1 : 0);
   } finally { await database.close(); await rm(root, { recursive: true, force: true }); }
 });

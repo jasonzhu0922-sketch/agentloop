@@ -24,7 +24,7 @@ export interface ConversationTaskIntent {
     /** Exact number of independently delivered outputs in this semantic family. */
     readonly expectedArtifactCount: number;
     readonly action: ArtifactAction;
-    readonly kind: ArtifactKind;
+    readonly kind?: ArtifactKind;
     readonly format?: string;
     /** An unrequested encoding is a suggestion, never an acceptance constraint. */
     readonly recommendedFormat?: string;
@@ -39,7 +39,7 @@ export interface RequestedArtifactTarget {
   readonly deliveryTargetId: string;
   readonly purpose: string;
   readonly action: ArtifactAction;
-  readonly kind: Exclude<ArtifactKind, "none">;
+  readonly kind?: Exclude<ArtifactKind, "none">;
   readonly format?: string;
   readonly surface: "workspace_artifact";
   readonly terminalRequired: true;
@@ -48,7 +48,7 @@ export interface RequestedArtifactTarget {
 export interface TaskIntentClassification {
   readonly deliverySurface: DeliverySurface;
   readonly artifactAction: ArtifactAction;
-  readonly artifactKind: ArtifactKind;
+  readonly artifactKind: ArtifactKind | undefined;
   readonly sourceNeed: SourceNeed;
   readonly researchPolicy?: ResearchPolicy;
   readonly wantsArtifact: boolean;
@@ -131,7 +131,7 @@ export interface StructuredTaskUnderstanding {
   };
   readonly deliverable: {
     readonly action: ArtifactAction;
-    readonly kind: ArtifactKind;
+    readonly kind: ArtifactKind | undefined;
     readonly surface: DeliverySurface;
   };
   readonly workflow: readonly StructuredTaskStage[];
@@ -277,10 +277,25 @@ export function classifyTaskIntent(input: TaskIntentInput): TaskIntentClassifica
     answer: matchedConversationAnswerSignals(text),
     source: matchedSourceSignals(text),
   };
-  const artifactAction = inferArtifactAction(text, signals.action);
-  const artifactKind = detectRequestedArtifactKind(text, artifactAction);
   const sourceNeed = input.evidenceDemand ?? inferSourceNeedFromIntent(text);
   const researchPolicy = researchPolicyForIntentText(text, sourceNeed, input.selectedSourceKinds);
+  if (input.resolvedTaskIntent !== undefined) {
+    const files = input.resolvedTaskIntent.deliverables.filter(item => item.surface === "workspace_artifact");
+    const first = files[0];
+    const wantsArtifact = first !== undefined && input.responseOnly !== true;
+    return {
+      deliverySurface: wantsArtifact ? "workspace_artifact" : "conversation",
+      artifactAction: wantsArtifact && files.every(item => item.action === first.action) ? first.action : "none",
+      artifactKind: !wantsArtifact ? "none" : files.every(item => item.kind === first.kind) ? first.kind : undefined,
+      sourceNeed,
+      ...(researchPolicy === undefined ? {} : { researchPolicy }),
+      wantsArtifact,
+      wantsConversationAnswer: input.resolvedTaskIntent.deliverables.some(item => item.surface === "conversation"),
+      signals,
+    };
+  }
+  const artifactAction = inferArtifactAction(text, signals.action);
+  const artifactKind = detectRequestedArtifactKind(text, artifactAction);
   // `artifactAction` is the canonical action interpretation. It includes
   // explicit native mutations (for example, "修改上一轮 PPT"), which need not
   // also appear in the narrower creation/repair signal list. Requiring both
@@ -290,25 +305,6 @@ export function classifyTaskIntent(input: TaskIntentInput): TaskIntentClassifica
     && artifactKind !== "none"
     && input.responseOnly !== true;
   const explicitConversationOnly = signals.answer.length > 0 && signals.action.length === 0;
-  if (input.resolvedTaskIntent !== undefined) {
-    // The resolver owns the delivery surface. A semantic kind such as
-    // `document` may describe a conversational report; it does not imply a
-    // workspace file. The complete ordered set remains authoritative below.
-    const deliverable = input.resolvedTaskIntent.deliverables.find((item) =>
-      item.surface === "workspace_artifact" && item.kind !== "none"
-    );
-    const wantsArtifact = deliverable !== undefined && input.responseOnly !== true;
-    return {
-      deliverySurface: wantsArtifact ? "workspace_artifact" : "conversation",
-      artifactAction: wantsArtifact && input.resolvedTaskIntent.deliverables.filter(item => item.surface === "workspace_artifact").every(item => item.action === deliverable!.action) ? deliverable!.action : "none",
-      artifactKind: wantsArtifact ? (input.resolvedTaskIntent.deliverables.filter(item => item.surface === "workspace_artifact").every(item => item.kind === deliverable!.kind) ? deliverable!.kind : "generic_file") : "none",
-      sourceNeed,
-      ...(researchPolicy === undefined ? {} : { researchPolicy }),
-      wantsArtifact,
-      wantsConversationAnswer: input.resolvedTaskIntent.deliverables.some(item => item.surface === "conversation"),
-      signals,
-    };
-  }
   return {
     deliverySurface: wantsArtifact && !explicitConversationOnly ? "workspace_artifact" : "conversation",
     artifactAction,
@@ -348,7 +344,7 @@ export function understandTask(input: TaskIntentInput & {
   // merging homogeneous files) preserves that input format. This is a task
   // interpretation rule, not a Skill-selection fallback: later layers receive
   // one resolved delivery contract regardless of how it was inferred.
-  const implicitNativeFormat = implicitNativeTransformationFormat(classifiedIntent, readySources);
+  const implicitNativeFormat = input.resolvedTaskIntent ? undefined : implicitNativeTransformationFormat(classifiedIntent, readySources);
   const nativeTransformationIntent = implicitNativeFormat === undefined
     ? classifiedIntent
     : {
@@ -364,7 +360,9 @@ export function understandTask(input: TaskIntentInput & {
   // output fallback only for callers that have no structured task intent or
   // explicit output format.
   const sourceArtifactKind = input.sourceArtifactKind ?? input.targetArtifactKind;
-  const explicitOutputFormat = structuredOutputFormat(displayObjective, classifiedIntent, input.userConstraints);
+  const explicitOutputFormat = input.resolvedTaskIntent
+    ? uniqueResolvedOutputFormat(input.resolvedTaskIntent)
+    : structuredOutputFormat(displayObjective, classifiedIntent, input.userConstraints);
   const intent = input.resolvedTaskIntent !== undefined || sourceArtifactKind === undefined || explicitOutputFormat !== undefined
     ? nativeTransformationIntent
     : {
@@ -389,10 +387,7 @@ export function understandTask(input: TaskIntentInput & {
   if (operation === "transform_artifact") workflow.push("transform");
   if (intent.wantsArtifact) workflow.push("produce");
   if (workflow.length > 0 || intent.wantsConversationAnswer) workflow.push("deliver");
-  const resolvedOutputFormat = input.resolvedTaskIntent === undefined
-    ? undefined
-    : uniqueResolvedOutputFormat(input.resolvedTaskIntent);
-  const outputFormat = input.resolvedTaskIntent ? resolvedOutputFormat
+  const outputFormat = intent === classifiedIntent ? explicitOutputFormat
     : structuredOutputFormat(displayObjective, intent, input.userConstraints) ?? implicitNativeFormat;
   const task = structuredTaskText(displayObjective, intent);
   return {
@@ -465,7 +460,7 @@ export function requestedArtifactTargets(
         deliveryTargetId: deliverable.targetId,
         purpose: deliverable.purpose,
         action: deliverable.action,
-        kind: deliverable.kind,
+        ...(deliverable.kind === undefined ? {} : { kind: deliverable.kind }),
         ...(deliverable.format === undefined ? {} : { format: deliverable.format }),
         surface: "workspace_artifact",
         terminalRequired: true,
@@ -697,7 +692,7 @@ export function researchPolicyForIntent(input: TaskIntentInput): ResearchPolicy 
 
 export function requestedArtifactKindsFromIntent(input: string): Set<Exclude<ArtifactKind, "none">> {
   const kind = classifyTaskIntent({ objective: input }).artifactKind;
-  return kind === "none" ? new Set() : new Set([kind]);
+  return kind === undefined || kind === "none" ? new Set() : new Set([kind]);
 }
 
 export function requestsArtifactBuildFromIntent(input: string): boolean {

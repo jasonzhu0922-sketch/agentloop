@@ -77,7 +77,7 @@ export interface ArtifactTarget {
   readonly deliveryTargetId?: string;
   /** Server-frozen user-visible purpose; a Planner binding cannot rewrite it. */
   readonly purpose?: string;
-  readonly kind: string;
+  readonly kind?: string;
   readonly format?: string;
   readonly terminalRequired: boolean;
 }

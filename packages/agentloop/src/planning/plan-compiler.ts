@@ -154,9 +154,9 @@ function transformsSelectedFile(task: TaskSpec): boolean {
 
 export function nativePrimaryBuilderSkillIds(
   task: TaskSpec,
-  artifactKind: NonNullable<TaskProfile["artifactKind"]>,
+  artifactKind: TaskProfile["artifactKind"],
 ): string[] {
-  if (artifactKind === "none") {
+  if (artifactKind === undefined || artifactKind === "none") {
     const available = new Set(task.availableSkills.map((skill) => skill.id));
     return (task.selectedSkillRoles ?? [])
       .filter((selection) => selection.role === "primary_builder" && available.has(selection.skillId))
@@ -383,7 +383,7 @@ function normalizeOutcomePlanProposal(proposal: PlanProposal, task: TaskSpec): P
     const files = owned.filter(target => target.surface === "workspace_artifact");
     const scopeProfile: TaskProfile = !Object.keys(task.canonicalState.targets).length ? taskProfile : {
       ...taskProfile, deliverySurface: owned.length ? files.length ? "workspace_artifact" : "conversation" : undefined,
-      artifactKind: files.length === 1 ? files[0]!.kind as TaskProfile["artifactKind"] : files.length ? "generic_file" : "none",
+      artifactKind: files.length === 1 ? files[0]!.kind as TaskProfile["artifactKind"] : files.length ? undefined : "none",
       artifactAction: undefined,
     };
     const sourceMaterializationNormalized = normalizeUploadedSourceTransformInputs(
@@ -628,8 +628,6 @@ function normalizeOwnedArtifactDelivery(
 ): PlanStepProposal {
   if (
     taskProfile.deliverySurface !== "workspace_artifact"
-    || taskProfile.artifactKind === undefined
-    || taskProfile.artifactKind === "none"
     || !deliveryStepIds.has(step.id)
     || step.role === "fact_acquisition"
   ) return step;

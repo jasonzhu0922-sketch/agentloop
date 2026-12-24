@@ -21,7 +21,7 @@ export const CONVERSATION_TASK_INTENT_SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["targetId", "purpose", "expectedArtifactCount", "action", "kind", "surface"],
+        required: ["targetId", "purpose", "expectedArtifactCount", "action", "surface"],
         properties: {
           targetId: { type: "string", minLength: 1, maxLength: 128, pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$" },
           purpose: { type: "string", minLength: 1, maxLength: 500,
@@ -29,7 +29,7 @@ export const CONVERSATION_TASK_INTENT_SCHEMA = {
           expectedArtifactCount: { type: "integer", minimum: 1, maximum: maxOutputs },
           action: { type: "string", enum: ["none", "create", "modify", "transform"] },
           kind: { type: "string", enum: SKILL_AGENT_LOOP_ARTIFACT_KIND_VALUES,
-            description: "Semantic file family: document for prose formats (PDF, Word, plain text, Markdown); code for source, configuration or structured-data files including JSON; html for web pages; presentation/spreadsheet/image/audio for their respective file families. Use none only for a conversational answer without a file." },
+            description: "Semantic file family when explicitly requested or uniquely determined by an explicitly requested format. Omit when the requested file family and format are unspecified. Use none only for a conversational answer without a file." },
           format: { type: "string", minLength: 1, maxLength: 32,
             description: "User-required file encoding only, including inherited requirements. Omit for an unspecified encoding or a suggested default. Never add a preferred format to the goal, purpose or constraints." },
           recommendedFormat: { type: "string", minLength: 1, maxLength: 32,
@@ -48,9 +48,9 @@ export const fields = inventory.items.properties;
 export const fileKinds = fields.kind.enum.filter(kind => kind !== "none");
 const fileActions = fields.action.enum.filter(action => action !== "none");
 export const resolverFileFields = {
-  kind: { ...fields.kind, enum: fileKinds, description: "Family of the delivered file itself. Use generic_file for archives and other formats outside specialized families. Omit when format determines the family." },
+  kind: { ...fields.kind, enum: fileKinds.filter(kind => kind !== "generic_file"), description: "Only an explicitly requested or retained output family. Omit when unspecified or determined by format. Do not infer it from inputs, methods or defaults." },
   format: { anyOf: [{ type: "string", minLength: 1, maxLength: fields.format.maxLength }, { type: "null" }],
-    description: "Exact encoding requested by the user (including a retained requirement). Use null only when the encoding is open, and then provide kind." },
+    description: "Exact encoding requested by the user (including a retained requirement). Use null when no encoding is required." },
   purpose: { ...fields.purpose, description: "Identify the requested file at the user's granularity. This business purpose may be a paraphrase." },
   requestQuote: { type: "string", minLength: 1, maxLength: 1000,
     description: "Exact clause from the current user request or accepted user answer requesting or accepting this output. A resumed unexecuted request may use its original clause; other historical user messages are not current authority. Optional narrower source selection, especially to distinguish a user-required output encoding from an input encoding or a suggested default. The file inventory itself decides the requested outputs; do not repeat the user request merely to establish that a file exists. Include an encoding instruction here only when it applies to this output." },
@@ -73,9 +73,8 @@ export const RESOLVER_TASK_INTENT_SCHEMA = {
     fileRequests: {
       ...inventory,
       minItems: 0,
-      description: "List each requested or accepted file, including changes to existing files. A file with an open encoding uses kind and format=null. Use [] for conversation alone. Exclude inputs, helper files and optional outputs.",
-      items: { ...inventory.items, required: ["purpose", "format"], properties: resolverFileFields,
-        anyOf: [{ properties: { format: { type: "string" } } }, { required: ["kind"] }] },
+      description: "List each requested or accepted file, including changes to existing files. Use [] for conversation alone. Exclude inputs, helper files and optional outputs.",
+      items: { ...inventory.items, required: ["purpose", "format"], properties: resolverFileFields },
     },
     conversationOutputs: { type: "array", minItems: 0, maxItems: inventory.maxItems, items: fields.purpose,
       description: "Purposes of explicitly requested independent chat outputs. Use for separate answers alongside files or multiple independently assessable answers. Omit for an ordinary chat answer." },

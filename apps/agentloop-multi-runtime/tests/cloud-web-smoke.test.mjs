@@ -24,7 +24,7 @@ test('upload rejection stays visible beside the composer after model status chan
         : route.fulfill({ status: 201, json: { attachment: { id: 'accepted', originalName: '绩效汇总.xlsx', byteSize: 5 } } });
       return route.fulfill({ json: {} });
     });
-    await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    await page.goto(`http://127.0.0.1:${server.address().port}/app`);
     await page.waitForLoadState('networkidle');
     await page.locator('#attachment').setInputFiles({ name: '绩效汇总.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from('fixture') });
     await page.locator('#attachment-error').waitFor({ state: 'visible' });
@@ -83,7 +83,7 @@ for (const unavailableDraftStorage of [false, true]) test(`cloud Web boots and d
       return route.fulfill({ json: body });
     });
     const port = server.address().port;
-    await page.goto(`http://127.0.0.1:${port}/`);
+    await page.goto(`http://127.0.0.1:${port}/app`);
     await page.waitForLoadState('networkidle');
     assert.deepEqual(errors, [], JSON.stringify({errors,requests,url:page.url()}));
     if (unavailableDraftStorage) assert.equal(await page.getByText(/待处理消息暂不可用/).count(), 0);

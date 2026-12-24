@@ -78,7 +78,7 @@ export interface CanonicalDeliveryTarget {
   readonly targetId: string;
   readonly purpose: string;
   readonly surface: "conversation" | "workspace_artifact";
-  readonly kind: string;
+  readonly kind?: string;
   readonly format?: string;
   /** Immutable number of requested logical instances; each may realize a file bundle. */
   readonly expectedCount: number;
@@ -183,7 +183,7 @@ export function createCanonicalRunState(input: {
     targetId: target.targetId,
     purpose: target.purpose,
     surface: target.surface,
-    kind: target.kind,
+    ...(target.kind === undefined ? {} : { kind: target.kind }),
     ...(target.format === undefined ? {} : { format: target.format }),
     expectedCount: target.expectedArtifactCount,
     terminalRequired: true as const,

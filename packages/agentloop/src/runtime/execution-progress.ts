@@ -14,6 +14,21 @@ export function materialProgressFromToolEvidence(evidence: AgentLoopToolEvidence
   return hasNewProductIdentity(evidence, previous);
 }
 
+/** A new support file advances authoring, but does not settle a pending
+ * command failure on a delivery task. A target-bound write still can. */
+export function failureRepairProgress(evidence: AgentLoopToolEvidence, previous: readonly AgentLoopToolEvidence[],
+  targetIds?: readonly string[]): boolean {
+  if (targetIds?.length && (evidence.toolName === "computer_write_file" || evidence.toolName === "computer_patch_file")) {
+    const target = parseJsonRecord(evidence.result)?.deliveryTargetId;
+    if (typeof target !== "string" || !targetIds.includes(target)) {
+      const last = previous.findLast(item => item.executionFailure?.materialProgress
+        || (item.toolName === "computer_run_command" && item.isError));
+      if (last?.isError) return false;
+    }
+  }
+  return materialProgressFromToolEvidence(evidence, previous);
+}
+
 /** An observation may advance acquisition without creating a work product. */
 export function hasNewProductIdentity(evidence: AgentLoopToolEvidence, previous: readonly AgentLoopToolEvidence[]): boolean {
   const products = productIdentities(evidence);

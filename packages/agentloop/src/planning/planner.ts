@@ -977,7 +977,7 @@ function evidenceContractPolicyForTask(
       },
     };
   }
-  if (taskProfile.deliverySurface === "workspace_artifact" && taskProfile.artifactKind !== undefined && taskProfile.artifactKind !== "none") {
+  if (taskProfile.deliverySurface === "workspace_artifact") {
     return {
       schema: "agentloop.evidenceContractPolicy/v1",
       principle: "Evidence contracts follow the semantic delivery surface. Source evidence, final conversation delivery, and workspace artifact delivery are separate evidence families.",

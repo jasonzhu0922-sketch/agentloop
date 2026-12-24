@@ -116,7 +116,7 @@ for (const storageUnavailable of [false, true]) test(`running cloud Run preserve
     else if (path === '/api/v1/assignments/assignment') body = { assignment: { id: 'assignment', remoteRunId: 'run', status: 'running' }, run: { remoteRunId: 'run', status: 'running' } };
     return route.fulfill({ json: body });
   });
-  await page.goto(origin);
+  await page.goto(origin + '/app');
   await page.locator('#model-select').selectOption('model');
   await page.locator('#input').fill('Start fixture');
   await page.locator('#submit').click();

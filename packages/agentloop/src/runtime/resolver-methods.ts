@@ -4,7 +4,7 @@ import { canonicalArtifactFormatFamily } from "../shared/artifact-format.ts";
 import type { ConversationTaskIntent } from "./task-intent.ts";
 import { mentionsDeliveryEncoding, unresolvedFormatSlots } from "./conversation-task-intent.ts";
 
-import { METHOD_ROLE_CONFLICT, instructionQuote } from "./method-references.ts";
+import { METHOD_ROLE_CONFLICT, UNGROUNDED_METHOD, instructionQuote } from "./method-references.ts";
 export { METHOD_ROLE_CONFLICT, RESOLVER_METHODS_SCHEMA, METHOD_CONFIRMATION_SCHEMA } from "./method-references.ts";
 
 function deliveryFormats(task?: ConversationTaskIntent) {
@@ -44,10 +44,11 @@ function overlappingFormats(task: ConversationTaskIntent, texts: readonly string
 export function methodGroundingDiagnostics(
   entries: readonly RequiredCapabilityReference[],
   task: ConversationTaskIntent | undefined, userTexts: readonly string[], prior: readonly RequiredCapabilityReference[],
-  confirmations: readonly Readonly<Record<string, unknown>>[] = [],
+  claims: readonly Readonly<Record<string, unknown>>[] = [],
   proposal?: unknown,
   history?: ReturnType<typeof priorMethodAuthority>,
 ): PlanDiagnostic[] {
+  const confirmations = claims.filter(item => typeof item?.instructionQuote === "string");
   const formats = deliveryFormats(task);
   const diagnostics: PlanDiagnostic[] = [];
   for (const [index, entry] of entries.entries()) {
@@ -61,8 +62,14 @@ export function methodGroundingDiagnostics(
     let expected: string | undefined;
     const named = evidence.some(text => text.includes(reference));
     if (!named) {
-      expected = "requiredCapabilityReferences must be named in current or resumed user input, an accepted HIL answer, or the selected prior goal's already-grounded requirements. A catalog entry or an unrelated prior goal cannot establish a required method.";
-    } else if (!overlap && confirmations.some(item => item.kind === kind && item.reference === reference
+      diagnostics.push({
+        ...planDiagnosticAt(["requiredCapabilityReferences", index], entry,
+          "requiredCapabilityReferences must be user-named. Remove this whole entry: its name has no user or inherited basis. Planner can still choose an authorized method."),
+        code: UNGROUNDED_METHOD, removable: true,
+      });
+      continue;
+    }
+    if (!overlap && confirmations.some(item => item.kind === kind && item.reference === reference
         && !evidence.some(text => typeof item.instructionQuote === "string" && item.instructionQuote.includes(reference) && text.includes(item.instructionQuote)))) {
       expected = "Quote the exact user instruction that names this method.";
     } else if (overlap) {
@@ -75,14 +82,14 @@ export function methodGroundingDiagnostics(
         // Only reopen an already specified format when its sole evidence was claimed by the method.
         if (task) for (const slot of [...slots, ...shared]) {
           const issue = planDiagnosticAt(["taskIntent", "fileRequests", slot], task.deliverables[slot],
-            "Keep the file, purpose and quantity. An explicit encoding needs user evidence outside the method quote. For an open encoding supply kind and format=null.");
+            "Keep the file, purpose and quantity. An explicit encoding needs user evidence outside the method quote. Use format=null when the encoding is open.");
           if (!diagnostics.some(d => d.pointer === issue.pointer)) diagnostics.push(issue);
         }
       }
     }
     if (expected) diagnostics.push({
       ...planDiagnosticAt(["requiredCapabilityReferences", index], entry, expected),
-      ...(named && overlap ? { code: METHOD_ROLE_CONFLICT } : {}), removable: true,
+      ...(overlap ? { code: METHOD_ROLE_CONFLICT } : {}), removable: true,
     });
   }
   return diagnostics;

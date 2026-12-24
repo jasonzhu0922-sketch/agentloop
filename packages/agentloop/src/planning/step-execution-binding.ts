@@ -119,14 +119,14 @@ function normalizeArtifactTargets(targets: readonly ArtifactTarget[]): readonly 
     const id = target.id.trim();
     if (id.length === 0 || seen.has(id)) throw new TypeError("artifact target IDs must be unique non-empty strings");
     seen.add(id);
-    const kind = target.kind.trim();
-    if (kind.length === 0) throw new TypeError("artifact target kind must be non-empty");
+    const kind = target.kind?.trim();
+    if (kind === "") throw new TypeError("artifact target kind must be non-empty");
     const format = target.format?.trim();
     return {
       id,
       ...(target.deliveryTargetId === undefined ? {} : { deliveryTargetId: target.deliveryTargetId }),
       ...(target.purpose === undefined ? {} : { purpose: target.purpose }),
-      kind,
+      ...(kind === undefined ? {} : { kind }),
       ...(format === undefined || format.length === 0 ? {} : { format }),
       terminalRequired: target.terminalRequired,
     };

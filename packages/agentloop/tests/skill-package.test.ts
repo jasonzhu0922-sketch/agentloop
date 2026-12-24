@@ -559,8 +559,8 @@ class InspectPackageModel implements ModelAdapter {
       this.sawPackageEnvelope = (loaded?.content.includes(`Base directory for this Skill: ${this.packageRoot}`) ?? false)
         && (loaded?.content.includes(`package_sha256=\"${this.packageHash}\"`) ?? false)
         && (loaded?.content.includes('read_only="true"') ?? false);
-      this.sawRuntimeExecutionCwd = (loaded?.content.includes("Runtime execution cwd for this Skill: @skills/runtime-package") ?? false)
-        && (loaded?.content.includes("The @skills/runtime-package token is a Runtime command-root alias, not an operating-system path.") ?? false)
+      this.sawRuntimeExecutionCwd = (loaded?.content.includes('Bundled scripts only: set cwd to "@skills/runtime-package"') ?? false)
+        && (loaded?.content.includes("Read-only reference files: use @skills/runtime-package/") ?? false)
         && (loaded?.content.includes("Script-readable Skill root environment variable: AGENTLOOP_SKILL_ROOT_RUNTIME_PACKAGE") ?? false);
       assert.match(request.runtimeContext?.content ?? "", /"cwd":"@skills\/runtime-package"/);
       assert.match(request.runtimeContext?.content ?? "", /"env":"AGENTLOOP_SKILL_ROOT_RUNTIME_PACKAGE"/);

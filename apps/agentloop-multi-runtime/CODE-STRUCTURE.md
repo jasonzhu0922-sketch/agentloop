@@ -6,6 +6,7 @@
 
 | 范围 | 前端源码 | 后端入口 | 主要职责 |
 | --- | --- | --- | --- |
+| 公共首页 | `web/home/index.html`、`web/home/home.js`、`web/home/home.css` | `web/server.mjs` | 产品说明、在线注册/登录入口、已发布 Desktop 安装包下载 |
 | 用户端 | `web/user/index.html`、`web/user/app.js` | `src/router/api/user/user-routes.ts` | 明确选择 Agent、会话、上传、运行控制、SSE、产物预览与下载 |
 | 平台管理 | `web/admin/console.js`、`console-views.js`、`console-ui.js`、`console.css` | `src/router/api/admin/admin-routes.ts`、`src/router/admin/service/platform-admin-service.ts` | 授权、Release 激活/回退、禁用、排空、审计 |
 | 平台用户与管理员账号 | `web/admin/console-users.js`（用户抽屉与表格） | `router/admin/service` → `admin/ports/user-directory.ts` → `admin/infrastructure/account-user-client.ts` → account-service | 账号共用 account-service，按可信管理员名单在 SQL 分页前分开查询/统计；普通用户创建、启停、会话撤销与 Agent 授权独立于管理员权限配置 |
@@ -21,7 +22,7 @@
 
 ## 依赖规则
 
-- `web/user` 与 `web/admin` 可以使用 `web/shared`，不能导入对方的页面或状态。导航链接不构成模块依赖。
+- `web/home` 只使用公共品牌资源和自己的页面脚本；`web/user` 与 `web/admin` 可以使用 `web/shared`，不能导入对方的页面或状态。导航链接不构成模块依赖。
 - `web/shared` 不能依赖用户端、管理端或服务端模块。`web/server` 是 Node 服务代码，不作为静态资源提供。
 - 用户和管理路由接收已认证的 `Principal`；内部路由只接收服务调用上下文。身份和权限必须来自可信认证，不能由请求主体声明。
 - 管理服务依赖平台注册领域，平台注册领域不反向依赖管理 HTTP 或页面。共享账号仍由独立 account-service 提供。
@@ -32,7 +33,7 @@
 
 ## URL 与数据兼容
 
-工作台 `/`、`/app`，登录 `/login`、`/register`，管理 `/platform-admin`（另有 `/admin` 别名）和 `/cloud-*` 地址保留。新页面引用 `/user/`、`/admin/`、`/shared/` 资源。
+公共首页 `/`、`/index.html`，工作台 `/app`，登录 `/login`、`/register`，管理 `/platform-admin`（另有 `/admin` 别名）和 `/cloud-*` 地址保留。公共首页从 `/api/public/desktop-downloads` 读取已发布安装包；工作台页面引用 `/user/`，公共页面只引用 `/home/` 和 `/shared/` 资源。
 
 原 `/client/*`、`/pages/*`、`/styles/*`、`/assets/*` 通过 `web/server/shared/static-files.mjs` 映射到唯一源码，供旧书签和缓存模块使用，不保留两份实现。Node 服务模块和目录外路径不对浏览器开放。
 

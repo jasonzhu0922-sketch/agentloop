@@ -32,7 +32,7 @@ test('persisted replies survive history hydration, switching and reload', { skip
       else if (path.endsWith('/messages')) body = { messages: [] };
       return route.fulfill({ json: body });
     });
-    await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    await page.goto(`http://127.0.0.1:${server.address().port}/app`);
     await page.waitForLoadState('networkidle');
     assert.deepEqual(errors, []);
     assert.ok(await page.locator('[data-session="one"]').count(), (await page.locator('body').innerText()).slice(-1800));
@@ -82,7 +82,7 @@ test('live terminal event fetches and displays final cache coverage', { skip: !e
       else if (path.endsWith('/messages')) body = { messages: [] };
       return route.fulfill({ json: body });
     });
-    await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    await page.goto(`http://127.0.0.1:${server.address().port}/app`);
     await page.waitForLoadState('networkidle');
     await page.waitForFunction(() => document.querySelector('#model-select option[value="model"]') !== null);
     await page.locator('#input').fill('Hello'); await page.locator('#submit').click();
@@ -133,7 +133,7 @@ test('sending from a long conversation shows the new turn above the composer and
       else if (path.endsWith('/messages')) body = { messages: [] };
       return route.fulfill({ json: body });
     });
-    await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    await page.goto(`http://127.0.0.1:${server.address().port}/app`);
     await page.locator('[data-session="long"]').click();
     await page.getByText('Previous reply 11', { exact: true }).waitFor();
     await page.waitForFunction(() => document.querySelector('#model-select').value === 'model');

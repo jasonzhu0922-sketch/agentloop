@@ -162,7 +162,7 @@ export function buildStepRuntimeContextSnapshot(input: {
           ? { id: input.operationProfile.id, name: input.operationProfile.name, description: input.operationProfile.description }
           : input.operationProfile,
         ...(skillExecutionRoots.length > 0 && input.requiresFileOutput
-          ? { skillArtifactWorkflowDiscipline: skillArtifactWorkflowDiscipline(input.workspaceRoot, skillExecutionRoots) }
+          ? { skillArtifactWorkflowDiscipline: skillArtifactWorkflowDiscipline() }
           : {}),
         ...(usesWebTools && input.taskProfile.researchPolicy !== undefined
           ? {
@@ -603,36 +603,12 @@ export function buildStepToolProgressPolicy(input: {
   });
 }
 
-function skillArtifactWorkflowDiscipline(
-  workspaceRoot: string,
-  skillExecutionRoots: readonly SkillExecutionRootGrant[],
-): {
-  readonly schema: "agentloop.skillArtifactWorkflowDiscipline/v1";
-  readonly instruction: string;
-  readonly commandRoots: readonly {
-    readonly cwd: string;
-    readonly name: string;
-    readonly readOnly: true;
-    readonly usage: string;
-  }[];
-  readonly writableWorkspaceRoot: string;
-  readonly rules: readonly string[];
-} {
+function skillArtifactWorkflowDiscipline() {
   return {
     schema: "agentloop.skillArtifactWorkflowDiscipline/v1",
     instruction: "Apply only to the current Skill-bound file/artifact step.",
-    commandRoots: skillExecutionRoots.map((root) => ({
-      cwd: root.cwd,
-      name: root.name,
-      readOnly: true,
-      usage: root.invocationMode === "named-actions"
-        ? "Named-action-only: use current named tools with business inputs. This root is for read-only references, not direct command execution."
-        : "Use this cwd for authorized auxiliary scripts and read-only assets; declared actions use named tools. Do not create outputs relative to this root.",
-    })),
-    writableWorkspaceRoot: workspaceRoot,
     rules: [
       "Named-action-only roots require their named tools; local_script is internal transport. A command admitted for a workspace, visible directory or auxiliary-script root does not authorize direct execution of another package's protected scripts.",
-      "For a root admitting direct scripts, use its provided cwd and relative script path. Pass writable task paths as @workspace/<relative-path>; Runtime resolves this to the current workspace. Never create outputs relative to a read-only package root.",
       "After the required Skill entrypoint and generated brief/readiness file are read, move to authoring or building the artifact. Do not continue listing, searching, or reading Skill references unless a validator, build, render, or acceptance diagnostic identifies a concrete missing field or contract.",
       "Completion still requires the currentPlanStep evidenceContract; Skill instructions, command success, and fileChanges are inputs to that evidence, not terminal completion by themselves.",
     ],

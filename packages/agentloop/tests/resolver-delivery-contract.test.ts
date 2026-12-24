@@ -166,6 +166,10 @@ test("a missing inventory keeps the candidate and exposes the same contract on C
     assert.deepEqual(initial.properties.taskIntent.required, ["fileRequests"]);
     assert.equal(initial.properties.taskIntent.properties.fileRequests.minItems, 0);
     assert.equal(initial.properties.taskIntent.anyOf, undefined);
+    const fileItem = initial.properties.taskIntent.properties.fileRequests.items;
+    assert.deepEqual(fileItem.required, ["purpose", "format"]);
+    assert.equal(fileItem.properties.kind.enum.includes("generic_file"), false);
+    assert.ok(schema.safeParse({ fileRequests: [{ purpose: "交付文件", format: null }] }).success);
     assert.ok(schema.safeParse({ fileRequests: [{ format: "zip", purpose: "项目压缩包" }] }).success);
     assert.ok(!schema.safeParse({ fileRequests: [{ purpose: "报告", kind: "document" }] }).success);
     assert.ok(schema.safeParse({ fileRequests: [{ purpose: "报告", kind: "document", format: null }] }).success);
@@ -216,16 +220,41 @@ test("a repeated missing inventory is a model contract failure and never request
 
 test("524c52e2: no inferred format enters the admitted targets, even if present in model prose", () => {
   const user = "生成某公司 2026 年 10 月份的供应商结算管理报告";
-  for (const item of [{kind:"document", format:"html"}, {kind:"html", format:"html"}, {kind:"html", format:null}]) {
-    const raw = resolveTaskIntent({ fileRequests: [{ ...item, purpose: user, expectedArtifactCount: 1 }] }, "execute", goal).intent!;
-    const intent = groundDeliveryFormats(raw, [user]);
+  for (const item of [{kind:"document", format:"html"}, {kind:"html", format:"html"}, {kind:"html", format:null}, {format:"html"}]) {
+    const intent = resolveTaskIntent({ fileRequests: [{ ...item, purpose: user }] }, "execute", goal, { userTexts: [user] }).intent!;
     assert.deepEqual(parseConversationTaskIntent(intent), intent);
     assert.equal(intent.deliverables[0].recommendedFormat, "html");
     const task = understandTask({objective: user + "，生成 HTML", resolvedTaskIntent: intent});
     assert.equal(task.format, undefined);
     assert.equal(task.artifactTargets![0].format, undefined);
-    assert.equal(task.artifactTargets![0].kind, "document");
+    assert.equal(task.artifactTargets![0].kind, item.kind === "document" ? "document" : undefined);
   }
+});
+
+test("open file instances preserve identity, action and quantity without inheriting a suggested or input type", () => {
+  const purpose = "整理为两个独立文件";
+  for (const format of [null, "pdf", "xlsx", "zip"]) {
+    const proposal = { fileRequests: [{ purpose, format, action: "transform", expectedArtifactCount: 2 }] };
+    const { intent, diagnostics } = resolveTaskIntent(proposal, "execute", purpose, { userTexts: [purpose] });
+    assert.deepEqual(diagnostics, []);
+    assert.deepEqual(parseConversationTaskIntent(JSON.parse(JSON.stringify(intent))), intent);
+    const task = understandTask({ objective: "将 input.docx 转成 PDF", sourceArtifactKind: "document", resolvedTaskIntent: intent });
+    assert.equal(task.intent.wantsArtifact, true);
+    assert.equal(task.deliverable.kind, undefined);
+    assert.equal(task.format, undefined);
+    assert.deepEqual(task.artifactTargets, [1, 2].map(i => ({
+      id: "output-1." + i, deliveryTargetId: "output-1", purpose, action: "transform",
+      surface: "workspace_artifact", terminalRequired: true,
+    })));
+  }
+  const invented = { fileRequests: [{ purpose, format: null, kind: "generic_file" }] };
+  assert.equal(schema.safeParse(invented).success, false);
+  const rejected = resolveTaskIntent(invented, "execute", purpose);
+  assert.equal(rejected.intent, undefined);
+  assert.equal(rejected.diagnostics[0].pointer, "/taskIntent/fileRequests/0/kind");
+  const draft = { revision: 1, basis: "test", candidate: { taskIntent: invented }, diagnostics: rejected.diagnostics };
+  const corrected = applyResolverFieldEdits(draft, { edits: [{ pointer: rejected.diagnostics[0].pointer, remove: true }] });
+  assert.deepEqual(corrected, { taskIntent: { fileRequests: [{ purpose, format: null }] } });
 });
 
 test("explicit encoding, accepted answer and same-target prior requirement stay binding", () => {
@@ -241,9 +270,7 @@ test("explicit encoding, accepted answer and same-target prior requirement stay 
 
 test("resolver schema does not solicit suggested encodings and repairs an unsolicited one by removing only it", () => {
   const taskIntent = { fileRequests: [{ kind: "document", format: "docx", purpose: "报告", recommendedFormat: "html" }] };
-  // Zod 4.6 merges unknown keys back into an object through an anyOf intersection.
-  // Check the emitted closed object and its independent field contract directly.
-  const { anyOf, ...item } = RESOLVER_TASK_INTENT_SCHEMA.properties.fileRequests.items;
+  const item = RESOLVER_TASK_INTENT_SCHEMA.properties.fileRequests.items;
   assert.equal(item.additionalProperties, false);
   assert.equal(Object.hasOwn(item.properties, "recommendedFormat"), false);
   assert.equal(z.fromJSONSchema(item as any).safeParse(taskIntent.fileRequests[0]).success, false);

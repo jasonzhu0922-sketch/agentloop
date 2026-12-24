@@ -20,8 +20,11 @@ import { withInternalInformationPolicy } from "./internal-information-policy.ts"
 import { isInternalEvidenceMarkupCandidate, isRuntimeContextEcho, withoutStructuredRuntimePayloads } from "./internal-runtime-markup.ts";
 import { runtimeEvidenceRecordsFromToolResult } from "./tool-result-evidence.ts";
 import { currentBoundResults, type CurrentDecisionView } from "./current-decision-view.ts";
-import { freezeStepReview, executionStallBoundary, reviewDeliveryText, type StepReviewSnapshot } from "./step-lifecycle.ts";
-import { isDecisionRecordEvent } from "./committed-decision-records.ts";
+import {
+  canRequestConversationCandidate, freezeStepReview, executionStallBoundary,
+  REPEATED_OBSERVATION, reviewDeliveryText, type StepReviewSnapshot,
+} from "./step-lifecycle.ts";
+import { isDecisionRecordEvent, rejectedDraft } from "./committed-decision-records.ts";
 import { decisionContextEvidenceReferences, decisionContextReferenceBindings } from "./decision-context-transport.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { canonicalContextSource } from "./current-canonical-context.ts";
@@ -73,7 +76,7 @@ import {
   type ExecutionFailureGuardState,
   type ExecutionGuardResult,
 } from "./execution-failure-guard.ts";
-import { materialProgressFromToolEvidence, unchangedInvocationReceiptIdentity, unchangedSuccessfulInvocationIdentity } from "./execution-progress.ts";
+import { failureRepairProgress, materialProgressFromToolEvidence, unchangedInvocationReceiptIdentity, unchangedSuccessfulInvocationIdentity } from "./execution-progress.ts";
 import { parseRuntimeObservation, successfulObservation, observationBasis, unknownObservation, observationRequestKey, observationProgressIdentity, observationHash, type ObservationRequest } from "./observation-identity.ts";
 import {
   DefaultStepExecutionStrategy,
@@ -613,7 +616,10 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     const context = options.currentDecisionContext?.();
     const inputs = workspaceInputs(toolEvidence, options.grant, name => options.tools.getTool(name),
       currentBoundResults(options.runId, context, options.runtimeContext?.resultBindings ?? []));
-    return options.tools.materialize(options.grant, { ...extra, workspaceInputs: inputs, currentWorkScope(tools) {
+    const previous = toolEvidence.at(-1);
+    const draft = previous?.failurePhase === "prepare"
+      ? rejectedDraft(committedDecisionEvents.slice(options.initialWorkProductEvents?.length ?? 0), previous) : undefined;
+    return options.tools.materialize(options.grant, { ...extra, workspaceInputs: inputs, rejectedDraft: draft, currentWorkScope(tools) {
       if (!context?.step) {
         currentToolScopeTelemetry = { coverage: "unknown_current_work", authorizedToolCount: tools.length };
         return;
@@ -917,7 +923,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     });
   }
 
-  let convergenceRequested = false;
+  let convergenceRequested = options.initialWorkProductEvents?.some(event =>
+    event.type === "loop.convergence_requested" && event.data.reason === REPEATED_OBSERVATION) ?? false;
   let previousPrepareRejectionSignature: string | undefined;
   const automaticPrepareRejections = new Map<string, number>();
   let consecutivePrepareRejectionSteps = 0;
@@ -1421,7 +1428,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       ...(outcome.resultRef === undefined ? {} : { resultRef: outcome.resultRef.resultId }),
       recoverableRead: outcome.recoverableReadError,
       userCancelled: false,
-      materialProgress: materialProgressFromToolEvidence(provisionalEvidence, toolEvidence),
+      materialProgress: failureRepairProgress(provisionalEvidence, toolEvidence, options.grant.artifactTargetIds),
     }));
     await emitExecutionGuardObservation(emit, step, outcome, guardResult);
     const evidence = toolEvidenceFromOutcome(outcome, options.progressPolicy, options.tools.operationNameOf(outcome.call.name), guardResult);
@@ -1643,6 +1650,14 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         requestedConvergenceReason !== undefined
         || (step === hardLimit && finalConvergenceAllowed)
       );
+    // A repeated receipt only ends acquisition. Recheck the current evidence
+    // after the checkpoint before asking Execution to author the missing text.
+    const textCandidateOnly = requestedConvergenceReason === REPEATED_OBSERVATION;
+    if (textCandidateOnly && (!convergenceOnly || !canRequestConversationCandidate(currentDecisionView, options.deliveryTargets ?? []))) {
+      const completion = await reviewStalledWork(step - 1, REPEATED_OBSERVATION);
+      if (completion !== undefined) return completion;
+      continue;
+    }
     // Materialize before selecting the completion boundary so the same grant
     // snapshot owns both model visibility and call preparation.
     if (outputBudgetState.consecutiveTruncations >= 3) { stalled = true; break; }
@@ -1652,6 +1667,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     const contentBudget = toolContentBudget(turnMaxOutputTokens, outputBudgetState, options.contentBudgetPolicy);
     let materializedSkillKey = JSON.stringify(skillActivations());
     const materializeForStep = () => materializeCurrentTools({
+      ...(textCandidateOnly ? { visibleToolNames: new Set<string>() } : {}),
       decisionLedger: options.runtimeContext?.decisionLedger,
       contentBudget,
       skillActivations: skillActivations(),
@@ -1663,11 +1679,13 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       : [];
     if (convergenceOnly) {
       convergenceRequested = true;
-      const directive = pendingCandidateRepairDirective
-        ?? pendingStructuredObservationSynthesisDirective
-        ?? (completionPreparationDefinitions.length === 0
-          ? convergencePrompt
-          : completionPreparationPrompt(convergencePrompt, completionPreparationDefinitions.map((tool) => tool.name)));
+      const directive = textCandidateOnly
+        ? "Submit the requested conversation answer now as assistant text, preserving the requested detail and format. Use the exact available Results. State any unsupported or incomplete part explicitly. Repeated receipts add no independent evidence."
+        : pendingCandidateRepairDirective
+          ?? pendingStructuredObservationSynthesisDirective
+          ?? (completionPreparationDefinitions.length === 0
+            ? convergencePrompt
+            : completionPreparationPrompt(convergencePrompt, completionPreparationDefinitions.map((tool) => tool.name)));
       pendingCandidateRepairDirective = undefined;
       pendingStructuredObservationSynthesisDirective = undefined;
       contextAssembler.setRuntimeDirective(directive);
@@ -1785,8 +1803,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     const currentReviewBasis = candidateObservationBasis(toolEvidence, workProductFacts?.semantics.deliveryTargets);
     const canRequestFollowup = reviewed !== undefined ? reviewed.attempt === 1 && reviewed.basis !== currentReviewBasis
       : !followupSubmitted && options.priorReviewAdviceBases?.some(basis => basis !== currentReviewBasis) === true;
-    const candidateControlOffered = options.stepCandidateControl === true || candidateArtifactSelectionsEnabled
-      || !!reviewed || !!firstCandidate || canRequestFollowup;
+    const candidateControlOffered = !textCandidateOnly && (options.stepCandidateControl === true || candidateArtifactSelectionsEnabled
+      || !!reviewed || !!firstCandidate || canRequestFollowup);
     const canKeep = reviewed !== undefined && reviewed.toolCount === toolEvidence.length;
     const filter = !firstCandidate ? options.modelToolFilter : undefined;
     let modelTools = grantedMaterialized;
@@ -1814,6 +1832,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     };
     updateContext();
     const withCandidateControl = (original: typeof contextTransport.definitions) => {
+      if (textCandidateOnly) return [];
       const definitions = transitionControl ? [...original, transitionTool(transitionControl, toolEvidence)] : [...original];
       if (canKeep) definitions.push({ name: "keep_reviewed_candidate",
         description: "Finalize the unchanged reviewed answer and selections after checking the advice. Use alone.",
@@ -2019,7 +2038,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         stepExecutionDecision,
       );
       const projectedStepFrame = projectLoopStepFrameForPrompt(stepExecutionDecision,
-        candidateControlOffered ? candidateArtifactSelectionsEnabled ? "deliveries" : "control" : "text");
+        textCandidateOnly ? undefined : candidateControlOffered ? candidateArtifactSelectionsEnabled ? "deliveries" : "control" : "text");
       const presentsCurrentGaps = projectedStepFrame.currentDecisionView !== undefined
         && JSON.stringify(projectedStepFrame.currentDecisionView.currentGap?.assessmentGaps) === JSON.stringify(currentDecisionView.currentGap.assessmentGaps);
       contextAssembler.setRuntimeStepFrame(JSON.stringify(projectedStepFrame),
@@ -2331,7 +2350,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         // execution and completion preparation. Do not discard a valid read
         // and spend another model turn requesting it again.
         // Control/effect exclusivity must be checked on the complete batch.
-        allowEarlyDispatch: !options.workTransition && !candidateControlOffered && !modelStepToolNames.has("resolve_temporal_scope"),
+        allowEarlyDispatch: !textCandidateOnly && !options.workTransition && !candidateControlOffered && !modelStepToolNames.has("resolve_temporal_scope"),
         beforeExecute: guardBeforeExecute,
       }, earlyOutcomes);
       } catch (error) {
@@ -2343,6 +2362,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         continue;
       }
       await options.checkpoint?.();
+      if (textCandidateOnly) break;
       if (
         response.toolCalls.length === 0
         && response.finishReason === "stop"
@@ -2389,6 +2409,12 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       break;
     }
     if (response === undefined) throw new AppError("MODEL_ERROR", "Model did not produce a response", 502);
+    if (textCandidateOnly && (response.toolCalls.length || response.finishReason !== "stop" || !response.content.trim())) {
+      // Do not admit even control calls or turn an empty answer into another acquisition loop.
+      const completion = await reviewStalledWork(step, REPEATED_OBSERVATION);
+      if (completion !== undefined) return completion;
+      continue;
+    }
     assertToolCallBatch(response.toolCalls);
     // The first empty stop response is retried immediately above. A second
     // one is still not an answer: force a compacted-context repair turn (when
@@ -3241,7 +3267,16 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       const originals = latestToolEvidence.map(item => earlierEvidence.find(prior => identityOf(prior) === identityOf(item))!)
         .map(item => ({ toolCallId: item.toolCallId, resultRef: item.resultRef }));
       if (observationSynthesisBasis === basis) {
-        const completion = await reviewStalledWork(step, "unchanged_observation_after_synthesis_request");
+        // File review has a delivery snapshot. Conversation review needs an
+        // actual candidate from Execution; a tool receipt cannot stand in for it.
+        if (!convergenceRequested && !humanLoopRepairPending && !reviewed && !rejectedCandidateAssessments
+          && !pendingCandidateRepairDirective && options.evaluateCandidate && decisionContext?.step
+          && canRequestConversationCandidate(currentDecisionView, options.deliveryTargets ?? [])) {
+          requestedConvergenceReason = REPEATED_OBSERVATION;
+          await grantFinalConvergenceGrace();
+          continue;
+        }
+        const completion = await reviewStalledWork(step, REPEATED_OBSERVATION);
         if (completion !== undefined) return completion;
         continue;
       }
@@ -4224,7 +4259,8 @@ function summarizeToolEvidenceForDirective(item: AgentLoopToolEvidence): string 
   return [
     item.isError || commandFailed ? "failed" : "succeeded",
     `toolCallId=${item.toolCallId}`,
-    `tool=${item.toolName}`,
+    `tool=${item.invokedToolName ?? item.toolName}`,
+    ...(item.invokedToolName && item.resultRef ? [`resultId=${item.resultRef.resultId}`] : []),
     details.join(" "),
   ].join(" ");
 }

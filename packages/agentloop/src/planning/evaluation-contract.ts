@@ -56,7 +56,7 @@ export function compileGoalEvaluationContract(input: {
       const capable = input.capabilities.filter(capability => capability.readiness === "ready"
         && profile !== undefined && (capability.profiles.includes("generic_file")
           && checks.every(check => ["artifact_path", "artifact_non_empty", "artifact_integrity", "artifact_readable"].includes(check))
-          || (target !== undefined && semanticArtifactFamily(target.format ?? target.kind) !== undefined
+          || (target !== undefined && target.kind !== undefined && semanticArtifactFamily(target.format ?? target.kind) !== undefined
           ? capability.profiles.some(candidate => artifactMatchesExpectedTarget({
             path: `artifact.${candidate === "word" ? "docx" : candidate === "markdown" ? "md" : candidate}`, artifactKind: candidate,
           }, target.kind, target.format)) : capability.profiles.includes(profile))));

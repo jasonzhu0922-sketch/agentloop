@@ -1,5 +1,5 @@
 import { ORIGINAL_INPUT_SCHEMA_TITLE } from "./resolver-control.ts";
-import { METHOD_CONFIRMATION_SCHEMA, METHOD_ROLE_CONFLICT } from "./method-references.ts";
+import { isMethodDiagnostic, METHOD_CONFIRMATION_SCHEMA, METHOD_ROLE_CONFLICT, UNGROUNDED_METHOD } from "./method-references.ts";
 import { fieldEditsSchema as edits, applyPlanFieldEdits, type PlanDiagnostic } from "../planning/plan-diagnostics.ts";
 
 export function isHistoryDiagnostic(diagnostic: { code: string }) {
@@ -52,6 +52,10 @@ function correctionValue(schema: unknown, checkpoint: ResolverCheckpoint, pointe
     properties: { ...field.properties, action: { type: "string", enum: [action] } } };
 }
 
+function removalOnly(code: string) {
+  return code === UNGROUNDED_METHOD || code === "UNKNOWN_OUTPUT_FIELD" || code === "UNAVAILABLE_GOAL_SELECTOR";
+}
+
 export function resolverCorrectionTool(checkpoint: ResolverCheckpoint, replacementSchema?: unknown) {
   if (requiresLocalEdit(checkpoint)) {
     const schema = correctionSchema;
@@ -60,7 +64,7 @@ export function resolverCorrectionTool(checkpoint: ResolverCheckpoint, replaceme
       const properties = { pointer: { type: "string", enum: [pointer] },
         value: code === METHOD_ROLE_CONFLICT ? METHOD_CONFIRMATION_SCHEMA
           : correctionValue(replacementSchema, checkpoint, pointer, code) };
-      if (code === "UNKNOWN_OUTPUT_FIELD" || code === "UNAVAILABLE_GOAL_SELECTOR") return {
+      if (removalOnly(code)) return {
         ...items, required: ["pointer", "remove"],
         properties: { pointer: properties.pointer, remove: { type: "boolean", enum: [true] } },
       };
@@ -93,7 +97,7 @@ export function resolverCorrectionTool(checkpoint: ResolverCheckpoint, replaceme
 
 function requiresLocalEdit(checkpoint: ResolverCheckpoint) {
   return checkpoint.diagnostics.some(d => isHistoryDiagnostic(d) || d.pointer === "/inputs" || d.pointer.startsWith("/inputs/")
-    || d.code === METHOD_ROLE_CONFLICT
+    || isMethodDiagnostic(d)
     || d.pointer === "/catalogNeeds" || d.pointer.startsWith("/catalogNeeds/")
     || d.pointer === "/memoryAction" || d.pointer === "/memoryIntents"
     || d.pointer === "/taskIntent" || d.pointer.startsWith("/taskIntent/"))
@@ -123,8 +127,11 @@ export function applyResolverFieldEdits(checkpoint: ResolverCheckpoint, value: u
     }
     if (diagnostic?.code === "DISPUTED_GOAL" && edit.remove === true &&
         ["/relation", "/taskIntent", "/effectiveGoal"].includes(diagnostic.pointer)) throw new Error("Supply the corrected decision.");
-    if (diagnostic?.code === "UNAVAILABLE_GOAL_SELECTOR" && edit.remove !== true) throw new Error("Remove the unavailable goal selector.");
-    if (diagnostic?.code === "UNKNOWN_OUTPUT_FIELD" && edit.remove !== true) throw new Error("Remove the undeclared output field.");
+    if (diagnostic && removalOnly(diagnostic.code) && edit.remove !== true) throw new Error(diagnostic.expected);
+    // The shared editor can replace a fully diagnosed array. A rejected
+    // name must never be swapped through its parent collection either.
+    if (edit?.pointer === "/requiredCapabilityReferences" && checkpoint.diagnostics.some(d => d.code === UNGROUNDED_METHOD))
+      throw new Error("Remove only the diagnosed method entries by their individual pointers.");
     if (diagnostic?.pointer === "/inputs" && edit.remove === true) throw new Error("Supply the corrected inputs array.");
     if (diagnostic?.pointer.endsWith("/format") && edit.remove === true) throw new Error("Select the requested encoding or use null when open.");
   }

@@ -106,7 +106,7 @@ export interface RuntimeTool<TInput = unknown> extends Pick<ModelToolDefinition,
     readonly reads: readonly Pick<ModelToolCall, "name" | "arguments">[];
   } | undefined>;
   /** Project the model schema and argument binder together for this request. */
-  bindInputs?(inputs: readonly WorkspaceInput[], grant: CapabilityGrant): Pick<RuntimeTool<TInput>, "inputSchema" | "parse"> | undefined;
+  bindInputs?(inputs: readonly WorkspaceInput[], grant: CapabilityGrant, rejectedDraft?: ModelToolCall): Pick<RuntimeTool<TInput>, "inputSchema" | "parse"> | undefined;
   /** Host-owned scope, never a grant. Base operations need no method selection. */
   readonly scopeRole?: "base" | "context" | "input" | "delivery" | "orchestration";
   /** Can construct a new artifact from supplied content without an existing file. */
@@ -248,7 +248,7 @@ export class ToolRegistry {
 
   materialize(
     grant: CapabilityGrant,
-    options: { readonly workspaceInputs?: readonly WorkspaceInput[]; readonly decisionLedger?: readonly RuntimeDecisionCommit[]; readonly contentBudget?: ToolContentBudget; readonly skillActivations?: readonly SkillActivation[];
+    options: { readonly rejectedDraft?: ModelToolCall; readonly workspaceInputs?: readonly WorkspaceInput[]; readonly decisionLedger?: readonly RuntimeDecisionCommit[]; readonly contentBudget?: ToolContentBudget; readonly skillActivations?: readonly SkillActivation[];
       readonly currentSkillActivations?: () => readonly SkillActivation[]; readonly visibleToolNames?: ReadonlySet<string>;
       readonly currentWorkScope?: (bound: readonly RuntimeTool<unknown>[]) => ReadonlySet<string> | undefined } = {},
   ): MaterializedTools {
@@ -264,7 +264,10 @@ export class ToolRegistry {
     const missingInputs = new Set<string>();
     const boundTools = authorized.flatMap(tool => {
       if (grant.directToolNames?.has(tool.name) === false) return [];
-      const bound = tool.bindInputs?.((options.workspaceInputs ?? []).filter(input => inputStillGranted(input, grant)), grant);
+      const draft = options.rejectedDraft;
+      const bound = tool.bindInputs?.((options.workspaceInputs ?? []).filter(input => inputStillGranted(input, grant)), grant,
+        tool.builtin && tool.name === "computer_write_file" && draft && grant.allowedToolNames.has(draft.name)
+          && grant.directToolNames?.has(draft.name) !== false ? draft : undefined);
       if (tool.bindInputs && !bound) missingInputs.add(tool.name);
       if (options.visibleToolNames?.has(tool.name) === false) return [];
       if (!tool.bindInputs) return [tool];

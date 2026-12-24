@@ -196,7 +196,7 @@ function policyScopedToCommittedArtifact(
   const artifact = artifactRefFromEvidence(evidence);
   const targets = policy.artifactTargets;
   if (artifact === undefined || targets === undefined || targets.length < 2) return policy;
-  const target = targets.find((candidate) => artifactMatchesTarget(artifact, candidate, policy));
+  const target = targets.find((candidate) => artifactMatchesTarget(artifact, candidate));
   return target === undefined ? policy : { ...policy, artifactTargets: [target] };
 }
 
@@ -707,7 +707,7 @@ function collectMatchingArtifactAcceptanceKinds(
           ?? stringField(artifactRecord, "artifactKind")
           ?? stringField(artifactRecord, "kind"),
       };
-      if (!targets.some((target) => artifactMatchesTarget(artifact, target, policy))) continue;
+      if (!targets.some((target) => artifactMatchesTarget(artifact, target))) continue;
       const current = latestArtifactsByPath.get(path);
       if (current === undefined) continue;
       const receiptSha256 = stringField(record, "sha256") ?? stringField(artifactRecord, "sha256");
@@ -734,7 +734,6 @@ function collectMatchingArtifactAcceptanceKinds(
     const covers = (status: "satisfied" | "caveated") => hasDistinctAcceptanceCoverage(
       targets,
       observations.filter((item) => item[status].has(kind)),
-      policy,
     );
     const satisfied = covers("satisfied");
     const caveated = covers("caveated");
@@ -748,14 +747,13 @@ function collectMatchingArtifactAcceptanceKinds(
 function hasDistinctAcceptanceCoverage(
   targets: readonly Pick<ArtifactTarget, "kind" | "format">[],
   observations: readonly { readonly artifact: RuntimeStepArtifactRef }[],
-  policy: Pick<RuntimeToolProgressPolicy, "expectedArtifactKind" | "expectedArtifactFormat">,
 ): boolean {
   const assigned = new Set<string>();
   const assign = (targetIndex: number): boolean => {
     if (targetIndex === targets.length) return true;
     for (const observation of observations) {
       const path = observation.artifact.path;
-      if (assigned.has(path) || !artifactMatchesTarget(observation.artifact, targets[targetIndex], policy)) continue;
+      if (assigned.has(path) || !artifactMatchesTarget(observation.artifact, targets[targetIndex])) continue;
       assigned.add(path);
       if (assign(targetIndex + 1)) return true;
       assigned.delete(path);
@@ -883,7 +881,7 @@ function classifyWorkProduct(
     || hasDistinctArtifactCoverage(
       policy.artifactTargets,
       acceptanceEligibleArtifacts.filter((artifact) => (artifact.bytes ?? 0) > 0),
-      (artifact, target) => artifactMatchesTarget(artifact, target, policy),
+      artifactMatchesTarget,
     );
   const deliverableArtifacts = prerequisiteArtifactOrderSatisfied && targetCoverageSatisfied
     ? acceptanceEligibleArtifacts
@@ -996,7 +994,7 @@ function isAcceptanceDeliverableArtifact(
   // to deliver. Check the Step-owned target before either shortcut can make
   // an intermediate format eligible for automatic acceptance.
   if (policy.expectedArtifactKind !== undefined || policy.expectedArtifactFormat !== undefined || policy.artifactTargets !== undefined) {
-    if (!artifactTargetsForPolicy(policy).some((target) => artifactMatchesTarget(artifact, target, policy))) return false;
+    if (!artifactTargetsForPolicy(policy).some((target) => artifactMatchesTarget(artifact, target))) return false;
     // Once the Step explicitly owns the requested artifact kind, a matching
     // source file is no longer merely a build input.  In particular, code
     // delivery must make a matching .py/.js/etc. eligible for Runtime-owned
@@ -1014,19 +1012,14 @@ function isAcceptanceDeliverableArtifact(
 function artifactTargetsForPolicy(policy: Pick<RuntimeToolProgressPolicy, "artifactTargets" | "expectedArtifactKind" | "expectedArtifactFormat">): readonly Pick<ArtifactTarget, "kind" | "format">[] {
   if (policy.artifactTargets !== undefined && policy.artifactTargets.length > 0) return policy.artifactTargets;
   if (policy.expectedArtifactKind === undefined && policy.expectedArtifactFormat === undefined) return [];
-  return [{ kind: policy.expectedArtifactKind ?? "generic_file", ...(policy.expectedArtifactFormat === undefined ? {} : { format: policy.expectedArtifactFormat }) }];
+  return [{ kind: policy.expectedArtifactKind, ...(policy.expectedArtifactFormat === undefined ? {} : { format: policy.expectedArtifactFormat }) }];
 }
 
 function artifactMatchesTarget(
   artifact: Pick<RuntimeStepArtifactRef, "path" | "artifactKind">,
-  target: Pick<ArtifactTarget, "kind" | "format"> | undefined,
-  policy: Pick<RuntimeToolProgressPolicy, "expectedArtifactKind" | "expectedArtifactFormat">,
+  target: Pick<ArtifactTarget, "kind" | "format">,
 ): boolean {
-  return artifactMatchesExpectedTarget(
-    artifact,
-    target?.kind ?? policy.expectedArtifactKind,
-    target?.format ?? policy.expectedArtifactFormat,
-  );
+  return artifactMatchesExpectedTarget(artifact, target.kind, target.format);
 }
 
 function formatEvidenceCompletionDelivery(input: {

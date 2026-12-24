@@ -294,7 +294,7 @@ export class DefaultLoopStepPolicy implements LoopStepPolicy {
         succeededOperationCount: operationStatuses.filter((status) => status === "succeeded").length,
         failedOperationCount: operationStatuses.filter((status) => status === "failed").length,
         unknownOperationCount: operationStatuses.filter((status) => status === "unknown").length,
-        recentToolNames: [...new Set(input.priorToolEvidence.slice(-6).map((item) => item.toolName))],
+        recentToolNames: [...new Set(input.priorToolEvidence.slice(-6).map((item) => item.invokedToolName ?? item.toolName))],
       },
       ...(input.currentDecisionView === undefined
         ? {
@@ -307,7 +307,7 @@ export class DefaultLoopStepPolicy implements LoopStepPolicy {
       currentStage: {
         phase: "execution",
         objective: "Address the current work using the available evidence and methods.",
-        toolUsePolicy: input.convergenceOnly
+        toolUsePolicy: input.convergenceOnly && input.toolCatalog.mode !== "none"
           ? "Prefer a completion candidate from existing evidence. Use available tools only for missing evidence and consume their results before completing."
           : input.currentDecisionView !== undefined
             ? input.currentDecisionView.instruction

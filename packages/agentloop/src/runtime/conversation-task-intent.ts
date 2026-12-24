@@ -70,7 +70,7 @@ export function groundDeliveryFormats(intent: ConversationTaskIntent, userTexts:
   proposal?: unknown, acceptedOffers: readonly string[] = []): ConversationTaskIntent {
   return { ...intent, deliverables: intent.deliverables.map((item, index) => {
     if (item.surface === "conversation") return item;
-    const { format, recommendedFormat, ...base } = item;
+    const { format, recommendedFormat, kind, ...base } = item;
     const proposed = format ?? recommendedFormat ?? (item.kind === "html" ? "html" : undefined);
     if (!proposed) return item;
     const family = canonicalArtifactFormatFamily(proposed);
@@ -82,7 +82,9 @@ export function groundDeliveryFormats(intent: ConversationTaskIntent, userTexts:
     const required = mentionsDeliveryEncoding(clause, family) || mentionsDeliveryEncoding(accepted, family)
       || (inherited?.format && canonicalArtifactFormatFamily(inherited.format) === family);
     if (required && !recommendedFormat) return item;
-    return { ...base, kind: item.kind === "html" ? "document" : item.kind, recommendedFormat: proposed };
+    // A recommendation cannot establish its derived family either.
+    const requestedKind = isRecord(proposal) ? proposal.fileRequests?.[index]?.kind : kind;
+    return { ...base, ...(requestedKind === kind && kind !== undefined && kind !== "html" ? { kind } : {}), recommendedFormat: proposed };
   }) };
 }
 
@@ -234,10 +236,10 @@ export function resolveTaskIntent(value: unknown, mode: unknown, effectiveGoal: 
       continue;
     }
     rejectUnknownFields(item, resolverFileFields, ["taskIntent", "fileRequests", index]);
-    if (item.format === undefined || item.format === null && item.kind === undefined) invalid(path, item,
-      "Preserve this file and specify its requested encoding in format. For an open encoding provide format=null and kind.", "MISSING_OUTPUT_FIELD");
-    if (item.kind === "none") invalid(path + ".kind", item.kind, "Choose a physical file family. Only requested files belong in fileRequests.", "OUTPUT_CONFLICT");
-    if (item.action === "none") invalid(path + ".action", item.action, "Choose a file action or omit it for a new file.", "OUTPUT_CONFLICT");
+    if (item.format === undefined) invalid(path, item,
+      "Preserve this file. Specify the requested encoding or use format=null when open.", "MISSING_OUTPUT_FIELD");
+    if (item.kind !== undefined && !member(resolverFileFields.kind.enum, item.kind)) invalid(path + ".kind", item.kind,
+      "Omit kind unless the user specified a file family. Runtime derives the family of a concrete format.", "INVALID_OUTPUT_TYPE");
   }
   // Work classification never removes a declared delivery obligation.
   if (filesDeclared && mode === "reply") {
@@ -336,6 +338,7 @@ export function parseConversationTaskIntent(
     if (typeof purpose !== "string" || !purpose.trim() || purpose.length > fields.purpose.maxLength)
       fail(path+".purpose", purpose, path+".purpose must be a non-empty string no longer than "+fields.purpose.maxLength+" characters.", "INVALID_OUTPUT_TYPE");
     for (const key of ["action", "kind", "surface"] as const) {
+      if (key === "kind" && kind === undefined && surface === "workspace_artifact" && format === undefined) continue;
       const choices = fields[key].enum;
       if (!member(choices, item[key])) fail(path+"."+key, item[key], path+"."+key+" must be one of "+choices.join(", "), "INVALID_OUTPUT_TYPE");
     }
@@ -357,12 +360,12 @@ export function parseConversationTaskIntent(
       fail(path+".kind", kind, message, "OUTPUT_CONFLICT");
       continue;
     }
-    if (member(fields.kind.enum, kind) && member(fields.action.enum, action) && member(fields.surface.enum, surface)
+    if (member(fields.action.enum, action) && member(fields.surface.enum, surface)
       && (kind === "none" ? action !== "none" || surface !== "conversation" : action === "none" || surface !== "workspace_artifact")) {
-      fail(path, item, path+" has conflicting kind, action, format or delivery surface. Inline outputs use kind=none without a format. A file requires a physical family and a file action.", "OUTPUT_CONFLICT");
+      fail(path, item, path+" has conflicting kind, action, format or delivery surface. Inline outputs use kind=none without a format. A file uses a file action and may omit kind and format when neither was specified.", "OUTPUT_CONFLICT");
       continue;
     }
-    if (typeof format === "string" && member(fields.kind.enum, kind) && !artifactFormatMatchesKind(format, output.kind)) {
+    if (typeof format === "string" && member(fields.kind.enum, kind) && !artifactFormatMatchesKind(format, kind)) {
       const message = path+".format="+JSON.stringify(format)+" cannot be satisfied by a physical "+kind+" artifact. Preserve the requested encoding and correct the incompatible family or format.";
       fail(path+".kind", kind, message, "OUTPUT_CONFLICT");
       fail(path+".format", format, message, "OUTPUT_CONFLICT");
@@ -383,7 +386,8 @@ export function parseConversationTaskIntent(
     }
     deliverables.push({ targetId: output.targetId, purpose: output.purpose.trim(), expectedArtifactCount: output.expectedArtifactCount,
       ...(output.recommendedFormat ? { recommendedFormat: output.recommendedFormat.trim() } : {}),
-      action: output.action, kind: output.kind, ...(output.format === undefined ? {} : { format: output.format.trim() }), surface: output.surface });
+      action: output.action, ...(output.kind === undefined ? {} : { kind: output.kind }),
+      ...(output.format === undefined ? {} : { format: output.format.trim() }), surface: output.surface });
   }
   if (count > inventory.maxItems) {
     for (const [i,item] of list.entries()) if (item?.surface === "workspace_artifact" && item.expectedArtifactCount > 1)

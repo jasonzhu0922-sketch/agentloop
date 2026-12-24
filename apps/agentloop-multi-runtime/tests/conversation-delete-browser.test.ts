@@ -29,7 +29,7 @@ test("history delete button removes a terminal conversation through real Router 
  const browser=await chromium.launch({executablePath:chrome,headless:true});t.after(()=>browser.close());
  const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors:string[]=[],deletions:number[]=[];page.on("pageerror",e=>errors.push(e.message));page.on("response",r=>{if(r.request().method()==="DELETE")deletions.push(r.status());});
  await page.addInitScript(token=>sessionStorage.setItem("agentloop.multi-runtime.auth-token.v1",token),user.token);
- await page.goto(`http://127.0.0.1:${(web.address() as any).port}/`);
+ await page.goto(`http://127.0.0.1:${(web.address() as any).port}/app`);
  const finished=page.locator('[data-delete-session="finished"]');await finished.waitFor({state:"attached"});
  await page.locator('.session-wrap').filter({has:finished}).hover();await finished.click();
  await page.waitForFunction(()=>!document.querySelector('[data-delete-session="finished"]'));

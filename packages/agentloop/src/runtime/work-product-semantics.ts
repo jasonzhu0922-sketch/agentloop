@@ -63,7 +63,7 @@ export interface WorkProductDeliveryTarget {
   readonly targetId: string;
   readonly deliveryTargetId?: string;
   readonly purpose: string;
-  readonly kind: string;
+  readonly kind?: string;
   readonly format?: string;
 }
 

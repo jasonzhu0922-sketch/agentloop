@@ -1,7 +1,13 @@
+import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
+import { OpenAICompatibleModel, ResponsesModel } from "../src/runtime/models.ts";
+import type { ModelInvocation } from "../src/runtime/contracts.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DefaultStepExecutionStrategy } from '../src/runtime/step-execution-strategy.ts';
+import { canRequestConversationCandidate } from "../src/runtime/step-lifecycle.ts";
+import { deriveCurrentDecisionView } from "../src/runtime/current-decision-view.ts";
+import { deriveRuntimeStepEvidenceState } from "../src/runtime/tool-progress-policy.ts";
 import { runAgentLoop } from '../src/runtime/agent-loop.ts';
 import { createCapabilityGrant } from '../src/runtime/capability-grant.ts';
 import { ToolRegistry } from '../src/tools/tool-registry.ts';
@@ -98,6 +104,130 @@ test('aa952fb7: identical successful command receipts enter synthesis then share
   assert.equal(events.some(event => event.type === 'loop.provisional_output_observed'), false);
   assert.ok(events.some(event => event.type === 'runtime.review_snapshot.created'));
 });
+
+test("a repeated invocation cannot waive an unread Result, required receipt, or another delivery target", () => {
+  const base = { runId: "repeat" };
+  const view = deriveCurrentDecisionView(base);
+  const text = { targetId: "answer", purpose: "report", surface: "conversation", kind: "text",
+    status: "open", expectedCount: 1, terminalRequired: true, ownerStepIds: [view.identity.stepId] } as const;
+  assert.ok(canRequestConversationCandidate(view, [text]));
+  assert.ok(!canRequestConversationCandidate(view, [{ ...text, ownerStepIds: ["other"] }]));
+  assert.ok(!canRequestConversationCandidate(view, [text, { ...text, targetId: "file", surface: "workspace_artifact" }]));
+  const unread = deriveCurrentDecisionView({ ...base, resultBindings: [{ schema: "agentloop.resultBinding/v1", relation: "dependency",
+    result: { schema: "agentloop.resultRef/v1", resultId: "rr_11111111-1111-4111-8111-111111111111" } }] });
+  assert.ok(!canRequestConversationCandidate(unread, [text]));
+  const evidence = deriveRuntimeStepEvidenceState({ policy: { schema: "agentloop.runtimeToolProgressPolicy/v1",
+    targetIds: ["answer"], requiredEvidenceKinds: ["source_summary"], workflowEvidenceActions: [], evidenceProducingToolNames: ["query"] }, evidence: [] });
+  assert.ok(!canRequestConversationCandidate(deriveCurrentDecisionView({ ...base, evidence }), [text]));
+});
+
+for (const outcome of ["answer", "unexpected_call", "unexpected_control", "empty", "file"] as const)
+test("ce4a2071: repeated receipts can request one conversation candidate without dispatching more tools: " + outcome, async () => {
+  const workspaceRoot = await mkdtemp(join(tmpdir(), "conversation-synthesis-"));
+  const database = new AppDatabase(":memory:");
+  const requests: ModelInvocation[] = [];
+  const calls: string[] = [];
+  const answer = "The exact total is 42.";
+  const input = outcome === "file" ? "Report the total in a Markdown file" : "Report the total";
+  const service = new RunService({
+    database, workspaceRoot, skills: new SkillService(database), assessmentMode: "auto_approve", stepCandidateControl: true, promptLayout: "history-prefix-v2",
+    decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
+    tools: ["query", "save_copy"].map(name => ({
+      name, capabilities: [{ id: "test." + name, category: "report" }], effect: name === "query" ? "read" as const : "write" as const,
+      description: name, inputSchema: { type: "object" }, executionMode: "exclusive" as const, replaySafe: false,
+      parse: (value: unknown) => value, execute: async () => {
+        calls.push(name);
+        return name === "query" ? commandReceipt() : { saved: true };
+      },
+    })),
+    modelFactory: () => ({ limits, async complete(request) {
+      const name = request.tools[0]?.name;
+      if (name === "resolve_conversation_turn" || name === "select_methods") {
+        const args = name === "resolve_conversation_turn"
+          ? { mode: "execute", effectiveGoal: input, taskIntent: { operation: "lookup", fileRequests: outcome === "file"
+            ? [{ targetId: "report", purpose: input, requestQuote: input, format: "md" }] : [] } }
+          : { capabilityIds: ["test.query", "test.save_copy"] };
+        return { content: "", finishReason: "tool_calls", toolCalls: [{ name, id: name, arguments: args }] };
+      }
+      if (request.phase !== "execution") return { content: "No answer.", finishReason: "stop", toolCalls: [] };
+      const turn = requests.push(request);
+      if (turn === 5 && outcome === "unexpected_control") return { content: "", finishReason: "tool_calls",
+        toolCalls: [{ id: "unauthorized", name: "submit_step_candidate", arguments: { output: answer } }] };
+      if (turn <= 4 || outcome === "unexpected_call") return { content: "", finishReason: "tool_calls",
+        toolCalls: [{ ...call("operation-" + turn), name: turn === 3 ? "save_copy" : "query" }] };
+      return { content: outcome === "empty" ? "" : answer, finishReason: "stop", toolCalls: [] };
+    } }),
+  });
+  try {
+    const start = await service.startConversation("owner", input);
+    await service.whenRunIdle(start.id);
+    const run = await service.get("owner", start.id);
+    const events = await service.events("owner", run.id);
+    assert.deepEqual(calls, ["query", "query", "save_copy", "query"]);
+    const reports = events.filter(event => event.type === "failure_report.started").length;
+    assert.equal(requests.length - reports, outcome === "file" ? 4 : 5);
+    assert.equal(events.filter(event => event.type === "loop.convergence_requested").length, outcome === "file" ? 0 : 1);
+    if (outcome === "file") {
+      assert.equal(run.status, "failed");
+      assert.ok(events.some(event => event.type === "runtime.review_snapshot.created"));
+      return;
+    }
+    assert.ok(requests[2].tools.some(tool => tool.name === "query"));
+    assert.equal(events.filter(event => event.type === "runtime.observation_synthesis_requested").length, 1);
+    const final = requests[4];
+    assert.deepEqual(final.tools, []);
+    assert.equal(final.toolChoice, undefined);
+    assert.match(JSON.stringify(final.messages), /exact computation: 42/);
+    assert.equal(run.status, outcome === "answer" ? "completed" : "failed");
+    assert.equal(events.some(event => event.type === "candidate.approved"), outcome === "answer");
+    assert.equal(events.some(event => event.type === "runtime.review_snapshot.created"), outcome !== "answer");
+    if (outcome === "answer") {
+      assert.equal(run.output, answer);
+      assert.equal(reports, 0);
+      const stepId = String(events.find(event => event.type === "plan.step.started")?.data.stepId);
+      const history = reconstructRecoveryTranscript({ userInput: input, stepId, events });
+      assert.equal(history.workProductEvents?.filter(e => e.type === "loop.convergence_requested").length, 1);
+      await checkSynthesisWire(requests[3], final);
+    }
+  } finally {
+    await service.closeRunEvents();
+    await database.close();
+    await rm(workspaceRoot, { recursive: true, force: true });
+  }
+});
+
+async function checkSynthesisWire(before: ModelInvocation, request: ModelInvocation) {
+  const previous = globalThis.fetch;
+  const settings = { baseUrl: "https://provider.example.test/v1", model: "test", apiKey: "test", ...limits, maxAttempts: 1 };
+  try {
+    for (const Model of [OpenAICompatibleModel, ResponsesModel]) {
+      let body: any;
+      globalThis.fetch = async (_url, init) => {
+        body = JSON.parse(String(init?.body));
+        return new Response(JSON.stringify(Model === ResponsesModel
+          ? { id: "response", status: "completed", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "42" }] }] }
+          : { choices: [{ finish_reason: "stop", message: { role: "assistant", content: "42" } }] }),
+        { headers: { "content-type": "application/json" } });
+      };
+      const model = new Model(settings);
+      await model.complete(before);
+      const prefix = body.instructions ?? body.messages[0].content;
+      assert.ok(prefix && body.tools.length > 0);
+      const response = await model.complete(request);
+      assert.equal(response.promptDiagnostics?.promptLayout, "history-prefix-v2");
+      // Removing the tool catalog also removes its decision-context argument protocol.
+      const protocol = before.runtimeContext?.promptSections?.sections.find(s => s.key === "runtime.decision-context-protocol");
+      const expected = protocol ? prefix.replace(protocol.content + "\n\n", "") : prefix;
+      const finalPrefix = body.instructions ?? body.messages[0].content;
+      assert.ok(finalPrefix === expected, "fixed instructions and admitted work remain stable outside the retired tool protocol");
+      assert.doesNotMatch(finalPrefix, /Submit the requested conversation answer now/);
+      assert.match(JSON.stringify((body.messages ?? body.input).at(-1)), /Submit the requested conversation answer now/);
+      assert.equal(body.tools?.length ?? 0, 0);
+      assert.equal(body.tool_choice, undefined);
+      assert.match(JSON.stringify(body.messages ?? body.input), /exact computation: 42/);
+    }
+  } finally { globalThis.fetch = previous; }
+}
 
 for (const change of ['output', 'workspace'] as const) test(`changed ${change} is preserved without an opaque-receipt repeat claim`, async () => {
   let effects = 0;
