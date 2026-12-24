@@ -1,7 +1,7 @@
 import { staticFilePath } from "./server/shared/static-files.mjs";
 export { staticFilePath } from "./server/shared/static-files.mjs";
 import { createReadStream } from "node:fs";
-import { readFile, realpath, stat } from "node:fs/promises";
+import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { resolve, sep } from "node:path";
@@ -73,6 +73,17 @@ export function createWebServer({ routerUpstreamUrl = routerUrl, desktopUpdateDi
     }
     if (pathname.startsWith('/desktop-updates/objects/')) {
       await serveInstaller(request, response, pathname, desktopUpdateDirectory && resolve(desktopUpdateDirectory, 'objects'), '/desktop-updates/objects/', /^[a-f0-9]{64}$/);
+      return;
+    }
+    if (pathname === "/api/public/desktop-downloads") {
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        response.writeHead(405, { allow: "GET, HEAD", "content-type": "application/json; charset=utf-8" });
+        response.end(JSON.stringify({ error: "method_not_allowed" }));
+        return;
+      }
+      const platforms = await publishedDesktopDownloads(desktopUpdateDirectory);
+      response.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" });
+      response.end(request.method === "HEAD" ? undefined : JSON.stringify({ platforms }));
       return;
     }
     if (pathname.startsWith('/desktop-updates/') && /^\/desktop-updates\/(local|production)-(arm64|x64)\.json$/.test(pathname)) {
@@ -167,6 +178,33 @@ export function createWebServer({ routerUpstreamUrl = routerUrl, desktopUpdateDi
       response.end("Not found");
     }
   });
+}
+
+async function publishedDesktopDownloads(directory) {
+  const platforms = [
+    { id: "mac-arm64", label: "macOS · Apple 芯片", channel: "production-arm64" },
+    { id: "mac-x64", label: "macOS · Intel 芯片", channel: "production-x64" },
+  ];
+  if (!directory) return platforms.map(({ id, label }) => ({ id, label, url: null, sequence: null }));
+  try {
+    const root = await realpath(directory);
+    return await Promise.all(platforms.map(async ({ id, label, channel }) => {
+      let newest;
+      try { newest = await realpath(resolve(root, channel)); }
+      catch { return { id, label, url: null, sequence: null }; }
+      if (!newest.startsWith(`${root}${sep}`)) return { id, label, url: null, sequence: null };
+      const entries = await readdir(newest, { withFileTypes: true }).catch(() => []);
+      const sequences = entries.flatMap(entry => {
+        const match = entry.isFile() && /^desktop-(\d+)\.pkg$/.exec(entry.name);
+        return match ? [Number(match[1])] : [];
+      }).filter(sequence => Number.isSafeInteger(sequence) && sequence > 0).sort((left, right) => right - left);
+      const sequence = sequences[0];
+      return { id, label, sequence: sequence ?? null,
+        url: sequence === undefined ? null : `/downloads/desktop/${channel}/desktop-${sequence}.pkg` };
+    }));
+  } catch {
+    return platforms.map(({ id, label }) => ({ id, label, url: null, sequence: null }));
+  }
 }
 
 function proxyRouterRequest(request, response, upstreamUrl) {
