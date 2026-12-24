@@ -14,7 +14,7 @@ import { AppError } from "../src/shared/errors.ts";
 
 import { openingCheckpoint, resumeOpening, resumeOpeningCorrection } from "../src/runtime/first-decision-checkpoint.ts";
 import { publicRunEvent } from "../src/runtime/runtime-event-query-service.ts";
-import { bindConversationChoice, conversationTurnResolutionFromEvents } from "../src/runtime/resolver-binding.ts";
+import { bindConversationChoice, conversationTurnResolutionFromEvents, conversationTurnTool } from "../src/runtime/resolver-binding.ts";
 import { applyResolverFieldEdits, resolverCorrectionTool } from "../src/runtime/resolver-repair.ts";
 import { decideConversationWork } from "../src/runtime/conversation-resolution.ts";
 import { createRuntimeClock } from "../src/runtime/runtime-clock.ts";
@@ -108,13 +108,14 @@ test("model and deterministic Resolver share binding without manufacturing a mod
 });
 
 test("host work policy restricts both the first control and rejected out-of-policy responses", () => {
-  const resolver = { name: "resolve", description: "", inputSchema: { required: [], properties: { taskIntent: {}, mode: {} } } };
+  const resolver = conversationTurnTool({ sources: [], visibleDirectories: [] });
   const catalog = { skillIds: ["skill"], capabilityIds: [] };
   for (const allowFirstMethods of [true, false]) {
     const policy = freezeWorkPolicy({ ...OPEN_WORK_POLICY, allowFirstMethods, allowFirstAnswer: !allowFirstMethods });
     const first = firstDecisionOptions(catalog, resolver, undefined, policy);
-    const titles = (first.controls[0]!.inputSchema as any).oneOf.map((choice: any) => choice.title);
-    assert.deepEqual(titles, allowFirstMethods ? ["constraints", "methods", "clarification"] : ["answer", "constraints", "clarification"]);
+    assert.deepEqual(first.controls.map(t => t.name), ["submit_first_decision"]);
+    const titles = (first.controls[0].inputSchema as any).oneOf.map(branch => branch.title);
+    assert.deepEqual(titles, allowFirstMethods ? ["work", "clarification"] : ["work", "answer", "clarification"]);
     const forbidden = allowFirstMethods ? { output: "answer" } : { taskIntent: {}, skillIds: [], evidenceStrategy: "none" };
     const result = first.read(call("submit_first_decision", forbidden), "request", { id: "r", phase: "planning", content: "" });
     assert.ok("feedback" in result && result.feedback.includes("unavailable"));
@@ -155,7 +156,7 @@ async function exercise(input: string, tools: RuntimeTool[], respond: (request: 
 }
 
 test("opening checkpoints retain rejected method scope and never expose provider data", () => {
-  const resolver = { name: "resolve", description: "", inputSchema: { required: [], properties: { taskIntent: {}, mode: {} } } };
+  const resolver = conversationTurnTool({ sources: [], visibleDirectories: [] });
   const catalog = { skillIds: ["keep"], capabilityIds: ["allowed"] };
   const first = firstDecisionOptions(catalog, resolver);
   const context = { id: "r", phase: "planning" as const, content: "" };
@@ -187,6 +188,11 @@ test("opening checkpoints retain rejected method scope and never expose provider
   const answer = { ...resolved, data: { privatePlanDraft: candidate } };
   assert.equal(resumeOpening([completed, answer], "scope", OPEN_WORK_POLICY)?.candidate?.content, "candidate");
   assert.equal(resumeOpening([completed, answer, { type: "plan.admitted", data: {} }], "scope", OPEN_WORK_POLICY), undefined);
+  assert.throws(() => resumeOpening([completed, { ...answer, data: { privatePlanDraft: { ...candidate, schema: "agentloop.firstDecision/v1" } } }],
+    "scope", OPEN_WORK_POLICY), (error: any) => error.details.reason === "retired_first_decision");
+  assert.throws(() => resumeOpeningCorrection([{ type: "conversation.turn.resolution_rejected", data: {
+    resolverBasis: "old-basis", privatePlanDraft: { correction: { candidate: {}, taskIntent: {}, evidenceStrategy: "none" } },
+  } }], "new-basis", catalog), (error: any) => error.details.reason === "retired_first_decision");
 });
 
 test("first candidate reaches formal delivery once without a second model response", async () => {
@@ -233,8 +239,8 @@ for (const [input, output] of [
 });
 
 test("run 2a7832c4 classification has no answer candidate and still requires execution", async () => {
-  const args = { mode: "reply", taskIntent: { fileRequests: [] }, evidenceStrategy: "none",
-    requiredCapabilityReferences: [], memoryAction: "none", memoryIntents: [] };
+  const args = { taskIntent: { fileRequests: [] }, evidenceStrategy: "none",
+    requiredCapabilityReferences: [], memoryIntents: [] };
   const decision = await decideConversationWork(testDecisions, { completeWithRequestTelemetry: async () =>
     call("submit_first_decision", args) }, async () => {}, "你好", [], {
     submissionRunIds: {}, sources: [], visibleDirectories: [], openingPolicy: OPEN_WORK_POLICY,
@@ -293,7 +299,7 @@ test("first methods perform required retrieval once before delivering the observ
 
 test("first constraints retain strict source and time requirements instead of supplying an answer", async () => {
   const result = await decideConversationWork(testDecisions, { completeWithRequestTelemetry: async () =>
-    call("submit_first_decision", { mode: "reply", taskIntent: { fileRequests: [] }, evidenceStrategy: "strict_user_source",
+    call("submit_first_decision", { taskIntent: { fileRequests: [] }, capabilityIds: ["books.amount"], evidenceStrategy: "strict_user_source",
       requiredCapabilityReferences: [{ kind: "tool_source", reference: "books" }],
       timeRequirements: [{ kind: "interval", expression: "2026年", period: "2026" }] }) }, async () => {},
   "只从 books 查询2026年的账目，并核实来源。", [], {
@@ -336,16 +342,17 @@ test("durable memory uses constraints and waits for its actual persistence outco
     commitExplicit: async request => { proposals = request.memoryIntents; return { kind: "not_applicable" }; },
     enqueueSettlement: async () => ({ kind: "enqueued", settlementJobId: "settlement", enqueuedAt: 1 }),
   };
-  const memoryIntents = [{ schema: "agentloop.memoryIntentCandidate/v1", kind: "preference",
-    subtype: "interaction.address", canonicalKey: "interaction.address", value: { preferredAddress: "俊爷" },
+  const memoryIntents = [{ kind: "preference",
+    subtype: "interaction.address", value: { preferredAddress: "俊爷" },
     sourceQuote: input, persistenceIntent: "explicit", sensitivity: "normal", applicationTargets: ["response", "human_loop"], confidence: 1 }];
   const result = await exercise(input, [], (request, index) => {
-    if (index === 1) return call("submit_first_decision", { mode: "reply", taskIntent: { fileRequests: [] },
-      evidenceStrategy: "none", memoryAction: "commit", memoryIntents });
+    if (index === 1) return call("submit_first_decision", { taskIntent: { fileRequests: [] },
+      evidenceStrategy: "none", memoryIntents });
     assert.match(request.runtimeContext!.content, /status: not_saved/);
     return { content: "俊爷，这次偏好未能保存。", finishReason: "stop", toolCalls: [] };
   }, false, memory);
-  assert.deepEqual(proposals, memoryIntents);
+  assert.deepEqual(proposals, memoryIntents.map(value => ({ ...value,
+    schema: "agentloop.memoryIntentCandidate/v1", canonicalKey: value.subtype })));
   assert.equal(result.requests.length, 2);
   assert.equal(result.finished.status, "completed");
   assert.equal(result.finished.output, "俊爷，这次偏好未能保存。");
@@ -391,17 +398,17 @@ test("a rejected text answer can become source-grounded work without a duplicate
   assert.ok(result.plans[0].steps[0].executionBinding.requiredCapabilities.includes("books.amount"));
 });
 
-test("mixed method and constraint alternatives are corrected without discarding the method choice", async () => {
+test("methods and strict source/time constraints reach execution in one first decision", async () => {
   const result = await exercise("Read the current amount.", [amount], (_, index) => index === 1
-    ? call("submit_first_decision", { mode: "execute", taskIntent: { fileRequests: [] },
-      evidenceStrategy: "source_grounded", requiredCapabilityReferences: [], capabilityIds: ["books.amount"] })
-    : index === 2 ? call("submit_first_decision", { taskIntent: { fileRequests: [] }, capabilityIds: ["books.amount"], evidenceStrategy: "source_grounded" })
-      : index === 3 ? call("read_amount", {}) : { content: "42", finishReason: "stop", toolCalls: [] });
+    ? call("submit_first_decision", { taskIntent: { fileRequests: [] },
+      evidenceStrategy: "source_grounded", requiredCapabilityReferences: [], capabilityIds: ["books.amount"],
+      timeRequirements: [{ kind: "interval", expression: "2026", period: "2026", timeZone: "UTC" }] })
+    : index === 2 ? call("read_amount", {}) : { content: "42", finishReason: "stop", toolCalls: [] });
   assert.equal(result.finished.status, "completed");
-  assert.equal(result.requests.length, 4);
+  assert.equal(result.requests.length, 3);
   const rejected = result.events.filter(event => event.type === "conversation.turn.resolution_rejected");
-  assert.equal(rejected.length, 1);
-  assert.match(String(rejected[0].data.feedback), /cannot be mixed.*\/capabilityIds/);
+  assert.equal(rejected.length, 0);
+  assert.equal(result.events.find(e => e.type === "conversation.turn.resolved")!.data.temporalScope.startInclusive, "2026-01-01T00:00:00.000Z");
   assert.ok(result.plans[0].steps[0].executionBinding.requiredCapabilities.includes("books.amount"));
 });
 
@@ -419,11 +426,11 @@ test("the single first decision can request a real user clarification without ad
   assert.deepEqual((waiting.data.request as any).responseSchema.options.map((option: any) => option.label), ["A and B", "C and D"]);
 });
 
-test("the first decision has one callable entry and rejects retired parallel first controls", async () => {
-  await assert.rejects(exercise("Compare the options.", [], () => call("clarify_goal", {
-    subject: "Options", question: "Which options?", rationale: "No options were supplied.",
+test("first decision rejects mixed clarification, legacy answer and unoffered controls", async () => {
+  await assert.rejects(exercise("Compare the options.", [], () => call("submit_first_decision", {
+    taskIntent: { fileRequests: [] }, subject: "Options", question: "Which options?", rationale: "No options were supplied.",
   })), { code: "PLANNING_ERROR" });
-  for (const name of ["resolve_conversation_turn", "submit_step_candidate", "select_methods", "clarify_goal"]) {
+  for (const name of ["submit_first_answer", "resolve_conversation_turn", "submit_step_candidate", "select_methods", "clarify_goal"]) {
     await assert.rejects(exercise("Hello", [], () => call(name, { output: "Hello!" })), { code: "PLANNING_ERROR" });
   }
 });
@@ -447,11 +454,10 @@ test("an unavailable mandatory method preserves the file obligation before repor
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       modelCalls++;
       assert.deepEqual(request.tools.map(tool => tool.name), ["submit_first_decision"]);
-      const schema = request.tools[0].inputSchema as any;
-      const constraints = schema.oneOf.find((alternative: any) => alternative.title === "constraints");
-      assert.match(constraints.properties.mode.description, /File delivery/);
-      assert.match(constraints.properties.taskIntent.description, /mandatory method are unavailable/);
-      return call("submit_first_decision", { mode: "execute", evidenceStrategy: "none",
+      const schema = (request.tools[0].inputSchema as any).oneOf.find(b => b.title === "work");
+      assert.ok(schema.properties.mode);
+      assert.match(schema.properties.taskIntent.description, /mandatory method are unavailable/);
+      return call("submit_first_decision", { evidenceStrategy: "none",
         requiredCapabilityReferences: [{ kind: "tool_source", reference: "required-service" }],
         taskIntent: { fileRequests: [{ purpose: "Report", requestQuote: "create a DOCX report", format: "docx" }] } });
     } }) });
@@ -555,7 +561,7 @@ test("replace a business method after observation without losing the Result or a
   assert.ok(JSON.stringify(result.requests[3].messages).includes("42") || result.requests[3].runtimeContext?.content.includes("42"));
 });
 
-for (const protocol of ["chat", "responses"] as const) for (const promptLayout of ["stable-prefix-v1", "history-prefix-v1"] as const)
+for (const protocol of ["chat", "responses"] as const) for (const promptLayout of ["stable-prefix-v1", "history-prefix-v1", "history-prefix-v2"] as const)
 for (const textFirst of [false, true])
 test((textFirst ? "text-only response is corrected once" : "first response is the delivered candidate") + " at the " + protocol + "/" + promptLayout + " HTTP boundary", async t => {
   const database = new AppDatabase(":memory:");
@@ -586,20 +592,23 @@ test((textFirst ? "text-only response is corrected once" : "first response is th
     const definitions = body.tools.map((t: any) => t.function ?? t);
     assert.deepEqual(definitions.map((t: any) => t.name), ["submit_first_decision"]);
     const alternatives = definitions[0].parameters.oneOf;
-    assert.deepEqual(alternatives.map((alternative: any) => alternative.title).sort(), ["answer", "clarification", "constraints", "methods"]);
-    const clarification = alternatives.find((alternative: any) => alternative.title === "clarification");
-    assert.ok(clarification.properties.responseFormat);
+    assert.deepEqual(alternatives.map(b => b.title), ["work", "answer", "clarification"]);
+    assert.ok(alternatives.every(b => b.type === "object" && b.additionalProperties === false));
+    const [fields, answer, clarification] = alternatives;
+    const properties = fields.properties;
+    assert.equal(fields.oneOf, undefined);
+    assert.deepEqual(Object.keys(answer.properties), ["output"]);
+    assert.deepEqual(answer.required, ["output"]);
     assert.match(JSON.stringify(clarification.properties.responseFormat), /"date_range"/);
-    const time = alternatives.find((s: any) => s.title === "constraints").properties.timeRequirements;
-    assert.deepEqual(time.items.properties.kind.enum, ["interval", "recurring"]);
-    assert.ok(!Object.hasOwn(clarification.properties, "answer"));
-    const fields = alternatives.find((s: any) => s.title === "methods");
+    assert.ok(!("output" in clarification.properties));
+    for (const key of Object.keys(clarification.properties).concat("output")) assert.ok(!(key in properties));
+    assert.deepEqual(properties.timeRequirements.items.properties.kind.enum, ["interval", "recurring"]);
     assert.ok(fields.required.includes("capabilityIds"));
     assert.ok(fields.required.includes("taskIntent"));
-    assert.deepEqual(fields.properties.taskIntent.required, ["fileRequests"]);
-    assert.ok(!Object.hasOwn(fields.properties.capabilityIds, "default"));
+    assert.deepEqual(properties.taskIntent.required, ["fileRequests"]);
+    assert.ok(!Object.hasOwn(properties.capabilityIds, "default"));
     assert.ok(!definitions.some((t: any) => t.name === amount.name));
-    assert.ok(fields.properties.capabilityIds.items.enum.includes("books.amount"));
+    assert.ok(properties.capabilityIds.items.enum.includes("books.amount"));
     const messages = body.messages ?? body.input;
     if (promptLayout === "history-prefix-v1") assert.ok(["system", "developer"].includes(messages.at(-1).role));
     assert.ok(!JSON.stringify(body).includes("proposedMethods"));
@@ -622,7 +631,7 @@ test("interrupted Resolver resumes the original field correction and never repea
   const context = { submissionRunIds: {}, sources: [], visibleDirectories: [], openingPolicy: OPEN_WORK_POLICY,
     runtimeClock: createRuntimeClock(Date.UTC(2026, 11, 21), "UTC") };
   let requests = 0;
-  const candidate = { mode: "reply", evidenceStrategy: "none", userConstraints: [], memoryAction: "none",
+  const candidate = { evidenceStrategy: "none", userConstraints: [],
     memoryIntents: [], requiredCapabilityReferences: [], taskIntent: { operation: "create_artifact", fileRequests: [] } };
   const run = (interrupt: boolean) => decideConversationWork(testDecisions, { completeWithRequestTelemetry: async request => {
     if (++requests === 1) return call("submit_first_decision", candidate);
@@ -702,6 +711,16 @@ for (const length of [1999, 2001]) test(`first decision semantics are independen
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         calls++;
         assert.ok(request.tools.some(tool => tool.name === "submit_first_decision"));
+        const schema = request.tools[0].inputSchema as any;
+        assert.deepEqual(Object.keys(schema.properties ?? {}), length > 2000 ? ["effectiveGoal"] : []);
+        for (const branch of schema.oneOf) {
+          assert.equal(Object.hasOwn(branch.properties, "effectiveGoal"), false);
+          const needsSummary = length > 2000 && branch.title !== "clarification";
+          assert.equal(branch.required.includes("effectiveGoal"), needsSummary);
+          if (needsSummary) assert.deepEqual(branch.propertyNames.enum.slice().sort(),
+            [...Object.keys(branch.properties), "effectiveGoal"].sort());
+          else assert.equal(branch.additionalProperties, false);
+        }
         return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "answer", name: "submit_first_decision", arguments: { output: "95", ...(length > 2000 ? { effectiveGoal: "Return the requested answer." } : {}) } }] };
       } }) });
     const result = await runs.executeConversation("owner", "x".repeat(length));
@@ -717,8 +736,8 @@ test("opening shape repairs collect memory errors and retain the corrected deliv
   const goal = "你好";
   const result = await exercise(goal, [], (request, index) => {
     if (index === 1) return call("submit_first_decision", {
-      effectiveGoal: goal, mode: "reply", taskIntent: '{"fileRequests":[]}',
-      evidenceStrategy: "none", memoryAction: "none", memoryIntents: "[]",
+      taskIntent: '{"fileRequests":[]}',
+      evidenceStrategy: "none", memoryIntents: "[]",
     });
     if (index <= 3) {
       assert.equal(request.tools[0].name, "submit_conversation_turn_correction");
@@ -759,4 +778,54 @@ test("an inconsistent memory decision repairs only its two fields and preserves 
   const corrected = applyResolverFieldEdits(checkpoint, { edits: [{ pointer: "/memoryAction", value: "none" }] }) as Record<string, unknown>;
   assert.deepEqual(corrected, { ...candidate, memoryAction: "none" });
   assert.equal(bindConversationChoice(corrected, context, "你好", true).valid, true);
+});
+
+test("first control defines work fields once and removes Runtime-owned declarations", () => {
+  const resolver = conversationTurnTool({ sources: [], visibleDirectories: [] });
+  const first = firstDecisionOptions({ skillIds: ["workflow"], capabilityIds: ["books.amount"] }, resolver, undefined, OPEN_WORK_POLICY, "Read the amount");
+  const root = first.controls[0].inputSchema as any;
+  assert.deepEqual(root.oneOf.map(b => b.title), ["work", "answer", "clarification"]);
+  const schema = root.oneOf.find(b => b.title === "work");
+  for (const key of ["taskIntent", "catalogNeeds", "timeRequirements", "memoryIntents"])
+    assert.equal(JSON.stringify(root).match(new RegExp('"' + key + '":', "g"))?.length, 1);
+  for (const key of ["effectiveGoal", "memoryAction"]) assert.ok(!Object.hasOwn(schema.properties, key));
+  for (const key of ["schema", "canonicalKey"]) assert.ok(!Object.hasOwn(schema.properties.memoryIntents.items.properties, key));
+  assert.ok(schema.properties.requiredCapabilityReferences);
+  const context = { id: "test", phase: "planning" as const, content: "" };
+  for (const args of [{ memoryAction: "none", taskIntent: { fileRequests: [] } },
+    { output: "answer", timeRequirements: [] }, { subject: "which?", taskIntent: { fileRequests: [] } }])
+    assert.ok("feedback" in first.read(call("submit_first_decision", args), "Read the amount", context));
+});
+
+test("reopened method correction inherits mandatory source and time choices", async () => {
+  const events: any[] = [];
+  const input = "Only use books for the 2026 amount";
+  const context = { sources: [], visibleDirectories: [], submissionRunIds: {}, availableTools: [amount], openingPolicy: OPEN_WORK_POLICY,
+    runtimeClock: createRuntimeClock(Date.UTC(2026, 11, 22), "UTC") };
+  let requests = 0;
+  const invoke = (interrupt: boolean) => decideConversationWork(testDecisions, { completeWithRequestTelemetry: async request => {
+    if (++requests === 1) return call("submit_first_decision", { taskIntent: { fileRequests: [] }, capabilityIds: ["invalid"],
+      requiredCapabilityReferences: [{ kind: "tool_source", reference: "books" }], evidenceStrategy: "strict_user_source",
+      timeRequirements: [{ kind: "interval", expression: "2026", period: "2026" }] });
+    assert.deepEqual(Object.keys((request.tools[0].inputSchema as any).properties), ["capabilityIds"]);
+    return call("submit_first_decision", { capabilityIds: ["books.amount"] });
+  } }, async event => { events.push(structuredClone(event));
+    if (interrupt && event.type === "conversation.turn.resolution_rejected") throw Error("interrupted");
+  }, input, [], context, undefined, [...events]);
+  await assert.rejects(invoke(true), /interrupted/);
+  const result = await invoke(false);
+  assert.equal(requests, 2);
+  assert.equal(result.resolution.evidenceStrategy, "strict_user_source");
+  assert.equal(result.resolution.requiredCapabilityReferences[0].reference, "books");
+  assert.equal(result.resolution.temporalScope?.startInclusive, "2026-01-01T00:00:00.000Z");
+  assert.deepEqual(result.opening?.methods?.capabilityIds, ["books.amount"]);
+});
+
+test("an explicit invalid mode is not replaced with a derived default", async () => {
+  const events: any[] = [];
+  await assert.rejects(decideConversationWork(testDecisions, { completeWithRequestTelemetry: async () =>
+    call("submit_first_decision", { mode: null, taskIntent: { fileRequests: [] } }) }, async event => { events.push(event); },
+    "Explain the supplied concept", [], { sources: [], visibleDirectories: [], openingPolicy: OPEN_WORK_POLICY }),
+    { code: "PLANNING_ERROR" });
+  assert.ok(!events.some(event => event.type === "conversation.turn.resolved"));
 });

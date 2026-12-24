@@ -1,3 +1,4 @@
+import { conversationDecisionArguments } from "./runtime-test-helpers.ts";
 import { userRequestQuote } from "./runtime-test-helpers.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
 import { conversationDecisionToolName } from "./runtime-test-helpers.ts";
@@ -27,11 +28,11 @@ for (const premature of [false, true]) test(`two files retain their own delivery
   const runs = new RunService({ decisions: testDecisions, database, workspaceRoot: root, skills: new SkillService(database),
     assessmentMode: "auto_approve", stepCandidateControl: true, maxSteps: 9,
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
-      if (request.runId.startsWith("conversation-turn:")) return call(conversationDecisionToolName(request), {
+      if (request.runId.startsWith("conversation-turn:")) return call(conversationDecisionToolName(request), conversationDecisionArguments(request, {
         mode: "execute", effectiveGoal: input, evidenceStrategy: "none", requiredCapabilityReferences: [],
         taskIntent: { fileRequests: [{ targetId: "art", purpose: "插图", requestQuote: userRequestQuote(request), format: "svg" },
           { targetId: "notes", purpose: "说明文件", requestQuote: userRequestQuote(request), format: "md" }] },
-      });
+      }));
       if (request.tools[0]?.name === "select_methods") return call("select_methods",
         Object.fromEntries(Object.keys((request.tools[0].inputSchema as any).properties).map(key => [key, []])));
       turn++;
@@ -89,14 +90,14 @@ for (const stepCandidateControl of [false, true]) test(`accepted file offer surv
     } }),
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       if (request.runId.startsWith("conversation-turn:")) {
-        if (!accepted) return call(conversationDecisionToolName(request), { mode: "reply", relation: "new_goal", inputs: [],
-          effectiveGoal: "在对话中说明路线", taskIntent: { fileRequests: [] }, evidenceStrategy: "none", requiredCapabilityReferences: [] });
+        if (!accepted) return call(conversationDecisionToolName(request), conversationDecisionArguments(request, { mode: "reply", relation: "new_goal", inputs: [],
+          effectiveGoal: "在对话中说明路线", taskIntent: { fileRequests: [] }, evidenceStrategy: "none", requiredCapabilityReferences: [] }));
         resolutions++;
         if (resolutions === 1) {
           assert.match(JSON.stringify(request), /SVG/);
           // Original failure: a valid work category with an omitted inventory.
-          return call(conversationDecisionToolName(request), { mode: "execute", relation: "continue_prior", inputs: [],
-            effectiveGoal: goal, taskIntent: { operation, conversationOutputs: ["路线说明"] }, evidenceStrategy: "none", requiredCapabilityReferences: [] });
+          return call(conversationDecisionToolName(request), conversationDecisionArguments(request, { mode: "execute", relation: "continue_prior", inputs: [],
+            effectiveGoal: goal, taskIntent: { operation, conversationOutputs: ["路线说明"] }, evidenceStrategy: "none", requiredCapabilityReferences: [] }));
         }
         assert.equal(resolutions, 2);
         assert.equal(request.tools[0].name, "submit_conversation_turn_correction");
@@ -150,10 +151,10 @@ for (const assessmentMode of ["auto_approve", "advisory"] as const) test(`a veri
   const runs = new RunService({ decisions: testDecisions, database, workspaceRoot: root, skills: new SkillService(database), assessmentMode,
     assessorFactory: approvingTestAssessor, maxSteps: 8,
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
-      if (request.runId.startsWith("conversation-turn:")) return call(conversationDecisionToolName(request), {
+      if (request.runId.startsWith("conversation-turn:")) return call(conversationDecisionToolName(request), conversationDecisionArguments(request, {
         mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal, evidenceStrategy: "none", requiredCapabilityReferences: [],
         taskIntent: { operation: "answer", fileRequests: files.map(file => ({ ...file, requestQuote: userRequestQuote(request) })) },
-      });
+      }));
       const methods = request.tools.find(t => t.name === "select_methods");
       if (methods) return call("select_methods", Object.fromEntries(Object.keys((methods.inputSchema as any).properties).map(key => [key, []])));
       if (++executions === 1) return call("computer_write_file", { path: "route.svg", content: svg.replace("blue", "gray") });

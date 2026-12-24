@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { conversationDecisionArguments } from '../../../../packages/agentloop/tests/fixtures/conversation-decision.ts';
 import type { HumanLoopRequirement, ModelAdapter, ModelResponse } from '@zhujun/agentloop';
 import { greetingModel } from '../../../../packages/agentloop-local-runtime/tests/fixtures/models.ts';
 
@@ -15,10 +16,10 @@ export function humanLoopModel(requirement = selectionRequirement, onResume: (co
   return { limits: base.limits, async complete(input, signal) {
     if (input.tools.some(tool => tool.name === 'submit_first_decision' || tool.name === 'resolve_conversation_turn')) {
       const response = await base.complete(input, signal);
-      return { ...response, toolCalls: response.toolCalls.map(tool => ({ ...tool, arguments: {
+      return { ...response, toolCalls: response.toolCalls.map(tool => ({ ...tool, arguments: conversationDecisionArguments(input, {
         ...(tool.arguments as Record<string, unknown>), mode: 'execute', effectiveGoal: '请根据用户选择回答',
         taskIntent: { fileRequests: [], operation: 'answer' },
-      } })) };
+      }) })) };
     }
     if (input.tools.some(tool => tool.name === 'submit_outcome_plan')) return call('submit_outcome_plan', {
       schema: 'agentloop.planDraft/v2', shape: 'single_leaf',

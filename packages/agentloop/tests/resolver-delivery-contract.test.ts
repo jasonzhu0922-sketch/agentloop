@@ -1,3 +1,4 @@
+import { conversationDecisionArguments } from "./runtime-test-helpers.ts";
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
 import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
@@ -186,13 +187,22 @@ test("a repeated missing inventory is a model contract failure and never request
   t.after(() => database.close());
   let calls = 0;
   const turns = new RunService({ decisions: testDecisions, database, skills: new SkillService(database),
-    modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => ({
+    modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+      if (request.tools[0].name === "submit_conversation_turn_correction") {
+        calls++;
+        const section = request.runtimeContext!.promptSections!.sections.find(section => section.key === "resolver.correction")!;
+        const { diagnostics } = JSON.parse(section.content);
+        return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "same-missing-inventory", name: request.tools[0].name,
+          arguments: { edits: [{ pointer: diagnostics[0].pointer, value: undefined }] } }] };
+      }
+      return {
       content: "", finishReason: "tool_calls", toolCalls: [{
         id: "different-" + (++calls), name: conversationDecisionToolName(request),
-        arguments: { relation: "new_goal", mode: "execute", effectiveGoal: goal, evidenceStrategy: "source_grounded",
-          taskIntent: {}, requiredCapabilityReferences: [] },
+        arguments: conversationDecisionArguments(request, { relation: "new_goal", mode: "execute", effectiveGoal: goal, evidenceStrategy: "source_grounded",
+          taskIntent: {}, requiredCapabilityReferences: [] }),
       }],
-    }) }),
+      };
+    } }),
   });
   const run = await turns.executeConversation("owner", goal).catch(error => turns.get("owner", error.details.runId));
   assert.equal(run.status, "failed");
@@ -201,7 +211,7 @@ test("a repeated missing inventory is a model contract failure and never request
   const events = await turns.events("owner", run.id);
   assert.equal(events.some(e => e.type === "planning.started" || e.type === "run.waiting_user"), false);
   assert.deepEqual(events.filter(e => e.type === "conversation.turn.resolution_rejected").map(e => e.data.category),
-    ["shape_contract", "field_correction"]);
+    ["shape_contract", "shape_contract"]);
 });
 
 test("524c52e2: no inferred format enters the admitted targets, even if present in model prose", () => {
@@ -266,18 +276,18 @@ test("a failed prior request stays historical; a workbook analysis reads its sub
         toolCalls: [{ id: name, name, arguments: args }] });
       if (request.runId.startsWith("conversation-turn:")) {
         const latest = request.messages.findLast(m => m.role === "user")!.content;
-        if (latest === old) return call(conversationDecisionToolName(request), { mode: "execute", effectiveGoal: old,
-          evidenceStrategy: "source_grounded", requiredCapabilityReferences: [], taskIntent: {} });
+        if (latest === old) return call(conversationDecisionToolName(request), conversationDecisionArguments(request, { mode: "execute", effectiveGoal: old,
+          evidenceStrategy: "source_grounded", requiredCapabilityReferences: [], taskIntent: {} }));
         if (request.tools[0].name === "submit_conversation_turn_correction" && latest.includes(old)) {
-          return call(conversationDecisionToolName(request), { mode: "execute", effectiveGoal: old,
-            evidenceStrategy: "source_grounded", requiredCapabilityReferences: [], taskIntent: {} });
+          return call(conversationDecisionToolName(request), conversationDecisionArguments(request, { mode: "execute", effectiveGoal: old,
+            evidenceStrategy: "source_grounded", requiredCapabilityReferences: [], taskIntent: {} }));
         }
         resolverCalls += 1;
         const history = request.messages.find(m => m.content.includes(old));
         assert.match(history?.content ?? "", /Historical request, Run status: failed/);
         assert.match(latest, /绩效评分/);
-        return call(conversationDecisionToolName(request), { mode: "reply", relation: "new_goal", inputs: [{ id: upload.id }], effectiveGoal: current,
-          evidenceStrategy: "source_grounded", requiredCapabilityReferences: [], taskIntent: { fileRequests: [], operation: "analysis" } });
+        return call(conversationDecisionToolName(request), conversationDecisionArguments(request, { mode: "reply", relation: "new_goal", inputs: [{ id: upload.id }], effectiveGoal: current,
+          evidenceStrategy: "source_grounded", requiredCapabilityReferences: [], taskIntent: { fileRequests: [], operation: "analysis" } }));
       }
       if (request.tools.some(tool => tool.name === "read_source") && !analysisLookedUp) {
         analysisLookedUp = true;

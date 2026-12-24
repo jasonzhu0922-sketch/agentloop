@@ -1,5 +1,6 @@
 import { readLoopStepFrame } from "../../agentloop/tests/fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
+import { conversationDecisionArguments } from "../../agentloop/tests/fixtures/conversation-decision.ts";
 import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,12 +21,12 @@ test("Factory records file facts and persists unavailable Skill checks without b
   const model: ModelAdapter = { limits: { contextWindowTokens: 128_000, maxOutputTokens: 8192 }, async complete(input) {
     const call = (name: string, args: unknown) => ({ content: "", finishReason: "tool_calls" as const, toolCalls: [{ id: name, name, arguments: args }] });
     const intentControl = input.tools.find(tool => tool.name === "submit_first_decision" || tool.name === "resolve_conversation_turn");
-    if (intentControl) return call(intentControl.name, {
+    if (intentControl) return call(intentControl.name, conversationDecisionArguments(input, {
       mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
       evidenceStrategy: "none", userConstraints: [],
       memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
       taskIntent: { operation: "analysis", fileRequests: deliverables.map(({ targetId, purpose, kind, format }) => ({ targetId, purpose, kind, format, requestQuote: goal })) },
-    });
+    }));
     if (input.tools.some(tool => tool.name === "submit_outcome_plan")) {
       assert.doesNotMatch(input.runtimeContext!.content, /playwright\.(?:html|browser)/);
       assert.match(input.runtimeContext!.content, /kernel.file/);
@@ -95,13 +96,13 @@ for (const prematureCandidate of [true, false]) test(`automatic approval deliver
     const intentControl = input.tools.find(tool => tool.name === "submit_first_decision" || tool.name === "resolve_conversation_turn");
     if (intentControl) {
       resolverAttempts++;
-      return call(intentControl.name, {
+      return call(intentControl.name, conversationDecisionArguments(input, {
       mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal, evidenceStrategy: "none",
       userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
       taskIntent: { fileRequests: [
         { purpose: goal, requestQuote: goal, expectedArtifactCount: 1, kind: "html", format: "html" },
       ] },
-      });
+      }));
     }
     if (input.tools.some(tool => tool.name === "submit_outcome_plan")) return call("submit_outcome_plan", {
       schema: "agentloop.planDraft/v2", shape: "single_leaf", leaves: [{ key: "produce", objective: goal, role: "produce", targetIds: ["output-1"],

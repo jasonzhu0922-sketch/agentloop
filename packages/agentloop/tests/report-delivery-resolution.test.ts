@@ -1,3 +1,4 @@
+import { conversationDecisionArguments } from "./runtime-test-helpers.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -37,9 +38,9 @@ test("a sole new report request needs no copied authority clause and reaches reg
   const runs = await setup(t, async (request: any) => {
     if (request.runId.startsWith("conversation-turn:")) {
       assert.equal(++resolutions, 1, "Runtime must bind the sole authority without asking the model to repeat it");
-      const schema = request.tools[0].inputSchema.oneOf.find((s: any) => s.title === "constraints").properties.taskIntent;
+      const schema = request.tools[0].inputSchema.oneOf.find((branch: any) => branch.title === "work").properties.taskIntent;
       assert.ok(z.fromJSONSchema(schema).safeParse({ fileRequests: [file] }).success);
-      return call(conversationDecisionToolName(request), { mode: "execute", taskIntent: { fileRequests: [file] }, evidenceStrategy: "none" });
+      return call(conversationDecisionToolName(request), conversationDecisionArguments(request, { taskIntent: { fileRequests: [file] }, skillIds: [], capabilityIds: [], evidenceStrategy: "none" }));
     }
     if (request.tools.some((tool: any) => tool.name === "select_methods")) return call("select_methods", { skillIds: [], capabilityIds: [] });
     if (++executions === 1) return call("computer_write_file", { path, content: report, deliveryTargetId: "report" });
@@ -60,11 +61,11 @@ for (const quote of ["missing", "stale"] as const) test(`registration binds the 
   let later = false, resolutions = 0, writes = 0;
   const runs = await setup(t, async (request: any) => {
     if (request.runId.startsWith("conversation-turn:")) {
-      if (!later) return call(conversationDecisionToolName(request), { mode: "execute", effectiveGoal: original,
-        taskIntent: { fileRequests: [] }, evidenceStrategy: "none" });
-      if (++resolutions === 1) return call(conversationDecisionToolName(request), { mode: "execute", relation: "continue_prior",
+      if (!later) return call(conversationDecisionToolName(request), conversationDecisionArguments(request, { mode: "execute", effectiveGoal: original,
+        taskIntent: { fileRequests: [] }, evidenceStrategy: "none" }));
+      if (++resolutions === 1) return call(conversationDecisionToolName(request), conversationDecisionArguments(request, { mode: "execute", relation: "continue_prior",
         effectiveGoal: "登记已生成的报告供下载", inputs: [{ id: "artifact_candidate_1", editTargets: [path] }],
-        taskIntent: { fileRequests: [{ ...file, ...(quote === "stale" && { requestQuote: original }) }] }, evidenceStrategy: "none" });
+        taskIntent: { fileRequests: [{ ...file, ...(quote === "stale" && { requestQuote: original }) }] }, evidenceStrategy: "none" }));
       const { candidate, diagnostics } = correction(request);
       assert.equal(quote, "stale");
       assert.equal(resolutions, 2);

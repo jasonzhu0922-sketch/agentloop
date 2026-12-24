@@ -46,6 +46,24 @@ test('relative interval representations remain explicit at the interpretation bo
   }
 });
 
+test('rolling day_end includes the entire local date and preserves instant precision as a distinct choice', () => {
+  const local = createRuntimeClock(Date.parse('2026-03-08T15:01:00Z'), 'America/New_York');
+  const spec = { expression: 'through today', window: { kind: 'rolling', unit: 'day', count: 1, end: 'day_end' } };
+  const schema = z.fromJSONSchema(TEMPORAL_SCOPE_SPEC_SCHEMA as any);
+  assert.ok(schema.safeParse(spec).success);
+  const day = resolveTemporalScope(spec, local, [spec.expression]);
+  assert.equal(day.startInclusive, '2026-03-08T05:00:00.000Z');
+  assert.equal(day.endExclusive, '2026-03-09T04:00:00.000Z');
+  const year = resolveTemporalScope({ ...scope, window: { ...scope.window, end: 'day_end' } }, clock, [input]);
+  assert.equal(year.startInclusive, '2025-12-15T16:00:00.000Z');
+  assert.equal(year.endExclusive, '2026-12-15T16:00:00.000Z');
+  for (const change of [{ unit: 'hour' }, { kind: 'calendar', offset: 0 }]) {
+    const bad = { ...spec, window: { ...spec.window, ...change } };
+    assert.equal(schema.safeParse(bad).success, false);
+    assert.throws(() => resolveTemporalScope(bad, local, [spec.expression]), TemporalScopeFieldError);
+  }
+});
+
 test('whole-day and through-now rolling interpretations remain distinct across leap dates and DST', () => {
   const now = resolveTemporalScope({ expression: 'the last year', basis: 'runtime_clock', alignment: 'rolling_year' }, clock, [input]);
   assert.equal(now.endExclusive, clock.anchorDateTimeIso);

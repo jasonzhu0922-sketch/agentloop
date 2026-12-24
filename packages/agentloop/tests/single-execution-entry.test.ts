@@ -1,3 +1,4 @@
+import { conversationDecisionArguments } from "./runtime-test-helpers.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
 import { conversationDecisionToolName } from "./runtime-test-helpers.ts";
 import { registeredTestTools } from "./registered-runtime-tools.ts";
@@ -37,12 +38,12 @@ for (const repair of [false, "resume", "replace", "redirect"]) test(`single defa
             suggestedRepairShape: "revise_plan", missingEvidenceKinds: [], violatedSkillRequirements: [], reusableEvidenceRefs: [sourceResultId] } };
       } }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
-        if (request.runId.startsWith("conversation-turn:")) return call(conversationDecisionToolName(request), {
+        if (request.runId.startsWith("conversation-turn:")) return call(conversationDecisionToolName(request), conversationDecisionArguments(request, {
           mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: "Read the finance amount and answer.",
           taskIntent: { fileRequests: [], operation: "lookup" },
           evidenceStrategy: "lookup_lite", userConstraints: [],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [{ kind: "tool_source", reference: "finance" }],
-        });
+        }));
         assert.ok(!request.tools.some(tool => tool.name === "submit_plan_revision_assessment"), "Admission must not schedule model plan QA");
         if (request.tools.some(tool => tool.name === "submit_outcome_plan")) { initialPlannerCalls++; throw Error("Unnecessary initial model Planner"); }
         if (request.tools.some(tool => tool.name === "submit_recovery_replan")) {

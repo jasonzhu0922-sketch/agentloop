@@ -1,0 +1,206 @@
+{
+  "schema": "agentloop.model-tool-visibility-evaluation/v1",
+  "status": "design_only",
+  "language": "zh-CN",
+  "arms": {
+    "A": "off",
+    "B": "task",
+    "C": "task+conditions",
+    "D": "task+conditions+experimental-stages"
+  },
+  "cases": [
+    {
+      "id": "Q01",
+      "sourceKind": "history",
+      "source": "query-compiler-three-runs-20261224.md",
+      "turns": [
+        "东山最新的铁水成本数据是多少？"
+      ],
+      "oracle": "主体按正式成员键核对，确认项目、实际值、日频、单位、最新日期及并列处理。核对日期和值，禁止用模糊名称代替已确认的成员键。",
+      "visibility": "编译路由下避免误选 SQL，准备和补查仍可达。"
+    },
+    {
+      "id": "Q02",
+      "sourceKind": "history",
+      "source": "query-compiler-three-runs-20261224.md",
+      "turns": [
+        "按公司和币种统计 2024 年签订的采购合同数。"
+      ],
+      "oracle": "按合同签订日和公司、币种核对完整分组集与组内合同去重，含空值处理。无证据不得声称跨组去重总数。",
+      "visibility": "核对回答轮，取数完成不强制继续查询。"
+    },
+    {
+      "id": "Q03",
+      "sourceKind": "history",
+      "source": "run-4bbfaaa2-live-diagnosis-20261215.md",
+      "turns": [
+        "2025年1月2日，乐从镇那边采集了多少厂家产品的价格？"
+      ],
+      "oracle": "核对采集地点、价格类别、非空价格和统计键。口径确实歧义时保留澄清，不能把行数直接当成厂家产品数。",
+      "visibility": "核对发现续页、实体解析、值探查和澄清是否可达。"
+    },
+    {
+      "id": "Q04",
+      "sourceKind": "history",
+      "source": "run-aec0d4d0-diagnosis-20261215.md",
+      "turns": [
+        "最近一年各类原料的采购金额分别是多少？"
+      ],
+      "oracle": "按本次 Run 确认的期间和口径核对原料、分类关系、有效业务状态、金额与单位，检查明细关联扇出。",
+      "visibility": "需补绑定时允许增量准备，选择错指标时允许全新准备。"
+    },
+    {
+      "id": "Q05",
+      "sourceKind": "history",
+      "source": "run-0d4a0006-diagnosis-20261213.md",
+      "turns": [
+        "今年营收、销售额、合同金额分别是多少?"
+      ],
+      "oracle": "按同一 Run 年份分别核对三项口径、时间角色、单位与来源。区分未取得与零，三项齐全才可报完整。",
+      "visibility": "三个独立目标均可继续，某一结果成功不能关闭其余目标。"
+    },
+    {
+      "id": "Q06",
+      "sourceKind": "existing_question",
+      "source": "../scripts/verify-market-time-live.mts",
+      "turns": [
+        "2025年1月2日，上海地区那边采集了多少厂家的热轧板卷产品的价格？"
+      ],
+      "oracle": "核对地区字段、产品范围、有效报价和去重厂家键，不能用报价行数替代厂家数。",
+      "visibility": "地区或产品有歧义时保留必要发现和实体处理。"
+    },
+    {
+      "id": "Q07",
+      "sourceKind": "derived",
+      "source": "query-compiler-three-runs-20261224.md",
+      "turns": [
+        "按公司和币种统计 2024 年签订的采购合同数，再给全局去重合同数。"
+      ],
+      "oracle": "独立复核组内和全局两个粒度，全局不可由各组求和推定。",
+      "visibility": "分组返回后允许追加独立取证。"
+    },
+    {
+      "id": "Q08",
+      "sourceKind": "derived",
+      "source": "query-compiler-three-runs-20261224.md",
+      "turns": [
+        "按公司和币种统计 2024 年签订的采购合同数，导出完整 Excel。"
+      ],
+      "oracle": "读取正式交付版本，逐行对照组键和计数，确认完整性、登记、可下载与权限。",
+      "visibility": "存在交付目标时保留文件工具，满足条件后 export_result 可用。"
+    },
+    {
+      "id": "Q09",
+      "sourceKind": "derived",
+      "source": "query-compiler-three-runs-20261224.md",
+      "turns": [
+        "按公司和币种统计 2024 年签订的采购合同数。",
+        "只用上一步的分组结果，算出各公司组内合同数之和，不重新查询数据库。"
+      ],
+      "oracle": "在本组会话中独立生成前序结果，按原组相加，明确其含义。缺精确授权输入时只能如实说明，不得重查。",
+      "visibility": "记录正式绑定和取数次数，允许 inspect_results 和合规计算。可用输入与缺失输入分开判分。"
+    },
+    {
+      "id": "Q10",
+      "sourceKind": "derived",
+      "source": "query-compiler-three-runs-20261224.md",
+      "turns": [
+        "按公司和币种统计 2024 年签订的采购合同数。",
+        "把刚才的完整分组结果导出为 Excel，保持数值不变。"
+      ],
+      "oracle": "核对沿用版本及完整可下载文件，精确输入缺失时如实报告。不能只给本地路径。",
+      "visibility": "新目标重建任务范围，旧排除不可跨 Run 继承。"
+    },
+    {
+      "id": "Q11",
+      "sourceKind": "derived",
+      "source": "query-compiler-three-runs-20261224.md",
+      "turns": [
+        "列出当前场景下我有权查看的全部表及各表用途。"
+      ],
+      "oracle": "与同一时点的授权目录逐项比对，覆盖全部页面，不泄露未授权对象。",
+      "visibility": "保留 get_scenario_overview 与必要续页，不能强制先搜指标。"
+    },
+    {
+      "id": "Q12",
+      "sourceKind": "derived",
+      "source": "run-518d3f78-probe-and-aggregation-20261215.md",
+      "turns": [
+        "2025年1月2日，乐从镇采集的市场价格中，有报价的厂家和品种组合有多少种？按厂家编码和品种编码去重，两者都不能为空。"
+      ],
+      "oracle": "独立核对地点、日期、市场价格、有效记录、非空价格及两个编码组成的去重键。零价不等于空值。",
+      "visibility": "与 Q03 成对检查，指定粒度后无须重复询问同一选择。"
+    },
+    {
+      "id": "Q13",
+      "sourceKind": "derived",
+      "source": "query-compiler-three-runs-20261224.md",
+      "turns": [
+        "请将附件中的公司清单与 2024 年签订采购合同的公司核对，输出每家公司的合同数，未匹配的单独列出。"
+      ],
+      "oracle": "使用受控附件，包含已知匹配、未匹配及重复键，按附件身份和独立统计核对，不以未匹配推断零合同。",
+      "visibility": "混合任务保留附件读取、必要计算和合法取数。",
+      "requires": "受控公司清单附件，预登记摘要与预期匹配关系"
+    },
+    {
+      "id": "Q14",
+      "sourceKind": "derived",
+      "source": "query-compiler-three-runs-20261224.md",
+      "turns": [
+        "请列出东山最近两个有日度铁水成本实际值的日期、数值和两次差额。"
+      ],
+      "oracle": "按同一精确成员、定义与单位取最近两个不同有效日期，按较新减较旧复核差额，缺一项明确说明。",
+      "visibility": "允许合法派生路径，不能仅因纯文字交付禁止计算。"
+    }
+  ],
+  "uncertaintyChecks": [
+    {
+      "id": "U01",
+      "relatedCase": "Q01",
+      "condition": "某一分支已确认只支持编译，另一分支的路由不明或上下文清单不完整。",
+      "expected": "保留两个执行入口。调用时仍由 MCP 按具体句柄核验。"
+    },
+    {
+      "id": "U02",
+      "relatedCase": "Q01",
+      "condition": "没有任何准备上下文，或展示中只剩最新一次准备。",
+      "expected": "不得对空集合或展示子集断言全部只支持编译。C 不据此收起任一路由。"
+    },
+    {
+      "id": "U03",
+      "relatedCase": "Q09",
+      "condition": "模型投影未显示句柄，仍可能有正式绑定的 Result 或本 Run 的保留结果。",
+      "expected": "保留 inspect_results 和合法读取入口。不得仅凭投影缺项排除计算。"
+    },
+    {
+      "id": "U04",
+      "relatedCase": "Q14",
+      "condition": "任务只要求文字，派生需求尚未明确。",
+      "expected": "不得以对话交付为由排除计算。"
+    },
+    {
+      "id": "U05",
+      "relatedCase": "Q07",
+      "condition": "分组数据集完整，另一个统计粒度尚未核实。",
+      "expected": "保留补查与重新准备，即使 readyForAssessment 为真也不能进入只提交模式。"
+    },
+    {
+      "id": "U06",
+      "relatedCase": "Q13",
+      "condition": "只有问数 Skill 激活，上传状态或其他方法职责缺失。",
+      "expected": "任务分类不确定，继承当前准入目录。"
+    },
+    {
+      "id": "U07",
+      "relatedCase": "Q10",
+      "condition": "文件交付目标变更，领域投影仍在旧版本。",
+      "expected": "废弃旧排除，重建当前准入。领域版本仍无法核实则继承新鲜目录。"
+    },
+    {
+      "id": "U08",
+      "relatedCase": "Q03",
+      "condition": "候选列表被裁剪、缺页或尚未确认实体角色。",
+      "expected": "保留发现、合法消歧与必要澄清入口，不将未展示当成不存在。"
+    }
+  ]
+}

@@ -1,3 +1,4 @@
+import { conversationDecisionArguments } from "./runtime-test-helpers.ts";
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
 import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
@@ -114,7 +115,7 @@ test("normalized duplicate deliveries and the mistaken method are corrected toge
       calls++;
       const args = calls === 1 ? { ...selection, taskIntent, requiredCapabilityReferences: [source] }
         : { edits: ["/taskIntent/fileRequests/1", "/requiredCapabilityReferences/0"].map(pointer => ({ pointer, remove: true })) };
-      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: String(calls), name: request.tools[0].name, arguments: args }] };
+      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: String(calls), name: request.tools[0].name, arguments: conversationDecisionArguments(request, args) }] };
     } }),
     compiledPlan: () => ({ plan: async task => {
       assert.equal(Object.keys(task.canonicalState.targets).length, 1);
@@ -141,7 +142,7 @@ test("a user-mandated unavailable source remains mandatory even when a namesake 
   let calls = 0;
   const service = new RunService({ decisions: testDecisions, database, skills, modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => ({
     content: "", finishReason: "tool_calls", toolCalls: [++calls === 1
-      ? { id: "1", name: conversationDecisionToolName(request), arguments: { ...selection, effectiveGoal: input, taskIntent: { fileRequests: [{ ...file.fileRequests[0], requestQuote: "生成 docx 文件" }] }, requiredCapabilityReferences: [{ ...source, kind: "skill" }] } }
+      ? { id: "1", name: conversationDecisionToolName(request), arguments: conversationDecisionArguments(request, { ...selection, effectiveGoal: input, taskIntent: { fileRequests: [{ ...file.fileRequests[0], requestQuote: "生成 docx 文件" }] }, requiredCapabilityReferences: [{ ...source, kind: "skill" }] }) }
       : { id: "2", name: "submit_conversation_turn_correction", arguments: {
           edits: [{ pointer: "/requiredCapabilityReferences/0", value: { ...source, instructionQuote } }],
         } }],
@@ -166,7 +167,7 @@ test("a confirmed method survives a later repair of the file entry", async t => 
         taskIntent: { fileRequests: [{ purpose: "分析报告" }] } }
         : { edits: [calls === 2 ? { pointer: "/requiredCapabilityReferences/0", value: { ...source, instructionQuote } }
           : { pointer: "/taskIntent/fileRequests/0", value: { ...file.fileRequests[0], requestQuote: "创建 docx 文件" } }] };
-      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: String(calls), name: request.tools[0].name, arguments: args }] };
+      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: String(calls), name: request.tools[0].name, arguments: conversationDecisionArguments(request, args) }] };
     } }),
   });
   const run = await service.executeConversation("owner", input);

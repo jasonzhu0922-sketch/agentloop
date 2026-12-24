@@ -1,3 +1,4 @@
+import { conversationDecisionArguments } from "./runtime-test-helpers.ts";
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
 import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
@@ -79,7 +80,7 @@ test("Run resolves a structured preference before committing Local Memory", asyn
         return {
           content: "",
           finishReason: "tool_calls",
-          toolCalls: [{ id: "intent", name: conversationDecisionToolName(request), arguments: {
+          toolCalls: [{ id: "intent", name: conversationDecisionToolName(request), arguments: conversationDecisionArguments(request, {
             mode: "reply", relation: "new_goal", inputs: [], effectiveGoal: input,
             taskIntent: { fileRequests: [], operation: "answer" },
             evidenceStrategy: "none", userConstraints: [],
@@ -87,7 +88,7 @@ test("Run resolves a structured preference before committing Local Memory", asyn
             memoryIntents: [{ schema: "agentloop.memoryIntentCandidate/v1", kind: "preference", subtype: "interaction.address", canonicalKey: "interaction.address",
               value: { preferredAddress: "俊爷" }, sourceQuote: input, persistenceIntent: "explicit", sensitivity: "normal", applicationTargets: ["response", "human_loop"], confidence: 0.99 }],
             requiredCapabilityReferences: [],
-          } }],
+          }) }],
         };
       } }),
       compiledPlan: () => ({ plan: async (task) => {
@@ -147,7 +148,7 @@ test("a response cannot pass assessment with a false Memory receipt when the com
       } }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
         if (request.runId.startsWith("conversation-turn:")) {
-          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: conversationDecisionToolName(request), arguments: {
+          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: conversationDecisionToolName(request), arguments: conversationDecisionArguments(request, {
             mode: "reply", relation: "new_goal", inputs: [], effectiveGoal: input,
             taskIntent: { fileRequests: [], operation: "answer" },
             evidenceStrategy: "none", userConstraints: [],
@@ -156,7 +157,7 @@ test("a response cannot pass assessment with a false Memory receipt when the com
               value: { subject: "assistant", name: "玄武" }, sourceQuote: input, persistenceIntent: "future_oriented",
               sensitivity: "normal", applicationTargets: ["response", "human_loop"], confidence: 1,
             }], requiredCapabilityReferences: [],
-          } }] };
+          }) }] };
         }
         assert.match(request.runtimeContext?.content ?? "", /status: not_saved/u);
         executionAttempts += 1;
@@ -224,12 +225,12 @@ test("response assessment receives confirmed local Memory facts used by the repl
               toolCalls: [{
                 id: "intent",
                 name: conversationDecisionToolName(request),
-                arguments: {
+                arguments: conversationDecisionArguments(request, {
                   mode: "reply", relation: "new_goal", inputs: [], effectiveGoal: input,
                   taskIntent: { fileRequests: [], operation: "answer" },
                   evidenceStrategy: "none", userConstraints: [],
                   memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-                },
+                }),
               }],
             };
           }

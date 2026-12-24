@@ -1,3 +1,4 @@
+import { conversationDecisionResponse } from "./runtime-test-helpers.ts";
 import { currentUserClauses } from "../src/runtime/resolver-constraints.ts";
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
@@ -120,7 +121,7 @@ for (const layout of ["stable-prefix-v1", "history-prefix-v1"] as const) for (co
           assert.equal(intent.properties.schema, undefined);
           assert.equal(intent.properties.requiresExecution, undefined);
           for (const field of ["temporalScope", "recurringTime", "pendingTemporalRequirements"]) assert.equal(schema.properties[field], undefined);
-          return response(original, conversationDecisionToolName(request));
+          return conversationDecisionResponse(request, response(original, conversationDecisionToolName(request)));
         }
         assert.equal(request.tools[0].name, "submit_conversation_turn_correction");
         const draft = JSON.parse(request.runtimeContext!.promptSections!.sections.find(item => item.key === "resolver.correction")!.content);
@@ -145,7 +146,7 @@ test("retired resolver fields are diagnosed together and can be withdrawn withou
     compiledPlan: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       if (!request.runId.startsWith("conversation-turn:")) return { content: "完成", finishReason: "stop", toolCalls: [] };
-      if (++calls === 1) return response(candidate({ temporalScope: { expression: "2026年7月至11月" }, recurringTime: {} }), conversationDecisionToolName(request));
+      if (++calls === 1) return conversationDecisionResponse(request, response(candidate({ temporalScope: { expression: "2026年7月至11月" }, recurringTime: {} }), conversationDecisionToolName(request)));
       const draft = JSON.parse(request.runtimeContext!.promptSections!.sections.find(item => item.key === "resolver.correction")!.content);
       assert.deepEqual(draft.diagnostics.map((item: any) => item.pointer), ["/temporalScope", "/recurringTime"]);
       return response({ edits: draft.diagnostics.map((item: any) => ({ pointer: item.pointer, remove: true })) }, request.tools[0].name);
@@ -165,7 +166,7 @@ test("an unchanged field correction stops after the first ineffective edit", asy
     compiledPlan: () => ({ plan: async task => { plans++; return singleStepTestPlanner().plan(task); } }), assessorFactory: approvingTestAssessor,
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       calls++;
-      if (calls === 1) return response(original, conversationDecisionToolName(request));
+      if (calls === 1) return conversationDecisionResponse(request, response(original, conversationDecisionToolName(request)));
       const draft = JSON.parse(request.runtimeContext!.promptSections!.sections.find(item => item.key === "resolver.correction")!.content);
       return response({ edits: [{ pointer: "/timeRequirements/0", value: original.timeRequirements[0] }] }, request.tools[0].name);
     } }),
@@ -193,14 +194,14 @@ for (const scenario of ["direct", "repair", "stalled"]) test("inline transformat
       if (request.runId.startsWith("conversation-turn:")) {
         resolverCalls++;
         if (scenario === "direct") {
-          assert.equal(request.tools[0].name, "submit_first_decision");
-          return response({ output: JSON.stringify(expected) }, request.tools[0].name);
+          assert.ok(request.tools.some(t => t.name === "submit_first_decision"));
+          return response({ output: JSON.stringify(expected) }, "submit_first_decision");
         }
-        if (resolverCalls === 1) return response(candidate({ mode: "reply", effectiveGoal: "按模板提取已给定事实",
+        if (resolverCalls === 1) return conversationDecisionResponse(request, response(candidate({ mode: "reply", effectiveGoal: "按模板提取已给定事实",
           taskIntent: { fileRequests: [], operation: "transform_artifact", conversationOutputs: ["在对话中返回提取结果"] },
           userConstraints: [{ op: "add", id: currentUserClauses([source]).find(clause => clause.text === conditions)!.id }],
           timeRequirements: [{ kind: "interval", expression: narrative, role: "行程" }],
-        }), conversationDecisionToolName(request));
+        }), conversationDecisionToolName(request)));
         const tool = request.tools[0];
         assert.equal(tool.name, "submit_conversation_turn_correction");
         const schema = z.fromJSONSchema(tool.inputSchema as any);
@@ -293,7 +294,7 @@ for (const layout of ["stable-prefix-v1", "history-prefix-v1"] as const) {
       } }), assessorFactory: approvingTestAssessor,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (!request.runId.startsWith("conversation-turn:")) return { content: "测试查询结果", finishReason: "stop", toolCalls: [] };
-        if (++calls === 1) return response(original, conversationDecisionToolName(request));
+        if (++calls === 1) return conversationDecisionResponse(request, response(original, conversationDecisionToolName(request)));
         const draft = JSON.parse(request.runtimeContext!.promptSections!.sections.find(item => item.key === "resolver.correction")!.content);
         assert.deepEqual(draft.diagnostics.map((item: any) => item.pointer),
           ["/requiredCapabilityReferences/0", "/timeRequirements/0"]);
@@ -333,7 +334,7 @@ for (const layout of ["stable-prefix-v1", "history-prefix-v1"] as const) {
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (!request.runId.startsWith("conversation-turn:")) return { content: "测试结果", finishReason: "stop", toolCalls: [] };
         calls++;
-        return response(candidate({ effectiveGoal: goal, userConstraints: [], timeRequirements: [{ kind: "interval", expression, period: "2026-10", role: "账套" }] }), conversationDecisionToolName(request));
+        return conversationDecisionResponse(request, response(candidate({ effectiveGoal: goal, userConstraints: [], timeRequirements: [{ kind: "interval", expression, period: "2026-10", role: "账套" }] }), conversationDecisionToolName(request)));
       } }),
     });
     const run = await runs.executeConversation("owner", goal);

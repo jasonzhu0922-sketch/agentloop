@@ -1,3 +1,4 @@
+import { conversationDecisionArguments } from "./runtime-test-helpers.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
 import { conversationDecisionToolName } from "./runtime-test-helpers.ts";
 import { builtinToolCapabilities } from "../src/planning/capability-catalog.ts";
@@ -157,10 +158,10 @@ for (const reopen of [false, true]) test(`RunService result context closes regis
   const options = () => ({ database: db, workspaceRoot: root, skills: new SkillService(db), assessmentMode: 'advisory' as const,
     allowDirectWorkspaceCommands: true, stepCandidateControl: true,
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, async complete(request: any) {
-      if (request.runId.startsWith('conversation-turn:')) return call(conversationDecisionToolName(request), {
+      if (request.runId.startsWith('conversation-turn:')) return call(conversationDecisionToolName(request), conversationDecisionArguments(request, {
         mode: 'execute', relation: 'new_goal', inputs: [], effectiveGoal: goal, evidenceStrategy: 'none', userConstraints: [], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
         taskIntent: { fileRequests: [{ targetId: 'json', purpose: 'JSON result', requestQuote: goal, kind: 'code', format: 'json' }] },
-      });
+      }));
       if (request.phase === 'assessment') {
         assessments++;
         if (reopen && !retry) throw new AppError('MODEL_ERROR', 'fixture interrupted assessment', 502);

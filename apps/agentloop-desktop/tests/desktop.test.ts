@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { conversationDecisionArguments } from "../../../packages/agentloop/tests/fixtures/conversation-decision.ts";
 import { fork } from "node:child_process";
 import { createServer, request } from "node:http";
 import { mkdtemp, mkdir, readFile, writeFile, rm, access, readdir, realpath } from "node:fs/promises";
@@ -548,11 +549,11 @@ test("Desktop v2 exposes the write mode and carries the committed file into a fu
   });
   const { app } = await fixture(t, modelPort({ ...base, async complete(request, signal) {
     const tool = request.tools[0]?.name;
-    if (tool === "submit_first_decision") return callTool(tool, {
+    if (tool === "submit_first_decision") return callTool(tool, conversationDecisionArguments(request, {
       mode: "execute", effectiveGoal: goal,
       taskIntent: { operation: "analysis", fileRequests: [] },
       evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [{ kind: "tool", reference: "computer_write_file" }],
-    });
+    }));
     if (tool === "submit_outcome_plan") return callTool(tool, {
       schema: "agentloop.planDraft/v2", leaves: [{ key: "revise", objective: goal, targetIds: ["answer"], role: "deliver",
         inputs: [], execution: { kind: "capabilities", capabilityIds: ["workspace_artifact_write"] } }],

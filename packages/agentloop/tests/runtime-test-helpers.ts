@@ -15,6 +15,8 @@ export function conversationDecisionToolName(request: Pick<ModelInvocation, "too
     ? "submit_first_decision" : "resolve_conversation_turn";
 }
 
+export { conversationDecisionArguments, conversationDecisionResponse } from "./fixtures/conversation-decision.ts";
+
 /** Exercise the same model replan parser/compiler boundary as production. */
 export async function replanTestRecovery(input: RecoveryPlannerInput, plan: PlanDraftV2Input, evidenceRefs: string[] = []) {
   return new ModelRecoveryPlanner({ limits: TEST_MODEL_LIMITS, complete: async () => ({

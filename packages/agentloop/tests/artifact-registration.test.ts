@@ -1,3 +1,4 @@
+import { conversationDecisionArguments } from "./runtime-test-helpers.ts";
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
 import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
@@ -23,6 +24,7 @@ import { buildRuntimeDeliveryCandidate } from "../src/runtime/delivery-candidate
 import type { ModelInvocation } from "../src/runtime/contracts.ts";
 import { OpenAICompatibleModel, ResponsesModel } from "../src/runtime/models.ts";
 import { RunService } from "../src/runtime/run-service.ts";
+import { CanonicalRunStateRepository } from "../src/runtime/canonical-run-state-repository.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
 import { TEST_MODEL_LIMITS, approvingTestAssessor } from "./runtime-test-helpers.ts";
 
@@ -196,6 +198,66 @@ test("real RunService injects registration for an admitted file-producing leaf a
   assert.equal((await runs.readProcessArtifact("owner", registeredRun!, artifacts[0]!.id)).content.toString(), "organization,count\nA,35\n");
   const events = await runs.events("owner", registeredRun!);
   assert.equal(events.some(event => event.data.toolName === "bind_delivery_target" || event.data.toolName === "verify_artifact_acceptance"), false);
+});
+
+for (const fixed of [false, true]) for (const assessmentMode of ["auto_approve", "advisory"] as const)
+test(`Skill workflow can register selected files without a canonical file target (fixed=${fixed}, ${assessmentMode})`, async t => {
+  const f = await fixture(t);
+  const skills = new SkillService(f.database);
+  const skill = await skills.create("owner", { name: "count-analysis", description: "Analyze supplied counts and retain the detailed breakdown.",
+    instructions: "Write the detailed breakdown to report.txt, register that selected file with register_artifacts, then summarize the supplied counts. Reuse an existing successful registration receipt." });
+  const goal = "Analyze the supplied counts: organization A has 35 employees.";
+  let turns = 0;
+  let afterRegistration: ModelInvocation | undefined;
+  const call = (name: string, args: unknown) => ({ content: "", finishReason: "tool_calls" as const,
+    toolCalls: [{ id: name === "register_artifacts" ? "skill-register" : name + turns, name, arguments: args }] });
+  const runs = withPlanFixture({ decisions: fixed ? { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY } : testDecisions,
+    database: f.database, workspaceRoot: f.workspaceRoot, artifactArchiveStore: f.archive, skills, assessmentMode,
+    ...(fixed ? { compiledPlan: () => ({ plan: async () => ({ goal, selectedSkillIds: [skill.id], steps: [{
+      id: "analysis", objective: goal, targetIds: ["answer"], dependencies: [], skillIds: [skill.id],
+      requiredCapabilities: [], successCriteria: [],
+    }] }) }) } : {}),
+    assessorFactory: approvingTestAssessor,
+    modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+      if (request.runId.startsWith("conversation-turn:")) return fixed
+        ? call("resolve_conversation_turn", { mode: "execute", effectiveGoal: goal,
+          taskIntent: { fileRequests: [], operation: "analysis" }, evidenceStrategy: "none" })
+        : call("submit_first_decision", conversationDecisionArguments(request, { skillIds: [skill.id], capabilityIds: [],
+          taskIntent: { fileRequests: [], operation: "analysis" }, evidenceStrategy: "none" }));
+      if (request.tools.some(tool => tool.name === "select_methods")) throw Error("Selected methods must be inherited");
+      turns++;
+      assert.ok(request.tools.some(tool => tool.name === "register_artifacts"), "registration is available before and after Skill loading without a file target");
+      if (turns === 1) return call("computer_write_file", { path: "report.txt", content: "Organization A: 35 employees" });
+      if (turns === 2) return call("register_artifacts", { files: [{ path: "report.txt" }] });
+      assert.equal(turns, 3);
+      afterRegistration = request;
+      const message = request.messages.find(item => item.role === "tool" && item.name === "register_artifacts");
+      assert.ok(message, "actual registration receipt is available for delivery");
+      const receipt = JSON.parse(message.content);
+      return { content: "Organization A has 35 employees. Breakdown: " + receipt.artifacts[0].artifactRef,
+        finishReason: "stop", toolCalls: [] };
+    } }),
+  });
+  t.after(() => runs.closeRunEvents());
+  const started = await runs.startConversation("owner", goal, { allowDangerousTools: true });
+  await runs.whenRunIdle(started.id);
+  const run = await runs.get("owner", started.id);
+  const events = await runs.events("owner", started.id);
+  assert.equal(run.status, "completed", JSON.stringify(events.filter(e => /failed|rejected/.test(e.type)).slice(-4)));
+  assert.equal(turns, 3);
+  assert.ok(events.some(e => e.type === "tool.completed" && e.data.toolName === "load_skill"));
+  assert.equal(events.filter(e => e.type === "tool.result_committed" && e.data.toolName === "register_artifacts").length, 1);
+  assert.equal(events.some(e => e.data.toolName === "verify_artifact_acceptance"), false);
+  const state = await new CanonicalRunStateRepository(f.database).get(started.id);
+  assert.deepEqual(Object.keys(state.targets), ["answer"], "registration never invents a user file obligation");
+  assert.equal(state.targets.answer!.surface, "conversation");
+  const artifacts = await runs.processArtifacts("owner", started.id);
+  assert.equal(artifacts.length, 1);
+  assert.equal(artifacts[0]!.role, "process", "registration does not grant canonical acceptance");
+  assert.equal((await runs.readProcessArtifact("owner", started.id, artifacts[0]!.id)).content.toString(), "Organization A: 35 employees");
+  await assert.rejects(runs.readProcessArtifact("other-owner", started.id, artifacts[0]!.id));
+  assert.ok(afterRegistration);
+  await assertRegistrationWire(t, afterRegistration, "skill-register");
 });
 
 test("a changed member prevents automatic registration of the whole batch, including equal-length replacements", async t => {

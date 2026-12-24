@@ -1,3 +1,5 @@
+import { conversationDecisionResponse } from "./runtime-test-helpers.ts";
+import { conversationDecisionArguments } from "./runtime-test-helpers.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -52,7 +54,7 @@ for (const input of ["你好", "谢谢", "解释‘能力目录’这个词的�
         modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
           if (request.runId.startsWith("conversation-turn:")) {
             firstDecisions++;
-            return resolve(conversationDecisionToolName(request), input);
+            return conversationDecisionResponse(request, resolve(conversationDecisionToolName(request), input));
           }
           executions++;
           assert.equal(request.phase, "execution");
@@ -95,7 +97,7 @@ for (const Model of [OpenAICompatibleModel, ResponsesModel]) for (const layout o
           return approvingTestAssessor().assess(input);
         } }),
         modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
-          if (request.runId.startsWith("conversation-turn:")) return resolve(conversationDecisionToolName(request), "答复本轮问题", needs);
+          if (request.runId.startsWith("conversation-turn:")) return conversationDecisionResponse(request, resolve(conversationDecisionToolName(request), "答复本轮问题", needs));
           observed.push(request);
           return model.complete(request);
         } }),
@@ -135,7 +137,7 @@ test("invalid catalog needs are locally repaired without replacing valid goal or
       assessorFactory: () => approvingTestAssessor(),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) {
-          if (++decisions === 1) return resolve(conversationDecisionToolName(request), "当前授权范围的说明", { capabilities: "all_tools" });
+          if (++decisions === 1) return conversationDecisionResponse(request, resolve(conversationDecisionToolName(request), "当前授权范围的说明", { capabilities: "all_tools" }));
           assert.equal(request.tools[0].name, "submit_conversation_turn_correction");
           assert.match(JSON.stringify(request.tools[0].inputSchema), /catalogNeeds\/capabilities/);
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "fix", name: request.tools[0].name, arguments: { edits: [{ pointer: "/catalogNeeds/capabilities", value: "run_authorized" }] } }] };
@@ -162,7 +164,7 @@ test("revocation after resolution prevents a selected catalog from becoming an e
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) {
           authorized = false;
-          return resolve(conversationDecisionToolName(request), "列出本次可用能力", { capabilities: "run_authorized", skills: true });
+          return conversationDecisionResponse(request, resolve(conversationDecisionToolName(request), "列出本次可用能力", { capabilities: "run_authorized", skills: true }));
         }
         executions++; return answer;
       } }),
@@ -185,7 +187,7 @@ for (const available of [false, true]) test(`product catalog keeps its own scope
         return approvingTestAssessor().assess(input);
       } }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
-        if (request.runId.startsWith("conversation-turn:")) return resolve(conversationDecisionToolName(request), "说明可安装的产品", { capabilities: "platform_catalog" });
+        if (request.runId.startsWith("conversation-turn:")) return conversationDecisionResponse(request, resolve(conversationDecisionToolName(request), "说明可安装的产品", { capabilities: "platform_catalog" }));
         const context = request.runtimeContext!.content;
         assert.equal(context.includes("EXACT_PRODUCT_DESCRIPTION"), available);
         assert.doesNotMatch(context, /available_skill_catalog/);
@@ -208,9 +210,9 @@ test("the existing methods alternative carries catalog needs in the same first d
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) {
           decisions++;
-          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "methods", name: "submit_first_decision", arguments: {
+          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "methods", name: "submit_first_decision", arguments: conversationDecisionArguments(request, {
             taskIntent: { fileRequests: [] }, skillIds: [], capabilityIds: [], evidenceStrategy: "none", catalogNeeds: { capabilities: "run_authorized" },
-          } }] };
+          }) }] };
         }
         executions++; assert.equal(request.phase, "execution");
         assert.match(request.runtimeContext!.content, /runtime_capability_inventory/);
@@ -233,9 +235,9 @@ test("catalog repair survives a subsequent method-only correction", async () => 
         if (request.runId.startsWith("conversation-turn:")) {
           decisions++;
           const name = request.tools[0].name;
-          if (decisions === 1) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "methods", name: "submit_first_decision", arguments: {
+          if (decisions === 1) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "methods", name: "submit_first_decision", arguments: conversationDecisionArguments(request, {
             taskIntent: { fileRequests: [] }, skillIds: ["missing"], capabilityIds: [], evidenceStrategy: "none", catalogNeeds: { capabilities: "invalid" },
-          } }] };
+          }) }] };
           if (decisions === 2) {
             assert.equal(name, "submit_conversation_turn_correction");
             return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "fix-catalog", name, arguments: { edits: [{ pointer: "/catalogNeeds/capabilities", value: "run_authorized" }] } }] };

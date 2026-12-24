@@ -1,3 +1,4 @@
+import { conversationDecisionArguments } from "../../../packages/agentloop/tests/fixtures/conversation-decision.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -77,11 +78,11 @@ for (const agentId of ["general-agent", "report-agent", "third-agent"]) for (con
   const goal = "Create result.txt containing sandbox hello.";
   let turns = 0, commandHookCalls = 0;
   const adapter: ModelAdapter = { limits: model.limits, complete: async request => {
-    if (request.tools.some(tool => tool.name === "submit_first_decision")) return call("submit_first_decision", {
+    if (request.tools.some(tool => tool.name === "submit_first_decision")) return call("submit_first_decision", conversationDecisionArguments(request, {
       mode: "execute",
       taskIntent: { fileRequests: [{ targetId: "result", purpose: goal, requestQuote: goal, kind: "document", format: "txt" }] },
       evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-    });
+    }));
     if (request.tools.some(tool => tool.name === "submit_outcome_plan")) return call("submit_outcome_plan", {
       schema: "agentloop.planDraft/v2",
       leaves: [{ key: "produce", objective: goal, targetIds: ["result"],

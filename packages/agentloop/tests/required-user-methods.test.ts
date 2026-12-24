@@ -1,3 +1,4 @@
+import { conversationDecisionArguments } from "./runtime-test-helpers.ts";
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
 import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
@@ -47,12 +48,12 @@ for(const method of ['open','fixed'] as const)test(`explicit user methods are Ru
             if(!inspected)return call('read_conversation_history',{view:'result',resultCandidateId:selected.id});
             resultCandidateId=selected.id;
           }
-          return call(conversationDecisionToolName(request),{
+          return call(conversationDecisionToolName(request),conversationDecisionArguments(request, {
           mode:'execute',relation:priorResult?'continue_prior':'new_goal',inputs:resultCandidateId?[{id:resultCandidateId}]:[],effectiveGoal:priorResult?followupInput:goal,
           evidenceStrategy:'none',userConstraints:[],memoryAction:'none',memoryIntents:[],
           requiredCapabilityReferences:priorResult?[]:[{kind:'tool',reference:'lookup_value'},{kind:'tool',reference:'total_numbers'}],
           taskIntent:{ fileRequests: [], operation:'analysis' },
-        });
+        }));
         }
         if (request.tools[0]?.name === 'select_methods') return call('select_methods', { skillIds: ['unavailable'] });
         if (priorResult) {

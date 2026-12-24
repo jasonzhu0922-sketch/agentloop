@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { conversationDecisionArguments } from "../../../packages/agentloop/tests/fixtures/conversation-decision.ts";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,11 +24,11 @@ for (const scenario of ["ordinary", "on-demand planning", "on-demand receipt rep
     limits: { contextWindowTokens: 128000, maxOutputTokens: 8192 },
     async complete(request) {
       const control = request.tools.find(tool => tool.name === "submit_first_decision" || tool.name === "resolve_conversation_turn");
-      if (control) return call("intent", control.name, {
+      if (control) return call("intent", control.name, conversationDecisionArguments(request, {
         mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
         taskIntent: { fileRequests: [{ targetId: "weekly-report", purpose: goal, requestQuote: goal, kind: "document", format: "md" }] },
         evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-      });
+      }));
       if (request.tools.some(tool => tool.name === "submit_outcome_plan" || tool.name === "submit_plan_field_correction")) {
         assert.equal(onDemandPlanning, true, "ordinary work must not force a Planner request");
         planningCalls++;
@@ -109,12 +110,12 @@ test("Host follow-up transforms a prior file into three targets in one leaf and 
     workspaceRoot: join(root, "workspace"), archiveRoot: join(root, "archive"), skillOptions: { skillDirectories: [] },
     runOptions: { assessmentMode: "auto_approve", maxSteps: 12, modelFactory: () => ({ limits: { contextWindowTokens: 128000, maxOutputTokens: 4096 }, complete: async request => {
       const control = request.tools.find(tool => tool.name === "submit_first_decision" || tool.name === "resolve_conversation_turn");
-      if (control) return call("resolve", control.name, {
+      if (control) return call("resolve", control.name, conversationDecisionArguments(request, {
         mode: "execute", relation: splitting ? "refine_prior" : "new_goal", inputs: splitting ? [{ id: "artifact_candidate_1", editTargets: parts }] : [],
         effectiveGoal: splitting ? "Split the prior merged.txt into three balanced contiguous text files, preserving all lines and their order." : "Create merged.txt with four lines.",
         taskIntent: { fileRequests: targets().map(({ surface: _surface, ...file }) => ({ ...file, requestQuote: splitting ? "把合并好的文件平均拆成三份" : "Create merged.txt with four lines." })) },
         evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-      });
+      }));
       if (request.tools.some(tool => tool.name === "submit_outcome_plan")) {
         return call("plan", "submit_outcome_plan", { schema: "agentloop.planDraft/v2", shape: splitting ? "multi_deliverable" : "single_leaf",
           leaves: [{ key: "produce", objective: splitting ? "Read merged.txt, split all lines into three contiguous nonempty files as 2/1/1 lines, check and deliver all paths." : "Create merged.txt.", targetIds: splitting ? parts : ["source"],

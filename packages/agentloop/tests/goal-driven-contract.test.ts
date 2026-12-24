@@ -1,3 +1,4 @@
+import { conversationDecisionArguments } from "./runtime-test-helpers.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { resolve } from "node:path";
@@ -94,11 +95,11 @@ test("a constraint-only steer preserves current work, route Result and chosen me
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       if (request.tools.some(tool => tool.name === "submit_first_decision")) {
         firstDecisions++;
-        return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "first", name: "submit_first_decision", arguments: {
+        return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "first", name: "submit_first_decision", arguments: conversationDecisionArguments(request, {
           mode: "execute", taskIntent: { fileRequests: [] }, evidenceStrategy: "source_grounded",
           requiredCapabilityReferences: [{ kind: "tool_source", reference: "route-source", instructionQuote: "用 route-source 查询" }],
           userConstraints: [{ op: "add", id: "u2" }, { op: "add", id: "u3" }],
-        } }] };
+        }) }] };
       }
       if (request.tools.some(tool => tool.name === "submit_run_input_decision")) {
         steerDecisions++;
@@ -186,8 +187,8 @@ test("the isolated account query preserves the exact empty search and confirms t
       if (request.phase === "planning") {
         planningCalls++;
         assert.ok(request.tools.some(tool => tool.name === "submit_first_decision"));
-        return call("submit_first_decision", { taskIntent: { fileRequests: [] }, skillIds: [], capabilityIds: operations.map(cap),
-          evidenceStrategy: "source_grounded" });
+        return call("submit_first_decision", conversationDecisionArguments(request, { taskIntent: { fileRequests: [] }, skillIds: [], capabilityIds: operations.map(cap),
+          evidenceStrategy: "source_grounded" }));
       }
       if (!calls.length) return call("mcp_fixture_search", { period, company_name: "宝武资源" });
       const body = JSON.stringify(request);

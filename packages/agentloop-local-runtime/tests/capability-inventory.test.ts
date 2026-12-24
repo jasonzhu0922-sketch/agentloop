@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { conversationDecisionArguments } from "../../agentloop/tests/fixtures/conversation-decision.ts";
 import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -38,11 +39,11 @@ for (const needsCatalog of [false, true]) test(needsCatalog
         assert.match(content, /runtime_configured/);
         assert.match(content, /Archive service/);
         resolverSawInventory = true;
-        const toolCalls = response.toolCalls.map(call => ({ ...call, arguments: {
+        const toolCalls = response.toolCalls.map(call => ({ ...call, arguments: conversationDecisionArguments(input, {
           ...(call.arguments as Record<string, unknown>), effectiveGoal: goal,
           taskIntent: { fileRequests: [], operation: "answer" },
           ...(needsCatalog ? { catalogNeeds: { capabilities: "runtime_configured" } } : {}),
-        } }));
+        }) }));
         return { ...response, toolCalls };
       }
       if (input.tools.some(tool => tool.name === "submit_review")) return response;

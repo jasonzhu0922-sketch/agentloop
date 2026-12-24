@@ -1,3 +1,4 @@
+import { conversationDecisionResponse } from "./runtime-test-helpers.ts";
 import { testPlanner } from "./fixtures/in-memory-decisions.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
 import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
@@ -38,8 +39,8 @@ for (const valueType of ["date", "date_range"]) test("required time uses a durab
   let calls = 0;
   const runs = new RunService({ decisions: testDecisions, database, skills: new SkillService(database), assessmentMode: "auto_approve",
     timeZone: "Asia/Shanghai", modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
-      if (++calls === 1) return call("submit_first_decision", { subject: "出行时间", question: "请确认行程日期。",
-        rationale: "行程按指定日期安排。", responseFormat: { valueType } });
+      if (++calls === 1) return conversationDecisionResponse(request, call("submit_first_decision", { subject: "出行时间", question: "请确认行程日期。",
+        rationale: "行程按指定日期安排。", responseFormat: { valueType } }));
       assert.ok(!request.tools.some(tool => tool.name === "resolve_temporal_scope"));
       if (calls === 2) {
         assert.match(request.runtimeContext!.content, /2027-01-15/);
@@ -90,7 +91,7 @@ test("accepted HIL literals ground resumed intent without promoting file referen
           const first = request.tools.find(tool => tool.name === "submit_first_decision");
           const schema = first ? (first.inputSchema as any).oneOf.find((branch: any) => branch.title === "clarification")
             : request.tools.find(tool => tool.name === "clarify_goal")!.inputSchema;
-          assert.deepEqual(Object.keys(schema.properties as object), ["additionalMaterialQuote", "subject", "question", "rationale", "responseFormat"]);
+          assert.deepEqual(first ? Object.keys(schema.properties) : Object.keys(schema.properties as object), ["additionalMaterialQuote", "subject", "question", "rationale", "responseFormat"]);
           assert.ok(!schema.required.includes("additionalMaterialQuote"));
           return call(first?.name ?? "clarify_goal", { subject: "时间范围", question: "请指定本次说明适用的时间范围。", rationale: "用户尚未确定这项范围。" });
         }

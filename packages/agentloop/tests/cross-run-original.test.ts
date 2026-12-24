@@ -1,3 +1,4 @@
+import { conversationDecisionArguments } from "./runtime-test-helpers.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -36,10 +37,10 @@ for (const scenario of ["direct", "repair", "earlier_upload", "quoted_product", 
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async req => {
       const context = req.runtimeContext?.content ?? "";
       if (req.runId.startsWith("conversation-turn:")) {
-        if (first) return call(conversationDecisionToolName(req), {
+        if (first) return call(conversationDecisionToolName(req), conversationDecisionArguments(req, {
           mode: "execute", effectiveGoal: goal, evidenceStrategy: "none", requiredCapabilityReferences: [],
           inputs: [],
-          taskIntent: { fileRequests: [{ targetId: "original", purpose: goal, requestQuote: goal, format: "docx" }] } });
+          taskIntent: { fileRequests: [{ targetId: "original", purpose: goal, requestQuote: goal, format: "docx" }] } }));
         const view = JSON.parse(context.split("\n")[1]);
         assert.equal(view.conversationWorkingSet.reusableArtifacts, undefined);
         if (withUpload) assert.equal(view.inputCandidates.filter((item: any) => item.kind === "earlier_upload").length, 1);

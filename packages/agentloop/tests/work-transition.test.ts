@@ -1,3 +1,4 @@
+import { conversationDecisionResponse } from "./runtime-test-helpers.ts";
 import { testPlanner } from "./fixtures/in-memory-decisions.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -150,7 +151,7 @@ for (const mode of ['skill', 'skill_twice', 'skill_pair', 'graph', 'graph_siblin
         return { decision: 'allow' };
       } }],
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
-        if (request.runId.startsWith('conversation-turn:')) return resolver(conversationDecisionToolName(request));
+        if (request.runId.startsWith('conversation-turn:')) return conversationDecisionResponse(request, resolver(conversationDecisionToolName(request)));
         if (request.runtimeContext?.content.includes("<runtime_failure_report>"))
           return { content: "The scoped detail is unavailable. The observed amount is 42.", finishReason: "stop", toolCalls: [] };
         if (request.tools.some(tool => tool.name === 'select_methods')) {

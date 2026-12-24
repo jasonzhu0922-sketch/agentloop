@@ -1,3 +1,4 @@
+import { conversationDecisionArguments } from "./runtime-test-helpers.ts";
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
 import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
@@ -166,11 +167,12 @@ test("aa952fb7: successful repeated computations construct the file in current w
       selectedResultId = result.result.resultId;
       return replan(input, [delivery(input, "construct-result", ["workspace_artifact_write"], [selectedResultId], goal)]);
     } }), modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
-      if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: conversationDecisionToolName(request), arguments: {
+      if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: conversationDecisionToolName(request), arguments: conversationDecisionArguments(request, {
         mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal, evidenceStrategy: "none",
+        capabilityIds: ["computation_probe"],
         userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         taskIntent: { fileRequests: [{ targetId: "result", purpose: "Computed result document", requestQuote: goal, format: "html", kind: "html" }] },
-      } }] };
+      }) }] };
       if (request.phase === "planning") {
         assert.deepEqual(request.tools.map(tool => tool.name), ["select_methods", "request_planning_input", "request_work_graph", "report_unavailable_method"]);
         assert.match(request.runtimeContext!.content, /computation_probe/);
@@ -234,9 +236,9 @@ test("artifact repair stagnation creates one canonical Gap and Recovery complete
     } }),
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{
-        id: "resolve", name: conversationDecisionToolName(request), arguments: { mode: "execute", relation: "new_goal", inputs: [],
+        id: "resolve", name: conversationDecisionToolName(request), arguments: conversationDecisionArguments(request, { mode: "execute", relation: "new_goal", inputs: [],
           effectiveGoal: goal, evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-          taskIntent: { fileRequests: deliverables.map(({ targetId, purpose, kind }) => ({ targetId, purpose, requestQuote: goal, kind, format: "html" })) } },
+          taskIntent: { fileRequests: deliverables.map(({ targetId, purpose, kind }) => ({ targetId, purpose, requestQuote: goal, kind, format: "html" })) } }),
       }] };
       if ((request.runtimeContext?.content ?? "").includes("<runtime_failure_report>")) {
         failureReports += 1;

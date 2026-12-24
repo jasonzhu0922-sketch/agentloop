@@ -1,3 +1,4 @@
+import { conversationDecisionArguments } from "./runtime-test-helpers.ts";
 import { userRequestQuote } from "./runtime-test-helpers.ts";
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
@@ -31,12 +32,12 @@ test("stable general knowledge can be answered without invoking available reader
           const resolver = request.tools.find(tool => (tool.name === "submit_first_decision" || tool.name === "resolve_conversation_turn"))!;
           assert.match((resolver.inputSchema as any).properties.mode.description, /Defaults to reply/i);
           assert.match(request.systemPrompt, /Test resolver for conversation/);
-          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: conversationDecisionToolName(request), arguments: {
+          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: conversationDecisionToolName(request), arguments: conversationDecisionArguments(request, {
             mode: "reply", relation: "new_goal", inputs: [], effectiveGoal: question,
             taskIntent: { fileRequests: [], operation: "answer" },
             evidenceStrategy: "none", userConstraints: [],
             memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-          } }] };
+          }) }] };
         }
         assert.ok(request.tools.some(tool => tool.name === "read_result"));
         assert.equal(request.tools.some(tool => tool.name === "computer_write_file"), false,
@@ -68,12 +69,12 @@ test("content-relative before/after wording does not create a temporal scope", a
           const schema = request.tools[0].inputSchema as any;
           assert.ok(schema.properties.timeRequirements);
           assert.equal(schema.properties.temporalScope, undefined);
-          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: conversationDecisionToolName(request), arguments: {
+          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: conversationDecisionToolName(request), arguments: conversationDecisionArguments(request, {
             mode: "reply", relation: "new_goal", inputs: [], effectiveGoal: question,
             taskIntent: { fileRequests: [], operation: "answer" },
             evidenceStrategy: "none", userConstraints: [],
             memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-          } }] };
+          }) }] };
         }
         return { content: "表示在每个匹配行前后各附上两行上下文。", finishReason: "stop", toolCalls: [] };
       } }),
@@ -446,13 +447,13 @@ test("6d150825: RunService retains the PPTX output when resolving an existing HT
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (!request.runId.startsWith("conversation-turn:")) return writer.complete(request);
         return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve-conversion", name: conversationDecisionToolName(request),
-          arguments: { mode: "execute", relation: "refine_prior",
+          arguments: conversationDecisionArguments(request, { mode: "execute", relation: "refine_prior",
             inputs: [{ id: "artifact_candidate_1" }],
             effectiveGoal: "把已有 HTML 幻灯片转换为 PPTX，内容与页序保持一致。",
             taskIntent: { fileRequests: [{ targetId: "deck", purpose: "与已有网页内容和页序一致的 PPTX", requestQuote: userRequestQuote(request), action: "transform", kind: "presentation", format: "pptx" }] },
             evidenceStrategy: "none", userConstraints: [],
             memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-          } }] };
+          }) }] };
       } }),
       compiledPlan: () => ({ plan: async task => {
         if (task.canonicalState.intent.userInput !== latest) return initialPlanner.plan(task);
@@ -588,13 +589,13 @@ test("an artifact edit can continue a failed goal while retaining the earlier ar
         if (!request.runId.startsWith("conversation-turn:")) return await initialModel.complete(request);
         resolverCalls += 1;
         return { content: "", finishReason: "tool_calls", toolCalls: [{
-          id: `edit-resolution-${resolverCalls}`, name: conversationDecisionToolName(request), arguments: {
+          id: `edit-resolution-${resolverCalls}`, name: conversationDecisionToolName(request), arguments: conversationDecisionArguments(request, {
             mode: "execute", relation: "refine_prior",
             ...(resolverCalls > 1 && { targetGoalCandidateId: "goal_candidate_2" }),
             inputs: [{ id: selectedArtifactPath === "workbook.xlsx" ? "artifact_candidate_1" : "unissued" }], effectiveGoal: objective,
             taskIntent: { fileRequests: [{ targetId: "updated-workbook", purpose: objective, requestQuote: userRequestQuote(request), action: "modify", kind: "spreadsheet", format: "xlsx" }] },
             evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-          },
+          }),
         }] };
       },
     };
@@ -846,7 +847,7 @@ for (const fixture of [
           };
           return {
             content: "", finishReason: "tool_calls",
-            toolCalls: [{ id: `resolution-${attempts}`, name: conversationDecisionToolName(request), arguments: {
+            toolCalls: [{ id: `resolution-${attempts}`, name: conversationDecisionToolName(request), arguments: conversationDecisionArguments(request, {
               mode: "execute", relation: "new_goal", inputs: [{ id: upload.id }],
               effectiveGoal: "基于上传的游戏设计稿，生成游戏众筹推荐 PPTX。",
               evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
@@ -854,7 +855,7 @@ for (const fixture of [
                 fileRequests: [deliverable, ...(!repaired && fixture.duplicate ? [{ ...deliverable, ...(fixture.distinctId ? { targetId: "second-deck" } : {}) }] : [])],
               },
               ...(repaired ? {} : fixture.root),
-            } }],
+            }) }],
           };
         },
       };
@@ -1148,7 +1149,7 @@ test("Conversation resolver atomically binds only the visible directory selected
               toolCalls: [{
                 id: "atomic-visible-resolution",
                 name: conversationDecisionToolName(request),
-                arguments: {
+                arguments: conversationDecisionArguments(request, {
                   mode: "execute",
                   relation: "new_goal",
                   inputs: [],
@@ -1156,7 +1157,7 @@ test("Conversation resolver atomically binds only the visible directory selected
                   taskIntent: { fileRequests: [], operation: "analysis" },
                   evidenceStrategy: "none", inputs: [{ id: "visible_dir_2" }],
                   userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-                },
+                }),
               }],
             };
           }
@@ -1553,7 +1554,7 @@ function priorResultContinuationResolver(inputMode: "prior_result" | "refresh_so
         toolCalls: [{
           id: `resolve-${inputMode}`,
           name: conversationDecisionToolName(request),
-          arguments: {
+          arguments: conversationDecisionArguments(request, {
             mode: "execute",
             relation: "continue_prior",
             inputs: refreshSources ? [] : [{ id: "result_candidate_1" }],
@@ -1565,7 +1566,7 @@ function priorResultContinuationResolver(inputMode: "prior_result" | "refresh_so
             evidenceStrategy: refreshSources ? "source_grounded" : "none",
             userConstraints: [{ op: "add", id: "u1" }], memoryAction: "none", memoryIntents: [],
             requiredCapabilityReferences: refreshSources ? [{ kind: "tool_source", reference: "ontoflow-jtbc" }] : [],
-          },
+          }),
         }],
       };
     },
@@ -1814,7 +1815,7 @@ class ContextAwareConversationIntentModel implements ModelAdapter {
         toolCalls: [{
           id: `intent-${this.intentCalls}`,
           name: conversationDecisionToolName(request),
-          arguments: {
+          arguments: conversationDecisionArguments(request, {
             mode,
             relation: "new_goal",
             inputs: usesVisibleData ? [{ id: "visible_dir_1" }] : [],
@@ -1835,7 +1836,7 @@ class ContextAwareConversationIntentModel implements ModelAdapter {
             },
             evidenceStrategy: "none",
             userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-          },
+          }),
         }],
       };
     }
@@ -1854,7 +1855,7 @@ class GreetingTargetConversationModel implements ModelAdapter {
         toolCalls: [{
           id: "resolve-greeting",
           name: conversationDecisionToolName(request),
-          arguments: {
+          arguments: conversationDecisionArguments(request, {
             mode: "reply",
             relation: "new_goal",
             inputs: [],
@@ -1862,7 +1863,7 @@ class GreetingTargetConversationModel implements ModelAdapter {
             taskIntent: { fileRequests: [], operation: "answer" },
             evidenceStrategy: "none",
             userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-          },
+          }),
         }],
       };
     }
@@ -1907,7 +1908,7 @@ class OverEagerPriorArtifactResolverModel implements ModelAdapter {
         toolCalls: [{
           id: "over-eager-resolution",
           name: conversationDecisionToolName(request),
-          arguments: {
+          arguments: conversationDecisionArguments(request, {
             mode: mutation ? "execute" : "reply",
             relation: mutation ? "refine_prior" : "continue_prior",
             ...(request.tools[0].inputSchema.properties?.targetGoalCandidateId && { targetGoalCandidateId: "goal_candidate_1" }),
@@ -1921,7 +1922,7 @@ class OverEagerPriorArtifactResolverModel implements ModelAdapter {
             },
             evidenceStrategy: "none",
             userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-          },
+          }),
         }],
       };
     }
@@ -1944,7 +1945,7 @@ class ErroneousSourceStrategyArtifactTransformModel extends ConversationWriteMod
       toolCalls: [{
         id: "erroneous-source-strategy",
         name: conversationDecisionToolName(request),
-        arguments: {
+        arguments: conversationDecisionArguments(request, {
           mode: "execute",
           relation: "refine_prior",
           inputs: [{ id: "artifact_candidate_1" }],
@@ -1952,7 +1953,7 @@ class ErroneousSourceStrategyArtifactTransformModel extends ConversationWriteMod
           taskIntent: { fileRequests: [{ targetId: "self-contained-html", purpose: "Make the prior HTML self-contained.", requestQuote: userRequestQuote(request), action: "modify", kind: "html", format: "html" }] },
           evidenceStrategy: "source_grounded",
           userConstraints: [{ op: "add", id: "u1" }], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-        },
+        }),
       }],
     };
   }
@@ -1979,7 +1980,7 @@ class TerminalInventoryResolverModel extends ConversationWriteModel {
       toolCalls: [{
         id: `terminal-deliverable-resolution-${this.resolverAttempts}`,
         name: conversationDecisionToolName(request),
-        arguments: {
+        arguments: conversationDecisionArguments(request, {
           mode: "execute",
           relation: "continue_prior",
           inputs: [{ id: "artifact_candidate_1" }],
@@ -1987,7 +1988,7 @@ class TerminalInventoryResolverModel extends ConversationWriteModel {
           taskIntent: { fileRequests: [{ targetId: "split_pdf_parts", purpose: "将合并 PDF 平均拆分为四份 PDF 子文件并交付。", requestQuote: userRequestQuote(request), expectedArtifactCount: 4, action: "transform", kind: "document", format: "pdf" }] },
           evidenceStrategy: "none",
           userConstraints: [{ op: "add", id: "u1" }], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-        },
+        }),
       }],
     };
   }
@@ -2015,7 +2016,7 @@ class InvalidExpectedArtifactCountResolverModel implements ModelAdapter {
       toolCalls: [{
         id: `missing-artifact-count-${this.resolverAttempts}`,
         name: conversationDecisionToolName(request),
-        arguments: {
+        arguments: conversationDecisionArguments(request, {
           mode: "execute",
           relation: "new_goal",
           inputs: [],
@@ -2023,7 +2024,7 @@ class InvalidExpectedArtifactCountResolverModel implements ModelAdapter {
           taskIntent: { fileRequests: [{ targetId: "requested-pdf", purpose: "生成用户请求的 PDF 文件。", requestQuote: userRequestQuote(request), expectedArtifactCount: 0, kind: "document", format: "pdf" }] },
           evidenceStrategy: "none",
           userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-        },
+        }),
       }],
     };
   }
@@ -2046,7 +2047,7 @@ class InvalidEvidenceStrategyResolverModel implements ModelAdapter {
       toolCalls: [{
         id: `invalid-evidence-strategy-${this.resolverAttempts}`,
         name: conversationDecisionToolName(request),
-        arguments: {
+        arguments: conversationDecisionArguments(request, {
           mode: "execute",
           relation: "new_goal",
           inputs: [],
@@ -2054,7 +2055,7 @@ class InvalidEvidenceStrategyResolverModel implements ModelAdapter {
           taskIntent: { fileRequests: [{ targetId: "requested-pdf", purpose: "生成用户请求的 PDF 文件。", requestQuote: userRequestQuote(request), kind: "document", format: "pdf" }] },
           evidenceStrategy: this.resolverAttempts === 1 ? "unsupported" : "none",
           userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-        },
+        }),
       }],
     };
   }
@@ -2099,7 +2100,7 @@ class InventedNewGoalCandidateResolverModel implements ModelAdapter {
       toolCalls: [{
         id: `invented-new-goal-candidate-${this.resolverAttempts}`,
         name: conversationDecisionToolName(request),
-        arguments: {
+        arguments: conversationDecisionArguments(request, {
           mode: "execute",
           relation: "new_goal",
           ...(this.resolverAttempts === 1
@@ -2112,7 +2113,7 @@ class InventedNewGoalCandidateResolverModel implements ModelAdapter {
           taskIntent: { fileRequests: [{ targetId: "crowdfunding-presentation", purpose: "交付用于游戏众筹介绍的演示文稿。", requestQuote: userRequestQuote(request), kind: "presentation", format: "pptx" }] },
           evidenceStrategy: "none",
           userConstraints: [{ op: "add", id: "u1" }], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-        },
+        }),
       }],
     };
   }
@@ -2134,7 +2135,7 @@ class PriorArtifactLineageDriftModel extends ConversationWriteModel {
       toolCalls: [{
         id: "prior-artifact-lineage-drift",
         name: conversationDecisionToolName(request),
-        arguments: {
+        arguments: conversationDecisionArguments(request, {
           mode: "execute",
           relation: "new_goal",
           inputs: [{ id: "artifact_candidate_1" }],
@@ -2142,7 +2143,7 @@ class PriorArtifactLineageDriftModel extends ConversationWriteModel {
           taskIntent: { fileRequests: [{ targetId: "split_pdf_parts", purpose: "将合并 PDF 平均拆分为四份 PDF 子文件并交付。", requestQuote: userRequestQuote(request), expectedArtifactCount: 4, action: "transform", kind: "document", format: "pdf" }] },
           evidenceStrategy: "none",
           userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-        },
+        }),
       }],
     };
   }
@@ -2160,7 +2161,7 @@ class AlwaysMalformedPriorArtifactResolverModel extends ConversationWriteModel {
       toolCalls: [{
         id: `malformed-prior-artifact-${this.resolverAttempts}`,
         name: conversationDecisionToolName(request),
-        arguments: {
+        arguments: conversationDecisionArguments(request, {
           mode: "execute",
           relation: "refine_prior",
           inputs: [{ id: "artifact_candidate_1" }],
@@ -2168,7 +2169,7 @@ class AlwaysMalformedPriorArtifactResolverModel extends ConversationWriteModel {
           taskIntent: { fileRequests: [{ targetId: "split_pdf_parts", purpose: "将合并 PDF 平均拆分为四份 PDF 子文件并交付。", requestQuote: userRequestQuote(request), expectedArtifactCount: 0, action: "transform", kind: "document", format: "pdf" }] },
           evidenceStrategy: "none",
           userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-        },
+        }),
       }],
     };
   }

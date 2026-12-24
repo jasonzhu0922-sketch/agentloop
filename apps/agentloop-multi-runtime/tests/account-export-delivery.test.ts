@@ -1,3 +1,4 @@
+import { conversationDecisionArguments } from "../../../packages/agentloop/tests/fixtures/conversation-decision.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
@@ -79,9 +80,9 @@ for (const via of ["initial", "transition"] as const) test(`Report export via ${
         if (request.phase === "planning") {
           planned++;
           assert.ok(request.tools.some(tool => tool.name === "submit_first_decision"));
-          return call("submit_first_decision", { skillIds: [], capabilityIds: via === "initial" ? [capability] : ["company_accounts.list"],
+          return call("submit_first_decision", conversationDecisionArguments(request, { skillIds: [], capabilityIds: via === "initial" ? [capability] : ["company_accounts.list"],
             evidenceStrategy: "source_grounded", taskIntent: { fileRequests: [{ targetId: "accounts",
-              purpose: "导出 2026 年10月全部账套清单", kind: "spreadsheet", format: "xlsx", requestQuote: "导出 2026 年10月全部账套清单为 XLSX" }] } });
+              purpose: "导出 2026 年10月全部账套清单", kind: "spreadsheet", format: "xlsx", requestQuote: "导出 2026 年10月全部账套清单为 XLSX" }] } }));
         }
         const events = await runs.events("fixture", request.runId);
         const committed = events.filter(e => e.type === "tool.completed" && !e.data.isError);

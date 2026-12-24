@@ -1,3 +1,4 @@
+import { conversationDecisionArguments } from "./runtime-test-helpers.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -47,9 +48,9 @@ test("PDF Skill uses pinned inputs directly and reaches registered downloadable 
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       if (request.runId.startsWith("conversation-turn:")) {
         const candidates = stageField(request, "inputCandidates") as { id: string; path?: string }[];
-        return call(conversationDecisionToolName(request), { mode: "execute", relation: "new_goal", effectiveGoal: goals[mode],
+        return call(conversationDecisionToolName(request), conversationDecisionArguments(request, { mode: "execute", relation: "new_goal", effectiveGoal: goals[mode],
           inputs: mode === "upload_split" ? [{ id: uploadedId }] : inputs.map(input => ({ id: candidates.find(c => c.path === input.path)!.id })), evidenceStrategy: "none",
-          taskIntent: { fileRequests: [{ targetId: mode, purpose: goals[mode], format: "pdf", ...(mode === "split" || mode === "upload_split" ? { expectedArtifactCount: 2 } : {}) }] } });
+          taskIntent: { fileRequests: [{ targetId: mode, purpose: goals[mode], format: "pdf", ...(mode === "split" || mode === "upload_split" ? { expectedArtifactCount: 2 } : {}) }] } }));
       }
       if (request.tools.some(tool => tool.name === "select_methods")) return call("select_methods", { skillIds: [pdf.id], capabilityIds: [] });
       executions++;
@@ -154,8 +155,8 @@ for (const failure of ["input_missing", "dependency_missing"] as const) test(`PD
     decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, allowDirectWorkspaceCommands: true,
     assessmentMode: "auto_approve", stepCandidateControl: true, maxSteps: 2,
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
-      if (request.runId.startsWith("conversation-turn:")) return call(conversationDecisionToolName(request), {
-        mode: "execute", effectiveGoal: "把 PDF 平均拆为两个文件", inputs: [], taskIntent: { fileRequests: [{ targetId: "parts", purpose: "把 PDF 平均拆为两个文件", format: "pdf", expectedArtifactCount: 2 }] }, evidenceStrategy: "none" });
+      if (request.runId.startsWith("conversation-turn:")) return call(conversationDecisionToolName(request), conversationDecisionArguments(request, {
+        mode: "execute", effectiveGoal: "把 PDF 平均拆为两个文件", inputs: [], taskIntent: { fileRequests: [{ targetId: "parts", purpose: "把 PDF 平均拆为两个文件", format: "pdf", expectedArtifactCount: 2 }] }, evidenceStrategy: "none" }));
       if (request.tools.some(tool => tool.name === "select_methods")) return call("select_methods", { skillIds: [pdf.id], capabilityIds: [] });
       if (!request.messages.some(m => m.role === "tool" && m.name === "computer_run_command")) return call("computer_run_command", {
         command: "python3", cwd: "@skills/pdf", args: [...(failure === "dependency_missing" ? ["-S"] : []),

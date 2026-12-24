@@ -1,3 +1,4 @@
+import { conversationDecisionArguments } from "./runtime-test-helpers.ts";
 import { affectedInputConsumers, inputUseKeys, selectedFiles } from "../src/planning/selected-inputs.ts";
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testPlanner } from "./fixtures/in-memory-decisions.ts";
@@ -175,12 +176,12 @@ test("RunService goes from resolver directly to MCP, persists the selected actio
       assessorFactory: () => approvingTestAssessor(), tools: [queryTool(() => reads++)],
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.tools.some(tool => tool.name === "submit_outcome_plan")) { modelPlanning++; throw new Error("No model Plan expected"); }
-        if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: conversationDecisionToolName(request), arguments: {
+        if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: conversationDecisionToolName(request), arguments: conversationDecisionArguments(request, {
           mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
           taskIntent: { fileRequests: [], operation: "analysis" },
           evidenceStrategy: "source_grounded", userConstraints: [],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [{ kind: "tool_source", reference: "finance" }],
-        } }] };
+        }) }] };
         executionTurns++;
         if (reads === 0) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "read", name: "finance_query", arguments: {} }] };
         return { content: "The amount for the requested scope is 42.", finishReason: "stop", toolCalls: [] };
@@ -228,12 +229,12 @@ for (const grounded of [false, true]) test(`an assessed local Round hands its ex
             successCriteria: [{ id: "comparison", description: "Publish both candidates and their violations", source: "planner" }] }] };
       } }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
-        if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: conversationDecisionToolName(request), arguments: {
+        if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: conversationDecisionToolName(request), arguments: conversationDecisionArguments(request, {
           mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: objective,
           taskIntent: { fileRequests: [], operation: "analysis" },
           evidenceStrategy: grounded ? "source_grounded" : "none", userConstraints: [],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: grounded ? [{ kind: "tool_source", reference: "finance" }] : [],
-        } }] };
+        }) }] };
         assert.ok(!request.tools.some(tool => tool.name === "submit_outcome_plan"));
         if (planning === 1 && grounded && sourceReads === 0) return { content: "", finishReason: "tool_calls",
           toolCalls: [{ id: "source-read", name: "finance_query", arguments: {} }] };
@@ -630,7 +631,7 @@ test("method protocol failures leave no human confirmation or public draft on th
   await skills.create("owner", { name: "docx", description: "制作报告", instructions: "制作文档" });
   const input = "生成分析报告文件，docx 格式";
   let selections = 0;
-  const runs = new RunService({ decisions: testDecisions, database, skills, modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+  const runs = new RunService({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills, modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
     const name = request.tools[0].name;
     const args = name === "select_methods" ? { skillIds: ["PRIVATE-UNKNOWN-" + ++selections] } :
       { mode: "execute", effectiveGoal: input, taskIntent: { fileRequests: [{ purpose: "报告", requestQuote: input, format: "docx" }] },

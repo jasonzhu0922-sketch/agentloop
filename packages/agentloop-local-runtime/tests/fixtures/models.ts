@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { conversationDecisionArguments } from "../../../agentloop/tests/fixtures/conversation-decision.ts";
 import type { ModelAdapter, ModelInvocation } from "@zhujun/agentloop";
 import type { LocalModelProviderPort } from "@zhujun/agentloop-local-runtime";
 
@@ -10,12 +11,12 @@ export function greetingModel(onInvocation: (input: ModelInvocation) => void = (
       onInvocation(input);
       const intentControl = input.tools.find(tool => tool.name === "submit_first_decision" || tool.name === "resolve_conversation_turn");
       if (intentControl) return {
-        content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: intentControl.name, arguments: {
+        content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: intentControl.name, arguments: conversationDecisionArguments(input, {
           mode: "reply", relation: "new_goal", inputs: [], effectiveGoal: "Greet the user.",
           taskIntent: { fileRequests: [], operation: "answer" },
           evidenceStrategy: "none", userConstraints: [],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-        } }],
+        }) }],
       };
       if (input.tools.some(tool => tool.name === "submit_review")) {
         return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "review", name: "submit_review", arguments: { findings: [] } }] };

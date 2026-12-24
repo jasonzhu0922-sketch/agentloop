@@ -1,3 +1,4 @@
+import { conversationDecisionArguments } from "./runtime-test-helpers.ts";
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testPlanner } from "./fixtures/in-memory-decisions.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
@@ -253,9 +254,9 @@ test("the default current-work planner completes an ordinary reply without an in
   try {
     const runs = new RunService({ decisions: testDecisions, database, executionLimits, assessmentMode: "advisory", skills: new SkillService(database), assessorFactory: () => approvingTestAssessor(),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
-        if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "submit_first_decision", arguments: {
+        if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "submit_first_decision", arguments: conversationDecisionArguments(request, {
           mode: "reply", relation: "new_goal", inputs: [], effectiveGoal: "Reply with hello", taskIntent: { fileRequests: [], operation: "answer" }, evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-        } }] };
+        }) }] };
         return { content: "hello", finishReason: "stop", toolCalls: [] };
       } }),
     });

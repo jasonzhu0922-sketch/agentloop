@@ -83,10 +83,10 @@ test("a named Skill action stays visible through its admitted registered delegat
   assert.ok(!scope.names.includes("arbitrary_external_operation"));
 });
 
-test("an explicit process-file method remains relevant without inventing a final file target", () => {
+test("registration is a base operation without inventing a final file target or restoring revoked tools", () => {
   const input = fixture();
   const state = { ...input.state, targets: { out: { ...input.state.targets.out!, surface: "conversation" as const } } };
-  assert.ok(!executionToolScope({ ...input, state }).names.includes("register_artifacts"));
+  assert.ok(executionToolScope({ ...input, state }).names.includes("register_artifacts"));
   const explicit = { ...state, intent: { ...state.intent, turnResolution: {
     ...state.intent.turnResolution, requiredCapabilityReferences: [{ kind: "tool" as const, reference: "register_artifacts" }],
   } } } as typeof state;
@@ -104,13 +104,13 @@ test("fixed and open work keep authorized base operations before a file exists, 
   const state = { ...input.state, targets: { out: { ...input.state.targets.out!, surface: "conversation" as const } } };
   const tools = registeredTestTools(["computer_list_directory", "computer_find_files", "computer_read_file",
     "computer_write_file", "computer_patch_file", "computer_run_command", "read_result", "materialize_result_json",
-    "verify_artifact_acceptance", "convert_artifact", "websearch", "webfetch"]);
+    "verify_artifact_acceptance", "convert_artifact", "websearch", "webfetch", "register_artifacts"]);
   const base = tools.filter(tool => tool.scopeRole === "base");
   const expected = base.map(tool => tool.name);
   for (const schema of ["agentloop.stepExecutionBinding/v1", "agentloop.stepExecutionBinding/v2"] as const) {
     const step = { executionBinding: { ...input.step.executionBinding, schema, requiredCapabilities: [],
       resolvedToolNames: [] } as PlanStep["executionBinding"] };
-    const projected = executionToolScope({ state, step, tools: [...tools, ...registeredTestTools(["register_artifacts"])] });
+    const projected = executionToolScope({ state, step, tools });
     assert.deepEqual(projected.names, expected);
     assert.deepEqual(executionToolScope({ state, step, tools: tools.slice(1) }).names, expected.slice(1));
     const readOnly = { ...state, intent: { ...state.intent, turnResolution: { mode: "reply" } } } as typeof state;

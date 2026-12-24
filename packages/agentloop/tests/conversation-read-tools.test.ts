@@ -1,3 +1,4 @@
+import { conversationDecisionResponse } from "./runtime-test-helpers.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
 import assert from "node:assert/strict";
 import { conversationDecisionToolName } from "./runtime-test-helpers.ts";
@@ -69,10 +70,11 @@ for (const fixture of [
       const service = new RunService({ decisions: testDecisions, database: db, skills, workspaceRoot: join(root, "workspace"),
         assessorFactory: () => approvingTestAssessor(),
         modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
-          if (request.runId.startsWith("conversation-turn:")) return resolve(fixture.goal, {
+          if (request.runId.startsWith("conversation-turn:")) return conversationDecisionResponse(request, resolve(fixture.goal, {
             evidenceStrategy: fixture.evidenceStrategy,
+            skillIds: [skill.id],
             taskIntent: { fileRequests: [], operation: "lookup" },
-          }, conversationDecisionToolName(request));
+          }, conversationDecisionToolName(request)));
           if (request.phase === "planning") {
             planningTurns++;
             assert.deepEqual(request.tools.map(tool => tool.name), ["select_methods", "request_planning_input", "request_work_graph", "report_unavailable_method"]);
@@ -94,7 +96,7 @@ for (const fixture of [
       });
       const events = await service.events("owner", run.id);
       assert.equal(run.status, "completed", JSON.stringify(events.filter(event => /failed|rejected/.test(event.type))));
-      assert.equal(planningTurns, 1);
+      assert.equal(planningTurns, 0);
       assert.equal(executionTurns, 2);
       assert.equal(events.some(e => e.type === "work.transition.applied"), false);
       const loaded = events.find(e => e.type === "tool.completed" && e.data.toolName === "load_skill")!;
@@ -147,7 +149,7 @@ test("reply can select a generic service reader and then a visible file without 
         return approvingTestAssessor().assess(input);
       } }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
-        if (request.runId.startsWith("conversation-turn:")) return resolve("Explain the current state", { inputs: [{ id: "visible_dir_1" }] }, conversationDecisionToolName(request));
+        if (request.runId.startsWith("conversation-turn:")) return conversationDecisionResponse(request, resolve("Explain the current state", { inputs: [{ id: "visible_dir_1" }] }, conversationDecisionToolName(request)));
         if (request.phase === "planning") {
           planningTurns++;
           assert.deepEqual(request.tools.map(item => item.name), ["select_methods", "request_planning_input", "request_work_graph", "report_unavailable_method"]);
@@ -210,15 +212,15 @@ test("a reply reads a bound prior Result exactly and publishes its provenance wi
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) {
           turn++;
-          if (turn === 1) return resolve("State the stored definitions", {}, conversationDecisionToolName(request));
+          if (turn === 1) return conversationDecisionResponse(request, resolve("State the stored definitions", {}, conversationDecisionToolName(request)));
           const context = JSON.parse(request.runtimeContext!.content.split("\n").slice(1, -1).join("\n"));
           assert.equal(context.inputCandidates.filter((item: any) => item.kind === "run_reply" || item.kind === "step_result").length > 0, true);
           if (turn === 3) {
             assert.ok(context.priorGoalCandidates.some((item: { priorIntent?: { mode: string; selectedInputIds?: string[] } }) =>
               item.priorIntent?.mode === "reply" && item.priorIntent.selectedInputIds?.length));
-            return resolve("Acknowledge the prior explanation", {}, conversationDecisionToolName(request));
+            return conversationDecisionResponse(request, resolve("Acknowledge the prior explanation", {}, conversationDecisionToolName(request)));
           }
-          return resolve("Explain group from the stored definitions", { relation: "continue_prior", inputs: [{ id: context.inputCandidates.filter((item: any) => item.kind === "run_reply" || item.kind === "step_result")[0].id }] }, conversationDecisionToolName(request));
+          return conversationDecisionResponse(request, resolve("Explain group from the stored definitions", { relation: "continue_prior", inputs: [{ id: context.inputCandidates.filter((item: any) => item.kind === "run_reply" || item.kind === "step_result")[0].id }] }, conversationDecisionToolName(request)));
         }
         if (turn === 3) return text("Understood.");
         if (turn === 1) return text("Definitions: demo is demonstration data; group is consolidated group reporting.");
@@ -271,8 +273,9 @@ test("current execution tools still obey operation policies before any side effe
       } }],
       assessorFactory: () => approvingTestAssessor(),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
-        if (request.runId.startsWith("conversation-turn:")) return resolve("Explain the resource using Resource service", { mode: "execute",
-          requiredCapabilityReferences: [{ kind: "tool_source", reference: "Resource service" }], taskIntent: { fileRequests: [], operation: "lookup" } }, conversationDecisionToolName(request));
+        if (request.runId.startsWith("conversation-turn:")) return conversationDecisionResponse(request, resolve("Explain the resource using Resource service", { mode: "execute",
+          capabilityIds: ["resource.observe", "resource.mutate"],
+          requiredCapabilityReferences: [{ kind: "tool_source", reference: "Resource service" }], taskIntent: { fileRequests: [], operation: "lookup" } }, conversationDecisionToolName(request)));
         if (request.tools.some(tool => tool.name === "select_methods"))
           return call("select_methods", { capabilityIds: ["resource.observe", "resource.mutate"] });
         assert.ok(request.tools.some(item => item.name === "mutate_resource"));
@@ -327,9 +330,10 @@ for (const recovery of [false, true]) {
           return approved;
         } }),
         modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
-          if (request.runId.startsWith("conversation-turn:")) return resolve("整理我今天收到的邮件", {
+          if (request.runId.startsWith("conversation-turn:")) return conversationDecisionResponse(request, resolve("整理我今天收到的邮件", {
+            capabilityIds: ["email.count", "email.search", "email.read"],
             evidenceStrategy: "source_grounded", requiredCapabilityReferences: [{ kind: "tool_source", reference: "126 邮箱" }],
-          }, conversationDecisionToolName(request));
+          }, conversationDecisionToolName(request)));
           if (request.tools.some(tool => tool.name === "select_methods"))
             return call("select_methods", { capabilityIds: ["email.count", "email.search", "email.read"] });
           if (request.phase === "planning") {

@@ -1,3 +1,4 @@
+import { conversationDecisionArguments } from "../../../packages/agentloop/tests/fixtures/conversation-decision.ts";
 import { PlanningRuntime } from "../../../packages/agentloop/dist/planning/goal-execution.js";
 import { RESOLVER_ONLY_TEST_POLICY } from "../../../packages/agentloop/tests/fixtures/resolver-only-policy.ts";
 import assert from "node:assert/strict";
@@ -314,10 +315,11 @@ for (const [sample, origin, destination, withKnowledge, revokeAt] of [
         if (names.includes("submit_first_decision")) {
           if (revokeAt) revoked = true;
           plans++;
-          const choice = (request.tools[0]!.inputSchema as any).oneOf.find((branch: any) => branch.title === "methods");
-          assert.ok(choice.properties.capabilityIds.items.enum.includes(routeCapability.id));
-          assert.equal(choice.properties.skillIds, undefined);
-          return call("submit_first_decision", { taskIntent: { fileRequests: [] }, evidenceStrategy: "source_grounded", capabilityIds: [routeCapability.id] });
+          const schema = request.tools[0]!.inputSchema as any;
+          const work = schema.oneOf.find((branch: any) => branch.title === "work");
+          assert.ok(work.properties.capabilityIds.items.enum.includes(routeCapability.id));
+          assert.equal(work.properties.skillIds, undefined);
+          return call("submit_first_decision", conversationDecisionArguments(request, { taskIntent: { fileRequests: [] }, evidenceStrategy: "source_grounded", capabilityIds: [routeCapability.id] }));
         }
         if (names.includes("resolve_conversation_turn") && revokeAt === "resolver") revoked = true;
         if (names.includes("resolve_conversation_turn")) return call("resolve_conversation_turn", {

@@ -1,3 +1,4 @@
+import { conversationDecisionArguments } from "./runtime-test-helpers.ts";
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
 import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
@@ -50,11 +51,11 @@ for (const method of ['open','fixed'] as const) for (const assessmentMode of ['a
           assert.equal(view.resultContext.result.deliveries.length, 3);
           return calls('review','submit_review',{ findings: [] });
         }
-        if (request.runId.startsWith('conversation-turn:')) return calls('resolve', request.tools.find(tool => tool.name === 'submit_first_decision' || tool.name === 'resolve_conversation_turn')!.name, {
+        if (request.runId.startsWith('conversation-turn:')) return calls('resolve', request.tools.find(tool => tool.name === 'submit_first_decision' || tool.name === 'resolve_conversation_turn')!.name, conversationDecisionArguments(request, {
           mode: 'execute', relation: 'new_goal', inputs: [], effectiveGoal: goal, evidenceStrategy: 'none',
           userConstraints:[], memoryAction:'none',memoryIntents:[],requiredCapabilityReferences:[],
           taskIntent: {fileRequests: targets.map(t=>({targetId:t.targetId,purpose:t.purpose, requestQuote: goal,kind:'document',format:null}))},
-        });
+        }));
         const currentCandidate = request.tools.find(t=>t.name==='submit_step_candidate');
         if (turns === 0) assert.match(request.runtimeContext!.content, /locate_or_produce_file/);
         if (turns === 2) assert.match(request.runtimeContext!.content, /select_registered_versions/);

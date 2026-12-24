@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { conversationDecisionArguments } from "../../../packages/agentloop/tests/fixtures/conversation-decision.ts";
 import { chmod, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -32,9 +33,15 @@ for (const via of ["planning", "transition", "no-observation", "denied"] as cons
   const adapter: ModelAdapter = { limits: { contextWindowTokens: 128000, maxOutputTokens: 8192 }, async complete(input) {
     const names = input.tools.map(tool => tool.name);
     const resolver = names.find(name => ["submit_first_decision", "resolve_conversation_turn"].includes(name));
-    if (resolver) return call(resolver, { mode: "reply", relation: "new_goal", inputs: [], effectiveGoal: goal,
+    if (resolver) {
+      const schema = input.tools.find(tool => tool.name === resolver)!.inputSchema as any;
+      const work = resolver === "submit_first_decision" ? schema.oneOf.find((branch: any) => branch.title === "work") : undefined;
+      offered = !!work?.properties.skillIds?.items?.enum?.includes(skillId);
+      return call(resolver, conversationDecisionArguments(input, { mode: "reply", relation: "new_goal", inputs: [], effectiveGoal: goal,
+      skillIds: offered && (via === "planning" || via === "no-observation") ? [skillId] : [], capabilityIds: ["company_accounts.lookup"],
       taskIntent: { operation: "composite", fileRequests: [] }, evidenceStrategy: via === "no-observation" ? "none" : "source_grounded",
-      userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [] });
+      userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [] }));
+    }
     if (names.includes("select_methods")) {
       offered = !!input.runtimeContext?.content.includes(skillId);
       return call("select_methods", { skillIds: offered && (via === "planning" || via === "no-observation") ? [skillId] : [], capabilityIds: ["company_accounts.lookup"] });
@@ -94,7 +101,7 @@ for (const via of ["planning", "transition", "no-observation", "denied"] as cons
     return;
   }
   assert.ok(offered, diagnostic);
-  assert.equal(events.filter(e => e.type === "planning.started").length, 1, diagnostic);
+  assert.equal(events.filter(e => e.type === "planning.started").length, 0, diagnostic);
   assert.equal(catalogs.length, via === "transition" ? 3 : 2, diagnostic);
   assert.equal(events.filter(e => /failed|rejected/.test(e.type)).length, 0, diagnostic);
   if (via === "transition") assert.ok(!catalogs[0]?.some(name => name.startsWith("skill_") || name === "mcp_registered_report_data_call"));
@@ -102,7 +109,7 @@ for (const via of ["planning", "transition", "no-observation", "denied"] as cons
   // The package action has a command delegate. It does not expose the shell.
   const prepared = catalogs.filter(names => names.includes(prepareName));
   assert.ok(prepared.length > 0 && prepared.every(names => !names.includes("computer_run_command")));
-  assert.ok(catalogs.every(names => !names.includes("register_artifacts")));
+  assert.ok(catalogs.every(names => names.includes("register_artifacts")), diagnostic);
   assert.deepEqual(operations.sort(), ["JR_RPT01", "JR_RPT02"], diagnostic);
   const completed = events.filter(e => e.type === "tool.completed").map(e => e.data.invokedToolName ?? e.data.toolName);
   assert.equal(completed.filter(name => name === "load_skill").length, 1, diagnostic);

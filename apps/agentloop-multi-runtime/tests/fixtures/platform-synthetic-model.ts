@@ -3,6 +3,9 @@ export const model: ModelAdapter = {
   limits: { contextWindowTokens: 128000, maxOutputTokens: 8192 },
   async complete(input: ModelInvocation) {
     const intentControl = input.tools.find(tool => tool.name === "submit_first_decision" || tool.name === "resolve_conversation_turn");
+    if (intentControl?.name === "submit_first_decision") return { content: "", finishReason: "tool_calls", toolCalls: [{
+      id: "intent", name: intentControl.name, arguments: { output: "Synthetic greeting." },
+    }] };
     if (intentControl) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: intentControl.name, arguments: {
       mode: "reply", relation: "new_goal", inputs: [], effectiveGoal: "Reply with a greeting.",
       taskIntent: { fileRequests: [] },
