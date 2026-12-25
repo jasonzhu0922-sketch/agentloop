@@ -2,7 +2,7 @@ import { CATALOG_NEEDS_SCHEMA } from "./catalog-needs.ts";
 import { RESOLVER_CONSTRAINTS_SCHEMA } from "./resolver-constraints.ts";
 import type { ModelToolDefinition } from "../shared/model-tool-definition.ts";
 import { RESOLVER_METHODS_SCHEMA } from "./method-references.ts";
-import { RESOLVER_TASK_INTENT_SCHEMA } from "./resolver-delivery-schema.ts";
+import { inventory, RESOLVER_TASK_INTENT_SCHEMA } from "./resolver-delivery-schema.ts";
 import { resolverTimeSchema } from "./resolver-time-schema.ts";
 import { CONVERSATION_MEMORY_ACTION_SCHEMA, CONVERSATION_MEMORY_INTENTS_SCHEMA } from "./conversation-memory-intent.ts";
 import { operationScopes } from "./upload-schema.ts";
@@ -33,13 +33,20 @@ export interface ResolverInputChoice {
 }
 
 /** A single catalog drives both the bounded control and the identity lookup. */
-export function resolverControl({ choices, visibleDirectoryIds, uploads, currentUploadIds, calendarLookup = false }: {
+export function resolverControl({ choices, visibleDirectoryIds, uploads, currentUploadIds, conditionalDelivery = false, calendarLookup = false }: {
+  readonly conditionalDelivery?: boolean;
   readonly calendarLookup?: boolean;
   readonly choices: ResolverCandidateIds;
   readonly visibleDirectoryIds: readonly string[];
   readonly uploads: readonly string[];
   readonly currentUploadIds: readonly string[];
 }): ModelToolDefinition {
+  const schema = RESOLVER_TASK_INTENT_SCHEMA;
+  const { fileRequests } = schema.properties;
+  const { items } = fileRequests;
+  const taskIntent = !conditionalDelivery ? schema : { ...schema, properties: { ...schema.properties,
+    fileRequests: { ...fileRequests, items: { ...items, required: [...items.required, "ifMatches"],
+      properties: { ...items.properties, ifMatches: inventory.items.properties.ifMatches } } } } };
   const files = [...choices.files, ...choices.workspace, ...visibleDirectoryIds];
   const ids = [...uploads, ...files, ...choices.results];
   const current = new Set(currentUploadIds);
@@ -97,7 +104,7 @@ export function resolverControl({ choices, visibleDirectoryIds, uploads, current
             },
           },
         },
-        taskIntent: RESOLVER_TASK_INTENT_SCHEMA,
+        taskIntent,
         catalogNeeds: { ...CATALOG_NEEDS_SCHEMA, description: "Select descriptive catalogs only when needed for the effective answer. Omit when no catalog evidence is needed, including ordinary replies and business-source reads alone. Tool availability alone does not require a catalog; invocation authority is independent." },
         evidenceStrategy: { type: "string", enum: ["none", "lookup_lite", "source_grounded", "strict_user_source"],
           description: "Additional observation beyond the selected materials. Omit when supplied facts suffice. Explicit source restrictions remain binding." },

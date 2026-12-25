@@ -29,6 +29,8 @@ export interface ConversationTaskIntent {
     /** An unrequested encoding is a suggestion, never an acceptance constraint. */
     readonly recommendedFormat?: string;
     readonly surface: DeliverySurface;
+    /** The user wants a file only for a matching result. Absence requires a verified inline finding. */
+    readonly ifMatches?: true;
   }[];
 }
 

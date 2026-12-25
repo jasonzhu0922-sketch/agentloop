@@ -41,6 +41,7 @@ export function conversationTurnTool(context: ConversationIntentExternalContext)
   const catalog = resolverSourceCatalog(context);
   const uploads = uploadChoices(catalog);
   return resolverControl({
+    conditionalDelivery: context.conditionalDelivery,
     calendarLookup: hasCalendarLookup(context),
     choices: { goals: new Set(choices.goals.keys()), results: new Set(choices.results.keys()),
       files: new Set(choices.files.keys()), workspace: new Set(choices.workspace.keys()) },
@@ -151,7 +152,7 @@ function inheritedResultForRun(
  * before deciding which obligations can carry over from the old goal. */
 function deliveryChanged(prior: ConversationTaskIntent, current: ConversationTaskIntent) {
   const shape = (intent: ConversationTaskIntent) => intent.deliverables.map(item =>
-    [item.action, item.kind, item.format, item.surface, item.expectedArtifactCount]);
+    [item.action, item.kind, item.format, item.surface, item.expectedArtifactCount, item.ifMatches]);
   return JSON.stringify(shape(prior)) !== JSON.stringify(shape(current));
 }
 
@@ -281,7 +282,7 @@ function checkConversationChoice(submitted: Record<string, unknown>, context: Co
       const acceptedOffers = (workset?.resultCards ?? []).filter(card =>
         card.producer.runId === targetRunId && card.kind === "run" && !card.summaryTruncated).map(card => card.summary);
       delivery = resolveTaskIntent(argumentsRecord.taskIntent, execution, effectiveGoal,
-        { userTexts: requestTexts, prior: prior?.taskIntent, acceptedOffers });
+        { userTexts: requestTexts, prior: prior?.taskIntent, acceptedOffers, conditionalDelivery: context.conditionalDelivery });
       return delivery.intent?.deliverables.filter(item => item.action === "modify" || item.action === "transform").map(item => item.targetId)
         // Keep the independent original-selection diagnostic when the file
         // slot itself is malformed. Neither provisional value can commit.
@@ -734,6 +735,7 @@ export function conversationTurnPriorInput(workset: ConversationWorkingSet | und
 }
 
 export interface ConversationIntentExternalContext {
+  readonly conditionalDelivery?: boolean;
   readonly openingPolicy?: WorkPolicy;
   readonly submissionRunIds: Readonly<Record<string, readonly string[]>>;
   readonly historyDiscovery?: ConversationHistoryDiscovery;

@@ -6,7 +6,7 @@ import { RunRepository } from "../src/storage/repositories/run-repository.ts";
 import { RunOutcomeRepository } from "../src/storage/repositories/outcome-repository.ts";
 import { PlanRepository } from "../src/planning/plan-repository.ts";
 import {
-  bindCanonicalPlan,
+  bindCanonicalPlan, recordNoMatch, acceptedCanonicalDelivery, deliverySurface,
   commitCanonicalTerminal,
   createCanonicalRunState,
   markCanonicalReadyForTerminal,
@@ -681,4 +681,38 @@ test("a recovery strategy with prerequisite and delivery leaves shares one Gap a
   assert.equal(state.gaps.find((item) => item.id === gap.id)?.repairAttempts, 2, "new leaf IDs cannot restart the Gap budget");
   state = recordCanonicalAssessment(startCanonicalStep(state, "correct-delivery", 11), { ...assessment(true), stepId: "correct-delivery" }, evidence(), 12);
   assert.equal(state.gaps.find((item) => item.id === gap.id)?.status, "resolved");
+});
+
+test("a verified no-match survives reopening and replanning, without changing the original target or satisfying another one", async t => {
+  const db = new AppDatabase(":memory:");
+  t.after(async () => { await db.close(); });
+  await db.ready();
+  const runId = "conditional", objective = "核对明细";
+  await new RunRepository(db).insertRun({ id: runId, ownerUserId: "user", input: objective, allowDangerousTools: false, createdAt: 1 });
+  const base = createCanonicalRunState({ runId, userInput: objective, understanding: understandTask({ objective,
+    resolvedTaskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "create_artifact", requiresExecution: true,
+      deliverables: ["first", "second"].map(targetId => ({ targetId, ifMatches: true, purpose: targetId,
+        surface: "workspace_artifact", action: "create", expectedArtifactCount: 1 })) } }) });
+  const plan = planFor(base);
+  const assigned = { ...plan, steps: plan.steps.map(step => ({ ...step, executionBinding: { ...step.executionBinding, targetIds: ["first"] } })) };
+  const started = startCanonicalStep(bindCanonicalPlan(base, assigned), "produce");
+  const proof = { intentRevision: started.intent.revision, planId: plan.id, stepId: "produce", skillId: "skill", packageHash: "a".repeat(64),
+    results: ["receipt", "source"].map(resultId => ({ resultId, sha256: "b".repeat(64), toolName: "tool" })) };
+  assert.throws(() => recordNoMatch(started, "second", proof));
+  assert.throws(() => recordNoMatch(started, "first", { ...proof, intentRevision: 0 }));
+  assert.throws(() => recordNoMatch(started, "first", { ...proof, results: proof.results.slice(0, 1) }));
+  const resolved = recordNoMatch(started, "first", proof);
+  assert.equal(resolved.intent, started.intent);
+  await new CanonicalRunStateRepository(db).create(resolved);
+  const restored = await new CanonicalRunStateRepository(db).get(runId);
+  const revised = reviseCanonicalPlan(restored, { ...assigned, version: 2 });
+  assert.equal(deliverySurface(revised.targets.first!), "conversation");
+  assert.equal(deliverySurface(revised.targets.second!), "workspace_artifact");
+  const assess = (evidenceRefs: string[]) => recordCanonicalAssessment(revised, { id: "assessment", stepId: "produce", approved: true,
+    criteria: [{ criterionId: "delivery_target:first", targetId: "first", satisfied: true, rationale: "ok", evidenceRefs }] },
+    { candidateOutput: "0 条", toolCalls: [], modelSteps: 1, deliveryCandidate: {
+      schema: "agentloop.runtimeDeliveryCandidate/v1", output: "0 条", caveats: [], sourceToolCallIds: [],
+      evidenceKinds: { satisfied: [], caveated: [], failed: [] }, deliveryClaims: [{ targetId: "first", evidenceRefs }] } });
+  assert.equal(assess(["receipt"]).targets.first?.status, "open");
+  assert.equal(acceptedCanonicalDelivery(assess(["receipt", "source"]).targets.first!)?.output, "0 条");
 });

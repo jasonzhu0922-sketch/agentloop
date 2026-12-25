@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { reportPlanningExtensionContext, REPORT_RESOLVER_PLANNING_GUIDANCE } from './src/report-planning-context.ts';
 import { discoverReportSkillNames } from './src/skill-catalog.ts';
-import { reportContinuation, requiredReportInput, reportDeliverySet } from "./src/report-continuation.mjs";
+import { emptyReportSources, reportContinuation, requiredReportInput, reportDeliverySet } from "./src/report-continuation.mjs";
 import { reportSystemPrompt } from './src/report-system-prompt.mjs';
 
 // Domain knowledge and packages only; the Host owns models, planning and authorization.
@@ -33,6 +33,10 @@ export default {
                 ["banned-supplier-report", "prepay-overdue-report"].includes(skillName)) {
               return { kind: "result", selections: [{ role: "value", pointer: "/stdout", encoding: "json-string", select: "" }] };
             }
+          },
+          noMatch: async input => {
+            if (skillNames.includes(input.skillName) && await emptyReportSources(input))
+              return { packageRoot: join(root, "skills", input.skillName) };
           },
           deliverySet: input => {
             const members = reportDeliverySet(input);

@@ -134,9 +134,9 @@ export class PlanningRuntime implements PlanningDriver {
       amendments: authority?.amendments, answers: authority?.humanLoopAnswers, decisions: authority?.decisionLedger,
       ...(inputs.length ? { inputs } : {}),
       ...(readable.length ? { inputAccess: "Execution can read extracted text directly with no additional selection. These are metadata only. Extraction does not guarantee images, tables or layout." } : {}),
-      targets: outstandingTargets.map(({ targetId, purpose, kind, surface, format, expectedCount }) => {
+      targets: outstandingTargets.map(({ targetId, purpose, kind, surface, format, expectedCount, ifMatches, noMatch }) => {
           const member = intent.understanding.deliverables?.find(item => item.targetId === targetId);
-          return { targetId, purpose, kind, surface, format, expectedCount,
+          return { targetId, purpose, kind, surface, format, expectedCount, ifMatches, ...(noMatch && { verifiedNoMatch: true }),
             ...(member && member.surface === "workspace_artifact" && { action: member.action }) };
         }),
       required: { skillIds: fixed.skillIds, capabilityIds: [...bound] },

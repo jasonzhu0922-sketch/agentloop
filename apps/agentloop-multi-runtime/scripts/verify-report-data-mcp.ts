@@ -1,3 +1,4 @@
+import { conversationDecisionArguments } from "../../../packages/agentloop/tests/fixtures/conversation-decision.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { once } from "node:events";
@@ -253,7 +254,7 @@ try {
     const pkg = await inspectSkillPackage(join(root, "package/skills", skillName));
     const actionName = (id: string) => skillActionToolName({ id: skillId, package: pkg }, "report", id);
     const advisory = !settlement && !exportList && !emptyFinance && profile === "action-aware";
-    const goal = settlement ? "生成账套 DEMO001 在 2026年9月份的供应商结算管理报告。" : exportList ? "导出2026年9月份全部企业账套清单到 Excel。" : "生成账套 DEMO001 在 2026年9月份的预付账款超期提示报告" + (advisory ? "。" : "，交付 DOCX。");
+    const goal = settlement ? "生成账套 DEMO001 在 2026年9月份的供应商结算管理报告。" : exportList ? "导出2026年9月份全部企业账套清单到 Excel。" : "生成账套 DEMO001 在 2026年9月份的预付账款超期提示报告" + (advisory || emptyFinance ? "。" : "，交付 DOCX。");
     const request = exportList ? { period: "202609" } : { companies: ["DEMO001"], periodStart: "202609", periodEnd: "202609", kind: "report" };
     const output = exportList ? "fixture-accounts.xlsx" : "fixture-prepayment.docx";
     const workRoot = join(root, profile, skillName, emptyFinance ? "empty" : "normal");
@@ -277,23 +278,18 @@ try {
             assert.ok(view.tools.some(tool => tool.name === name), "Missing fixture method: " + name);
             return { content: "", finishReason: "tool_calls" as const, toolCalls: [{ id: "fixture-model-" + turns, name, arguments: args }] };
           };
-          if (view.runId.startsWith("conversation-turn:")) return call("resolve_conversation_turn", {
-            mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
-            taskIntent: { fileRequests: [{ purpose: goal, expectedArtifactCount: settlement ? 3 : 1, kind: exportList ? "spreadsheet" : "document", format: settlement || advisory ? "html" : exportList ? "xlsx" : "docx" }] },
-            evidenceStrategy: "source_grounded", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [], timeRequirements: [{ kind: "interval", expression: "2026年9月份", period: "2026-09" }],
-          });
-          if (view.phase === "planning") {
-            assert.deepEqual(view.tools.map(tool => tool.name), ["select_methods", "request_planning_input", "request_work_graph", "report_unavailable_method"]);
-            assert.ok(view.runtimeContext?.content.includes(skillId));
-            return call("select_methods", { skillIds: [skillId], capabilityIds: [] });
-          }
+          if (view.tools.some(tool => tool.name === "submit_first_decision")) return call("submit_first_decision", conversationDecisionArguments(view, {
+            skillIds: [skillId], taskIntent: { fileRequests: [{ purpose: goal, requestQuote: goal, ifMatches: emptyFinance || advisory,
+              format: emptyFinance || advisory ? null : exportList ? "xlsx" : "docx" }] },
+            evidenceStrategy: "source_grounded", timeRequirements: [{ kind: "interval", expression: "2026年9月份", period: "2026-09" }],
+          }));
           turns++;
           metrics.push({ tools: view.tools.length, toolBytes: Buffer.byteLength(JSON.stringify(view.tools)),
             runtimeBytes: Buffer.byteLength(view.runtimeContext?.content ?? ""), messageBytes: Buffer.byteLength(JSON.stringify(view.messages)),
             estimatedInputTokens: estimator.estimateInputTokens(view) });
           if (emptyFinance && turns >= 2) {
             assert.equal(turns, 2);
-            assert.match(JSON.stringify(view.runtimeContext), settlement ? /JR_RPT02/ : /YFZK_RPT01/);
+            assert.match(JSON.stringify(view.runtimeContext), /verifiedNoMatches/);
             assert.ok(!view.tools.some(t => t.name === actionName("generate") || t.name.endsWith("report_data_call")), "No repeated generation or acquisition after confirmed empty");
             return call("submit_step_candidate", { output: settlement ? "DEMO001 账套 2026 年 9 月两项供应商结算查询均为 0 条，未生成报告和附件。" : "DEMO001 账套 2026 年 9 月预付账款超期记录为 0 条，未生成报告。" });
           }
@@ -340,11 +336,11 @@ try {
       const loads = events.filter(e => e.type === "tool.planned" && e.data.toolName === "load_skill");
       assert.equal((await host.runs.get(owner, run.id)).status, "completed", JSON.stringify(events.filter(e =>
         /failed|rejected|stopped|requested|tool.completed/.test(e.type)).map(e => [e.type, e.data.toolName, String(e.data.reason ?? e.data.message ?? "").slice(0, 120)])));
-      assert.equal(events.filter(e => e.type === "work.transition.applied").length, emptyFinance ? 1 : 0);
-      const intent = events.find(e => e.type === "conversation.turn.resolved")!.data.taskIntent as { deliverables: { format?: string; recommendedFormat?: string }[] };
+      assert.equal(events.filter(e => e.type === "work.transition.applied").length, 0);
+      const intent = events.find(e => e.type === "conversation.turn.resolved")!.data.taskIntent as { deliverables: { format?: string; ifMatches?: true }[] };
       const [target] = intent.deliverables;
-      assert.equal(target!.format, settlement || advisory ? undefined : exportList ? "xlsx" : "docx");
-      assert.equal(target!.recommendedFormat, settlement || advisory ? "html" : undefined);
+      assert.equal(target!.format, emptyFinance || advisory ? undefined : exportList ? "xlsx" : "docx");
+      assert.equal(target!.ifMatches, emptyFinance || advisory ? true : undefined);
       if (emptyFinance) {
         const calls = events.filter(e => e.type === "tool.completed");
         assert.equal(calls.filter(e => String(e.data.toolName).endsWith("report_data_call")).length, settlement ? 2 : 1);
@@ -369,7 +365,7 @@ try {
           .map(e => (e.data.modelToolScope as { decision: string }).decision);
         assert.deepEqual(decisions, ["execution", "execution", "execution"]);
       }
-      assert.equal(events.filter(e => e.type === "model.request.completed").length, 5);
+      assert.equal(events.filter(e => e.type === "model.request.completed").length, 4);
       assert.equal(events.filter(e => e.type === "tool.failed" || e.type === "tool.rejected").length, 0);
       const registered = (await host.runs.processArtifacts(owner, run.id)).filter(file => file.registration?.status === "registered");
       assert.equal(registered.length, 1);
@@ -454,7 +450,7 @@ try {
           operations: events.filter(e => e.type === "tool.completed").map(e => e.data.toolName),
           failures: events.filter(e => /failed|rejected|stopped/.test(e.type)).map(e => [e.type, e.data.code]),
           ...(emptyFinance ? { output: row.output?.slice(0, 400) } : {}),
-          delivered: emptyFinance ? files.length === 0 && transitions.length === 1 && transitions[0] === "empty_result"
+          delivered: emptyFinance ? files.length === 0 && transitions.length === 0
             && queries.length === (goal.includes("供应商") ? 2 : 1) && !!row.output?.includes("未生成")
             : files.length === 1 && files[0]!.bytes > 0 && files[0]!.name.endsWith("." + extension) };
         console.log(summary);

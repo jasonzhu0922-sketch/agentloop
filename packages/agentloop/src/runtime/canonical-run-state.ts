@@ -82,6 +82,15 @@ export interface CanonicalDeliveryTarget {
   readonly format?: string;
   /** Immutable number of requested logical instances; each may realize a file bundle. */
   readonly expectedCount: number;
+  readonly ifMatches?: true;
+  readonly noMatch?: {
+    readonly intentRevision: number;
+    readonly planId: string;
+    readonly stepId: string;
+    readonly skillId: string;
+    readonly packageHash: string;
+    readonly results: readonly { readonly resultId: string; readonly sha256: string; readonly toolName: string }[];
+  };
   readonly terminalRequired: true;
   readonly status: "open" | "accepted";
   readonly ownerStepIds: readonly string[];
@@ -183,6 +192,7 @@ export function createCanonicalRunState(input: {
     targetId: target.targetId,
     purpose: target.purpose,
     surface: target.surface,
+    ...(target.ifMatches ? { ifMatches: true as const } : {}),
     ...(target.kind === undefined ? {} : { kind: target.kind }),
     ...(target.format === undefined ? {} : { format: target.format }),
     expectedCount: target.expectedArtifactCount,
@@ -252,6 +262,10 @@ export function assertCanonicalDeliveryTargetInventory(state: CanonicalRunState)
     const intentTarget = intentById.get(target.targetId);
     return intentTarget === undefined
       || target.purpose !== intentTarget.purpose
+      || target.ifMatches !== intentTarget.ifMatches
+      || target.ifMatches && (intentTarget.action !== "create" || target.surface !== "workspace_artifact"
+        || target.expectedCount !== 1 || !!target.kind || !!target.format)
+      || !!target.noMatch && (!target.ifMatches || !!target.artifactBinding || !!target.artifactBindings?.length)
       || target.surface !== intentTarget.surface
       || target.kind !== intentTarget.kind
       || target.format !== intentTarget.format
@@ -299,6 +313,7 @@ function deliveryInventoryMismatchIds(
         || peer.kind !== target.kind
         || peer.format !== target.format
         || peer.recommendedFormat !== target.recommendedFormat
+        || peer.ifMatches !== target.ifMatches
         || peer.surface !== target.surface;
     }).map((target) => target.targetId),
     ...right.filter((target) => !left.some((candidate) => candidate.targetId === target.targetId)).map((target) => target.targetId),
@@ -429,7 +444,7 @@ function invalidateTemporalClaims(state: CanonicalRunState, scope: ResolvedTempo
   if (!affected.size || [...affected].some(id => !state.targets[id])) throw conflict("Unknown time-dependent target");
   return {
     targets: Object.fromEntries(Object.entries(state.targets).map(([id, target]) => [id, !affected.has(id) ? target : { ...target,
-      status: "open" as const, temporalScopeVersion: scope.interpretationVersion ?? 1, requiresExplicitTemporalScopeVersion: true }])),
+      status: "open" as const, noMatch: undefined, temporalScopeVersion: scope.interpretationVersion ?? 1, requiresExplicitTemporalScopeVersion: true }])),
     gaps: state.gaps.map(gap => gap.targetId === undefined || !affected.has(gap.targetId)
       ? gap : { ...gap, status: "open" as const, resolvedAt: undefined }),
   };
@@ -625,8 +640,9 @@ export function recordCanonicalAssessment(
         ...scopeVersion,
         stepId: assessment.stepId,
         assessmentId: assessment.id,
-        ...(target.surface === "conversation" ? { output: evidence.deliveryCandidate!.output } : {}),
-        evidenceRefs,
+        ...(deliverySurface(target) === "conversation" ? { output: evidence.deliveryCandidate!.output } : {}),
+        evidenceRefs: target.noMatch
+          ? [...new Set([...evidenceRefs, ...target.noMatch.results.map(item => item.resultId)])] : evidenceRefs,
         ...(claim?.artifact === undefined ? {} : { artifact: claim.artifact }),
         ...(claim?.artifacts === undefined ? {} : { artifacts: claim.artifacts }),
         acceptedAt: now,
@@ -751,6 +767,7 @@ export function reconcileCanonicalDeliveryTargetBindings(
   }
   let changed = false;
   const targets = Object.fromEntries(Object.entries(state.targets).map(([targetId, target]) => {
+    if (target.noMatch && byTarget.has(targetId)) throw conflict("Inline delivery cannot bind a file");
     // Physical identity belongs to the Run, including deliveries whose producer
     // was retired. Any later committed observation can invalidate that identity.
     const currentBindings = target.artifactBindings ?? (target.artifactBinding === undefined ? [] : [target.artifactBinding]);
@@ -884,13 +901,30 @@ function bindTargetOwners(
   })));
 }
 
+/** The intent and admitted graph stay immutable. Only an applicable, verified
+ * Result changes how this individual obligation can be realized. */
+export function deliverySurface(target: Pick<CanonicalDeliveryTarget, "surface" | "ifMatches" | "noMatch">) {
+  return target.ifMatches && target.noMatch ? "conversation" : target.surface;
+}
+
+export function recordNoMatch(state: CanonicalRunState, targetId: string, proof: NonNullable<CanonicalDeliveryTarget["noMatch"]>): CanonicalRunState {
+  assertMutable(state);
+  const target = state.targets[targetId];
+  if (!target?.ifMatches || target.status !== "open" || target.expectedCount !== 1 || target.artifactBinding
+    || target.artifactBindings?.length || target.noMatch || target.surface !== "workspace_artifact"
+    || !state.steps[proof.stepId]?.targetIds.includes(targetId) || state.plan?.id !== proof.planId
+    || proof.intentRevision !== state.intent.revision || proof.results.length < 2 || new Set(proof.results.map(item => item.resultId)).size !== proof.results.length)
+    throw conflict("No applicable conditional target for the supplied Results");
+  return next(state, { targets: { ...state.targets, [targetId]: { ...target, noMatch: proof } } }, Date.now());
+}
+
 /** One delivery ledger, independent of the lifetime of its producing Step. */
 export function acceptedCanonicalDelivery(target: CanonicalDeliveryTarget): CanonicalDeliveryTarget["claims"][number] | undefined {
   if (target.status !== "accepted") return undefined;
   return [...target.claims].reverse().find((claim) => claim.assessmentId.length > 0
     && (!target.requiresExplicitTemporalScopeVersion || claim.temporalScopeVersion !== undefined)
     && (target.temporalScopeVersion === undefined || (claim.temporalScopeVersion ?? 1) === target.temporalScopeVersion)
-    && (target.surface !== "conversation" || (claim.output?.trim().length ?? 0) > 0)
+    && (deliverySurface(target) !== "conversation" || (claim.output?.trim().length ?? 0) > 0)
     && deliveryClaimMatchesCurrentTargetBinding(target, { ...claim, targetId: target.targetId }));
 }
 
@@ -919,6 +953,9 @@ export function deliveryClaimMatchesCurrentTargetBinding(
 ): boolean {
   if (target === undefined || claim === undefined || claim.targetId !== target.targetId) return false;
   const bindings = target.artifactBindings ?? (target.artifactBinding === undefined ? [] : [target.artifactBinding]);
+  if (target.noMatch) return target.ifMatches === true && target.noMatch.results.length >= 2
+    && bindings.length === 0 && !claim.artifact && !claim.artifacts?.length
+    && target.noMatch.results.every(item => claim.evidenceRefs.includes(item.resultId));
   if (bindings.length === 0) return target.surface !== "workspace_artifact";
   const artifacts = claim.artifacts ?? (claim.artifact === undefined ? [] : [claim.artifact]);
   const instances = new Set(bindings.map((binding) => binding.targetId ?? binding.path));

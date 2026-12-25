@@ -43,6 +43,53 @@ class ClientTests(unittest.TestCase):
         bundle(self.path, entries)
         return ReportDataClient(input_file=self.path)
 
+    def test_prepay_empty_requires_complete_in_scope_sources_and_preserves_output_kind(self):
+        from report_agent_runtime.mcp_client import ACCOUNT_SEARCH
+        skill = Path(__file__).resolve().parents[1] / "agents/report-agent/skills/prepay-overdue-report"
+        env = dict(os.environ, AGENTLOOP_WORKSPACE_ROOT=self.temp.name,
+                   PYTHONPATH=str(skill.parents[1] / "python"), PYTHONDONTWRITEBYTECODE="1")
+        account = entry({
+            "schema": "baowu.mainData.companyAccounts/v2", "period": "202609", "operation": ACCOUNT_SEARCH,
+            "source": {"connectorId": "report-eplat-connector", "operation": "YFZK_RPT02", "period": "202609",
+                       "companyFlag": "集团外", "expireMonthNum": "1", "version": "v1", "directoryRowCount": 1, "dataMode": "live"},
+            "matches": [{"accountCode": "0001", "companyName": "测试公司", "currency": "CNY"}],
+            "matchCount": 1, "returnedCount": 1, "offset": 0, "truncated": False,
+        }, ACCOUNT_SEARCH)
+        args = {"params": {"companyFlag": "集团外", "companyCode": ["0001"], "expireMonthNum": 1,
+                           "updateTime": "202609", "busiType": []}}
+        detail = entry(document([], args, rowCount=0), index=1)
+
+        def invoke(action, kind="report", output="report.docx", code=0):
+            request = {"companies": ["0001"], "periodStart": "202609", "periodEnd": "202609", "kind": kind}
+            result = subprocess.run([sys.executable, str(skill / "scripts/run_report.py"), action,
+                "--request-json", json.dumps(request), "--input-file", str(self.path), "--output", output],
+                cwd=self.temp.name, env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+            return json.loads(result.stdout)
+
+        for sources in ([detail], [account], [account, entry(document([], args, complete=False), index=1)],
+                        [account, entry(document([], args, rowCount=1), index=1)]):
+            with self.subTest(sources=sources):
+                bundle(self.path, sources)
+                receipt = invoke("generate", code=2)
+                self.assertEqual(receipt["status"], "failed")
+                self.assertEqual(receipt["artifacts"], [])
+                self.assertFalse((self.path.parent / "report.docx").exists())
+
+        bundle(self.path, [account, detail])
+        self.assertEqual(invoke("prepare-inputs")["status"], "empty")
+        summary = invoke("generate", "insights", "summary.json")
+        self.assertEqual(summary["status"], "empty")
+        self.assertEqual(json.loads((self.path.parent / "summary.json").read_text())["status"], "empty")
+        self.assertFalse(list(self.path.parent.rglob("*.docx")))
+        receipt = invoke("generate")
+        self.assertEqual(receipt["status"], "empty")
+        self.assertEqual([call["rowCount"] for call in receipt["mcpCalls"]], [1, 0])
+        self.assertEqual(receipt["evidenceReceipt"]["evidenceKinds"]["failed"], [])
+        self.assertNotIn("error", receipt["results"][0])
+        self.assertEqual(receipt["artifacts"], [])
+        self.assertFalse(list(self.path.parent.rglob("*.docx")))
+
     def test_empty_settlement_requires_two_complete_results_and_never_writes_reports(self):
         skill = Path(__file__).resolve().parents[1] / "agents/report-agent/skills/banned-supplier-report"
         request = {"companies": ["2434"], "periodStart": "202610", "periodEnd": "202610", "kind": "report"}

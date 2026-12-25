@@ -1,5 +1,6 @@
 import type { AgentLoopToolEvidence, CapabilityGrant } from "./contracts.ts";
 import type { CurrentDecisionContext, CurrentDecisionWorkProductFacts } from "./current-decision-view.ts";
+import { deliverySurface } from "./canonical-run-state.ts";
 import { successfulToolCommit } from "./tool-output-protocol.ts";
 import type { WorkProductDeliveryBinding } from "./work-product-semantics.ts";
 
@@ -35,7 +36,7 @@ export function automaticRegistration(input: {
   for (const id of step.executionBinding.targetIds) {
     const target = state.targets[id];
     if (!target) return;
-    if (target.surface !== "workspace_artifact") continue;
+    if (deliverySurface(target) !== "workspace_artifact") continue;
     const members = instances.filter(instance => (instance.deliveryTargetId ?? instance.targetId) === id);
     const bindings = selected.filter(binding => binding.deliveryTargetId === id);
     if (target.status === "accepted" && bindings.every(binding => binding.registrationToolCallId !== undefined)) continue;

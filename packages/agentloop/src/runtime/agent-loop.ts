@@ -1,3 +1,4 @@
+import { WORKSPACE_ARTIFACT_DELIVERY_FACTS } from "../planning/artifact-delivery-contract.ts";
 import { projectModelTools, toolFactsReceiver, type ModelToolFilter } from "./model-tool-filter.ts";
 import { guardModelRequest, ModelRequestInvalidated } from "./model-request-guard.ts";
 import { automaticRegistration } from "./automatic-registration.ts";
@@ -101,7 +102,7 @@ import { WorkProductContext, type WorkProductContextOptions } from "./work-produ
 import { resolveCandidateDeliveries, candidateDeliveryGap } from "./candidate-deliveries.ts";
 import { deliveryTargetSelectionIds } from "./delivery-target-selection.ts";
 import { isDeliveryProducer, type WorkProductDeliveryTarget } from "./work-product-semantics.ts";
-import type { CanonicalRunState } from "./canonical-run-state.ts";
+import { deliverySurface, type CanonicalRunState } from "./canonical-run-state.ts";
 import {
   deriveCurrentDecisionView,
   projectCurrentDecisionView,
@@ -209,6 +210,7 @@ export interface AgentLoopOptions {
   readonly progressPolicy?: RuntimeToolProgressPolicy;
   /** Complete canonical target scope, independent of file observation tracking. */
   readonly deliveryTargets?: readonly import("./canonical-run-state.ts").CanonicalDeliveryTarget[];
+  readonly resolveDeliveryConditions?: (evidence: readonly AgentLoopToolEvidence[]) => Promise<void>;
   readonly stepExecutionStrategy?: StepExecutionStrategy;
   /** Stage 3: current-leaf visibility only; no assessment/recovery policy change. */
   readonly workProductContext?: WorkProductContextOptions;
@@ -588,6 +590,23 @@ const INTERNAL_EVIDENCE_MARKUP_REPAIR_PROMPT = [
 
 const DEFAULT_CANDIDATE_REPAIR_ASSESSMENT_LIMIT = 2;
 
+function currentDeliveryOptions(admitted: AgentLoopOptions): AgentLoopOptions {
+  if (!admitted.deliveryTargets?.some(target => target.ifMatches)) return admitted;
+  const state = admitted.currentDecisionContext?.()?.canonicalState;
+  const targets = admitted.deliveryTargets.map(target => state?.targets[target.targetId] ?? target);
+  const inline = new Set(targets.filter(target => target.ifMatches && target.noMatch).map(target => target.targetId));
+  if (!inline.size) return admitted;
+  const files = admitted.workProductContext?.deliveryTargets?.filter(file => !inline.has(file.deliveryTargetId ?? file.targetId));
+  const policy = admitted.progressPolicy, frame = admitted.stepSemanticFrame;
+  const applicable = (kind: string) => !!files?.length || !WORKSPACE_ARTIFACT_DELIVERY_FACTS.some(fact => fact === kind);
+  return { ...admitted, deliveryTargets: targets,
+    workProductContext: admitted.workProductContext && { ...admitted.workProductContext, deliveryTargets: files },
+    stepSemanticFrame: frame && { ...frame, completionBoundary: frame.completionBoundary.filter(applicable) },
+    progressPolicy: policy && { ...policy, requiredEvidenceKinds: policy.requiredEvidenceKinds.filter(applicable),
+      artifactTargets: policy.artifactTargets?.filter(file => !inline.has(file.deliveryTargetId ?? file.id)),
+      ...(!files?.length && { artifactDeliveryRequired: false, expectedArtifactKind: undefined, expectedArtifactFormat: undefined }) } };
+}
+
 export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoopResult> {
   options = withInternalInformationPolicy(options);
   options = { ...options, model: withPromptLayout(options.model, options.promptLayout) };
@@ -609,7 +628,9 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   }
   let lastDomainContextProjection: import("./domain-context.ts").DomainContextProjection | undefined;
   const model = options.model;
+  const admittedOptions = options;
   const workProducts = options.workProductContext === undefined ? undefined : new WorkProductContext(options.runId, { ...options.workProductContext,
+    get deliveryTargets() { return options.workProductContext?.deliveryTargets; },
     candidateOwnsSelection: options.candidateDeliveryProtocol === "artifact-ref-v1" });
   let currentToolScopeTelemetry: Readonly<Record<string, unknown>> = { coverage: "unknown" };
   const materializeCurrentTools = (extra: NonNullable<Parameters<ToolRegistry["materialize"]>[1]> = {}) => {
@@ -1382,7 +1403,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     await contextAssembler.refreshDecisionWorkingSet(messages, materializeCurrentTools( { skillActivations: skillActivations() }).definitions);
     const intent = current?.canonicalState.intent;
     const snapshot = { ...freezeStepReview(view, reason, intent === undefined ? undefined : { id: intent.id, revision: intent.revision },
-      (options.deliveryTargets ?? []).some(target => target.surface === "conversation")),
+      (options.deliveryTargets ?? []).some(target => deliverySurface(target) === "conversation")),
       ...(contextAssembler.decisionWorkingSet?.jsonReadState?.length ? { jsonReadState: contextAssembler.decisionWorkingSet.jsonReadState } : {}) };
     await emit({ type: "runtime.review_snapshot.created", data: { step, snapshot } });
     const hasReviewableProduct = view.workProducts.objects.some(object => object.presence === "present"
@@ -1571,6 +1592,10 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     lastModelStep = step;
     throwIfAborted(options.signal);
     if (step === 1) await prepareSelectedSkill(step);
+    if (admittedOptions.deliveryTargets?.some(target => target.ifMatches)) {
+      await admittedOptions.resolveDeliveryConditions?.(toolEvidence);
+      options = currentDeliveryOptions(admittedOptions);
+    }
     const hardLimit = currentLimit();
     const grantFinalConvergenceGrace = async () => {
       if (step !== hardLimit || grantedFinalConvergenceGraceSteps !== 0) return;
@@ -1666,7 +1691,10 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       : options.model.limits.maxOutputTokens;
     const contentBudget = toolContentBudget(turnMaxOutputTokens, outputBudgetState, options.contentBudgetPolicy);
     let materializedSkillKey = JSON.stringify(skillActivations());
+    const inlineOnly = canConvergeFromCurrentEvidence && !currentDecisionView.currentGap.assessmentGaps.length
+      && !!options.deliveryTargets?.length && options.deliveryTargets.every(target => target.ifMatches && target.noMatch);
     const materializeForStep = () => materializeCurrentTools({
+      ...(inlineOnly ? { visibleToolNames: new Set(["read_result"]) } : {}),
       ...(textCandidateOnly ? { visibleToolNames: new Set<string>() } : {}),
       decisionLedger: options.runtimeContext?.decisionLedger,
       contentBudget,

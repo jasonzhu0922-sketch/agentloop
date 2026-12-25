@@ -372,3 +372,21 @@ test("Resolver declares file actions only once; persisted file operations stay r
   assert.equal(resolveTaskIntent({ fileRequests: [], conversationOutputs: [] }, "reply", goal)
     .intent?.deliverables[0].surface, "conversation");
 });
+
+test("conditional delivery is host-scoped, explicit, and cannot weaken a fixed output", () => {
+  const purpose = "交付核对报告";
+  const resolve = (fields: object, conditionalDelivery = true, prior?: ReturnType<typeof resolveTaskIntent>["intent"]) =>
+    resolveTaskIntent({ fileRequests: [{ purpose, format: null, ...fields }] }, "execute", purpose, { userTexts: [purpose], conditionalDelivery, prior });
+  const conditional = resolve({ ifMatches: true });
+  assert.deepEqual(conditional.diagnostics, []);
+  assert.equal(conditional.intent?.deliverables[0]?.ifMatches, true);
+  const unconditional = resolve({ ifMatches: false });
+  assert.deepEqual(unconditional.diagnostics, []);
+  assert.equal(unconditional.intent?.deliverables[0]?.ifMatches, undefined);
+  assert.deepEqual(resolve({}, false).intent, unconditional.intent);
+  assert.ok(resolve({ ifMatches: true }, false).diagnostics.length);
+  assert.ok(resolve({}).diagnostics.length);
+  assert.ok(resolve({ ifMatches: true }, true, unconditional.intent).diagnostics.length);
+  for (const fixed of [{ format: "xlsx" }, { kind: "document" }, { expectedArtifactCount: 2 }, { action: "modify" }, { action: "transform" }])
+    assert.ok(resolve({ ifMatches: true, ...fixed }).diagnostics.length);
+});

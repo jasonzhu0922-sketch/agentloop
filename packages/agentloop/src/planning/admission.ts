@@ -1363,7 +1363,7 @@ function deliveryTargetSuccessCriteria(
     return {
       id: `delivery_target:${targetId}`,
       targetId,
-      description: `Deliver ${targetId} ${target.surface === "conversation" ? "in the conversation" : `as ${target.expectedCount} workspace file target(s)`}: ${target.purpose}. Check content, source and coverage. Analysis requires supported conclusions beyond the underlying records.`,
+      description: `Deliver ${targetId} ${target.surface === "conversation" ? "in the conversation" : target.ifMatches ? "as a file for matches or an inline finding for a verified complete no-match" : `as ${target.expectedCount} workspace file target(s)`}: ${target.purpose}. Check content, source and coverage. Analysis requires supported conclusions beyond the underlying records.`,
       source: "task" as const,
       verification: "model_judged" as const,
       blocking: true,

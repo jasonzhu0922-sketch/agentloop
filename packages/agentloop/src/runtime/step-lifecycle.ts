@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { FailedBoundary } from "../planning/contracts.ts";
-import type { CanonicalDeliveryTarget } from "./canonical-run-state.ts";
+import { deliverySurface, type CanonicalDeliveryTarget } from "./canonical-run-state.ts";
 import type { CurrentDecisionView } from "./current-decision-view.ts";
 
 export const REPEATED_OBSERVATION = "unchanged_observation_after_synthesis_request";
@@ -23,7 +23,7 @@ export interface StepReviewSnapshot {
  * path can establish whether that answer meets the requested coverage. */
 export function canRequestConversationCandidate(view: CurrentDecisionView, targets: readonly CanonicalDeliveryTarget[]): boolean {
   const { assessmentGaps, receipts } = view.currentGap;
-  return targets.length > 0 && targets.every(target => target.surface === "conversation"
+  return targets.length > 0 && targets.every(target => deliverySurface(target) === "conversation"
       && target.status === "open" && target.ownerStepIds.includes(view.identity.stepId))
     && view.workProducts.deliveryTargets.length === 0 && view.candidateReadiness.readyForAssessment
     && assessmentGaps.length === 0 && receipts.missingToolEvidenceKinds.length === 0 && receipts.failedEvidenceKinds.length === 0;

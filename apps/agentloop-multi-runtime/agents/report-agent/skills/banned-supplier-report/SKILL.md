@@ -10,7 +10,7 @@ description: 按账套和期间生成供应商结算管理报告（禁入供应�
 2. 按 prepare 回执的 `calls` 调用当前 Runtime 目录中同一已绑定 Report Data MCP 的对应工具（按来源和原始 `report_data_call` / `report_data_read` 能力匹配，不能硬编码管理端注册 key）。原样传入 `calls[].arguments`，不要自行改写底层参数。
 3. 用 `materialize_result_json` 将本批正式 Result（含明确失败）保存到新的 `sources/*.json`。再次取数后，将上一轮完整输入的物化回执 Result 和本批物化回执 Result 一起物化成新索引。每次最多 32 项，可分层。不得只传最后一批、从预览重建数据或读取 Runtime 私有文件。
 4. 将累计输入文件或索引的 `@workspace/...json` 路径作为 `input-file` 交回 prepare。按 `calls_required` 只补缺项，分块用 `report_data_read` 读齐并核对 SHA-256。不得重取已提交的调用。
-5. 以最后一次 prepare 的正式回执决定下一步。`empty` 直接提交本次文字结论，停止生成。`ready` 才调用 `generate`，传入同一组完整 Results 的 `input-file`。若为 `ready_with_source_failures`，只按原工作流允许的部分失败规则处理，保留失败范围和 requestId，不把失败视为零行。
+5. 以最后一次 prepare 的正式回执决定下一步。`empty` 停止生成正式报告。当前目标的 `verifiedNoMatches` 已确认时直接提交文字结论。用户明确要求的文件仍须独立制作和登记，无法办理时说明具体缺口。`ready` 才调用 `generate`，传入同一组完整 Results 的 `input-file`。若为 `ready_with_source_failures`，只按原工作流允许的部分失败规则处理，保留失败范围和 requestId，不把失败视为零行。
 
 未授权、来源冲突或失败回执无法核对原请求时，报告具体缺口并停止。不得自动重试失败调用、绕过平台直连或使用模拟数据。
 

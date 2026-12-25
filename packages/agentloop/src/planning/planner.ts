@@ -794,7 +794,7 @@ function planningFieldCorrectionContext(
   const options: Record<string, unknown> = {};
   if (corrects("targetIds", "roundScope", "resultRequirements", "execution")) {
     options.targets = Object.values(task.canonicalState.targets).map(target => ({
-      id: target.targetId, purpose: target.purpose, surface: target.surface, kind: target.kind,
+      id: target.targetId, purpose: target.purpose, surface: target.surface, kind: target.kind, ifMatches: target.ifMatches,
       ...(target.format === undefined ? {} : { format: target.format }),
     }));
   }

@@ -167,7 +167,7 @@ export function duplicateFileDiagnostics(task: ConversationTaskIntent, proposal:
   return task.deliverables.flatMap((output, index) => {
     if (output.surface !== "workspace_artifact" || requested[index]?.targetId !== undefined) return [];
     const key = JSON.stringify([output.purpose, output.kind, output.format, output.recommendedFormat,
-      output.action, output.expectedArtifactCount]);
+      output.action, output.expectedArtifactCount, output.ifMatches]);
     const first = seen.get(key);
     if (first === undefined) {
       seen.set(key, index);
@@ -180,6 +180,7 @@ export function duplicateFileDiagnostics(task: ConversationTaskIntent, proposal:
 }
 
 export function resolveTaskIntent(value: unknown, mode: unknown, effectiveGoal: string, authority?: {
+  conditionalDelivery?: boolean;
   readonly userTexts: readonly string[];
   readonly prior?: ConversationTaskIntent;
   readonly acceptedOffers?: readonly string[];
@@ -235,7 +236,9 @@ export function resolveTaskIntent(value: unknown, mode: unknown, effectiveGoal: 
       invalid(path, item, "fileRequests accepts files only. Omit taskIntent when delivery is unchanged; use fileRequests=[] for a user-requested chat-only replacement.", "OUTPUT_CONFLICT");
       continue;
     }
-    rejectUnknownFields(item, resolverFileFields, ["taskIntent", "fileRequests", index]);
+    rejectUnknownFields(item, authority?.conditionalDelivery ? { ...resolverFileFields, ifMatches: fields.ifMatches } : resolverFileFields, ["taskIntent", "fileRequests", index]);
+    if (authority?.conditionalDelivery && typeof item.ifMatches !== "boolean") invalid(path + ".ifMatches", item.ifMatches,
+      "Decide if a complete no-match calls for an inline finding (true) or the file is required regardless (false).", "MISSING_OUTPUT_FIELD");
     if (item.format === undefined) invalid(path, item,
       "Preserve this file. Specify the requested encoding or use format=null when open.", "MISSING_OUTPUT_FIELD");
     if (item.kind !== undefined && !member(resolverFileFields.kind.enum, item.kind)) invalid(path + ".kind", item.kind,
@@ -251,6 +254,7 @@ export function resolveTaskIntent(value: unknown, mode: unknown, effectiveGoal: 
   const files = Array.isArray(requested) ? requested.map(item => isRecord(item) ? ({
     ...(item.targetId === undefined ? {} : { targetId: item.targetId }),
     kind: resolverFileKind(item.kind, item.format), purpose: item.purpose,
+    ...(item.ifMatches === true ? { ifMatches: true } : {}),
     ...(item.format == null ? {} : { format: item.format }),
     expectedArtifactCount: item.expectedArtifactCount === undefined ? 1 : item.expectedArtifactCount,
     surface: "workspace_artifact",
@@ -276,7 +280,9 @@ export function resolveTaskIntent(value: unknown, mode: unknown, effectiveGoal: 
       const requests = fileRequestDiagnostics(normalized, value, authority.userTexts, authority.prior);
       diagnostics.push(...requests, ...duplicateFileDiagnostics(normalized, value)
         .filter(issue => !requests.some(other => other.pointer === issue.pointer)));
-      const removedFiles = authority.inheritOmitted && authority.prior?.deliverables.some(old =>
+      const weakened = normalized.deliverables.some(item => item.ifMatches && authority.prior?.deliverables.some(old =>
+        old.targetId === item.targetId && old.surface === "workspace_artifact" && !old.ifMatches));
+      const removedFiles = weakened || authority.inheritOmitted && authority.prior?.deliverables.some(old =>
         old.surface === "workspace_artifact" && !normalized!.deliverables.some(item => item.targetId === old.targetId));
       const deliveryQuote = value.deliveryChangeQuote;
       if (removedFiles && !(typeof deliveryQuote === "string" && deliveryQuote.trim() && deliveryQuote.length <= 500
@@ -331,6 +337,10 @@ export function parseConversationTaskIntent(
     }
     const { action, kind, surface, targetId, purpose, expectedArtifactCount: n, format } = item;
     const before = diagnostics.length;
+    if (item.ifMatches !== undefined && (item.ifMatches !== true || action !== "create" || surface !== "workspace_artifact"
+      || format !== undefined || kind !== undefined || n !== 1)) {
+      fail(path+".ifMatches", item.ifMatches, "Conditional creation requires one new output with open format and family. Preserve explicit file requirements and set ifMatches=false.", "OUTPUT_CONFLICT");
+    }
     if (!validTargetId(targetId))
       fail(path+".targetId", targetId, path+".targetId must match "+fields.targetId.pattern+" with at most "+fields.targetId.maxLength+" characters.");
     else if (targetIds.has(targetId)) fail(path+".targetId", targetId, path+".targetId must be unique across taskIntent.deliverables.");
@@ -385,6 +395,7 @@ export function parseConversationTaskIntent(
       }
     }
     deliverables.push({ targetId: output.targetId, purpose: output.purpose.trim(), expectedArtifactCount: output.expectedArtifactCount,
+      ...(output.ifMatches ? { ifMatches: true as const } : {}),
       ...(output.recommendedFormat ? { recommendedFormat: output.recommendedFormat.trim() } : {}),
       action: output.action, ...(output.kind === undefined ? {} : { kind: output.kind }),
       ...(output.format === undefined ? {} : { format: output.format.trim() }), surface: output.surface });

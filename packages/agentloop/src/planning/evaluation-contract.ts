@@ -5,7 +5,8 @@ import type { ArtifactTarget, SuccessCriterion, StepEvidence, CriterionAssessmen
 import { runtimeEvidenceRecordsFromToolResult } from "../runtime/tool-result-evidence.ts";
 import { artifactMatchesExpectedTarget } from "../runtime/tool-progress-policy.ts";
 import type { ComputerExecutor } from "../computer/computer-executor.ts";
-import type { CanonicalRunState } from "../runtime/canonical-run-state.ts";
+import { WORKSPACE_ARTIFACT_DELIVERY_FACTS } from "./artifact-delivery-contract.ts";
+import { deliveryClaimMatchesCurrentTargetBinding, type CanonicalRunState } from "../runtime/canonical-run-state.ts";
 import { semanticArtifactFamily } from "../shared/artifact-format.ts";
 
 export interface GoalEvaluationContract {
@@ -131,6 +132,12 @@ export function evaluateArtifactRequirement(contract: GoalEvaluationContract, cr
     }
     const canonical = state.targets[target.deliveryTargetId ?? target.id];
     const claim = evidence.deliveryCandidate?.deliveryClaims.find(claim => claim.targetId === canonical?.targetId);
+    if (canonical?.noMatch && WORKSPACE_ARTIFACT_DELIVERY_FACTS.some(kind => kind === criterionId)
+      && evidence.deliveryCandidate?.output.trim() && deliveryClaimMatchesCurrentTargetBinding(canonical, claim)) {
+      for (const item of canonical.noMatch.results) refs.add(item.resultId);
+      outcomes.push({ status: "satisfied", detail: target.id + ": verified no matches, physical check inapplicable to inline delivery" });
+      continue;
+    }
     const artifacts = claim?.artifacts ?? (claim?.artifact === undefined ? [] : [claim.artifact]);
     const bindings = (canonical?.artifactBindings ?? (canonical?.artifactBinding === undefined ? [] : [canonical.artifactBinding]))
       .filter(binding => (binding.targetId === undefined || binding.targetId === target.id)

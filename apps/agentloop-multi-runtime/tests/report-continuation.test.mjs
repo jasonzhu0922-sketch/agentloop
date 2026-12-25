@@ -11,28 +11,39 @@ const chunk = { tool: read.operation, arguments: { resultId: "result", offset: 0
 const prepare = (methods, calls, actionId = "prepare-inputs") => reportContinuation({ skillName: "prepay-overdue-report", actionId,
   methods, stdout: JSON.stringify({ schema: "report-agent.sourceInputs/v1", status: "calls_required", calls }) });
 
-test("only complete, distinct, in-scope zero-row receipts can end a single settlement report", () => {
+test("only complete, distinct, in-scope zero-row receipts can end a conditional settlement report", async () => {
   const skillName = "banned-supplier-report";
-  const request = { companies: ["001"], periodStart: "202609", periodEnd: "202610" };
-  const target = { kind: "document", action: "create", expectedArtifactCount: 3 };
+  const request = { companies: ["001"], periodStart: "202609", periodEnd: "202610", kind: "report" };
+  const target = { ifMatches: true, surface: "workspace_artifact", expectedCount: 1 };
   const calls = ["JR_RPT01", "JR_RPT02"].map(operation => ({
-    source: "finance-reports", status: "success", complete: true, operation, rowCount: 0,
+    source: "finance-reports", status: "success", dataMode: "live", complete: true, operation, rowCount: 0, payloadCount: 0,
     arguments: { params: { companyCode: "001", yMonStart: "202609", yMonEnd: "202610" } },
     sourceResultRefs: [{ resultId: operation }],
   }));
-  const check = (second = {}, overrides = {}, output = target) => emptyReportSources({
-    skillName, executorId: "report", actionId: "prepare-inputs", target: output,
+  const check = (second = {}, overrides = {}, output = target, raw = {}, userText = "001 2026年9月到2026年10月", temporalScope) => emptyReportSources({
+    skillName, executorId: "report", actionId: "prepare-inputs", target: output, userText, temporalScope,
+    readSource: async id => ({ operation: "report_data_call", content: JSON.stringify({ schema: "agentloop.mcpToolResult/v1",
+      toolName: "report_data_call", raw: { structuredContent: { ...calls.find(c => c.operation === id),
+        schema: "baowu.reportDataResult/v1", payload: [], ...raw } } }) }),
     stdout: JSON.stringify({ schema: "report-agent.delivery/v1", skill: skillName, request, kind: "report",
       transport: "mcp", dataMode: "live", status: "empty", artifacts: [], results: [{ company: "001", status: "empty" }],
       mcpCalls: [calls[0], { ...calls[1], ...second }], ...overrides }),
   });
-  assert.deepEqual(check(), ["JR_RPT01", "JR_RPT02"]);
-  assert.deepEqual(check({}, {}, { ...target, kind: "html", format: "html" }), ["JR_RPT01", "JR_RPT02"]);
+  assert.deepEqual(await check(), ["JR_RPT01", "JR_RPT02"]);
+  const scope = { timeZone: "Asia/Shanghai", startInclusive: "2026-09-01T00:00:00+08:00", endExclusive: "2026-11-01T00:00:00+08:00" };
+  assert.deepEqual(await check({}, {}, target, {}, "001 上两月", scope), ["JR_RPT01", "JR_RPT02"]);
+  assert.equal(await check({}, {}, target, {}, "001 上两月", { ...scope, startInclusive: "2026-09-12T00:00:00+08:00" }), undefined);
+  for (const invalid of [{ kind: "html", format: "html" }, { ifMatches: false }, { expectedCount: 3 }])
+    assert.equal(await check({}, {}, { ...target, ...invalid }), undefined);
   for (const invalid of [{ rowCount: 1 }, { status: "failed" }, { complete: false }, { sourceResultRefs: [] },
     { sourceResultRefs: calls[0].sourceResultRefs }, { operation: "JR_RPT01" },
-    { arguments: { params: { ...calls[1].arguments.params, yMonEnd: "202611" } } }]) assert.equal(check(invalid), undefined);
-  for (const invalid of [{ kind: "insights" }, { artifacts: [{}] }, { request: { ...request, companies: ["001", "002"] } }])
-    assert.equal(check({}, invalid), undefined);
+    { arguments: { params: { ...calls[1].arguments.params, yMonEnd: "202611" } } }]) assert.equal(await check(invalid), undefined);
+  for (const invalid of [{ kind: "insights" }, { artifacts: [{}] }, { request: { ...request, companies: ["001", "002"] } },
+    { status: "partial" }, { sourceErrors: [{}] }]) assert.equal(await check({}, invalid), undefined);
+  for (const raw of [{ rowCount: 1 }, { payload: [{}] }, { dataMode: "mock" }, { complete: false }, { arguments: {} }])
+    assert.equal(await check({}, {}, target, raw), undefined);
+  for (const text of ["002 2026年9月到2026年10月", "001 2026年9月到2026年11月"])
+    assert.equal(await check({}, {}, target, {}, text), undefined);
 });
 
 test("preparation resolves exact native methods, without treating a directory as a financial source", () => {

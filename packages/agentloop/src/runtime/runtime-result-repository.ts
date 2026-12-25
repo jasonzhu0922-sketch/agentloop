@@ -219,6 +219,9 @@ export class RuntimeResultRepository {
   }
 
   async readAuthorized(input: {
+    /** A delivery condition needs the successful producing Action in this
+     * exact scope. Failure observations and inherited inputs are not proofs. */
+    readonly successfulProducer?: { readonly intentId: string; readonly intentRevision: number };
     readonly resultId: string;
     readonly runId: string;
     readonly planId: string;
@@ -232,12 +235,19 @@ export class RuntimeResultRepository {
     }
     const action = (await this.database.records.find("runtime_actions", { result_ref: input.resultId, run_id: input.runId, plan_id: input.planId, step_id: input.stepId }))
       .find(row => row.state === "succeeded" || row.state === "failed");
+    if (input.successfulProducer) {
+      if (!action || this.recoveryToolFailure(action.state, action.metadata_json)) return;
+      const binding = JSON.parse(action.metadata_json).methodBinding;
+      if (binding?.intentId !== input.successfulProducer.intentId
+        || binding.intentRevision !== input.successfulProducer.intentRevision) return;
+    }
     const actionResult = resultFromMetadata(action?.metadata_json);
     if (actionResult?.ref.resultId === input.resultId && actionResult.kind === "tool"
       && actionResult.publication.status === "committed" && actionResult.producer.actionId === action?.id
       && actionResult.producer.runId === input.runId && actionResult.producer.planId === input.planId
       && actionResult.producer.stepId === input.stepId) return actionResult;
 
+    if (input.successfulProducer) return;
     const owningPlan = (await this.database.records.find("plans", { id: input.planId, run_id: input.runId }))[0];
     const currentStep = owningPlan ? (await this.database.records.find("plan_steps", { plan_id: input.planId, step_id: input.stepId }))[0] : undefined;
     if (currentStep === undefined) return undefined;

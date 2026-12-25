@@ -1,6 +1,6 @@
 import type { AgentLoopToolEvidence, RuntimeDeliveryCandidate, RuntimeDeliveryCandidateEvidenceKinds, RuntimeDeliveryClaim, RuntimeDeliveryReceipt } from "./contracts.ts";
 import { runtimeEvidenceRecordsFromToolResult } from "./tool-result-evidence.ts";
-import type { CanonicalDeliveryTarget } from "./canonical-run-state.ts";
+import { deliverySurface, type CanonicalDeliveryTarget } from "./canonical-run-state.ts";
 import type { WorkProductDeliveryBinding, WorkProductDeliveryTarget } from "./work-product-semantics.ts";
 import { canonicalArtifactAcceptanceVerdict } from "./tool-result-evidence.ts";
 import type { StepSemanticFrame } from "./step-semantic-frame.ts";
@@ -73,7 +73,7 @@ export function buildRuntimeDeliveryCandidate(input: {
   readonly caveats?: readonly string[];
   readonly sourceToolCallIds?: readonly string[];
   /** Every owned canonical target, including conversation delivery. */
-  readonly deliveryTargets?: readonly Pick<CanonicalDeliveryTarget, "targetId" | "surface">[];
+  readonly deliveryTargets?: readonly Pick<CanonicalDeliveryTarget, "targetId" | "surface" | "ifMatches" | "noMatch">[];
   readonly artifactBindings?: readonly WorkProductDeliveryBinding[];
   readonly artifactTargets?: readonly WorkProductDeliveryTarget[];
   readonly artifactObservations?: WorkProductObservationState;
@@ -101,9 +101,9 @@ export function buildRuntimeDeliveryCandidate(input: {
     // Both surfaces enumerate the same canonical inventory. Only a file claim
     // requires a current, accepted physical binding.
     deliveryClaims: (input.deliveryTargets ?? []).flatMap((target) => {
-      if (target.surface === "conversation") return input.output.trim().length === 0 ? [] : [{
+      if (deliverySurface(target) === "conversation") return input.output.trim().length === 0 ? [] : [{
         targetId: target.targetId,
-        evidenceRefs: uniqueStrings(input.sourceToolCallIds ?? input.toolEvidence.map((item) => item.resultRef?.resultId ?? item.toolCallId)),
+        evidenceRefs: target.noMatch?.results.map(item => item.resultId) ?? uniqueStrings(input.sourceToolCallIds ?? input.toolEvidence.map((item) => item.resultRef?.resultId ?? item.toolCallId)),
       }];
       return fileClaims.filter(claim => claim.targetId === target.targetId);
     }),

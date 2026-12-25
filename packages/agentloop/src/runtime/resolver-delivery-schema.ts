@@ -32,6 +32,7 @@ export const CONVERSATION_TASK_INTENT_SCHEMA = {
             description: "Semantic file family when explicitly requested or uniquely determined by an explicitly requested format. Omit when the requested file family and format are unspecified. Use none only for a conversational answer without a file." },
           format: { type: "string", minLength: 1, maxLength: 32,
             description: "User-required file encoding only, including inherited requirements. Omit for an unspecified encoding or a suggested default. Never add a preferred format to the goal, purpose or constraints." },
+          ifMatches: { type: "boolean", description: "True only when a complete no-match calls for an inline finding instead of a file. False for explicit file, empty export, format, edit or unconditional delivery." },
           recommendedFormat: { type: "string", minLength: 1, maxLength: 32,
             description: "Optional application or model recommendation for a file without a user-required encoding. Never a condition of acceptance." },
           surface: { type: "string", enum: ["conversation", "workspace_artifact"],

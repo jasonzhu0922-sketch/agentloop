@@ -2,7 +2,7 @@ import type { ModelToolDefinition } from "../runtime/contracts.ts";
 import type { StepAssessmentInput, SuccessCriterion } from "./contracts.ts";
 import { evaluateArtifactRequirement } from "./evaluation-contract.ts";
 import { AppError } from "../shared/errors.ts";
-import { deliveryClaimMatchesCurrentTargetBinding } from "../runtime/canonical-run-state.ts";
+import { deliverySurface, deliveryClaimMatchesCurrentTargetBinding } from "../runtime/canonical-run-state.ts";
 
 /** No independent context state: the canonical active owner must authorize this projection. */
 export function assertResultContextBasis(input: StepAssessmentInput): void {
@@ -84,7 +84,7 @@ export function assessmentResultContext(input: StepAssessmentInput) {
       deliveries: input.step.executionBinding.targetIds.map(targetId => {
         const target = input.canonicalState.targets[targetId];
         const claim = candidate?.deliveryClaims.find(claim => claim.targetId === targetId);
-        return { purpose: target?.purpose, surface: target?.surface, kind: target?.kind, format: target?.format,
+        return { purpose: target?.purpose, surface: target && deliverySurface(target), kind: target?.kind, format: target?.format,
           association: deliveryClaimMatchesCurrentTargetBinding(target, claim) ? "selected" : "missing",
           artifacts: target?.artifactBindings ?? (target?.artifactBinding ? [target.artifactBinding] : []) };
       }) },

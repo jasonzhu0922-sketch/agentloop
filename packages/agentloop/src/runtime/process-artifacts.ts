@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { basename, isAbsolute, relative, resolve, sep } from "node:path";
 import { inflateRawSync } from "node:zlib";
-import { acceptedCanonicalDelivery, type CanonicalRunState } from "./canonical-run-state.ts";
+import { acceptedCanonicalDelivery, deliverySurface, type CanonicalRunState } from "./canonical-run-state.ts";
 import type { StoredRunEvent } from "./run-service.ts";
 
 const MAX_PROCESS_ARTIFACT_BYTES = 50 * 1024 * 1024;
@@ -200,7 +200,7 @@ export async function collectProcessArtifacts(input: {
   const deliverableTargets = new Map<string, NonNullable<ReturnType<typeof acceptedCanonicalDelivery>>>();
   for (const target of Object.values(input.canonicalState?.targets ?? {})) {
     const claim = acceptedCanonicalDelivery(target);
-    if (claim === undefined || target.surface !== "workspace_artifact") continue;
+    if (claim === undefined || deliverySurface(target) !== "workspace_artifact") continue;
     const producerStatus = input.canonicalState?.steps[claim.stepId]?.status;
     // A completed Run may retain an independently assessed delivery after its
     // producer is retired by recovery. Retirement cannot erase that identity.

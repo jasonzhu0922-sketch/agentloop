@@ -55,7 +55,7 @@ import type { ComputerDriver } from "../computer/computer-driver.ts";
 import { ArtifactAcceptanceService } from "../acceptance/artifact-acceptance.ts";
 import { assertCurrentArtifactBytes } from "../planning/evaluation-contract.ts";
 import type { ArtifactAcceptanceProvider } from "../acceptance/artifact-acceptance-provider.ts";
-import { inspectSkillPackage } from "../skills/skill-package.ts";
+import { verifyDeliveryCondition } from "./conditional-delivery.ts";
 import { conversationEvidenceStrategyForDemand } from "./resolver-binding.ts";
 import { reviewableUpload, reviewInputConflict } from "./input-conflict.ts";
 import { WORK_TRANSITION_TOOL, replaceCurrentWork, methodTransitionProposal, type WorkTransitionContext } from "../planning/work-transition.ts";
@@ -215,7 +215,7 @@ import {
   canonicalRunStateRef,
   canonicalTaskGoal,
   changedFormalDeliveryTargets,
-  acceptedCanonicalDelivery,
+  acceptedCanonicalDelivery, deliverySurface, recordNoMatch, type CanonicalDeliveryTarget,
   createCanonicalRunState,
   reconcileCanonicalDeliveryTargetBindings,
   recordCanonicalAssessment,
@@ -856,7 +856,8 @@ export class RunService {
           await this.artifactRegistrations.read(artifact);
           return { path: artifact.path, sha256: artifact.sha256!, bytes: artifact.bytes };
         };
-        for (const target of accepted.filter(target => target.surface === "workspace_artifact")) {
+        for (const target of accepted) if (target.noMatch) await this.verifyNoMatch(state, target, run.owner_user_id, run.conversation_id ?? undefined);
+        for (const target of accepted.filter(target => deliverySurface(target) === "workspace_artifact")) {
           const files = target.artifactBindings ?? (target.artifactBinding ? [target.artifactBinding] : []);
           if (!files.length) throw new AppError("ASSESSMENT_ERROR", "File delivery has no selected registered version", 409,
             { reason: "artifact_registration_required", targetId: target.targetId });
@@ -2881,6 +2882,7 @@ export class RunService {
               availableSkills: privateSkills,
               ...(priorPreferences === undefined ? {} : { priorPreferences }),
               availableTools: intentCatalog,
+              conditionalDelivery: !!this.skillActionContinuation?.noMatch,
               openingPolicy: !continuation && (this.workPolicy.allowFirstAnswer || this.workPolicy.allowFirstMethods)
                 ? this.workPolicy : undefined,
               runtimeCapabilitySnapshots,
@@ -3791,6 +3793,24 @@ export class RunService {
     }
   }
 
+  /** Reopened and recovered runs must still have the original authorized
+   * producer, successful Actions and readable immutable Result versions. */
+  private async verifyNoMatch(state: CanonicalRunState, target: CanonicalDeliveryTarget, actorUserId: string, conversationId?: string) {
+    const proof = target.noMatch!;
+    const skill = (await this.skills.resolveForConversation(actorUserId)).find(skill => skill.id === proof.skillId);
+    if (!target.ifMatches || !this.skillActionContinuation?.noMatch || !skill || skill.package?.packageHash !== proof.packageHash)
+      throw new AppError("ASSESSMENT_ERROR", "Conditional delivery producer is no longer available", 409);
+    await this.checkDecisionAccess(state.runId, [skill]);
+    await this.skills.assertIntegrity([skill]);
+    for (const ref of proof.results) {
+      const record = await this.results.readAuthorized({ runId: state.runId, actorUserId, conversationId,
+        resultId: ref.resultId, planId: proof.planId, stepId: proof.stepId,
+        successfulProducer: { intentId: state.intent.id, intentRevision: proof.intentRevision } });
+      if (!record || record.kind !== "tool" || record.producer.toolName !== ref.toolName || record.payload.sha256 !== ref.sha256)
+        throw new AppError("ASSESSMENT_ERROR", "Conditional delivery lacks a current successful Result", 409);
+    }
+  }
+
   private async checkDecisionAccess(runId: string, skills: readonly PrivateSkill[]) {
     await this.decisionHost?.authorize(runId, skills.map(skill => ({
       id: skill.id, contentHash: skill.contentHash, packageHash: skill.package?.packageHash,
@@ -3926,7 +3946,7 @@ export class RunService {
             const record = { messageId: message.id, actionId, basis, attempt, requestId, privateDecisionScope };
             try {
               await this.checkDecisionAccess(input.runId, input.privateSkills);
-              decision = await decideRunInput({ decisions: this.decisions,
+              decision = await decideRunInput({ decisions: this.decisions, conditionalDelivery: !!this.skillActionContinuation?.noMatch,
                 started: { type: "run.input.decision_attempt_started", data: record },
                 emit: event => this.appendRunEvent(input.runId, event),
                 model: input.model, message: message!, requestId, state, uploads, workset, discovery,
@@ -4922,6 +4942,22 @@ export class RunService {
         // a HIL/recovery pause. Otherwise the resumed step can produce and
         // verify artifacts while the canonical targets remain open.
         deliveryTargets: activeStep.executionBinding.targetIds.map((id) => canonicalState.targets[id]!),
+        resolveDeliveryConditions: async evidence => {
+          const check = this.skillActionContinuation?.noMatch;
+          const ids = activeStep.executionBinding.targetIds;
+          const target = ids.length === 1 ? canonicalState.targets[ids[0]!] : undefined;
+          if (!check || !target?.ifMatches || target.status !== "open" || target.artifactBinding || target.artifactBindings?.length) return;
+          if (target.noMatch) {
+            await this.verifyNoMatch(canonicalState, target, input.actorUserId, stepGrant.conversationId);
+            return;
+          }
+          const proof = await verifyDeliveryCondition({ check, state: canonicalState, target, evidence,
+            registry: stepRegistry, grant: stepGrant, skills: stepSkills, results: this.results, planId: plan.id, stepId: activeStep.id });
+          if (!proof) return;
+          await this.checkDecisionAccess(input.runId, stepSkills);
+          canonicalState = await this.canonicalStates.commit({ expectedRevision: canonicalState.revision,
+            state: recordNoMatch(canonicalState, target.targetId, proof), reason: "delivery_condition_verified" });
+        },
         ...{
           workProductContext: {
             goalId: `${plan.id}:v${plan.version}:${activeStep.id}`,
@@ -5240,6 +5276,10 @@ export class RunService {
         deferFailureReport: true,
         failureReportContext: () => this.latestFailureReportContext(input.runId),
         evaluateCandidate: async (candidate) => {
+          for (const id of activeStep.executionBinding.targetIds) {
+            const target = canonicalState.targets[id]!;
+            if (target.noMatch) await this.verifyNoMatch(canonicalState, target, input.actorUserId, stepGrant.conversationId);
+          }
           const missingMethods = await pendingRequiredTools();
           if (missingMethods.length) return rejectGap("method", missingMethods, `A user-selected method still lacks a successful committed receipt: ${missingMethods.join(", ")}. Complete the pending authorized method using existing applicable Results, or report the concrete execution gap. Answer text and proposed methods do not satisfy this Runtime obligation.`);
 
@@ -10017,7 +10057,7 @@ export function finalPlanOutput(plan: ExecutionPlan, state: CanonicalRunState,
     const accepted = acceptedCanonicalDelivery(target);
     if (!accepted) continue;
     const identity = JSON.stringify([accepted.stepId, accepted.assessmentId]);
-    const body = target.surface === "conversation" ? accepted.output
+    const body = deliverySurface(target) === "conversation" ? accepted.output
       : plan.steps.find(step => step.id === accepted.stepId)?.output;
     if (body?.trim()) bodies.set(identity, body);
     const artifacts = accepted.artifacts ?? (accepted.artifact === undefined ? [] : [accepted.artifact]);

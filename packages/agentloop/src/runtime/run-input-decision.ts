@@ -36,6 +36,7 @@ export interface RunInputDecision {
 
 /** Semantic decisions only. This call cannot execute Tools or grant permissions. */
 export async function decideRunInput(input: {
+  conditionalDelivery?: boolean;
   decisions: ResolverDecisions;
   started?: RuntimeEvent;
   emit?: RuntimeEventSink;
@@ -77,7 +78,7 @@ export async function decideRunInput(input: {
   const { files, goals, results, workspace } = historyChoices(input.workset);
   const control = runInputControl(choices, { files: new Set(files.keys()), goals: new Set(goals.keys()),
     results: new Set(results.keys()), workspace: new Set(workspace.keys()) }, directories.map(d => d.id), !!previous?.targetRunId,
-    uploadChoices(uploads.filter(s => s.attachedToThisRun)), currentClauses.map(clause => clause.id));
+    uploadChoices(uploads.filter(s => s.attachedToThisRun)), currentClauses.map(clause => clause.id), input.conditionalDelivery);
   const currentUserMessage: ModelMessage = { role: "user", content: input.message.text };
   const declarations = assembleStageContext({ scope: { runId: input.message.runId, messageId: input.message.id,
     messageSeq: input.message.seq, canonicalRevision: input.state?.revision, phase: "run_input" }, required: [
@@ -149,7 +150,7 @@ export async function decideRunInput(input: {
   const needsExecution = existingIntent?.requiresExecution || value.taskIntent !== undefined || !!value.requiredCapabilityReferences?.length
     || (inputs !== undefined && inputs !== "keep");
   const { intent, diagnostics } = resolveTaskIntent(value.taskIntent, needsExecution ? "execute" : "reply", value.effectiveGoal, {
-    prior: existingIntent, userTexts: [input.message.text], inheritOmitted: true,
+    prior: existingIntent, conditionalDelivery: input.conditionalDelivery, userTexts: [input.message.text], inheritOmitted: true,
   });
   if (intent && value.requiredCapabilityReferences !== undefined) diagnostics.push(...methodGroundingDiagnostics(
     value.requiredCapabilityReferences, intent, [input.message.text], previous?.requiredCapabilityReferences ?? [],

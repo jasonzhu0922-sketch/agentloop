@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 // The report package owns the source-input contract. Only its named preparation
 // actions may suggest operations, and each operation stays with its admitted provider.
 const preparations = new Map([
@@ -68,13 +69,40 @@ export function requiredReportInput({ skillName, actionId, parameters, stdout })
   return "input-file";
 }
 
-// A single report can have several files, but a single company's empty
-// receipt cannot discharge a batch, a JSON export or an unrelated output.
-export function emptyReportSources({ skillName, executorId, actionId, stdout, target, evidence = [] }) {
+// A named method describes the domain result. Cross-check the selected
+// account, period and all zero counts against the original source Results.
+function reportPeriodMatches(request, scope, text, localDate) {
+  if (scope) {
+    const format = new Intl.DateTimeFormat("en", { timeZone: scope.timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
+    const date = instant => {
+      const parts = format.formatToParts(instant);
+      return ["year", "month", "day"].map(type => parts.find(p => p.type === type).value).join("");
+    };
+    const start = Date.parse(scope.startInclusive), end = Date.parse(scope.endExclusive);
+    return start < end && date(start) === request.periodStart + "01" && date(start - 1) !== date(start)
+      && date(end - 1).slice(0, 6) === request.periodEnd && date(end).endsWith("01") && date(end - 1) !== date(end);
+  }
+  // Older decisions may leave the accounting month in the business goal.
+  // Check explicit periods even if the company occurs between year and month.
+  const year = text.match(/(20\d\d)\s*年/u)?.[1] ?? localDate?.slice(0, 4);
+  const periods = [...text.matchAll(/(?<!\d)(?:(20\d\d)\s*(?:年|[-./])?\s*(1[012]|0?[1-9])(?!\d)|(1[012]|0?[1-9])\s*月)/gu)]
+    .map(match => (match[1] ?? year) + (match[2] ?? match[3]).padStart(2, "0"));
+  return periods.length > 0 && periods[0] === request.periodStart && periods.at(-1) === request.periodEnd
+    && periods.every(period => period >= request.periodStart && period <= request.periodEnd);
+}
+
+function accountMatches(data, operation, period, company) {
+  return ["baowu_search_company_accounts", "baowu_get_company_accounts"].includes(operation)
+    && data.schema === "baowu.mainData.companyAccounts/v2" && data.operation === operation && data.period === period
+    && data.source?.dataMode === "live" && data.truncated === false && data.matchCount === 1
+    && data.matches?.length === 1 && data.matches[0]?.accountCode === company && !data.missingCodes?.length;
+}
+
+export async function emptyReportSources({ skillName, executorId, actionId, stdout, target, readSource, sourceIds, temporalScope, localDate, userText }) {
   const settlement = skillName === "banned-supplier-report";
-  if ((!settlement && skillName !== "prepay-overdue-report") || executorId !== "report" || !["generate", "prepare-inputs"].includes(actionId)
-      || !["document", "html"].includes(target.kind) || target.action !== "create"
-      || !(settlement ? [1, 3] : [1]).includes(target.expectedArtifactCount)) return;
+  if ((!settlement && skillName !== "prepay-overdue-report") || executorId !== "report"
+      || !["generate", "prepare-inputs"].includes(actionId) || !target.ifMatches || target.kind || target.format
+      || target.expectedCount !== 1 || target.surface !== "workspace_artifact") return;
   let receipt;
   try { receipt = JSON.parse(stdout); } catch { return; }
   const request = receipt?.request;
@@ -82,36 +110,55 @@ export function emptyReportSources({ skillName, executorId, actionId, stdout, ta
       || receipt.transport !== "mcp" || receipt.dataMode !== "live" || receipt.kind !== "report"
       || !Array.isArray(receipt.artifacts) || receipt.artifacts.length || !Array.isArray(request?.companies)
       || request.companies.length !== 1 || !Array.isArray(receipt.results) || receipt.results.length !== 1
-      || receipt.results[0]?.company !== request.companies[0] || receipt.results[0]?.status !== "empty") return;
-  const calls = receipt.mcpCalls;
-  if (!Array.isArray(calls) || calls.length !== 2 || calls.some(c => c?.status !== "success" || c.complete !== true
-      || !Array.isArray(c.sourceResultRefs) || !c.sourceResultRefs.length)) return;
-  const operations = settlement ? ["JR_RPT01", "JR_RPT02"] : ["YFZK_RPT01"];
+      || receipt.results[0]?.company !== request.companies[0] || receipt.results[0]?.status !== "empty"
+      || receipt.results[0].error || request.kind !== "report" || receipt.sourceErrors?.length
+      || !reportPeriodMatches(request, temporalScope, userText, localDate)) return;
   const [company] = request.companies;
-  if (!operations.every(op => calls.some(c => {
-    if (c.source !== "finance-reports" || c.operation !== op || c.rowCount !== 0) return false;
-    const params = c.arguments?.params;
-    return settlement
-      ? params?.companyCode === company && params.yMonStart === request.periodStart && params.yMonEnd === request.periodEnd
-      : Array.isArray(params?.companyCode) && params.companyCode.length === 1 && params.companyCode[0] === company
-        && params.updateTime === request.periodEnd;
-  })) || (!settlement && !calls.some(c => c.source === "company-directory" && c.rowCount === 1
-      && c.arguments?.period === request.periodEnd && c.arguments.selectedCode === company))) return;
-  const ids = calls.flatMap(c => c.sourceResultRefs.map(ref => ref?.resultId));
+  const calls = receipt.mcpCalls;
+  if (typeof company !== "string" || !company || !Array.isArray(calls) || calls.length !== 2
+    || calls.some(c => c?.status !== "success" || c.complete !== true || c.dataMode !== "live"
+      || !Array.isArray(c.sourceResultRefs) || c.sourceResultRefs.length !== 1)) return;
+  const ids = calls.map(c => c.sourceResultRefs[0]?.resultId);
   if (!ids.every(id => typeof id === "string" && id) || new Set(ids).size !== ids.length) return;
-  // A name resolved before settlement preparation is independent of both
-  // report sources. Carry the matching account Result into the inline Step.
-  if (settlement) for (const item of evidence) {
-    if (!item.resultRef || item.isError || item.operationStatus !== "succeeded") continue;
-    let value;
-    try { value = JSON.parse(item.result); } catch { continue; }
-    const data = value?.raw?.structuredContent;
-    if (value?.schema !== "agentloop.mcpToolResult/v1" || value.isError || value.raw?.isError
-        || data?.schema !== "baowu.mainData.companyAccounts/v2" || data.operation !== value.toolName
-        || data.period !== request.periodEnd || !Array.isArray(data.matches)
-        || !data.matches.some(row => row?.accountCode === request.companies[0])) continue;
-    ids.push(item.resultRef.resultId);
+  const operations = new Set(settlement ? ["JR_RPT01", "JR_RPT02"] : ["YFZK_RPT01"]);
+  const period = request.periodEnd;
+  const named = data => [data.query, data.matches[0].companyName].some(name => typeof name === "string" && name && userText.includes(name));
+  let accountBound = userText.match(/[A-Za-z0-9]+/gu)?.includes(company);
+  // Settlement preparation consumes the two financial Results. For a name
+  // request also require the separate directory Result establishing the code.
+  if (!accountBound && settlement) {
+    const accounts = sourceIds?.("baowu_search_company_accounts") ?? [];
+    if (accounts.length !== 1) return;
+    ids.push(accounts[0]);
   }
+  for (const [index, id] of ids.entries()) {
+    const c = calls[index];
+    const source = await readSource(id);
+    if (!source) return;
+    let result;
+    try { result = JSON.parse(source.content); } catch { return; }
+    const data = result?.raw?.structuredContent;
+    if (result?.schema !== "agentloop.mcpToolResult/v1" || result.isError || result.raw?.isError
+      || !data || result.toolName !== source.operation) return;
+    if (!c || (!settlement && c.source === "company-directory")) {
+      if (!accountMatches(data, source.operation, period, company)) return;
+      if (c && (c.rowCount !== 1 || c.arguments?.period !== period || c.arguments.selectedCode !== company
+        || c.operation !== source.operation || (c.requestId ?? null) !== (data.source?.requestId ?? null))) return;
+      accountBound ||= named(data);
+      continue;
+    }
+    if (source.operation !== "report_data_call" || data.schema !== "baowu.reportDataResult/v1"
+      || !operations.delete(c.operation) || c.source !== "finance-reports" || data.operation !== c.operation
+      || data.source !== c.source || data.complete !== true || data.dataMode !== "live" || data.rowCount !== 0
+      || !Array.isArray(data.payload) || data.payload.length || c.rowCount !== 0 || c.payloadCount !== 0
+      || c.requestId !== data.requestId || !isDeepStrictEqual(c.arguments, data.arguments)) return;
+    const params = c.arguments?.params;
+    if (settlement ? params?.companyCode !== company || params.yMonStart !== request.periodStart || params.yMonEnd !== period
+      : request.periodStart !== period || !isDeepStrictEqual(params, {
+        companyCode: [company], companyFlag: "集团外", expireMonthNum: 1, updateTime: period, busiType: [],
+      })) return;
+  }
+  if (operations.size || !accountBound) return;
   return ids;
 }
 

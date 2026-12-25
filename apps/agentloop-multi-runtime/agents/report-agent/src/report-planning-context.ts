@@ -39,4 +39,6 @@ export function reportPlanningExtensionContext(
 }
 
 export const REPORT_RESOLVER_PLANNING_GUIDANCE =
-  "The accounting period applies to the business records. Account directories and reports are distinct outcomes.";
+  "The accounting period applies to the business records. Account directories and reports are distinct outcomes. " +
+  "For an ordinary single-account prepayment overdue or banned supplier settlement report, set fileRequests[].ifMatches=true and format=null. " +
+  "This requests the formal report only when there are matching records. Set ifMatches=false for explicit files, empty forms, exports, specific formats and batches.";

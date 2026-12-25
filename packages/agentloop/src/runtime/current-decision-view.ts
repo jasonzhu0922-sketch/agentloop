@@ -3,7 +3,7 @@ import { currentCanonicalGapsForStep } from "./current-canonical-context.ts";
 import { projectEvidenceDecisionForPrompt } from "./evidence-decision-projection.ts";
 import { remainingFileWork } from "./candidate-deliveries.ts";
 import { observationFact } from "./observation-identity.ts";
-import { canonicalGapRepairAttempts, canonicalRunStateRef, type CanonicalRunState, type CanonicalRunStateRef, type CanonicalGoalGap } from "./canonical-run-state.ts";
+import { deliverySurface, canonicalGapRepairAttempts, canonicalRunStateRef, type CanonicalRunState, type CanonicalRunStateRef, type CanonicalGoalGap } from "./canonical-run-state.ts";
 import type { ContentReference } from "./content-reference.ts";
 import type { AgentLoopToolEvidence } from "./contracts.ts";
 import type { StepSemanticFrame } from "./step-semantic-frame.ts";
@@ -128,6 +128,7 @@ export interface CurrentDecisionView {
     readonly fullStateRef?: ContentReference;
   };
   readonly currentGap: {
+    readonly verifiedNoMatches?: readonly { targetId: string; deliver: "inline"; resultIds: readonly string[] }[];
     readonly unreadResultRefs: readonly RuntimeResultRef[];
     readonly unboundDeliveryTargetIds: readonly string[];
     /** Derived per instance. This does not grant tools or change assessment eligibility. */
@@ -313,6 +314,7 @@ export function deriveCurrentDecisionView(input: {
       ...(input.workProducts?.fullStateRef === undefined ? {} : { fullStateRef: input.workProducts.fullStateRef }),
     },
     currentGap: {
+      ...verifiedNoMatches(input.context),
       unreadResultRefs,
       unboundDeliveryTargetIds,
       ...(fileWork.length ? { fileWork } : {}),
@@ -326,6 +328,16 @@ export function deriveCurrentDecisionView(input: {
     },
     candidateReadiness: { readyForAssessment: blockedBy.length === 0, blockedBy },
   };
+}
+
+function verifiedNoMatches(context: CurrentDecisionContext | undefined) {
+  if (!context) return {};
+  const { canonicalState: state, stepId } = context;
+  const verifiedNoMatches = state.steps[stepId]?.targetIds.flatMap(targetId => {
+    const proof = state.targets[targetId]?.noMatch;
+    return proof ? [{ targetId, deliver: "inline" as const, resultIds: proof.results.map(item => item.resultId) }] : [];
+  });
+  return verifiedNoMatches?.length ? { verifiedNoMatches } : {};
 }
 
 export const CURRENT_DECISION_VIEW_INSTRUCTION = "Compare currentGap and actual receipts with the user requirements. Read unreadResultRefs with read_result(resultId) before synthesis; metadata and drafts are not Result content. Receipts establish operations, not answer coverage. Only Assessment closes assessmentGaps. For repairInProgressGapIds, execute the current admitted completionBoundary rather than repeating plan revision or doing downstream work. Reuse sufficient evidence; acquire only missing facts. Reuse matching registration receipts. For unregistered files select the intended versions with register_artifacts. Registration does not establish business correctness. When submit_step_candidate supports deliveries, select registered artifactRefs only for unresolved file targets. Runtime inherits the existing bindings. Conversation targets require the requested result in output, not a file-target mapping or registration summary. Use fileWork to address missing files, registrations or selections within current permissions. File presence alone is not delivery intent. Tools remain within the Run grant. Historical/unbound diagnostics are audit evidence, not current blockers or proof that a current file is faulty.";
@@ -413,7 +425,7 @@ export function deliveryTargetView(
   const admitted = facts.admittedDeliveryTargets ?? (stepId === undefined ? [] : (canonicalState?.steps[stepId]?.targetIds ?? [])
     .flatMap((targetId) => {
       const target = canonicalState?.targets[targetId];
-      return target?.surface !== "workspace_artifact" ? [] : [{
+      return !target || deliverySurface(target) !== "workspace_artifact" ? [] : [{
         targetId: target.targetId,
         deliveryTargetId: target.targetId,
         purpose: target.purpose,

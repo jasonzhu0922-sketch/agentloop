@@ -26,6 +26,15 @@ export type SkillActionContinuation = ((input: {
   readonly deliverySet?: (input: {
     skillName: string; executorId: string; actionId: string; stdout: string; userText: string;
   }) => { packageRoot: string; outputId: string; members: readonly { path: string; sha256: string; bytes: number }[] } | undefined;
+  /** Interpret a named receipt using only source Results authorized by Runtime. */
+  readonly noMatch?: (input: {
+    skillName: string; executorId: string; actionId: string; stdout: string; userText: string;
+    target: import("../runtime/canonical-run-state.ts").CanonicalDeliveryTarget;
+    temporalScope?: import("../runtime/runtime-clock.ts").ResolvedTemporalScope;
+    localDate?: string;
+    sourceIds(operation: string): readonly string[];
+    readSource(resultId: string): Promise<{ operation: string; content: string } | undefined>;
+  }) => Promise<{ packageRoot: string } | undefined>;
   /** Application-owned assessment projection for the committed named action. */
   readonly assessmentResult?: (method: {skillName: string; executorId: string; actionId: string}) =>
     import("../runtime/result-assessment.ts").ResultAssessmentDefinition | undefined;
