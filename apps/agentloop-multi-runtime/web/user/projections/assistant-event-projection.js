@@ -141,22 +141,22 @@ function failureMessage(data) {
       return typeof data.message === "string" && data.message.trim()
         ? data.message : "本轮所需能力不可用，请在设置中检查 Runtime 配置。";
     case "RUN_LIMIT_EXCEEDED":
-      return "本轮处理次数已达上限，任务尚未完成。";
+      return "已到本轮处理上限，当前进展以处理说明为准。";
     case "STEP_NOT_COMPLETED":
-      return "本次结果未通过最终验收。";
+      return "当前结果还有需要确认的内容。";
     case "ASSESSMENT_ERROR":
-      return "本次结果仍未通过验收确认。";
+      return "当前结果还有需要确认的内容。";
     case "MODEL_ERROR":
-      return "本次处理暂时未能完成。";
+      return "暂时无法获得可靠的模型响应。";
     case "TOOL_EXECUTION_ERROR":
-      return "处理未能继续完成。";
+      return "当前操作遇到限制，具体情况以处理说明为准。";
     case "TOOL_POLICY_DENIED":
     case "FORBIDDEN":
       return "当前内容需要更多权限才能继续处理。";
     case "CANCELLED":
       return "这次处理已停止，系统没有提交最终结果。";
     default:
-      return "本次处理未完成。";
+      return "暂时还无法给出可靠结果。";
   }
 }
 

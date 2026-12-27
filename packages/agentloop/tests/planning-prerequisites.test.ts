@@ -249,7 +249,7 @@ for (const phase of ["intent", "plan"] as const) test(`required user objects dis
         if (resumedInvalidResolutions++ < 1) return { content: "", finishReason: "stop", toolCalls: [] };
       }
       return call("resolve_conversation_turn", {
-      mode: "execute", relation: "new_goal", inputs: sourceIds.map(id => ({ id, editTargets: ["combined"] })), effectiveGoal: "Combine the two specified documents into one text file.",
+      mode: "execute", relation: "new_goal", inputs: sourceIds.map(id => ({ id, outputIndexes: [0] })), effectiveGoal: "Combine the two specified documents into one text file.",
       taskIntent: { fileRequests: [{ targetId: "combined", purpose: "Combine the two input documents into one text file", requestQuote: "Combine the two input documents into one text file.", action: "transform", kind: "document", format: null }] },
       evidenceStrategy: "source_grounded", userConstraints: [], requiredCapabilityReferences: [], memoryAction: "none", memoryIntents: [],
     });

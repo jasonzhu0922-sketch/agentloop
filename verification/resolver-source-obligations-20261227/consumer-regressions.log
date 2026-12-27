@@ -1,0 +1,41 @@
+✔ namespaced XLSX crosses Router upload, immutable attachment and Host source import (80.129625ms)
+✔ default cloud tools reach artifact delivery (ordinary) (413.494583ms)
+✔ default cloud tools reach artifact delivery (on-demand planning) (265.257916ms)
+✔ default cloud tools reach artifact delivery (on-demand receipt repair) (246.94325ms)
+✔ Host follow-up transforms a prior file into three targets in one leaf and commits every output (304.686208ms)
+✔ run settings own the latest layout, persist, reject stale or retired writes and audit accepted changes (45.055708ms)
+✔ authenticated admin save reaches Host startup and real Runs, while old Hosts and Runs keep their settings (438.005834ms)
+✔ old Router fallback is explicit; auth and invalid settings never silently fall back (0.530667ms)
+✔ saved prefix policy rejects a later incompatible model and v2 Hosts require their exact deployment binding (7.070625ms)
+✔ v1 Router settings upgrade once: model / history-prefix-v1 (6.796041ms)
+✔ v1 Router settings upgrade once: model / history-prefix-v2 (6.372125ms)
+✔ v1 Router settings upgrade once: auto_approve / history-prefix-v1 (5.38225ms)
+✔ v1 Router settings upgrade once: auto_approve / history-prefix-v2 (5.172584ms)
+✔ saved legacy migrates once while old Host heartbeat stays truthful (5.1355ms)
+✔ saved stable-prefix-v1 migrates once while old Host heartbeat stays truthful (4.997834ms)
+✔ saved history-prefix-v1 migrates once while old Host heartbeat stays truthful (6.933458ms)
+✔ deployed Host invokes on-demand v2 graph planning under live authorization (297.236667ms)
+✔ Local Runtime records its standard executor binding and preserves it on reopen (318.253417ms)
+✔ standalone host executes and restores a Run and ordered events without Router or registration (188.6045ms)
+✔ shared Supervisor and Factory execute the real Kernel and restore isolated Runtime databases without a Router (244.517917ms)
+✔ directory grants survive reopen and revoked or foreign scope IDs cannot authorize a Run (112.1735ms)
+✔ missing identity for enabled Memory fails before registering a usable Runtime and releases handles (15.338834ms)
+Local Runtime MCP server broken-mcp failed: mcp_fetch_failed
+✔ an unavailable MCP does not prevent Runtime creation and retains its sanitized diagnostic (63.528583ms)
+✔ policy bootstrap failure releases the Runtime registry and SQLite for a later restart (65.0885ms)
+✔ Memory database registries belong to the embedding host, including identical Runtime IDs (5.165833ms)
+✔ invalid models and empty owners are rejected before creating a conversation (70.419208ms)
+✔ close refuses active work, remains usable after refusal, and is idempotent after settlement (117.0835ms)
+✔ enabled Memory takes its stable local identity from the host without a device state file (79.974166ms)
+✔ Runtime storage keys must remain inside their configured roots (0.250583ms)
+✔ each purpose supplies only its static instructions (2.383084ms)
+✔ history discovery, restricted review and reconstruction stay separate (0.190125ms)
+✔ first decision owns a complete answer without turning classification into delivery (0.06975ms)
+ℹ tests 32
+ℹ suites 0
+ℹ pass 32
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1941.267

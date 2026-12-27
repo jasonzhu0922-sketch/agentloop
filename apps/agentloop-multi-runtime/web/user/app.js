@@ -711,7 +711,7 @@ function applyRecoveredRunState(assistant, run) {
   assistant.error = undefined;
   if (run.status === "completed" && typeof run.output === "string") assistant.text = run.output;
   if (run.status === "failed") {
-    assistant.error = recoveredFailureMessage(run) || assistant.error || "本次处理未完成。";
+    assistant.error = recoveredFailureMessage(run) || assistant.error || "暂时还无法给出可靠结果。";
     // Failed Runs can carry a Runtime-authored final report. It is not a
     // successful answer, but it is the user-facing terminal summary and must
     // survive browser reload just like the live terminal event projection.
@@ -733,20 +733,20 @@ function applyRecoveredRunState(assistant, run) {
 function recoveredFailureMessage(run) {
   switch (run?.errorCode) {
     case "RUN_LIMIT_EXCEEDED":
-      return "本轮处理次数已达上限，任务尚未完成。";
+      return "已到本轮处理上限，当前进展以处理说明为准。";
     case "STEP_NOT_COMPLETED":
-      return "本次结果未通过最终验收。";
+      return "当前结果还有需要确认的内容。";
     case "ASSESSMENT_ERROR":
-      return "本次结果仍未通过验收确认。";
+      return "当前结果还有需要确认的内容。";
     case "MODEL_ERROR":
-      return "本次处理暂时未能完成。";
+      return "暂时无法获得可靠的模型响应。";
     case "TOOL_EXECUTION_ERROR":
-      return "处理未能继续完成。";
+      return "当前操作遇到限制，具体情况以处理说明为准。";
     case "TOOL_POLICY_DENIED":
     case "FORBIDDEN":
       return "当前内容需要更多权限才能继续处理。";
     default:
-      return "本次处理未完成。";
+      return "暂时还无法给出可靠结果。";
   }
 }
 
@@ -958,7 +958,7 @@ async function submit() {
   } catch (error) {
     if (activeRun.assignmentId) {
       if (error?.name !== "AbortError") setStatus("观察连接中断，任务状态以 Runtime 为准；重新打开会话可继续同步", "error");
-    } else if (error?.name !== "AbortError" || activeRun.submitTimedOut) { assistantMessage.status = "failed"; assistantMessage.text = activeRun.submitTimedOut ? "发起会话超时，请重试" : submissionFailureMessage(error); completeAssistantMessage(assistantMessage); saveSessions(); render(); setStatus("任务失败", "error"); }
+    } else if (error?.name !== "AbortError" || activeRun.submitTimedOut) { assistantMessage.status = "failed"; assistantMessage.text = activeRun.submitTimedOut ? "发起会话超时，请重试" : submissionFailureMessage(error); completeAssistantMessage(assistantMessage); saveSessions(); render(); setStatus("处理已结束"); }
   } finally {
     if (activeRun.submitTimeout !== null) clearTimeout(activeRun.submitTimeout);
     if (runState.activeByConversation.get(conversation.id) === activeRun) runState.activeByConversation.delete(conversation.id);
@@ -1100,7 +1100,7 @@ async function streamAssignment(assignmentId, conversation, assistant, tenantId,
       applyRecoveredRunState(assistant, run);
       releaseTerminalComposerLock(conversation, assistant);
       flushTerminalAssistantUpdate(assistant);
-      setStatus(run.status === "completed" ? "已完成" : run.status === "cancelled" ? "已停止" : "执行失败", run.status === "completed" ? "ok" : "error");
+      setStatus(run.status === "completed" ? "已完成" : run.status === "cancelled" ? "已停止" : "处理已结束", run.status === "completed" ? "ok" : "");
     },
     onConnection: (state, error) => {
       assistant.connection = state;
@@ -1160,7 +1160,7 @@ function onEvent(event, conversation, assistant) {
   if (terminal) {
     releaseTerminalComposerLock(conversation, assistant);
     flushTerminalAssistantUpdate(assistant);
-    setStatus(event.type === "run.completed" ? "已完成" : event.type === "run.cancelled" ? "已停止" : "执行失败", assistant.status === "completed" ? "ok" : "error");
+    setStatus(event.type === "run.completed" ? "已完成" : event.type === "run.cancelled" ? "已停止" : "处理已结束", assistant.status === "completed" ? "ok" : "");
     return true;
   }
   requestLiveAssistantUpdate(assistant);
@@ -1258,7 +1258,7 @@ async function cancelActive() {
     if (!applyRecoveredRunState(target.assistant, body?.run)) throw new Error("停止请求未返回可确认的终态");
     target.activeRun?.abortController?.abort();
     saveSessions();
-    setStatus(body.run.status === "cancelled" ? "已停止" : body.run.status === "completed" ? "已完成" : "执行失败", body.run.status === "completed" ? "ok" : "error");
+    setStatus(body.run.status === "cancelled" ? "已停止" : body.run.status === "completed" ? "已完成" : "处理已结束", body.run.status === "completed" ? "ok" : "");
   } catch (error) {
     setStatus(`停止失败：${error instanceof Error ? error.message : String(error)}`, "error");
   } finally {
@@ -1626,6 +1626,8 @@ function renderLiveEventIndicator(message) {
   const type = stringValue(latest?.type);
   const running = ["running", "waiting"].includes(message?.status);
   if (seq === undefined && !type && !running) return "";
+  // Live telemetry belongs to active work; the terminal report already explains the outcome.
+  if (!running) return "";
   const terminal = !running;
   const eventNumber = seq === undefined ? "进行中" : `#${seq}`;
   const eventLabel = type ? eventTypeLabel(latest) : "正在连接 Runtime";
@@ -1637,7 +1639,7 @@ function eventTypeLabel(event) {
   switch (event.type) {
     case "run.started": return "任务已开始";
     case "run.completed": return "任务已完成";
-    case "run.failed": return "任务未完成";
+    case "run.failed": return "处理已结束";
     case "run.cancelled": return "任务已取消";
     case "assistant.streaming": return "正在生成回复";
     case "assistant.committed": return event.data?.toolCalls?.length ? "准备调用工具" : "正在整理结果";

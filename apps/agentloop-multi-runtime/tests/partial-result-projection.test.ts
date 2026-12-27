@@ -14,7 +14,7 @@ test("failed terminal event keeps its persisted final report separate from the f
   assert.equal(assistant.status, "failed");
   assert.equal(assistant.text, "");
   assert.equal(assistant.partialText, report);
-  assert.equal(assistant.error, "本次结果未通过最终验收。");
+  assert.equal(assistant.error, "当前结果还有需要确认的内容。");
   const restored: { status: string; text: string; error?: string; partialText?: string } = { status: "running", text: "" };
   replayAssistantEvents(restored, [event]);
   assert.equal(restored.status, "failed");
@@ -27,7 +27,7 @@ test("explicit partial output is retained without exposing backend messages", ()
   projectAssistantEvent(assistant, { type: "run.failed", data: { code: "TOOL_EXECUTION_ERROR", message: "secret backend detail", partialOutput: "已生成一个可查看的文件。" } });
   assert.equal(assistant.text, "");
   assert.equal(assistant.partialText, "已生成一个可查看的文件。");
-  assert.equal(assistant.error, "处理未能继续完成。");
+  assert.equal(assistant.error, "当前操作遇到限制，具体情况以处理说明为准。");
 });
 
 // Run the actual browser snapshot function without its DOM/bootstrap side effects.
@@ -66,7 +66,7 @@ test("failed message shows its report once with the failure status and no boiler
   const message = { id: "failed-report", status: "failed", error: "通用错误说明", partialText: report };
   const html = render(message);
   assert.match(html, /assistant-state failed/);
-  assert.match(html, /未完成<span aria-hidden/);
+  assert.match(html, /处理记录<span aria-hidden/);
   assert.equal(html.split(report).length - 1, 1);
   assert.match(html, /查看恢复选项/);
   assert.doesNotMatch(html, /通用错误说明|failure-title|执行总结|阶段性说明|尚非成功交付/);
@@ -101,4 +101,23 @@ test("artifact cards disclose observed verification scope and retain stage-file 
 test('registered process-role files are user deliveries without business acceptance', () => {
   const artifact = { role: 'process', name: 'any-format.bin', registration: { status: 'registered' as const, versionId: 'hash', registeredAt: 1, sourceRunId: 'child' } };
   assert.equal(isFinalDeliveryArtifact(artifact), true);
+});
+
+
+test("terminal telemetry never repeats an alarm beside the persisted answer", () => {
+  const source = readFileSync(new URL("../web/user/app.js", import.meta.url), "utf8");
+  const start = source.indexOf("function renderLiveEventIndicator(");
+  const end = source.indexOf("\nfunction eventTypeLabel", start);
+  const render = runInNewContext(`(${source.slice(start, end).trim()})`, {
+    numberValue: (v: unknown) => typeof v === "number" ? v : undefined,
+    stringValue: (v: unknown) => typeof v === "string" ? v : "",
+    eventTypeLabel: () => "任务未完成", escapeHtml: String,
+  });
+  for (const status of ["completed", "failed", "cancelled"]) {
+    assert.equal(render({ status, events: [{ seq: 204, type: "run." + status }] }), "");
+  }
+  assert.match(render({ status: "running", events: [{ seq: 2, type: "tool.dispatched" }] }), /role="status"/);
+  assert.deepEqual(assistantMessagePresentation("failed"), {
+    isLive: false, label: "处理记录", icon: "", cardClass: "", emptyText: "暂时还无法给出可靠结果。",
+  });
 });

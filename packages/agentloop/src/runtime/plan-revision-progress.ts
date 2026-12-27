@@ -1,3 +1,4 @@
+import { selectedOperations } from "../planning/selected-inputs.ts";
 import type { PlanStep } from "../planning/contracts.ts";
 import { AppError } from "../shared/errors.ts";
 import type { CanonicalRunState } from "./canonical-run-state.ts";
@@ -65,7 +66,10 @@ export function requireNewRevisionBasis(input: {
     && typeof data.stepId === "string" && relatedSteps.has(data.stepId)).map(({ data }) => data.requestId));
   const answers = events.flatMap(({ type, data }) => type === "human_loop.answered" && questions.has(data.requestId)
     ? [[data.requestId, data.requestRevision, data.value]] : []);
-  const revisionBasis = observationHash({ graph, observations, answers,
+  const uploads = new Set(replacements.flatMap(step => step.executionBinding.requiredUploadedSourceIds ?? []));
+  const sourceObligations = selectedOperations(state.intent.turnResolution).filter(item => uploads.has(item.sourceId))
+    .map(({ sourceId, kind }) => [sourceId, kind]).sort();
+  const revisionBasis = observationHash({ graph, observations, answers, sourceObligations,
     intent: [state.intent.id, state.intent.goalAmendments?.[""]],
     targets: targets.map(target => [target.targetId, target.status, target.temporalScopeVersion,
       state.intent.goalAmendments?.[target.targetId]]).sort() });

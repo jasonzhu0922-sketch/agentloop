@@ -283,11 +283,11 @@ function checkConversationChoice(submitted: Record<string, unknown>, context: Co
         card.producer.runId === targetRunId && card.kind === "run" && !card.summaryTruncated).map(card => card.summary);
       delivery = resolveTaskIntent(argumentsRecord.taskIntent, execution, effectiveGoal,
         { userTexts: requestTexts, prior: prior?.taskIntent, acceptedOffers, conditionalDelivery: context.conditionalDelivery });
-      return delivery.intent?.deliverables.filter(item => item.action === "modify" || item.action === "transform").map(item => item.targetId)
-        // Keep the independent original-selection diagnostic when the file
-        // slot itself is malformed. Neither provisional value can commit.
-        ?? (Array.isArray(files) ? files.flatMap((file, index) => file?.action === "modify" || file?.action === "transform"
-          ? [file.targetId ?? "output-" + (index + 1)] : []) : []);
+      const declared = delivery.intent?.deliverables.filter(item => item.surface === "workspace_artifact")
+        ?? (Array.isArray(files) ? files.map((file, index) => ({ ...file, targetId: file.targetId ?? "output-" + (index + 1) })) : []);
+      const fileTargets = declared.flatMap((item, fileIndex) => item.action === "modify" || item.action === "transform"
+        ? [{ targetId: item.targetId, fileIndex }] : []);
+      return { targets: fileTargets.map(item => item.targetId), fileTargets };
     }, context.submissionRunIds);
   const { intent: taskIntent, diagnostics: outputDiagnostics } = delivery!;
   const edits = taskIntent?.deliverables.some(item => item.action === "modify" || item.action === "transform");

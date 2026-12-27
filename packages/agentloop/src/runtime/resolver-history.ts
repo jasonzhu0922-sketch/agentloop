@@ -1,3 +1,4 @@
+import { inventory } from "./resolver-delivery-schema.ts";
 import { currentUserClauses, inheritedConstraintClauses } from "./resolver-constraints.ts";
 import type { TurnInput } from "../planning/contracts.ts";
 import type { TurnUploadCatalog } from "./turn-uploads.ts";
@@ -39,7 +40,9 @@ function resumableRequest(workset: ConversationWorkingSet | undefined, runId: st
 
 export function bindHistory(workset: ConversationWorkingSet | undefined, relation: unknown,
   goalId: unknown, input: unknown, catalog: TurnUploadCatalog, directories: readonly string[],
-  texts: readonly string[], editTargetsForGoal: (targetRunId: string | undefined, requestTexts: readonly string[]) => readonly string[],
+  texts: readonly string[], editTargetsForGoal: (targetRunId: string | undefined, requestTexts: readonly string[]) => {
+    targets: readonly string[]; fileTargets: readonly { targetId: string; fileIndex: number }[];
+  },
   submissionRunIds: Readonly<Record<string, readonly string[]>> = {}) {
   const { goals, results, files, workspace } = historyChoices(workset);
   const diagnostics: ReturnType<typeof planDiagnostic>[] = [];
@@ -56,16 +59,17 @@ export function bindHistory(workset: ConversationWorkingSet | undefined, relatio
     issue("Select the required inputs by issued ID, or [] when only the goal applies.");
   const seen = new Set<string>(), producers = new Set<string>();
   const inputs: TurnInput[] = [];
-  const workspaceIds: ResolverInputChoice[] = [], originals: ResolverInputChoice[] = [];
+  const workspaceIds: (ResolverInputChoice & { editTargets?: readonly string[] })[] = [], originals: ResolverInputChoice[] = [];
+  const originalSlots = new Map<string, number>();
   const localIssues: PlanDiagnostic[] = [];
   const coverageChecks: { index: number; slot: number; id: string; scopes: NonNullable<ResolverInputChoice["scopes"]> }[] = [];
   let groundedPrior = false;
   for (const [index, item] of (selections as ResolverInputChoice[]).entries()) {
     if (!item || typeof item !== "object" || typeof item.id !== "string" || seen.has(item.id)
-        || Object.keys(item).some(key => !["id", "quote", "scopes", "editTargets"].includes(key))) {
+        || Object.keys(item).some(key => !["id", "quote", "scopes", "outputIndexes"].includes(key))) {
       issue("Use one distinct issued ID per input."); continue;
     }
-    const { id, quote, scopes, editTargets } = item;
+    const { id, quote, scopes, outputIndexes } = item;
     seen.add(id);
     const card = results.get(id), file = files.get(id), upload = ready.find(f => f.id === id);
     const folder = directories.includes(id);
@@ -88,15 +92,17 @@ export function bindHistory(workset: ConversationWorkingSet | undefined, relatio
     if (scopes !== undefined && (!upload || !Array.isArray(scopes) || scopes.some(scope =>
         !scope || Object.keys(scope).some(key => key !== "kind" && key !== "quote"))))
       issue("Supply only requested whole-content operations on selected uploads.");
-    if (editTargets !== undefined && card)
-      issue("Result inputs cannot be originals for file edits.");
-    const use = { ...(quote && { quote }), ...(editTargets && { editTargets }) };
+    if (outputIndexes !== undefined && (card || !Array.isArray(outputIndexes) || !outputIndexes.length
+      || new Set(outputIndexes).size !== outputIndexes.length || outputIndexes.some(i => !Number.isInteger(i) || i < 0 || i >= inventory.maxItems)))
+      issue("Select distinct fileRequests positions on originals only; Result text is not a file original.");
+    const use = { ...(quote && { quote }) };
     if (card) {
       inputs.push({ kind: "result", result: card.result, ...(card.payloadSha256 && { payloadSha256: card.payloadSha256 }), ...(quote && { quote }) });
       producers.add(card.producer.runId);
       continue;
     }
     originals.push(item);
+    if (!workspace.has(id)) originalSlots.set(id, inputs.length);
     if (file) {
       producers.add(file.runId);
       inputs.push({ kind: "prior_artifact", runId: file.runId, path: file.path,
@@ -143,17 +149,28 @@ export function bindHistory(workset: ConversationWorkingSet | undefined, relatio
         code: error.code, removable: true });
     }
   }
-  const edits = editTargetsForGoal(targetRunId, requestTexts);
-  if (originals.length > 1) for (const item of originals) if (item.editTargets !== undefined && (!Array.isArray(item.editTargets)
-      || !item.editTargets.length || new Set(item.editTargets).size !== item.editTargets.length
-      || item.editTargets.some(target => !edits.includes(target)))) {
-    localIssues.push({ ...planDiagnosticAt(["inputs", selections.indexOf(item), "editTargets"], item.editTargets,
-      "Use affected delivery target IDs, never file paths. Available targets: " + edits.join(", ")),
-      code: "HISTORY_SELECTION" });
+  const mapping = editTargetsForGoal(targetRunId, requestTexts), edits = mapping.targets;
+  if (originals.length > 1) {
+    for (const item of originals) if (item.outputIndexes?.some(index => !mapping.fileTargets.some(row => row.fileIndex === index)))
+      localIssues.push({ ...planDiagnosticAt(["inputs", selections.indexOf(item), "outputIndexes"], item.outputIndexes,
+        "Choose fileRequests positions for the current edits only: " + mapping.fileTargets.map(row => row.fileIndex).join(", ")),
+        code: "HISTORY_SELECTION" });
+    if (mapping.fileTargets.some(row => !originals.some(item => item.outputIndexes?.includes(row.fileIndex))))
+      issue("Assign each edit to its original input(s) using zero-based outputIndexes into taskIntent.fileRequests. For a combined output select the same position on every original; omit on contextual inputs.");
+    for (const item of originals) {
+      const editTargets = mapping.fileTargets.filter(row => item.outputIndexes?.includes(row.fileIndex)).map(row => row.targetId);
+      if (!editTargets.length) continue;
+      const slot = originalSlots.get(item.id);
+      if (slot !== undefined) {
+        const source = inputs[slot]!;
+        if (source.kind !== "result") inputs[slot] = { ...source, editTargets };
+      } else {
+        const source = workspaceIds.find(row => row.id === item.id);
+        if (source) source.editTargets = editTargets;
+      }
+    }
   }
   if (edits.length && !originals.length && originalAvailable) issue("Select the original for the file operation. A reply provides text only.", "FILE_SOURCE_REQUIRED");
-  if (originals.length > 1 && edits.some(id => !originals.some(item => Array.isArray(item.editTargets) && item.editTargets.includes(id))))
-    issue("Assign each file edit to its original(s) using editTargets. Leave supplemental inputs unassigned.");
   if (originals.length === 1) {
     // The sole selected original determines the mapping. Consume only the
     // formal file targets, ignoring redundant model-proposed IDs or paths.

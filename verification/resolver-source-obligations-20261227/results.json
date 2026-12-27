@@ -1,0 +1,75 @@
+{
+  "relatedRegressions": {
+    "passed": 361,
+    "failed": 0
+  },
+  "candidateConsumerRegressions": {
+    "passed": 32,
+    "failed": 0
+  },
+  "dataAgentRegressions": {
+    "passed": 8,
+    "failed": 0
+  },
+  "installed": false,
+  "restarted": false,
+  "deployed": false,
+  "sharedWorktreeSourceHashes": {
+    "packages/agentloop/src/runtime/upload-schema.ts": "67ec022bbad6fd709d9d3957e5c6d2a5eabe5390c79b24c89111077cea0e3f8f",
+    "packages/agentloop/src/runtime/input-conflict.ts": "4670f632016b0aa1571b27707f1d4bc0d1d958fc808e1fa3b1c3f1d6488609d6",
+    "packages/agentloop/src/runtime/resolver-control.ts": "17456fe472b829f06a9b97b1ec76affc63da19b9a4880461e74a7e6b2dce97fa",
+    "packages/agentloop/src/runtime/resolver-history.ts": "806008150eb3ec1cc0d7a9adc51e9a0eb41b89ea863c2451378c5bc940fbdae3",
+    "packages/agentloop/src/runtime/run-service.ts": "c4f47e8ae9d7c68506ff69a2cf89347b3011f5f5f8bef6e8b21f09cc29538685",
+    "packages/agentloop/src/runtime/agent-loop.ts": "7cfc44d3b47b82d839d28f05e94da8cd4f227ff97b472e59222e945e5ab2d537",
+    "packages/agentloop/src/planning/work-transition.ts": "550c11536c38ea339bd1b10b12fe68ffd36adc97171f57a064476873ca164d5c",
+    "packages/agentloop-resolver-default/src/index.ts": "4a0652ee37e7119160b3e3a7177a502570a1869919350133deb1f03c053454d9",
+    "apps/agentloop-multi-runtime/web/user/app.js": "13b9a9cd2a5053b8b0e664d669a84f01ec3473204c1f21140ce4acc264e04241",
+    "apps/agentloop-desktop/web/conversation.js": "617e2881ff2f8e72efb944428026d1b78177c47854a8301ad856fc4ada41ca21"
+  },
+  "stagedSnapshot": {
+    "relatedRegressions": {
+      "passed": 361,
+      "failed": 0
+    },
+    "coreBuild": "passed",
+    "typechecks": {
+      "multi-runtime": "passed",
+      "desktop": "passed",
+      "local-runtime": "passed",
+      "data-agent": "blocked_by_preexisting_decodeToolContainers_dependency"
+    },
+    "dataAgentRuntimeRegressions": {
+      "passed": 8,
+      "failed": 0
+    },
+    "sourceHashes": {
+      "packages/agentloop/src/runtime/upload-schema.ts": "67ec022bbad6fd709d9d3957e5c6d2a5eabe5390c79b24c89111077cea0e3f8f",
+      "packages/agentloop/src/runtime/input-conflict.ts": "4670f632016b0aa1571b27707f1d4bc0d1d958fc808e1fa3b1c3f1d6488609d6",
+      "packages/agentloop/src/runtime/resolver-control.ts": "17456fe472b829f06a9b97b1ec76affc63da19b9a4880461e74a7e6b2dce97fa",
+      "packages/agentloop/src/runtime/resolver-history.ts": "806008150eb3ec1cc0d7a9adc51e9a0eb41b89ea863c2451378c5bc940fbdae3",
+      "packages/agentloop/src/runtime/run-service.ts": "c4f47e8ae9d7c68506ff69a2cf89347b3011f5f5f8bef6e8b21f09cc29538685",
+      "packages/agentloop/src/runtime/agent-loop.ts": "7cfc44d3b47b82d839d28f05e94da8cd4f227ff97b472e59222e945e5ab2d537",
+      "packages/agentloop/src/planning/work-transition.ts": "550c11536c38ea339bd1b10b12fe68ffd36adc97171f57a064476873ca164d5c",
+      "packages/agentloop-resolver-default/src/index.ts": "4a0652ee37e7119160b3e3a7177a502570a1869919350133deb1f03c053454d9",
+      "apps/agentloop-multi-runtime/web/user/app.js": "13b9a9cd2a5053b8b0e664d669a84f01ec3473204c1f21140ce4acc264e04241",
+      "apps/agentloop-desktop/web/conversation.js": "617e2881ff2f8e72efb944428026d1b78177c47854a8301ad856fc4ada41ca21"
+    },
+    "excludedParallelDependency": {
+      "field": "LlmProviderRegistryOptions.decodeToolContainers",
+      "consumer": "data-agent/src/model-settings.ts",
+      "inBaseHead": false
+    },
+    "consumerRegressions": {
+      "passed": 32,
+      "failed": 0
+    }
+  },
+  "sharedWorktreeCandidateTypechecks": [
+    "kernel",
+    "resolver",
+    "multi-runtime",
+    "desktop",
+    "local-runtime",
+    "data-agent"
+  ]
+}

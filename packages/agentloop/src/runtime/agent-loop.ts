@@ -2530,8 +2530,9 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         const transitionCall = toolCallWithoutDecisionContext(transitionCalls[0]!,
           new Set([...contextTransport.names, WORK_TRANSITION_TOOL.name]));
         const request = parseWorkTransition(transitionCall.arguments);
-        if (request.kind === "report_semantic_conflict" && !transitionControl?.reviewUpload)
-          throw new AppError("BAD_REQUEST", "No disputed upload is eligible for review", 422);
+        if (request.kind === "report_semantic_conflict" && ("pointers" in request
+          ? request.pointers.some(pointer => !transitionControl?.reviewUploadScopes?.includes(pointer)) : !transitionControl?.reviewUpload))
+          throw new AppError("BAD_REQUEST", "No disputed input decision is eligible for review", 422);
         if (request.kind === "replan" && options.workTransition?.allowReplan === false)
           throw new AppError("TOOL_POLICY_DENIED", "Work policy forbids graph replacement", 403);
         await options.workTransition!.apply({ request, callId: transitionCalls[0]!.id, basis: requestTransitionBasis,
@@ -2542,6 +2543,9 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         if (!(error instanceof AppError) || error.details?.semanticReviewStopped || ["CANCELLED", "STEER_PENDING", "ROUND_BUDGET_EXHAUSTED"].includes(error.code)
           || error.code === "CONFLICT" && error.details?.workTransitionStage === "basis") throw error;
         if (transitionControl && error.details?.inputRetained) transitionControl = { ...transitionControl, reviewUpload: false };
+        const retainedPointers = error.details?.retainedPointers;
+        if (transitionControl && Array.isArray(retainedPointers))
+          transitionControl = { ...transitionControl, reviewUploadScopes: transitionControl.reviewUploadScopes?.filter(pointer => !retainedPointers.includes(pointer)) };
         const { missingSkillIds, missingCapabilityIds } = error.details ?? {};
         const noProgressBasis = error.code === "TOOL_POLICY_DENIED" && (missingSkillIds || missingCapabilityIds)
           ? observationHash({ control: WORK_TRANSITION_TOOL.name, scope: options.deliveryTargets?.map(target => target.targetId).sort(),

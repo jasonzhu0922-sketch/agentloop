@@ -77,7 +77,7 @@ test("an earlier goal lists all formal files and registered directories, includi
   assert.equal(page.complete, true);
   assert.equal(historyChoices(discovery.workset).files.size, 36);
   assert.equal(historyChoices(discovery.workset).files.get("artifact_candidate_1")?.path, initial?.path);
-  assert.equal(bindHistory(discovery.workset, "refine_prior", undefined, [], [], [], [], () => []).inputs.filter(i => i.kind === "prior_artifact" || i.kind === "workspace_file").length, 0);
+  assert.equal(bindHistory(discovery.workset, "refine_prior", undefined, [], [], [], [], () => ({ targets: [], fileTargets: [] })).inputs.filter(i => i.kind === "prior_artifact" || i.kind === "workspace_file").length, 0);
 });
 
 test("a conversation with no earlier Run can select a current file without inventing a producer", async t => {

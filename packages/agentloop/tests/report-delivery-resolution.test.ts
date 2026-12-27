@@ -119,12 +119,12 @@ for (const quote of ["missing", "stale"] as const) test(`registration binds the 
       if (!later) return call(conversationDecisionToolName(request), conversationDecisionArguments(request, { mode: "execute", effectiveGoal: original,
         taskIntent: { fileRequests: [] }, evidenceStrategy: "none" }));
       if (++resolutions === 1) return call(conversationDecisionToolName(request), conversationDecisionArguments(request, { mode: "execute", relation: "continue_prior",
-        effectiveGoal: "登记已生成的报告供下载", inputs: [{ id: "artifact_candidate_1", editTargets: [path] }],
+        effectiveGoal: "登记已生成的报告供下载", inputs: [{ id: "artifact_candidate_1" }],
         taskIntent: { fileRequests: [{ ...file, ...(quote === "stale" && { requestQuote: original }) }] }, evidenceStrategy: "none" }));
       const { candidate, diagnostics } = correction(request);
       assert.equal(quote, "stale");
       assert.equal(resolutions, 2);
-      assert.deepEqual(candidate.inputs, [{ id: "artifact_candidate_1", editTargets: [path] }]);
+      assert.deepEqual(candidate.inputs, [{ id: "artifact_candidate_1" }]);
       assert.deepEqual(diagnostics.map((d: any) => d.pointer), ["/taskIntent/fileRequests/0/requestQuote"]);
       assert.match(diagnostics[0].expected, /does not match the current user/);
       return call("submit_conversation_turn_correction", { edits: [{ pointer: diagnostics[0].pointer,
@@ -161,9 +161,9 @@ test("Runtime derives a single original's edit targets and retains its exact ide
     conversationWorkingSet: { priorRuns: [{ runId: "prior", input: "生成报告", status: "completed" }],
       planCursors: [], failedBoundaries: [], resultCards: [], reusableArtifacts: [
         { runId: "prior", path, sha256: "a".repeat(64), reusable: true, deliveryRole: "final" }] } };
-  for (const editTargets of [undefined, [path], ["report"]]) {
+  for (const outputIndexes of [undefined, [0]]) {
     const bound = bindConversationChoice({ mode: "execute", relation: "continue_prior", effectiveGoal: input,
-      inputs: [{ id: "artifact_candidate_1", ...(editTargets && { editTargets }) }],
+      inputs: [{ id: "artifact_candidate_1", ...(outputIndexes && { outputIndexes }) }],
       taskIntent: { fileRequests: [{ ...file, action: "modify" }] } }, context, input, false);
     assert.ok(bound.valid, !bound.valid ? bound.feedback : "");
     assert.deepEqual(bound.resolution.inputs, [{ kind: "prior_artifact", runId: "prior", path,
@@ -171,8 +171,12 @@ test("Runtime derives a single original's edit targets and retains its exact ide
   }
   const schema = conversationTurnTool(context).inputSchema as any;
   assert.ok(!schema.properties.taskIntent.properties.fileRequests.items.required.includes("requestQuote"));
-  assert.ok(!Object.hasOwn(schema.properties.inputs.items.oneOf[0].properties, "editTargets"),
+  assert.ok(!Object.hasOwn(schema.properties.inputs.items.oneOf[0].properties, "outputIndexes"),
     "a sole source must not expose a redundant model mapping");
+  const retired = bindConversationChoice({ mode: "execute", relation: "continue_prior", effectiveGoal: input,
+    inputs: [{ id: "artifact_candidate_1", editTargets: ["report"] }],
+    taskIntent: { fileRequests: [{ ...file, action: "modify" }] } }, context, input, false);
+  assert.equal(retired.valid, false, "model-provided formal target IDs are retired");
 });
 
 test("the Resolver inventory inherits authority without per-file quotes, regardless of sentence or file counts", () => {
@@ -194,4 +198,28 @@ test("changing an inherited encoding cannot borrow its old source exemption", ()
     { userTexts: [change], prior });
   assert.deepEqual(changed.diagnostics.map(d => d.pointer), ["/taskIntent/fileRequests/0/requestQuote"]);
   assert.equal(changed.intent!.deliverables.length, 1);
+});
+
+test("multiple original roles use output positions while Runtime owns every formal target identity", () => {
+  const input = "把前两个附件合并成一个 TXT 文件，第三个附件仅作参考。";
+  const sources = ["a", "b", "reference"].map((id, i) => ({ id, originalName: id + ".txt",
+    status: "ready" as const, sha256: String(i + 1).repeat(64) }));
+  const context: any = { runId: "mapping", sources, submissionRunIds: Object.fromEntries(sources.map(s => [s.id, ["mapping"]])), visibleDirectories: [], runtimeClock: createRuntimeClock(0, "UTC") };
+  const value = { mode: "execute", effectiveGoal: input, inputs: [
+    { id: "a", outputIndexes: [0] }, { id: "b", outputIndexes: [0] }, { id: "reference" },
+  ], taskIntent: { fileRequests: [{ purpose: "合并文件", format: "txt", action: "transform" }] } };
+  const bound = bindConversationChoice(value, context, input, false);
+  assert.ok(bound.valid, !bound.valid ? bound.feedback : "");
+  assert.deepEqual(bound.resolution.inputs.map(item => item.kind === "upload" ? { id: item.id, editTargets: item.editTargets } : item),
+    [{ id: "a", editTargets: ["output-1"] }, { id: "b", editTargets: ["output-1"] }, { id: "reference", editTargets: undefined }]);
+  assert.ok(bound.resolution.inputs.every(item => !Object.hasOwn(item, "outputIndexes")));
+  const schema: any = conversationTurnTool(context).inputSchema;
+  const original = schema.properties.inputs.items.oneOf[0].properties;
+  assert.equal(original.editTargets, undefined);
+  assert.equal(original.outputIndexes.items.type, "integer");
+  assert.ok(!schema.properties.taskIntent.properties.fileRequests.items.required.includes("targetId"));
+  for (const indexes of [[3], [-1], [0, 0]]) {
+    const rejected = bindConversationChoice({ ...value, inputs: [{ id: "a", outputIndexes: indexes }, { id: "b" }, { id: "reference" }] }, context, input, false);
+    assert.equal(rejected.valid, false);
+  }
 });

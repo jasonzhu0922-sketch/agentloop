@@ -148,6 +148,7 @@ const suites = Object.freeze({
     "tests/goal-execution.test.ts",
     "tests/goal-execution-wire.test.ts",
     "tests/work-transition.test.ts",
+    "tests/upload-obligation-repair.test.ts",
     "tests/work-transition-wire.test.ts",
     "tests/resolver-input-conflicts.test.ts",
     "tests/resolver-history.test.ts",

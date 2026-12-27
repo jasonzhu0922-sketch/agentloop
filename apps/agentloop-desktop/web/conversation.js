@@ -47,7 +47,7 @@ export function renderAssistant(turn, ui = {}) {
   else output = live ? `<div class="live-progress" role="status">${escape(turn.progress || '正在连接本机 Runtime')}</div>` : `<span class="terminal-empty">${escape((turn.status === 'completed' ? completedArtifactSummary(artifacts) : '') || presentation.emptyText)}</span>`;
   const humanLoop = live && turn.humanLoop?.status === 'open' ? renderHumanLoop(turn.humanLoop) : '';
   const last = turn.events.at(-1);
-  const eventIndicator = `<span class="live-event-indicator ${live ? 'active' : 'terminal'} ${escape(turn.status)}" data-event-seq="${last?.seq ?? 'pending'}"${live ? ' role="status" aria-live="polite"' : ''}><i class="live-event-pulse" aria-hidden="true"></i><span class="live-event-number">${last ? `#${last.seq}` : '进行中'}</span><small>${escape(last?.type.replaceAll('.', ' ') || '正在连接 Runtime')}</small></span>`;
+  const eventIndicator = !live ? '' : `<span class="live-event-indicator ${live ? 'active' : 'terminal'} ${escape(turn.status)}" data-event-seq="${last?.seq ?? 'pending'}"${live ? ' role="status" aria-live="polite"' : ''}><i class="live-event-pulse" aria-hidden="true"></i><span class="live-event-number">${last ? `#${last.seq}` : '进行中'}</span><small>${escape(last?.type.replaceAll('.', ' ') || '正在连接 Runtime')}</small></span>`;
   const finished = turn.run.finishedAt; const elapsed = Number.isFinite(finished) ? Math.max(0, (finished - turn.run.createdAt) / 1000) : undefined;
   const timing = finished ? `回答结束于 ${time(finished)} · 耗时 ${formatDuration(elapsed)}` : '';
   const heading = turn.humanLoop?.status === 'open' ? '等待你的输入' : live ? escape(presentation.label) : elapsed !== undefined ? `${escape(presentation.label)} · 耗时 ${formatDuration(elapsed)}` : escape(presentation.label);

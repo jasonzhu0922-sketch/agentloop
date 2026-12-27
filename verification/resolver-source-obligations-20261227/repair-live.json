@@ -1,0 +1,22 @@
+{
+  "modelKey": "model-74da0574",
+  "initialObligationsInjected": true,
+  "results": [
+    {
+      "mode": "withdraw",
+      "realResolverCalls": 1,
+      "runStatus": "completed",
+      "sourceObligations": 0,
+      "writes": 1,
+      "registrations": 1
+    },
+    {
+      "mode": "retain",
+      "realResolverCalls": 1,
+      "runStatus": "failed",
+      "sourceObligations": 2,
+      "writes": 1,
+      "registrations": 1
+    }
+  ]
+}

@@ -159,7 +159,7 @@ test("one committed use per mixed input preserves quotes, versions, edit members
   const decision = bindConversationChoice({ mode: "execute", relation: "refine_prior", effectiveGoal: input,
     taskIntent: { fileRequests: [{ targetId: "edited", action: "modify", kind: "document", format: "md", purpose: input, requestQuote: input }] },
     inputs: [{ id: "result_candidate_1", quote: "earlier answer" }, { id: "u", scopes },
-      { id: "artifact_candidate_1", quote: "old file", editTargets: ["edited"] }] }, context, input, false);
+      { id: "artifact_candidate_1", quote: "old file", outputIndexes: [0] }] }, context, input, false);
   assert.ok(decision.valid, !decision.valid ? decision.feedback : "");
   const turn = decision.resolution;
   assert.deepEqual(turn.inputs, [{ kind: "result", result, quote: "earlier answer", payloadSha256 },
@@ -177,7 +177,7 @@ test("selection distinguishes peer Results, goal-only work, and ambiguous file v
   const workset: any = { goalCandidateRunIds: ["a", "b"], reusableArtifacts: ["a", "b"].map(runId =>
     ({ runId, path: "same.md", reusable: true })), resultCards: ["b", "a"].map(runId =>
     ({ producer: { runId }, result: { resultId: runId } })) };
-  const choose = (input: unknown, goal?: string) => bindHistory(workset, "refine_prior", goal, Array.isArray(input) ? input : [input], [], [], [], () => []);
+  const choose = (input: unknown, goal?: string) => bindHistory(workset, "refine_prior", goal, Array.isArray(input) ? input : [input], [], [], [], () => ({ targets: [], fileTargets: [] }));
   const source = { id: "result_candidate_1" };
   assert.equal(choose(source).targetRunId, "b");
   assert.equal(choose(source, "goal_candidate_1").targetRunId, "a");
@@ -190,7 +190,7 @@ test("selection distinguishes peer Results, goal-only work, and ambiguous file v
   assert.equal(choose([]).targetRunId, undefined);
   assert.equal(choose({ id: "artifact_candidate_2" }, "goal_candidate_1").inputs.find(i => i.kind === "prior_artifact")?.runId, "b");
   assert.equal(choose(source).diagnostics.length, 0);
-  assert.equal(bindHistory(workset, "new_goal", undefined, [], [], [], [], () => []).diagnostics.length, 0);
+  assert.equal(bindHistory(workset, "new_goal", undefined, [], [], [], [], () => ({ targets: [], fileTargets: [] })).diagnostics.length, 0);
 });
 
 for (const scenario of ["repair", "repeated", "compare", "single-leaf"]) test("historical inputs across a long conversation: " + scenario, async t => {

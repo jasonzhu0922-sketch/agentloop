@@ -415,7 +415,7 @@ for (const change of [true, false]) test("an observed input conflict returns onc
         return report("fabricated");
       }
       if (step === 3) return report("draft survey");
-      if (!change) assert.doesNotMatch(JSON.stringify(req.tools), /report_semantic_conflict/);
+      if (!change) assert.doesNotMatch(JSON.stringify(req.tools), /evidenceQuote/);
       if (step === 4 && !change) return report("draft survey");
       if (step === 4) return call("new-read", "read_source", { chunkIndex: 0 });
       return { content: change ? "The final survey total is 42." : "The selected draft survey has a total of 11. The final value is unconfirmed.",

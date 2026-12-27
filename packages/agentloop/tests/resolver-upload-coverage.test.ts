@@ -89,7 +89,7 @@ test("only the ungrounded inherited role can change from original to published p
     resultCards: [{ producer: { runId: "prior" }, result: { resultId: "verified" } }] };
   const catalog = [{ id: "a", name: "table", extension: ".csv", attachedToThisRun: false, status: "ready" as const, chunkCount: 1, truncated: false }];
   const candidate = { inputs: [{ id: "a", scopes: [extent] }] };
-  const bind = (draft: unknown) => bindHistory(context, "refine_prior", undefined, draft, catalog, [], ["Publish the analysis"], () => []);
+  const bind = (draft: unknown) => bindHistory(context, "refine_prior", undefined, draft, catalog, [], ["Publish the analysis"], () => ({ targets: [], fileTargets: [] }));
   const diagnostics = bind(candidate.inputs).diagnostics;
   assert.deepEqual(diagnostics.map(d => d.pointer), ["/inputs/0"]);
   const checkpoint = { candidate, diagnostics, basis: "test", revision: 1 };

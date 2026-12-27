@@ -57,7 +57,7 @@ import { assertCurrentArtifactBytes } from "../planning/evaluation-contract.ts";
 import type { ArtifactAcceptanceProvider } from "../acceptance/artifact-acceptance-provider.ts";
 import { verifyDeliveryCondition } from "./conditional-delivery.ts";
 import { conversationEvidenceStrategyForDemand } from "./resolver-binding.ts";
-import { reviewableUpload, reviewInputConflict } from "./input-conflict.ts";
+import { reviewableUpload, reviewableUploadScopes, reviewInputConflict } from "./input-conflict.ts";
 import { WORK_TRANSITION_TOOL, replaceCurrentWork, methodTransitionProposal, type WorkTransitionContext } from "../planning/work-transition.ts";
 import { evaluateToolExecutionPolicies } from "../tools/tool-registry.ts";
 import type { PlannerModule } from "../module-api/planner.ts";
@@ -4889,7 +4889,9 @@ export class RunService {
       });
       const sourceViews = stepSources.map(source => {
         const use = consumedInputs.find(item => item.kind === "upload" && item.id === source.id);
-        return use?.kind === "upload" ? { ...source, scopes: use.scopes, editTargets: use.editTargets } : source;
+        return use?.kind === "upload" ? { ...source, scopes: use.scopes?.map((scope, member) => ({
+          ...scope, pointer: "/inputs/" + turnResolution!.inputs.indexOf(use) + "/scopes/" + member,
+        })), editTargets: use.editTargets } : source;
       });
       const catalogNeeds = canonicalState.intent.turnResolution?.catalogNeeds;
       const requestedScope = catalogNeeds?.capabilities;
@@ -5150,6 +5152,7 @@ export class RunService {
         ...(workTransitionsEnabled ? { workTransition: {
           allowReplan: this.workPolicy.allowReplan,
           reviewUpload: !!reviewableUpload(canonicalState, plan, activeStep, input.rootGrant, this.decisions, userAuthority.humanLoopAnswers, priorStepEvents),
+          reviewUploadScopes: reviewableUploadScopes(canonicalState, plan, activeStep, input.rootGrant, this.decisions, priorStepEvents).map(row => row.pointer),
           currentBasis: () => ({ canonical: canonicalRunStateRef(canonicalState), planVersion: plan.version, stepId: activeStep.id }),
           apply: async (context: WorkTransitionContext) => {
             const updated = await this.applyWorkTransition({ actorUserId: input.actorUserId, runId: input.runId,
@@ -6100,6 +6103,7 @@ export class RunService {
       state: input.canonicalState, plan: input.plan, step: input.step, grant: input.rootGrant, decisions: this.decisions,
       context: input.context, records: availableResults, events: await this.runtimeEvents(input.runId),
       answers: await this.humanLoops.answers(input.runId),
+      authority: await this.userAuthority(input.runId, input.canonicalState),
       runSourceIds: (await this.sources.listByRun(input.runId)).map(row => row.id),
       emit: event => this.appendRunEvent(input.runId, event), model: input.model,
       signal: this.activeRunControllers.get(input.runId)?.signal, checkAccess: checkInputs,
@@ -6111,7 +6115,9 @@ export class RunService {
     if (request.kind === "report_semantic_conflict") {
       if (!review) throw new AppError("CONFLICT", "Missing verified correction", 409);
       proposal = replaceCurrentWork({ plan: input.plan, step: input.step, skills: input.step.skillIds,
-        capabilities: input.step.requiredCapabilities, inputResults: [], upload: review });
+        capabilities: input.step.requiredCapabilities,
+        inputResults: review.kind === "input" ? [] : availableResults.filter(result => result.producer.stepId === input.step.id).map(result => result.ref),
+        ...(review.kind === "input" ? { upload: review } : { scopeSourceIds: review.sourceIds }) });
     } else if (request.kind === "select_methods") {
       const mandated = resolveCapabilityRequirements(input.canonicalState.intent.turnResolution?.requiredCapabilityReferences ?? [],
         input.privateSkills, tools);
@@ -6242,7 +6248,7 @@ export class RunService {
           const carried = selectRecoveryWorkProducts({ runId: input.runId, workspaceId: input.rootGrant.workspaceRoot ?? this.workspaceRoot,
             // A corrected source invalidates the active Step's draft products. Keep the
             // original receipts in history, never promote them into the replacement.
-            events, sourceStepIds: review ? [] : [input.step.id], intermediateStepIds: retiredStepIds,
+            events, sourceStepIds: review?.kind === "input" ? [] : [input.step.id], intermediateStepIds: retiredStepIds,
             targetIds: step.executionBinding.targetIds, selectedCallIds: calls });
           for (const id of carried.toolCallIds) calls.add(id);
           // Failure observations retain their failure status and guard counters, never Result input authority.
@@ -6255,8 +6261,8 @@ export class RunService {
         await recordEvent({ type: "work.transition.applied", data: { kind: request.kind, actionId, sourceStepId: input.step.id,
           planId: revised.id, fromVersion: input.plan.version, toVersion: revised.version, stepIds: created.map(step => step.id),
           retiredStepIds, revisionBasis,
-          ...(review && { correction: { from: review.from, to: review.to, requestId: review.requestId,
-            basis: review.basis, resultId: review.resultId } }),
+          ...(review && { correction: { kind: review.kind, requestId: review.requestId, basis: review.basis, resultId: review.resultId,
+            ...(review.kind === "input" ? { from: review.from, to: review.to } : { pointers: review.pointers, sourceIds: review.sourceIds, explanation: review.explanation }) } }),
           priorFailures: input.context.toolEvidence.filter(item => item.isError).slice(-20).map(item => ({ toolCallId: item.toolCallId, toolName: item.toolName })), inputResultIds: [...new Set(handoffs.map(item => item.resultId))] } });
         return { plan: revised, canonicalState: state };
       });

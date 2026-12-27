@@ -1,0 +1,74 @@
+{
+  "modelKey": "model-74da0574",
+  "results": [
+    {
+      "id": "merge",
+      "baseline": false,
+      "passed": true,
+      "modelCalls": 1,
+      "resolverAttempts": 1,
+      "selectedSourceCount": 2,
+      "scopes": [],
+      "durationMs": 4548
+    },
+    {
+      "id": "split",
+      "baseline": false,
+      "passed": true,
+      "modelCalls": 1,
+      "resolverAttempts": 1,
+      "selectedSourceCount": 1,
+      "scopes": [],
+      "durationMs": 4839
+    },
+    {
+      "id": "convert",
+      "baseline": false,
+      "passed": true,
+      "modelCalls": 1,
+      "resolverAttempts": 1,
+      "selectedSourceCount": 1,
+      "scopes": [],
+      "durationMs": 4651
+    },
+    {
+      "id": "full_text",
+      "baseline": false,
+      "passed": true,
+      "modelCalls": 1,
+      "resolverAttempts": 1,
+      "selectedSourceCount": 2,
+      "scopes": [
+        "all_text",
+        "all_text"
+      ],
+      "durationMs": 5662
+    },
+    {
+      "id": "mixed",
+      "baseline": false,
+      "passed": true,
+      "modelCalls": 1,
+      "resolverAttempts": 1,
+      "selectedSourceCount": 2,
+      "scopes": [
+        "all_text",
+        "all_text"
+      ],
+      "durationMs": 5504
+    },
+    {
+      "id": "tables",
+      "baseline": false,
+      "passed": true,
+      "modelCalls": 1,
+      "resolverAttempts": 1,
+      "selectedSourceCount": 2,
+      "scopes": [
+        "all_tables",
+        "all_tables"
+      ],
+      "durationMs": 5336
+    }
+  ]
+}

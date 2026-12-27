@@ -29,7 +29,7 @@ export interface ResolverInputChoice {
   readonly id: string;
   readonly quote?: string;
   readonly scopes?: readonly { kind: typeof import("./upload-schema.ts").coverageKinds[number]; quote: string }[];
-  readonly editTargets?: readonly string[];
+  readonly outputIndexes?: readonly number[];
 }
 
 /** A single catalog drives both the bounded control and the identity lookup. */
@@ -58,9 +58,9 @@ export function resolverControl({ choices, visibleDirectoryIds, uploads, current
     type: "object", required: ["id"], additionalProperties: false,
     properties: { id: { type: "string", enum: values }, ...options },
   });
-  const originalMapping = files.length + uploads.length > 1 ? { editTargets: {
-    type: "array", minItems: 1, uniqueItems: true, items: { type: "string" },
-    description: "Only when selecting multiple originals, identify the deliverable target IDs modified from each input. Omit for one original; Runtime binds it to all affected targets. Other inputs supply context.",
+  const originalMapping = files.length + uploads.length > 1 ? { outputIndexes: {
+    type: "array", minItems: 1, uniqueItems: true, items: { type: "integer", minimum: 0, maximum: inventory.maxItems - 1 },
+    description: "For multiple originals, select the zero-based positions in taskIntent.fileRequests produced by modifying or transforming this input. For a combined output, select its position on every combined original. Omit on contextual inputs and when one original uniquely determines the mapping. Runtime binds the formal output identities.",
   } } : {};
   return {
     name: CONVERSATION_TURN_TOOL_NAME,

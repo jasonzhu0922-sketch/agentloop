@@ -1,0 +1,28 @@
+✖ conversation resolver repairs invalid semantic kind using its parser rejection (46.617167ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 0
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 585.217791
+
+✖ failing tests:
+
+test at packages/agentloop/tests/conversation-workspace.test.ts:809:3
+✖ conversation resolver repairs invalid semantic kind using its parser rejection (46.617167ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /fileRequests\[0\]\.kind must be/. Input:
+
+  '[{"code":"INVALID_OUTPUT_TYPE","stage":"parse","path":"taskIntent.fileRequests[0].kind","pointer":"/taskIntent/fileRequests/0/kind","expected":"Omit kind unless the user specified a file family. Runtime derives the family of a concrete format.","actualType":"string","allowedPaths":["taskIntent.fileRequests[0].kind"]}]'
+
+      at TestContext.<anonymous> (file:///private/var/folders/nx/tkxmmzq11cs1r8tm4j48224r0000gn/T/agentloop-obligations-commit-g2h89ulw/packages/agentloop/tests/conversation-workspace.test.ts:884:14)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:385:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '[{"code":"INVALID_OUTPUT_TYPE","stage":"parse","path":"taskIntent.fileRequests[0].kind","pointer":"/taskIntent/fileRequests/0/kind","expected":"Omit kind unless the user specified a file family. Runtime derives the family of a concrete format.","actualType":"string","allowedPaths":["taskIntent.fileRequests[0].kind"]}]',
+    expected: /fileRequests\[0\]\.kind must be/,
+    operator: 'match',
+    diff: 'simple'
+  }

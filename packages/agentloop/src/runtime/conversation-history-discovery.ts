@@ -103,7 +103,7 @@ export class ConversationHistoryDiscovery {
       throw new AppError("CONFLICT", "Selected workspace file changed before binding", 409);
     return { path: selected.path, sha256: current.sha256, bytes: current.bytes };
   }
-  async bindFiles(items: readonly import("./resolver-control.ts").ResolverInputChoice[]) {
+  async bindFiles(items: readonly { id: string; quote?: string; editTargets?: readonly string[] }[]) {
     return Promise.all(items.map(async item => ({ kind: "workspace_file" as const,
       ...await this.bindFile(item.id), ...(item.quote && { quote: item.quote }), ...(item.editTargets && { editTargets: item.editTargets }) })));
   }

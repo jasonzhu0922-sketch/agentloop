@@ -794,7 +794,7 @@ for (const fixture of [
   { name: "duplicate target ID", duplicate: true, feedback: /fileRequests\[1\]\.targetId must be unique/ },
   { name: "oversized purpose", deliverable: { purpose: "a".repeat(501) }, feedback: /fileRequests\[0\]\.purpose must be/ },
   { name: "invalid action", deliverable: { action: "generate" }, feedback: /fileRequests\[0\]\.action must be/ },
-  { name: "invalid semantic kind", deliverable: { kind: "pptx" }, feedback: /fileRequests\[0\]\.kind must be/ },
+  { name: "invalid semantic kind", deliverable: { kind: "pptx" }, feedback: /Omit kind unless the user specified a file family/ },
   { name: "invalid surface", deliverable: { surface: "file" }, feedback: /Remove a field that this decision does not accept/ },
   { name: "oversized format", deliverable: { format: "x".repeat(33) }, feedback: /fileRequests\[0\]\.format must be/ },
   { name: "count exceeding the aggregate bound", deliverable: { expectedArtifactCount: 5 }, duplicate: true, distinctId: true, feedback: /at most 8 workspace artifacts in total/ },

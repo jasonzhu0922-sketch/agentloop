@@ -9,13 +9,19 @@ import type { RuntimeResultRef } from "../runtime/runtime-result.ts";
 import { selectionSchema } from "./method-selection.ts";
 import { isMethodCapability } from "./capability-catalog.ts";
 
-const conflict = z.strictObject({
+const sourceConflict = z.strictObject({
   kind: z.literal("report_semantic_conflict"),
   userQuote: z.string().trim().min(1).max(500).describe("Exact user clause identifying the requested source."),
   evidenceQuote: z.string().trim().min(1).max(500).describe("Exact text in a committed source read that contradicts the selected upload."),
   reason: z.string().trim().min(1).max(500).describe("Explain the contradiction. Do not propose a replacement."),
 });
-export const WORK_TRANSITION_SCHEMA = z.discriminatedUnion("kind", [
+const scopeConflict = z.strictObject({
+  kind: z.literal("report_semantic_conflict"),
+  pointers: z.array(z.string().regex(/^\/inputs\/\d+\/scopes\/\d+$/)).min(1).refine(values => new Set(values).size === values.length).describe("Select the disputed content obligations together from offered canonical paths. Runtime binds their sources, versions and user clauses."),
+  reason: z.string().trim().min(1).max(500).describe("Explain why this interpretation conflicts with the user request and observed work. Missing evidence alone is not a semantic conflict. Do not decide the correction."),
+});
+const conflict = z.union([sourceConflict, scopeConflict]);
+export const WORK_TRANSITION_SCHEMA = z.union([
   selectionSchema.extend({ kind: z.literal("select_methods") }),
   z.strictObject({ kind: z.literal("replan"), reason: z.string().trim().min(1).max(2000) }),
   conflict,
@@ -28,6 +34,7 @@ export interface WorkTransitionContext {
 }
 export interface WorkTransitionControl {
   readonly reviewUpload?: boolean;
+  readonly reviewUploadScopes?: readonly string[];
   readonly allowReplan?: boolean;
   /** Frozen for the model request. No version, authority or target copies are requested from the model. */
   currentBasis(): WorkTransitionBasis;
@@ -45,9 +52,15 @@ export const METHOD_TRANSITION_TOOL: ModelToolDefinition = {
 };
 export function transitionTool(control: WorkTransitionControl, calls: readonly AgentLoopToolEvidence[]) {
   const base = control.allowReplan === false ? METHOD_TRANSITION_TOOL : WORK_TRANSITION_TOOL;
-  if (!control.reviewUpload || !calls.some(c => c.toolName === "read_source" && c.operationStatus === "succeeded" && c.resultRef && !c.isError)) return base;
-  return { ...base, inputSchema: z.toJSONSchema(control.allowReplan === false
-    ? z.union([WORK_TRANSITION_SCHEMA.options[0], conflict]) : WORK_TRANSITION_SCHEMA, { target: "draft-7" }) };
+  const conflicts: z.ZodType[] = [];
+  if (control.reviewUpload && calls.some(c => c.toolName === "read_source" && c.operationStatus === "succeeded" && c.resultRef && !c.isError))
+    conflicts.push(sourceConflict);
+  if (control.reviewUploadScopes?.length && calls.some(c => c.operationStatus === "succeeded" && c.resultRef && !c.isError))
+    conflicts.push(scopeConflict.extend({ pointers: z.array(z.enum(control.reviewUploadScopes as [string, ...string[]])).min(1).max(control.reviewUploadScopes.length) }));
+  if (!conflicts.length) return base;
+  return { ...base, inputSchema: z.toJSONSchema(z.union([
+    WORK_TRANSITION_SCHEMA.options[0], ...(control.allowReplan === false ? [] : [WORK_TRANSITION_SCHEMA.options[1]]), ...conflicts,
+  ]), { target: "draft-7" }) };
 }
 export function parseWorkTransition(value: unknown): WorkTransitionRequest {
   const parsed = WORK_TRANSITION_SCHEMA.safeParse(value);
@@ -86,14 +99,14 @@ export function pendingUploadPeers(plan: ExecutionPlan, step: PlanStep, sourceId
 }
 
 export function replaceCurrentWork(input: { plan: ExecutionPlan; step: PlanStep; skills: readonly string[];
-  capabilities: readonly string[]; inputResults: readonly RuntimeResultRef[]; upload?: { from: string; to: string } }): PlanProposal {
+  capabilities: readonly string[]; inputResults: readonly RuntimeResultRef[]; upload?: { from: string; to: string }; scopeSourceIds?: readonly string[] }): PlanProposal {
   const { plan, step, skills, capabilities, upload } = input;
   // Only unfinished dependants need new identities; completed facts are retained by reference.
   const replaced = new Map<string, string>([[step.id, `work-${randomUUID()}`]]);
-  if (upload) {
-    const peers = pendingUploadPeers(plan, step, upload.from);
-    if (!peers) throw new AppError("CONFLICT", "A consumer already started with the disputed source", 409);
-    for (const peer of peers) replaced.set(peer.id, `work-${randomUUID()}`);
+  for (const sourceId of [...new Set([...(upload ? [upload.from] : []), ...(input.scopeSourceIds ?? [])])]) {
+    const peers = pendingUploadPeers(plan, step, sourceId);
+    if (!peers) throw new AppError("CONFLICT", "A consumer already started with the disputed input decision", 409);
+    for (const peer of peers) if (!replaced.has(peer.id)) replaced.set(peer.id, `work-${randomUUID()}`);
   }
   let changed = true;
   while (changed) {

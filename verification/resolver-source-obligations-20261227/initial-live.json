@@ -1,0 +1,69 @@
+{
+  "modelKey": "model-74da0574",
+  "results": [
+    {
+      "id": "convert",
+      "baseline": false,
+      "passed": false,
+      "modelCalls": 2,
+      "resolverAttempts": 2,
+      "selectedSourceCount": 0,
+      "scopes": [],
+      "durationMs": 8706,
+      "diagnostics": [
+        {
+          "type": "conversation.turn.resolution_rejected",
+          "feedback": "Assign each file edit to its original(s) using editTargets. Leave supplemental inputs unassigned.",
+          "diagnostics": [
+            {
+              "code": "HISTORY_SELECTION",
+              "stage": "parse",
+              "path": "inputs",
+              "pointer": "/inputs",
+              "expected": "Assign each file edit to its original(s) using editTargets. Leave supplemental inputs unassigned.",
+              "actualType": "array",
+              "allowedPaths": [
+                "inputs"
+              ]
+            }
+          ]
+        },
+        {
+          "type": "conversation.turn.resolution_rejected",
+          "feedback": "Assign each file edit to its original(s) using editTargets. Leave supplemental inputs unassigned.",
+          "diagnostics": [
+            {
+              "code": "HISTORY_SELECTION",
+              "stage": "parse",
+              "path": "inputs",
+              "pointer": "/inputs",
+              "expected": "Assign each file edit to its original(s) using editTargets. Leave supplemental inputs unassigned.",
+              "actualType": "array",
+              "allowedPaths": [
+                "inputs"
+              ]
+            }
+          ]
+        },
+        {
+          "type": "run.failed",
+          "code": "PLANNING_ERROR",
+          "message": "Historical source binding remains unresolved; invalid internal selectors or incomplete catalogs are not a user prerequisite"
+        }
+      ]
+    },
+    {
+      "id": "mixed",
+      "baseline": false,
+      "passed": true,
+      "modelCalls": 1,
+      "resolverAttempts": 1,
+      "selectedSourceCount": 2,
+      "scopes": [
+        "all_text",
+        "all_text"
+      ],
+      "durationMs": 5119
+    }
+  ]
+}

@@ -169,7 +169,10 @@ export async function decideRunInput(input: {
   let selection: RunInputDecision["selection"];
   if (inputs && inputs !== "keep") {
     const edits = intent.deliverables.filter(file => file.action === "modify" || file.action === "transform").map(file => file.targetId);
-    const bound = bindHistory(input.workset, "new_goal", undefined, inputs, uploads, directories.map(d => d.id), [input.message.text], () => edits);
+    const bound = bindHistory(input.workset, "new_goal", undefined, inputs, uploads, directories.map(d => d.id), [input.message.text], () => ({
+      targets: edits, fileTargets: intent.deliverables.filter(file => file.surface === "workspace_artifact")
+        .flatMap((file, fileIndex) => edits.includes(file.targetId) ? [{ targetId: file.targetId, fileIndex }] : []),
+    }));
     if (bound.diagnostics.length || edits.length && !bound.originalAvailable)
       throw new AppError("PLANNING_ERROR", bound.diagnostics[0]?.expected ?? "Select a verifiable original.", 422,
         { planDiagnostics: bound.diagnostics });

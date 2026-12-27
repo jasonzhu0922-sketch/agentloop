@@ -342,7 +342,7 @@ test('durable terminal output is authoritative and a failed report is never rend
   const turn = createTurn(run()); updateTurn(turn, run(), [event(1, 'assistant.streaming', { content: '草稿', reasoning: '临时思考' })]);
   updateTurn(turn, run('failed', '已持久化的失败总结'), [event(2, 'run.failed', { code: 'RUN_LIMIT_EXCEEDED', output: '已持久化的失败总结' })]);
   assert.equal(turn.text, ''); assert.equal(turn.reasoning, ''); assert.equal(turn.partialText, '已持久化的失败总结');
-  const html = renderAssistant(turn); assert.match(html, /未完成/); assert.match(html, /已持久化的失败总结/); assert.doesNotMatch(html, /class="thinking"|failure-title|执行总结|尚非成功交付/);
+  const html = renderAssistant(turn); assert.match(html, /处理记录/); assert.match(html, /已持久化的失败总结/); assert.doesNotMatch(html, /class="thinking"|failure-title|执行总结|尚非成功交付/);
   const empty = createTurn(run()); empty.text = 'interim'; updateTurn(empty, run('completed'));
   assert.equal(empty.text, ''); assert.match(renderAssistant(empty), /未返回文本内容/);
 });
@@ -355,7 +355,7 @@ test('failed report renders once without generic notices on event replay or snap
       updateTurn(turn, run('failed', report), replay ? [event(1, 'run.failed', { code, output: report })] : []);
       const html = renderAssistant(turn);
       assert.match(html, /assistant-state failed/);
-      assert.match(html, /未完成 · 耗时/);
+      assert.match(html, /处理记录 · 耗时/);
       assert.equal(html.split(report).length - 1, 1);
       assert.doesNotMatch(html, /failure-title|执行总结|尚非成功交付|未发布正式交付|阶段性说明|已完成 · 耗时/);
     }
@@ -368,7 +368,7 @@ test('failed Run without a report retains a concise failure message and never ex
     turn.text = 'UNVERIFIED_DRAFT';
     updateTurn(turn, run('failed', output));
     const html = renderAssistant(turn);
-    assert.match(html, /class="failure-title">本次处理未完成。/);
+    assert.match(html, /class="failure-title">暂时还无法给出可靠结果。/);
     assert.doesNotMatch(html, /UNVERIFIED_DRAFT|class="partial-result"|执行总结/);
   }
 });
@@ -660,4 +660,21 @@ test('current steps render as ordinary process prose before tools without step c
   assert.match(renderAssistant(turn, { plan: false }), /data-process-plan/);
   turn.events = events.slice(2);
   assert.match(renderAssistant(turn), /生成 &lt;HTML&gt; 周报并保存/);
+});
+
+
+test('failed report is presented calmly without a success claim or repeated terminal telemetry', () => {
+  const report = '已整理 12 条记录，其中 3 条缺少日期，无法可靠计算月度趋势。';
+  const turn = createTurn(run());
+  const failure = event(204, 'run.failed', { code: 'STEP_NOT_COMPLETED', output: report });
+  updateTurn(turn, run('failed', report), [failure]);
+  const html = renderAssistant(turn);
+  assert.match(html, /处理记录/);
+  assert.equal(html.split(report).length - 1, 1);
+  assert.doesNotMatch(html, /未完成|live-event-indicator|live-card failed|已完成/);
+  assert.equal(turn.status, 'failed');
+  assert.equal(turn.events[0].type, 'run.failed');
+  const restored = createTurn(run('failed', report));
+  updateTurn(restored, restored.run, [failure]);
+  assert.equal(renderAssistant(restored), html);
 });

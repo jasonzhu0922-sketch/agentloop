@@ -164,7 +164,7 @@ test("selection keeps submitted inputs, prior references, corrections and exclus
     byteSize: 20, chunkCount: 1, truncated: false, extension: ".txt" })), ["one", "two"]);
   const quote = "last week's findings";
   const bind = (inputs: unknown, available = catalog) =>
-    bindHistory(undefined, "new_goal", undefined, inputs, available, [], ["Compare these with " + quote], () => []);
+    bindHistory(undefined, "new_goal", undefined, inputs, available, [], ["Compare these with " + quote], () => ({ targets: [], fileTargets: [] }));
   assert.deepEqual(bind([{id:"one"}, {id:"two"}]).inputs.flatMap(i => i.kind === "upload" ? [i.id] : []), ["one","two"]);
   assert.deepEqual(bind([]).inputs.flatMap(i => i.kind === "upload" ? [i.id] : []), []);
   assert.ok(bind([{id:"earlier"}]).diagnostics.length);

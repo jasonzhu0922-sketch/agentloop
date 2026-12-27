@@ -1,0 +1,15 @@
+{
+  "modelKey": "model-74da0574",
+  "results": [
+    {
+      "id": "convert_pair",
+      "baseline": false,
+      "passed": true,
+      "modelCalls": 2,
+      "resolverAttempts": 2,
+      "selectedSourceCount": 2,
+      "scopes": [],
+      "durationMs": 8114
+    }
+  ]
+}

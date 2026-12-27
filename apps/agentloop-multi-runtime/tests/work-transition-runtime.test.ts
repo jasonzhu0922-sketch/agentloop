@@ -13,6 +13,12 @@ test("deployed Host invokes on-demand v2 graph planning under live authorization
   const binding = { agentId: "goal-agent", releaseId: "r1", runtimeId: "goal-host", storageDomainId: "goal-domain", protocolVersion: 2 as const };
   let authorizationChecks = 0, planningCalls = 0, requested = false;
   const adapter: ModelAdapter = { limits: model.limits, complete: async input => {
+    // This fixture deliberately leaves work for execution. A direct first
+    // answer would correctly finish a greeting before any graph transition.
+    if (input.tools.some(tool => tool.name === "submit_first_decision")) return { content: "", finishReason: "tool_calls", toolCalls: [{
+      id: "first-work", name: "submit_first_decision", arguments: { mode: "execute",
+        taskIntent: { fileRequests: [], operation: "analysis" }, skillIds: [], capabilityIds: [] },
+    }] };
     if (input.tools.some(tool => tool.name === "submit_outcome_plan")) { planningCalls++; return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "graph", name: "submit_outcome_plan", arguments: {
       schema: "agentloop.planDraft/v2", shape: "single_leaf", leaves: [{ key: "greeting", objective: "Reply with a greeting.", role: "deliver", targetIds: ["answer"], execution: { kind: "conversation" } }],
     } }] }; }
