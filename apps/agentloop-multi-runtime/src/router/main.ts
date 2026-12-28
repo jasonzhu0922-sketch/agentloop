@@ -1,3 +1,5 @@
+import { SkillAssetService } from "../platform/skills/skill-assets.ts";
+import { ProcessSkillDeployment, type SkillHostTemplate } from "../platform/skills/process-skill-deployment.ts";
 import { AgentCapabilityService } from "./admin/service/agent-capability-service.ts";
 import { IntegrationProbeService } from "./settings/integration-probe-service.ts";
 import { IntegrationSettingsService } from "./settings/integration-settings-service.ts";
@@ -52,6 +54,11 @@ await registry.registerBuiltinGeneral(config.runtimes.map(runtime => runtime.id)
 const deployments = await registry.list<AgentDeployment>("deployment");
 const store = new ControlPlaneStore(database, registry);
 await store.ready();
+const skillAssets = new SkillAssetService(database, registry, resolve(appRoot, process.env.SKILL_ASSET_ROOT ?? "./data/skill-assets"));
+const skillTemplates: SkillHostTemplate[] = JSON.parse(process.env.SKILL_DEPLOYMENT_TEMPLATES ?? "[]");
+if (!Array.isArray(skillTemplates)) throw new Error("Invalid SKILL_DEPLOYMENT_TEMPLATES");
+const skillDeployment = skillTemplates.length ? new ProcessSkillDeployment(skillAssets, store, deployments, appRoot, skillTemplates) : undefined;
+if (skillDeployment) { await skillDeployment.initialize(); skillAssets.deployment = skillDeployment; }
 const identityServiceUrl = process.env.IDENTITY_SERVICE_URL;
 if (identityServiceUrl === undefined || identityServiceUrl.trim().length === 0) {
   await database.close();
@@ -66,6 +73,7 @@ const modelCatalog = process.env.PLATFORM_MODEL_CATALOG_ENABLED === "1" ? new Mo
 if (modelCatalog && !await registry.get("model-catalog-head", "current")) await modelCatalog.seed(JSON.parse(await readFile(resolve(appRoot, process.env.LLM_PROVIDER_CONFIG_PATH ?? "./config/llm-providers.json"), "utf8")), process.env);
 const integrations = new IntegrationSettingsService(database, registry,
   await modelCatalogEncryptionKey(resolve(appRoot, process.env.PLATFORM_INTEGRATION_KEY_PATH ?? "./data/private/integrations.key"), !!await registry.get("platform-integrations", "current")));
+await integrations.migrateWebSearchConfiguration();
 await integrations.adminSnapshot(); // Validate the persisted key before accepting traffic.
 const runSettings = new RunSettingsService(database, registry, {
   assessmentMode: (process.env.AGENTLOOP_STEP_ASSESSMENT_MODE || "advisory") as "auto_approve" | "advisory",
@@ -105,13 +113,14 @@ const server = createRouterHttpServer(router, {
   platformAdmin: (principal, method, path, body, authorization) => platformAdminRequest(registry, principal, administrators, method, path, body,
     async (agentId, releaseId) => { for (const deployment of deployments.filter(d => d.agentId === agentId && d.releaseId === releaseId)) if (await store.deploymentReady(deployment.runtimeId)) return true; return false; },
     accountUsers ? { client: accountUsers, authorization } : undefined,
-    () => store.adminOperations(positiveInteger(process.env.RUNTIME_HEARTBEAT_TTL_MS, 15_000)), modelCatalog, runSettings, integrations, integrationProbes, new RunTrackingService(store, router), new AgentCapabilityService(registry, () => store.adminOperations(positiveInteger(process.env.RUNTIME_HEARTBEAT_TTL_MS, 15_000)), runtimeServices.agentCapabilities)),
+    () => store.adminOperations(positiveInteger(process.env.RUNTIME_HEARTBEAT_TTL_MS, 15_000)), modelCatalog, runSettings, integrations, integrationProbes, new RunTrackingService(store, router), new AgentCapabilityService(registry, () => store.adminOperations(positiveInteger(process.env.RUNTIME_HEARTBEAT_TTL_MS, 15_000)), runtimeServices.agentCapabilities), skillAssets),
   authorizeConversation: (tenant, user, conversation, agent, bind) => bind ? store.bindUploadSession(tenant, user, conversation, agent ?? "general-agent") : store.authorizeConversation(tenant, user, conversation, agent),
   ...runtimeServices.api,
   // Comma-separated explicit origins allow localhost and 127.0.0.1 during local development.
   ...(process.env.WEB_ORIGIN === undefined ? {} : { webOrigin: process.env.WEB_ORIGIN }),
 });
 server.listen(port, host, () => {
+  void skillDeployment?.restore().catch(() => process.stderr.write("Skill Runtime restore failed; inspect deployment operations.\n"));
   process.stdout.write(`AgentLoop multi-runtime Router listening on http://${host}:${port}; registered ${config.runtimes.length} Runtime Host(s)\n`);
 });
 const stopReconciliation = startAssignmentReconciler(router, {
@@ -123,7 +132,7 @@ function shutdown(): void {
   if (closing) return;
   closing = true;
   server.close(() => {
-    void stopReconciliation().then(() => database.close()).then(() => { process.exitCode = 0; });
+    void stopReconciliation().then(() => skillDeployment?.close()).then(() => database.close()).then(() => { process.exitCode = 0; });
   });
 }
 process.on("SIGINT", shutdown);

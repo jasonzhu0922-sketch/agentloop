@@ -9,30 +9,55 @@
   <script type="module" src="/app.js"></script>
 </head>
 <body>
-  <div class="app-shell">
+  <div id="chat-page" class="app-shell">
     <aside id="sidebar" class="sidebar" aria-label="会话导航">
       <div class="brand"><img class="logo logo-image" src="/assets/xuanwu-mascot-icon.png" alt="玄武"><div class="brand-text"><strong>玄武</strong><small>Desktop · 本机智能助手</small></div></div>
+      <div id="runtime-dock" class="runtime-dock" role="group" aria-label="切换 Runtime" hidden>
+        <button id="runtime-carousel" type="button" aria-roledescription="走马灯" aria-keyshortcuts="ArrowLeft ArrowRight" disabled>
+          <span id="runtime-track" aria-hidden="true"></span>
+        </button>
+        <button id="runtime-menu" type="button" aria-label="选择 Runtime" aria-haspopup="dialog" aria-controls="runtime-picker" hidden>
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="m7 7 3-3 3 3m-6 6 3 3 3-3"/></svg>
+        </button>
+        <select id="runtime-select" hidden disabled aria-hidden="true" aria-label="当前执行 Runtime"></select>
+      </div>
       <button id="new-conversation" class="new-chat" type="button">＋ 新对话</button>
       <nav id="conversations" class="sessions" aria-label="本机对话"></nav>
       <div class="sidebar-foot">
-        <section class="local-capability" aria-label="本机能力"><div class="local-capability-head"><strong>本机能力</strong><span class="local-agent-state"><i class="online"></i><span>本机运行</span></span><button id="model-settings-open" type="button" aria-haspopup="dialog">设置</button></div><p class="local-agent-hint">当前账号专属 Runtime · 会话按 Runtime 隔离</p></section>
-        <div class="identity-actions">
-          <span id="account-identity" class="identity">正在确认云端账号…</span><div class="foot-actions"><button id="theme-toggle" class="icon-btn theme-toggle" type="button" title="当前主题：蓝白；点击切换到清新绿" aria-label="当前主题：蓝白；点击切换到清新绿">◐</button><button id="logout" class="icon-btn" type="button" title="退出登录" aria-label="退出登录">⇥</button></div>
+        <div id="account-actions" class="identity-actions">
+          <span id="account-identity" class="identity">正在确认云端账号…</span>
+          <div class="foot-actions">
+            <button id="model-settings-open" class="icon-btn" type="button" title="设置" aria-label="设置" disabled>
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M9.5 4.5 10 2h4l.5 2.5 2.1 1.2L19 5l2 3.5-1.9 1.8v3.4l1.9 1.8-2 3.5-2.4-.7-2.1 1.2L14 22h-4l-.5-2.5-2.1-1.2L5 19l-2-3.5 1.9-1.8v-3.4L3 8.5 5 5l2.4.7z"/>
+                <circle cx="12" cy="12" r="3.3"/>
+              </svg>
+            </button>
+            <button id="theme-toggle" class="icon-btn theme-toggle" type="button" title="当前主题：蓝白；点击切换到清新绿" aria-label="当前主题：蓝白；点击切换到清新绿">◐</button>
+            <button id="logout" class="icon-btn" type="button" title="退出登录" aria-label="退出登录">⇥</button>
+          </div>
         </div>
       </div>
     </aside>
+    <dialog id="runtime-picker" aria-labelledby="runtime-picker-title">
+      <header><strong id="runtime-picker-title">选择 Runtime</strong><button id="runtime-close" type="button" class="icon-btn" aria-label="关闭选择">×</button></header>
+      <div id="runtime-options"></div>
+    </dialog>
     <main class="main">
-      <header class="topbar"><div class="topbar-left"><button id="navigation-toggle" class="icon-btn mobile-navigation" type="button" aria-label="展开会话导航" aria-expanded="false" aria-controls="sidebar">☰</button><div class="crumb">会话 / <b id="conversation-title">新对话</b></div></div><div class="topbar-right"><span id="active-runtime-badge" class="status-pill"><i class="status-dot"></i><span id="runtime-badge-name">本机 Runtime</span></span><button id="model-settings-mobile" class="artifact-head-button mobile-settings" type="button" aria-haspopup="dialog">模型设置</button></div></header>
+      <header class="topbar"><div class="topbar-left"><button id="navigation-toggle" class="icon-btn mobile-navigation" type="button" aria-label="展开会话导航" aria-expanded="false" aria-controls="sidebar">☰</button><div class="crumb">会话 / <b id="conversation-title">新对话</b></div></div><div class="topbar-right"><span id="active-runtime-badge" class="status-pill"><i class="status-dot"></i><span id="runtime-badge-name">本机 Runtime</span></span><button id="model-settings-mobile" class="artifact-head-button mobile-settings" type="button" disabled>设置</button></div></header>
       <div id="workspace" class="workspace">
         <section class="conversation" aria-label="本机对话工作区">
           <div id="conversation-scroll" class="conversation-scroll">
             <div id="empty-state" class="empty-state"><img class="empty-logo empty-logo-image" src="/assets/xuanwu-mascot-icon.png" alt="玄武"><h2>我能帮你做什么？</h2><p class="empty-sub">在这台设备上规划、执行任务，保留可核验的结果。</p><p class="empty-hint">选择本机模型后，在下方输入任务。你可以在同一对话里继续提出要求。</p><div class="suggestions"><button type="button" class="suggestion">帮我写一份清晰的项目周报</button><button type="button" class="suggestion">把这段内容整理成要点</button><button type="button" class="suggestion">检查并修复这段代码的问题</button></div></div>
             <div id="transcript" class="messages" aria-label="对话记录"></div>
           </div>
-        <form id="composer" class="composer">
-            <div class="composer-context"><div class="composer-context-info"><p id="status" class="composer-status" role="status" aria-live="polite">正在连接本地服务…</p>
-            <div id="run-connectors" class="desktop-run-connectors" aria-label="本轮授权 Connector"></div>
-            </div><div id="runtime-dock" class="runtime-dock" aria-label="Runtime 会话入口"><div class="runtime-dock-copy"><strong>选择一个机器人开始</strong><small id="runtime-lock-hint">单击机器人开始新会话</small></div><div id="runtime-robots" class="runtime-robots"></div><label class="sr-only" for="runtime-select">当前执行 Runtime</label><select id="runtime-select" hidden disabled aria-hidden="true"></select></div></div><div id="steer-queue" class="steer-queue" aria-label="待处理消息" hidden></div><div class="composer-box"><div id="attachments" class="source-row" aria-label="本次附件" hidden></div><label class="sr-only" for="message">消息</label><textarea class="composer-input" id="message" rows="2" placeholder="" required></textarea>
+          <form id="composer" class="composer">
+            <div class="composer-context">
+              <p id="status" class="composer-status" role="status" aria-live="polite">正在连接本地服务…</p>
+              <div id="run-connectors" class="desktop-run-connectors" aria-label="本轮授权 Connector"></div>
+            </div>
+            <div id="steer-queue" class="steer-queue" aria-label="待处理消息" hidden></div>
+            <div class="composer-box"><div id="attachments" class="source-row" aria-label="本次附件" hidden></div><label class="sr-only" for="message">消息</label><textarea class="composer-input" id="message" rows="2" placeholder="" required></textarea>
               <div class="composer-tools"><div class="composer-bar"><input id="file" type="file" hidden disabled><button id="upload-file" class="dir-picker-btn" type="button" disabled title="添加本机附件（单个 ≤ 4 MiB）">▤ 上传文件</button><label class="chip">模型<select id="model" aria-label="执行模型" required><option value="">请选择模型</option></select></label><span class="composer-hint">⌘/Ctrl + Enter 发送</span><span class="composer-spacer"></span><button id="cancel" class="composer-action is-stop" type="button" aria-label="取消执行" title="取消执行" hidden disabled>■</button><button id="send" class="composer-action" type="submit" aria-label="发送" title="发送任务">↑</button></div></div>
             </div>
           </form>
@@ -44,11 +69,25 @@
       </div>
     </main>
   </div>
-  <dialog id="model-settings" class="desktop-settings agent-settings-card" aria-labelledby="model-settings-title">
-    <div class="desktop-settings-header agent-settings-header"><div><strong id="model-settings-title">本机能力设置</strong><p>配置按当前账号隔离保存在本机。API Key 使用该账号独立密钥加密存储。</p></div><button id="model-settings-close" class="icon-btn" type="button" aria-label="关闭本机能力设置">×</button></div>
-    <div class="desktop-settings-layout agent-settings-layout"><nav class="desktop-settings-nav agent-settings-nav" aria-label="设置分类">
-      <button type="button" data-settings-tab="general" class="active">常规</button><button type="button" data-settings-tab="models">模型配置</button><button type="button" data-settings-tab="web-search">联网搜索</button><button type="button" data-settings-tab="skills">Skill 管理</button><button type="button" data-settings-tab="connectors">Connector 配置</button><button type="button" data-settings-tab="mcp">MCP 配置</button><button type="button" data-settings-tab="runtimes">Runtime 管理</button>
-    </nav><section id="settings-models" class="desktop-settings-content agent-settings-content" data-settings-page="models">
+  <main id="model-settings" class="desktop-settings" aria-labelledby="model-settings-title" hidden>
+    <aside class="settings-sidebar">
+      <button id="model-settings-close" class="settings-back" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg>返回对话
+      </button>
+      <h1 id="model-settings-title">设置</h1>
+      <nav class="desktop-settings-nav" aria-label="设置分类">
+          <button type="button" data-settings-tab="general" class="active"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6m4 0h8M3 18h10m4 0h4M3 12h2m4 0h12M9 4h4v4H9zM5 10h4v4H5zm8 6h4v4h-4z"/></svg>常规</button>
+          <button type="button" data-settings-tab="models"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM9 9h6v6H9zM9 3v2m6-2v2M9 19v2m6-2v2M2 9h2m-2 6h2m16-6h2m-2 6h2"/></svg>模型配置</button>
+          <button type="button" data-settings-tab="web-search"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM3 12h18M12 3c5 5 5 13 0 18-5-5-5-13 0-18Z"/></svg>联网搜索</button>
+          <button type="button" data-settings-tab="skills"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c0 6 4 10 10 10-6 0-10 4-10 10 0-6-4-10-10-10 6 0 10-4 10-10Z"/></svg>Skill 管理</button>
+          <button type="button" data-settings-tab="connectors"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 15l6-6m-5-2 2-2a5 5 0 1 1 7 7l-2 2m-3 3-2 2a5 5 0 1 1-7-7l2-2"/></svg>Connector 配置</button>
+          <button type="button" data-settings-tab="mcp"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v4m-7 4v-4h14v4M9 3h6v5H9zM2 16h6v5H2zm14 0h6v5h-6z"/></svg>MCP 配置</button>
+          <button type="button" data-settings-tab="runtimes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm7 13v3m-5 0h10M7 8l2 2-2 2m5 0h4"/></svg>Runtime 管理</button>
+      </nav>
+      <p class="settings-privacy">配置按账号保存在本机，API Key 使用当前账号的独立密钥加密存储。</p>
+    </aside>
+    <footer id="settings-account" class="sidebar-foot"><p id="settings-logout-error" role="alert"></p></footer>
+    <section id="settings-models" class="desktop-settings-content agent-settings-content" data-settings-page="models" hidden>
       <div class="settings-page-heading"><div><h2>模型配置</h2><p>配置模型服务、添加模型并调整调用参数。新任务使用保存后的配置。</p></div><span class="settings-local-badge">仅本机保存</span></div>
       <details class="model-connection"><summary>凭据与连接说明</summary><p class="desktop-security-note">API Key 单独填写并加密保存，不写入配置 JSON。当前使用本机文件密钥，不是 OS Keychain；无法防护同用户恶意程序或拿到完整数据目录的攻击者。远程推理会向你指定的模型服务发送内容。支持 HTTP/HTTPS；HTTP 不加密传输 API Key 和推理内容，请优先使用 HTTPS，HTTP 仅用于可信网络。</p></details>
       <div class="settings-section-title"><strong>模型服务</strong><button id="provider-add" type="button">＋ 添加服务</button></div>
@@ -77,7 +116,7 @@
       <div class="settings-page-heading"><div><h2 id="capability-title"></h2><p id="capability-description"></p></div><span id="capability-scope" class="settings-local-badge">仅本机保存</span></div>
       <p id="capability-status" class="capability-status" role="status" aria-live="polite"></p>
       <div id="capability-body"></div>
-    </section></div><footer class="agent-settings-footer"><button id="model-settings-done" type="button">完成</button></footer>
-  </dialog>
+    </section>
+  </main>
 </body>
 </html>

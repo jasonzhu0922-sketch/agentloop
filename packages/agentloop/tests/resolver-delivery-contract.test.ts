@@ -81,7 +81,7 @@ for (const [problem, proposal, code, pointer] of [
   assert.equal(intent, undefined);
   assert.equal(diagnostics[0].code, code);
   assert.equal(diagnostics[0].pointer, "/taskIntent/fileRequests" + pointer);
-  const candidate = { taskIntent: proposal, effectiveGoal: goal, userConstraints: [{ op: "add", id: "u1" }], timeRequirements: [{ kind: "interval", expression: "上个月", window: { kind: "calendar", unit: "month", count: 1, offset: -1, end: "period_end" } }] };
+  const candidate = { taskIntent: proposal, effectiveGoal: goal, userConstraints: [{ op: "add", id: "u1" }], timeRequirements: [{ kind: "interval", expression: "上个月", window: { kind: "calendar", unit: "month", relation: "past" } }] };
   const draft = { revision: 1, basis: "input", candidate, diagnostics };
   assert.throws(() => applyResolverFieldEdits(draft, { replacement: { ...candidate, taskIntent: file } }));
   assert.throws(() => applyResolverFieldEdits(draft, { edits: [{ pointer: "/effectiveGoal", value: "其他" }] }));

@@ -6,7 +6,7 @@ import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { AppDatabase, RunService, SkillService } from '@zhujun/agentloop';
+import { AppDatabase, RunService, SkillService, inspectSkillPackage, copySkillPackage } from '@zhujun/agentloop';
 import { RESOLVER_ONLY_TEST_POLICY } from "../../../packages/agentloop/tests/fixtures/resolver-only-policy.ts";
 import { packageReportAgent, reportAgentSourceRoot } from '../scripts/package-report-agent.ts';
 import { verifyExternalModule } from '../src/platform/module-package.ts';
@@ -108,6 +108,14 @@ test('real Report domain package uses platform Runtime, current grants and paire
   // The module receives deployment/configuration only; authorization stays in the Host.
   const domain = await module.default.prepare({ deployment, release, workspaceRoot: join(root, 'workspace'),
     moduleConfig: { python, kernelSkillNames: ['docx'] } });
+  const managedCopy = await copySkillPackage(await inspectSkillPackage(join(root, 'package/skills/company-accounts-export')), join(root, 'managed-company-accounts'));
+  const managed = await module.default.prepare({ deployment, release: { ...release, schema: 'agentloop.agentRelease/v2', skillBindings: [{versionId: managedCopy.packageHash}] }, workspaceRoot: join(root, 'workspace'), moduleConfig: {python},
+    preparedSkills: [{ versionId: managedCopy.packageHash, skillId: 'synthetic-company-accounts', name: managedCopy.name, packageHash: managedCopy.packageHash, packageRoot: managedCopy.root, declaration: managedCopy.declaration, origin: 'agent' }] });
+  assert.equal(managed.skillOptions, undefined, 'managed modules never rediscover authoring directories');
+  assert.deepEqual(managed.skillSelection, [{name: 'company-accounts-export', origin: 'agent', invocationMode: 'named-actions'}]);
+  const inputSha256 = 'a'.repeat(64);
+  const preparedInput = managed.runOptions.skillActionContinuation.requiredInput({skillName:'company-accounts-export',actionId:'prepare-inputs',parameters:{request:{period:'2026-12',region:'synthetic'}},stdout:JSON.stringify({schema:'report-agent.sourceInputs/v1',status:'calls_required',remainingCallCount:0,sourceErrors:[],inputSha256,calls:[{tool:'baowu_list_company_accounts',arguments:{period:'2026-12',region:'synthetic'}}]})});
+  assert.deepEqual(preparedInput,{parameter:'input-file',packageRoot:managedCopy.root,inputSha256});
   runtime = await createAgentRuntime({ runtimeId: deployment.runtimeId, state: db as any, catalogue: db, namespace: 'report-test', workspaceRoot: join(root, 'workspace'), archiveRoot: join(root, 'archive'),
     skillOptions: { skillDirectories: bundledSkillDirectories(), packageStoreRoot: join(root, 'store') }, runOptions: { modelFactory: () => { throw Error('no_model_expected'); }, modelKeys: ['fixture'] }, maxConcurrentRuns: 1, attachmentToken: 'synthetic',
     module: module.default, deployment, release, moduleConfig: { python, kernelSkillNames: ['docx'] }, moduleAccess: async () => ({ skillNames }), authorize: async () => {} });

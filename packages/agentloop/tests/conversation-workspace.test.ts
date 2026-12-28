@@ -827,6 +827,11 @@ for (const fixture of [
               return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "fix-input", name: request.tools[0].name,
                 arguments: { edits: [{ pointer: "/inputs", value: [{ id: upload.id }] }] } }] };
             }
+            if (fixture.root?.evidenceStrategy) {
+              assert.deepEqual(diagnostics.map((d: any) => d.pointer), ["/evidenceStrategy"]);
+              return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "fix-evidence", name: "submit_conversation_turn_correction",
+                arguments: { edits: [{ pointer: "/evidenceStrategy", value: "none" }] } }] };
+            }
             if (fixture.deliverable || fixture.duplicate) {
               const valid: Record<string, unknown> = { targetId: "corrected", purpose: "制作游戏众筹推荐演示文稿", requestQuote: userRequestQuote(request),
                 action: "create", kind: "presentation", format: "pptx", expectedArtifactCount: 1 };
@@ -2041,7 +2046,14 @@ class InvalidEvidenceStrategyResolverModel implements ModelAdapter {
       return { content: "unused", finishReason: "stop", toolCalls: [] };
     }
     this.resolverAttempts += 1;
-    if (this.resolverAttempts > 1) this.repairPrompts.push(request.systemPrompt);
+    if (this.resolverAttempts > 1) {
+      const draft = request.runtimeContext?.promptSections?.sections.find(section => section.key === "resolver.correction");
+      assert.ok(draft);
+      assert.equal(request.tools[0].name, "submit_conversation_turn_correction");
+      this.repairPrompts.push(draft.content);
+      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "fix-strategy", name: request.tools[0].name,
+        arguments: { edits: [{ pointer: "/evidenceStrategy", value: "none" }] } }] };
+    }
     return {
       content: "",
       finishReason: "tool_calls",
@@ -2054,7 +2066,7 @@ class InvalidEvidenceStrategyResolverModel implements ModelAdapter {
           inputs: [],
           effectiveGoal: "生成一个 PDF 文件。",
           taskIntent: { fileRequests: [{ targetId: "requested-pdf", purpose: "生成用户请求的 PDF 文件。", requestQuote: userRequestQuote(request), kind: "document", format: "pdf" }] },
-          evidenceStrategy: this.resolverAttempts === 1 ? "unsupported" : "none",
+          evidenceStrategy: "unsupported",
           userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         }),
       }],

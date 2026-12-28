@@ -327,9 +327,35 @@ function fixedCivilPeriod(quote: string, zone: string) {
     else next.setUTCMonth(next.getUTCMonth() + months);
     const alignment = day !== undefined ? "calendar_day" : months === 1 ? "calendar_month"
       : months === 3 ? "calendar_quarter" : months === 12 ? "calendar_year" : undefined;
-    return { start, end: startOfLocalDay(next.toISOString().slice(0, 10), zone), alignment };
+    const period = unit === "quarter" ? year + "-Q" + index : unit === "half" ? year + "-H" + index
+      : day !== undefined ? first : position === undefined ? year : first.slice(0, 7);
+    return { start, end: startOfLocalDay(next.toISOString().slice(0, 10), zone), alignment, period };
   }
   return undefined;
+}
+
+/** Candidate values come from explicit civil literals in user authority, not
+ * from a model calculation against the Run clock. Prefer complete literals to
+ * overlapping year/month fragments. This recognizes syntax, not task meaning. */
+export function resolverFixedPeriodChoices(userTexts: readonly string[]): readonly string[] {
+  const periods = new Set<string>();
+  for (const text of userTexts) {
+    const matches = civilPeriodRules.flatMap(({ pattern }) => [...text.matchAll(new RegExp(pattern.source.slice(1, -1), "gu"))]
+      .filter(match => !/[0-9０-９]/u.test(text[match.index! - 1] ?? "")
+        && !/[0-9０-９]/u.test(text[match.index! + match[0].length] ?? ""))
+      .map(match => ({ text: match[0], start: match.index!, end: match.index! + match[0].length })))
+      .sort((a, b) => b.text.length - a.text.length || a.start - b.start);
+    const accepted: { start: number; end: number }[] = [];
+    for (const match of matches) {
+      if (accepted.some(prior => prior.start < match.end && match.start < prior.end)) continue;
+      accepted.push(match);
+      try {
+        const period = fixedCivilPeriod(match.text, "UTC")?.period;
+        if (period) periods.add(period);
+      } catch { /* Invalid civil literals are not selectable fixed periods. */ }
+    }
+  }
+  return [...periods];
 }
 
 const relativeOffsetFields = ["startPeriodOffset", "endPeriodOffset", "startMonthOffset", "endMonthOffset", "startDayOffset", "endDayOffset", "startSecondOffset", "endSecondOffset", "endAtReferenceInstant"] as const;
@@ -365,23 +391,42 @@ function validateOffsetPair(spec: Record<string, unknown>, startKey: string, end
   if (diagnostics.length) throw new TemporalScopeFieldError("Supply the diagnosed calendar or elapsed offsets together.", diagnostics);
 }
 
-type TemporalWindow = { kind: "rolling" | "calendar"; unit: keyof typeof temporalWindowUnitLimits; count: number; end: "instant" | "day_start" | "day_end" | "period_end"; offset?: number };
+// Runtime-only operands. Model choices are compiled once; offsets are never
+// another model decision or a second persisted time contract.
+type TemporalWindow = { kind: "rolling" | "calendar"; unit: keyof typeof temporalWindowUnitLimits; count: number; end: "instant" | "day_start" | "day_end" | "period_end"; offset?: number; direction?: "past" | "future" };
 
 export function readTemporalWindow(value: unknown): TemporalWindow {
-  const invalid = () => new TemporalScopeFieldError("Select one complete rolling window or calendar-period window.", [
-    planDiagnostic("temporalScope.window", value, "rolling: kind, unit, count, end=instant|day_start|day_end (day_end uses day or larger units); calendar: kind, unit, count, offset, end=period_end|instant (instant requires offset=0)")]);
+  const invalid = () => new TemporalScopeFieldError("Select one complete semantic time window.", [
+    planDiagnostic("temporalScope.window", value, "calendar: unit and past/future relation, optional user count/includeCurrent; current relation requires through=now|period_end. duration: unit and past/future direction, optional user count/anchor. Runtime computes offsets; offset/end and rolling inputs are retired.")]);
   if (!value || typeof value !== "object" || Array.isArray(value)) throw invalid();
   const w = value as Record<string, unknown>;
-  if (Object.keys(w).some(key => !["kind", "unit", "count", "end", "offset"].includes(key))
-    || typeof w.unit !== "string" || typeof w.end !== "string" || !Object.hasOwn(temporalWindowUnitLimits, w.unit) || !Number.isSafeInteger(w.count) || Number(w.count) < 1 || Number(w.count) > (temporalWindowUnitLimits as Record<string, number>)[String(w.unit)]!) throw invalid();
-  if (w.kind === "rolling") {
-    if (w.offset !== undefined || !["instant", "day_start", "day_end"].includes(String(w.end))
-      || w.end === "day_end" && ["second", "minute", "hour"].includes(String(w.unit))) throw invalid();
-  } else if (w.kind === "calendar") {
-    if (!["day", "month", "quarter", "year"].includes(String(w.unit)) || !Number.isSafeInteger(w.offset) || Math.abs(Number(w.offset)) > 1000
-      || !["period_end", "instant"].includes(String(w.end)) || w.end === "instant" && w.offset !== 0) throw invalid();
-  } else throw invalid();
-  return w as TemporalWindow;
+  const count = w.count === undefined ? 1 : w.count;
+  if (typeof w.unit !== "string" || !Object.hasOwn(temporalWindowUnitLimits, w.unit)
+    || !Number.isSafeInteger(count) || Number(count) < 1 || Number(count) > (temporalWindowUnitLimits as Record<string, number>)[w.unit]!) throw invalid();
+  const unit = w.unit as TemporalWindow["unit"];
+  if (w.kind === "calendar") {
+    if (!["day", "month", "quarter", "year"].includes(unit)) throw invalid();
+    if (w.relation === "current") {
+      if (Object.keys(w).some(key => !["kind", "unit", "relation", "through"].includes(key))
+        || !["now", "period_end"].includes(String(w.through))) throw invalid();
+      return { kind: "calendar", unit, count: 1, offset: 0, end: w.through === "now" ? "instant" : "period_end" };
+    }
+    if (Object.keys(w).some(key => !["kind", "unit", "relation", "count", "includeCurrent"].includes(key))
+      || w.relation !== "past" && w.relation !== "future"
+      || w.includeCurrent !== undefined && typeof w.includeCurrent !== "boolean") throw invalid();
+    const offset = w.relation === "future" ? Number(count) - (w.includeCurrent === true ? 1 : 0)
+      : w.includeCurrent === true ? 0 : -1;
+    return { kind: "calendar", unit, count: Number(count), offset, end: "period_end" };
+  }
+  if (w.kind === "duration") {
+    if (Object.keys(w).some(key => !["kind", "unit", "direction", "count", "anchor"].includes(key))
+      || w.direction !== "past" && w.direction !== "future"
+      || w.anchor !== undefined && !["now", "today_start", "today_end"].includes(String(w.anchor))
+      || w.anchor === "today_end" && ["second", "minute", "hour"].includes(unit)) throw invalid();
+    return { kind: "rolling", unit, count: Number(count), direction: w.direction,
+      end: w.anchor === "today_start" ? "day_start" : w.anchor === "today_end" ? "day_end" : "instant" };
+  }
+  throw invalid();
 }
 
 /** Calendar arithmetic over a model-selected window; no language classification. */
@@ -562,7 +607,10 @@ function compileTemporalScope(submittedSpecification: Record<string, unknown>, c
           const next = new Date(Date.parse(date + "T00:00:00Z") + 86_400_000).toISOString().slice(0, 10);
           end = startOfLocalDay(selectedWindow.end === "day_end" ? next : date, timeZone);
         }
-        start = rollingWindowStart(end, selectedWindow, timeZone);
+        if (selectedWindow.direction === "future") {
+          start = end;
+          end = rollingWindowStart(start, { ...selectedWindow, count: -selectedWindow.count }, timeZone);
+        } else start = rollingWindowStart(end, selectedWindow, timeZone);
       } else if (["calendar_year", "calendar_quarter", "rolling_year"].includes(String(spec.alignment))) {
         if (["startDayOffset", "endDayOffset", "startMonthOffset", "endMonthOffset", "startSecondOffset", "endSecondOffset"].some(key => spec[key] !== undefined)) throw controlsError("Calendar units use period offsets only", ["startDayOffset", "endDayOffset", "startMonthOffset", "endMonthOffset", "startSecondOffset", "endSecondOffset"].filter(key => spec[key] !== undefined));
         if (spec.endAtReferenceInstant !== undefined && typeof spec.endAtReferenceInstant !== "boolean") throw controlsError("endAtReferenceInstant must be boolean", ["endAtReferenceInstant"]);

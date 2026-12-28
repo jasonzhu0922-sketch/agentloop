@@ -4,7 +4,7 @@ export function userAgentAccess(snapshot) { return snapshot.userAgentAccess ?? [
 export function enabledAgentIds(snapshot, user) {
   const access = userAgentAccess(snapshot).filter(access => access.tenantId === user.tenantId && access.userId === user.userId);
   const ids = new Set(access.filter(row => row.enabled).map(row => row.agentId));
-  for (const agent of snapshot.builtinAgents ?? []) if (agent.defaultAccess && !access.some(row => row.agentId === agent.agentId)) ids.add(agent.agentId);
+  for (const agent of [...snapshot.builtinAgents ?? [], ...snapshot.defaultAgentAccess ?? []]) if (agent.defaultAccess && !access.some(row => row.agentId === agent.agentId)) ids.add(agent.agentId);
   return [...ids].sort();
 }
 export function agentPickerMarkup(snapshot, selectedIds = []) {

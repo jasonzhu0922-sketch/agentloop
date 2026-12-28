@@ -101,3 +101,5 @@
 
 
 连接测试的 Router 编排位于 `router/settings/integration-probe-service.ts`，凭据解析复用配置服务的 `resolveProbe`；Host 在 `runtime-host/service/integration-probe.ts` 使用内核 `probeMcpServer` 和既有 websearch 实现，结果协议及脱敏投影位于 `shared/integration-probe-contracts.ts`。`/v1/platform/admin/integrations/probe` 属于管理员入口，`/v1/integration-probes` 仅供经过服务认证与部署绑定检查的 Router–Host 调用。探测不创建 Run、不持久化草稿、不替换线上工具集合。
+
+搜索 HTTP 契约与确定性适配在共享内核 `packages/agentloop/src/tools/search-http.ts`，平台搜索类型继承该契约。`web/admin/web-search-settings.js` 负责搜索表单与高级参数读写，Router/Host 复用同一配置解析器；认证凭据继续由既有加密配置和 revision/stamp 管理。

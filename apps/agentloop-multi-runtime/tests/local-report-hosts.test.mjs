@@ -19,7 +19,7 @@ async function fixture(t) {
   return { root, tempRoot, hosts, platform, options: { appRoot: root, tempRoot, hostPaths: hosts.map((_, i) => `host-${i}.json`), platformConfigPath: 'platform.json' } };
 }
 
-test('mixed source and immutable Hosts preserve deployment identity and remain launchable JSON', async t => {
+test('source refresh creates a new immutable deployment and preserves historical identities', async t => {
   const { root, options, hosts } = await fixture(t);
   let calls = 0;
   const result = await prepareLocalReportHosts({ ...options, packageReportAgent: async () => { calls++; return { inventorySha256: 'new-source', packagedAt: 1796904000000 }; } });
@@ -27,13 +27,20 @@ test('mixed source and immutable Hosts preserve deployment identity and remain l
   assert.deepEqual(result.hostPaths.filter((_, i) => i !== 1), ['host-0.json', 'host-2.json', 'host-3.json']);
   const refreshed = JSON.parse(await readFile(result.hostPaths[1], 'utf8'));
   assert.equal(refreshed.release.module.sha256, 'new-source');
-  assert.equal(refreshed.deployment.runtimeId, 'source');
+  assert.notEqual(refreshed.deployment.runtimeId, 'source');
+  assert.notEqual(refreshed.release.releaseId, 'source');
+  assert.equal(refreshed.deployment.releaseId, refreshed.release.releaseId);
+  assert.match(refreshed.deployment.endpoint, /^http:\/\/127\.0\.0\.1:\d+$/);
   const platform = JSON.parse(await readFile(result.platformConfigPath, 'utf8'));
-  assert.equal(platform.releases[1].module.sha256, 'new-source');
-  assert.equal(platform.releases[1].packagedAt, 1796904000000);
-  assert.equal(refreshed.release.packagedAt, platform.releases[1].packagedAt);
+  assert.equal(platform.releases.some(value => value.releaseId === hosts[1].release.releaseId), false, 'source template must not re-register a stale historical identity');
+  const added = platform.releases.find(value => value.releaseId === refreshed.release.releaseId);
+  assert.equal(added.module.sha256, 'new-source');
+  assert.equal(added.packagedAt, 1796904000000);
+  assert.equal(refreshed.release.packagedAt, added.packagedAt);
+  assert.deepEqual(platform.currentReleases, [{ agentId: 'report-agent', releaseId: added.releaseId }]);
+  assert.equal(platform.deployments.some(value => value.runtimeId === 'source'), false);
   for (const i of [0, 2]) {
-    assert.deepEqual(platform.releases[i], hosts[i].release);
+    assert.deepEqual(platform.releases.find(value => value.releaseId === hosts[i].release.releaseId), hosts[i].release);
     assert.deepEqual(JSON.parse(await readFile(join(root, `host-${i}.json`), 'utf8')), hosts[i]);
   }
 });
@@ -77,4 +84,58 @@ test('source refresh rejects a mismatched deployment release', async t => {
   platform.deployments[1].releaseId = 'wrong-release';
   await writeFile(join(root, 'platform.json'), JSON.stringify(platform));
   await assert.rejects(prepareLocalReportHosts({ ...options, packageReportAgent: async () => ({ inventorySha256: 'unused' }) }), /share an existing releaseId/);
+});
+
+test('source bootstrap preserves divergent registered history and starts a new release without overwriting it', async t => {
+  const { AppDatabase } = await import('@zhujun/agentloop');
+  const { AgentRegistry } = await import('../src/platform/registry.ts');
+  const { ControlPlaneStore } = await import('../src/router/persistence/control-plane-store.ts');
+  const { registerPlatformConfig } = await import('../src/platform/deployment-config.ts');
+  const root = await mkdtemp(join(tmpdir(), 'report-bootstrap-conflict-')), tempRoot = join(root, 'launch');
+  const db = new AppDatabase(':memory:');
+  t.after(async () => { await db.close(); await rm(root, { recursive: true, force: true }); });
+  await mkdir(tempRoot);
+  const registry = new AgentRegistry(db); await new ControlPlaneStore(db, registry).ready();
+  const manifest = { schema: 'agentloop.agentManifest/v1', agentId: 'report-agent', displayName: 'Report Agent', description: 'Local source', capabilities: ['document'] };
+  const seed = { schema: 'agentloop.agentRelease/v1', agentId: manifest.agentId, releaseId: 'report-headless-seed',
+    module: { specifier: 'workspace:agents/report-agent', sha256: '1'.repeat(64) }, kernel: 'local',
+    skills: '1'.repeat(64), python: 'local', executionConfig: 'local', modelKeys: ['fixture'] };
+  // The prior local-refresh implementation could store a newer package under the seed ID.
+  const registered = { ...seed, module: { ...seed.module, sha256: '2'.repeat(64) }, skills: '2'.repeat(64), packagedAt: 2 };
+  const deployment = { agentId: seed.agentId, releaseId: seed.releaseId, runtimeId: 'report-original', storageDomainId: 'report-data',
+    protocolVersion: 2, endpoint: 'http://127.0.0.1:8791', serviceTokenEnv: 'HOST_TOKEN', modelKeys: ['fixture'], capabilities: [], maxConcurrentRuns: 1 };
+  await registry.registerAgent(manifest); await registry.registerRelease(registered); await registry.registerDeployment(deployment);
+  await registry.activate(seed.agentId, seed.releaseId, 'fixture');
+  const skills = [{ name: 'report', description: 'Historical package' }];
+  await registry.registerRuntimeSkills({ agentId: deployment.agentId, releaseId: deployment.releaseId, storageDomainId: deployment.storageDomainId, runtimeId: deployment.runtimeId, protocolVersion: 2 }, skills);
+  const historicalCatalog = await registry.list('skill-catalog');
+  const platform = { schema: 'agentloop.platformConfig/v2', legacyGeneral: false, agents: [manifest], releases: [seed],
+    deployments: [deployment], initialActive: [{ agentId: seed.agentId, releaseId: seed.releaseId }] };
+  await writeFile(join(root, 'platform.json'), JSON.stringify(platform));
+  await writeFile(join(root, 'host.json'), JSON.stringify({ deployment, release: seed, localSourceRefresh: true }));
+  const prepared = await prepareLocalReportHosts({ appRoot: root, tempRoot, hostPaths: ['host.json'], platformConfigPath: 'platform.json',
+    packageReportAgent: async () => ({ inventorySha256: '3'.repeat(64), packagedAt: 3 }) });
+  const generated = JSON.parse(await readFile(prepared.platformConfigPath, 'utf8'));
+  assert.equal(generated.releases.length, 1); assert.equal(generated.deployments.length, 1);
+  assert.notEqual(generated.releases[0].releaseId, seed.releaseId);
+  assert.equal(generated.initialActive[0].releaseId, generated.releases[0].releaseId);
+  await registerPlatformConfig(registry, generated, { localLatestReportAgent: true });
+  await registerPlatformConfig(registry, generated, { localLatestReportAgent: true });
+  assert.deepEqual(await registry.release(seed.agentId, seed.releaseId), registered);
+  assert.deepEqual(await registry.get('deployment', deployment.runtimeId), deployment);
+  assert.deepEqual(await registry.list('skill-catalog'), historicalCatalog);
+  assert.equal((await registry.get('active', seed.agentId)).releaseId, generated.releases[0].releaseId);
+  assert.equal((await registry.agentSettings(seed.agentId)).revision, 0);
+  await assert.rejects(registry.registerRelease(seed), /release_immutable/);
+});
+
+test('different source releases remain distinct when packaged in the same clock tick', async t => {
+  const {root,options}=await fixture(t), path=join(root,'host-2.json'), second=JSON.parse(await readFile(path,'utf8'));
+  second.localSourceRefresh=true;await writeFile(path,JSON.stringify(second));
+  const original=Date.now;Date.now=()=>1796904000000;
+  try {
+    const result=await prepareLocalReportHosts({...options,packageReportAgent:async()=>({inventorySha256:'a'.repeat(64),packagedAt:1796904000000})});
+    const first=JSON.parse(await readFile(result.hostPaths[1],'utf8')),next=JSON.parse(await readFile(result.hostPaths[2],'utf8'));
+    assert.notEqual(first.release.releaseId,next.release.releaseId);assert.notEqual(first.deployment.runtimeId,next.deployment.runtimeId);assert.notEqual(first.deployment.endpoint,next.deployment.endpoint);
+  } finally {Date.now=original;}
 });

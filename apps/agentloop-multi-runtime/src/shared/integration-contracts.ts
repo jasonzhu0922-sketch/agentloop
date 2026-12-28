@@ -1,4 +1,4 @@
-import type { McpServerRegistration } from "@zhujun/agentloop";
+import type { McpServerRegistration, WebSearchConfiguration, WebSearchAuth } from "@zhujun/agentloop";
 export type McpUserAttribute = "userNumber" | "userId" | "email";
 export type McpRequestHeader = { name: string } & (
   { source: "static"; value: string } | { source: "userAttribute"; attribute: McpUserAttribute }
@@ -20,11 +20,9 @@ export interface PlatformMcpServer {
   trust: "trusted" | "untrusted";
   requestHeaders?: readonly McpRequestHeader[];
 }
-export interface PlatformWebSearch {
+export interface PlatformWebSearch extends WebSearchConfiguration {
   enabled: boolean;
-  searchProvider: "bocha" | "baidu" | "bing";
-  searchEndpoint?: string;
-  searchApiKey?: string;
+  searchAuth: WebSearchAuth;
 }
 export interface IntegrationConfiguration {
   mcpServers?: PlatformMcpServer[];

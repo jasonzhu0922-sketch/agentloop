@@ -362,7 +362,7 @@ for (const repeatScope of (change === "reuse" ? [false, true, "unselected"] as c
         // The same bounds may be expressed differently when reusing the formal Result.
         ? { timeRequirements: [{ kind: 'interval', expression: "2026 年第四季度的首月", period: "2026-10" }] }
         : {};
-      const changedScope = change === "reuse" ? {} : change === "period-implicit" ? { timeRequirements: [{ kind: 'interval', expression: "前一自然日", window: { kind: "calendar", unit: "day", count: 1, offset: -1, end: "period_end" } }] } : {
+      const changedScope = change === "reuse" ? {} : change === "period-implicit" ? { timeRequirements: [{ kind: 'interval', expression: "前一自然日", window: { kind: "calendar", unit: "day", relation: "past" } }] } : {
         inputs: [],
         scopeChanges: [change === "period" ? { dimension: "temporal" } : { dimension: change, sourceQuote: latest }],
         ...(change === "period" || change === "refresh" ? { timeRequirements: [{ kind: 'interval', expression: change === "period" ? "2026年9月" : "2026年10月", period: change === "period" ? "2026-09" : "2026-10" }] } : {}),

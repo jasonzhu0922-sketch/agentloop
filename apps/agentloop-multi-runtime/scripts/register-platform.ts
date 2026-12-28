@@ -16,6 +16,8 @@ try {
   await migrateRouterState(database);
   const registry = new AgentRegistry(database, config.legacyGeneral);
   await registerPlatformConfig(registry, config);
+  // This command is an explicit trusted deployment, unlike Router bootstrap on reopen.
+  for (const current of config.currentReleases ?? []) await registry.activate(current.agentId, current.releaseId, "trusted-deployment-cli", "deploy");
   await registry.audit("trusted-deployment-cli", "platform.register", "platform", {
     agents: config.agents.map(agent => agent.agentId), releases: config.releases.map(release => [release.agentId, release.releaseId]),
     runtimeIds: config.deployments.map(deployment => deployment.runtimeId),

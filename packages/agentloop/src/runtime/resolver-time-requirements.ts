@@ -1,7 +1,7 @@
 import { RESOLVER_TIME_REQUIREMENTS_SCHEMA } from "./resolver-time-schema.ts";
 export { RESOLVER_TIME_REQUIREMENTS_SCHEMA } from "./resolver-time-schema.ts";
 import { planDiagnostic, planDiagnosticAt, type PlanDiagnostic } from "../planning/plan-diagnostics.ts";
-import { compileResolverTemporalScope, TemporalScopeFieldError, validTimeTargets,
+import { compileResolverTemporalScope, TemporalScopeFieldError,
   type TemporalRole, type RuntimeClock, type ResolvedTemporalScope, type PendingTemporalRequirement, type RecurringTimeCondition } from "./runtime-clock.ts";
 
 interface TimeRequirement {
@@ -9,7 +9,7 @@ interface TimeRequirement {
   readonly role?: string; readonly targetIds?: readonly string[]; readonly scope?: ResolvedTemporalScope;
 }
 
-export function parseResolverTimeRequirements(value: unknown, clock: RuntimeClock, targets?: readonly string[], calendarLookup = false): {
+export function parseResolverTimeRequirements(value: unknown, clock: RuntimeClock, targets?: readonly string[], calendarLookup = false, fixedPeriods?: readonly string[]): {
   readonly requirements: readonly TimeRequirement[]; readonly diagnostics: readonly PlanDiagnostic[];
 } {
   if (value === undefined) return { requirements: [], diagnostics: [] };
@@ -19,10 +19,9 @@ export function parseResolverTimeRequirements(value: unknown, clock: RuntimeCloc
   const requirements: TimeRequirement[] = [], diagnostics: PlanDiagnostic[] = [], seen = new Set<string>();
   for (const [index, item] of value.entries()) {
     const row = item !== null && typeof item === "object" && !Array.isArray(item) ? item as Record<string, unknown> : undefined;
-    const identities = [row?.role, row?.expression, row?.targetIds, row?.kind === "recurring"];
+    const identities = [row?.role, row?.expression, row?.outputIndexes, row?.kind === "recurring"];
     const identity = JSON.stringify(identities);
-    const valid = row && Object.keys(row).every(key => Object.hasOwn(RESOLVER_TIME_REQUIREMENTS_SCHEMA.items.properties, key))
-      && (row.targetIds === undefined || validTimeTargets(row.targetIds) && row.targetIds.every(id => !targets || targets.includes(id)))
+    const valid = row && Object.keys(row).every(key => (Object.hasOwn(RESOLVER_TIME_REQUIREMENTS_SCHEMA.items.properties, key) || key === "targetIds"))
       && (row.role === undefined || typeof row.role === "string" && row.role.trim().length > 0 && row.role.length <= 240)
       && (row.kind === "interval" || row.kind === "recurring" || calendarLookup && row.kind === "business_calendar")
       && typeof row.expression === "string" && row.expression.length > 0 && row.expression.length <= 240
@@ -34,9 +33,27 @@ export function parseResolverTimeRequirements(value: unknown, clock: RuntimeCloc
       reject("Remove a non-condition or optional date. Ask for a required user choice through clarification. Choose only an offered kind with a nonempty expression and valid targets.");
       continue;
     }
-    const { kind, role, targetIds, expression, ...spec } = row as {
-      kind: TimeRequirement["kind"]; expression: string; role?: string; targetIds?: readonly string[];
+    // Model input selects output positions only. Formal target identities are
+    // owned by Runtime and are never requested from the model.
+    if (Object.hasOwn(row, "targetIds")) {
+      diagnostics.push({ ...planDiagnosticAt(["timeRequirements", index, "targetIds"], row.targetIds,
+        "Remove this retired identity field. Omit outputIndexes for the whole task; select output positions only for a genuine subset."),
+        code: "UNKNOWN_TIME_FIELD", removable: true });
+      continue;
+    }
+    const outputIndexes = row.outputIndexes;
+    if (outputIndexes !== undefined && (!Array.isArray(outputIndexes) || !outputIndexes.length || outputIndexes.length > 8
+      || new Set(outputIndexes).size !== outputIndexes.length
+      || outputIndexes.some(i => !Number.isInteger(i) || i < 0 || !targets || i >= targets.length))) {
+      diagnostics.push({ ...planDiagnosticAt(["timeRequirements", index, "outputIndexes"], outputIndexes,
+        "Select distinct zero-based positions of current outputs, or omit outputIndexes for the whole task."),
+        removable: true });
+      continue;
+    }
+    const { kind, role, expression, outputIndexes: _, ...spec } = row as {
+      kind: TimeRequirement["kind"]; expression: string; role?: string; outputIndexes?: readonly number[];
     } & Record<string, unknown>;
+    const targetIds = Array.isArray(outputIndexes) ? outputIndexes.map(i => targets![i]!) : undefined;
     let scope: ResolvedTemporalScope | undefined;
     if (kind === "interval") {
       const { window, period, startInclusive, endExclusive, timeZone } = spec;
@@ -45,6 +62,10 @@ export function parseResolverTimeRequirements(value: unknown, clock: RuntimeCloc
         || (startInclusive !== undefined || endExclusive !== undefined) && (typeof startInclusive !== "string" || typeof endExclusive !== "string")
         || timeZone !== undefined && (typeof timeZone !== "string" || !timeZone)) {
         reject("For interval, supply exactly one of window, a complete fixed civil period, or both RFC3339 bounds. Use an optional IANA time zone.");
+        continue;
+      }
+      if (typeof period === "string" && fixedPeriods && !fixedPeriods.includes(period)) {
+        reject("The fixed period is not present in user authority. Select the requested relative window without calculating a fixed date.");
         continue;
       }
       try { scope = compileResolverTemporalScope({ expression, ...spec }, clock); }

@@ -778,11 +778,13 @@ test("Multi Runtime Web requests and appends conversation pages of 30", async ()
 
 test("Runtime Host forwards deployment search endpoint and credentials to generic web tools", () => {
   assert.deepEqual(webToolsOptionsFromEnvironment({
-    WEB_SEARCH_PROVIDER: "bocha",
+    WEB_SEARCH_AUTH: JSON.stringify({ kind: "bearer" }),
     WEB_SEARCH_ENDPOINT: "https://api.bochaai.com/v1/web-search",
     WEB_SEARCH_API_KEY: "bocha-test-key",
   }), {
-    searchProvider: "bocha",
+    searchAuth: { kind: "bearer" },
+    searchRequest: { method: "POST", body: { query: { binding: "query" }, count: { binding: "numResults" } } },
+    searchResponse: { itemsPointer: "/results", titlePointer: "/title", urlPointer: "/url", snippetPointer: "/snippet" },
     searchEndpoint: "https://api.bochaai.com/v1/web-search",
     searchApiKey: "bocha-test-key",
   });

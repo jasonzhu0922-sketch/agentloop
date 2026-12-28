@@ -3,7 +3,7 @@ import { HostDispatchStore } from "./persistence/host-dispatch-store.ts";
 import { loadRouterRunSettings, runtimeOptionsFromSettings } from "./service/router-run-settings.ts";
 import { assertRunSettingsPlacement } from "../shared/run-settings-contracts.ts";
 import { modelPolicyFingerprint } from "../platform/release-policy.ts";
-import { executionScope } from "../platform/contracts.ts";
+import { executionScope, PlatformError } from "../platform/contracts.ts";
 import { createAgentRuntime } from "../platform/runtime-factory.ts";
 import { loadAgentHostConfig } from "../platform/deployment-config.ts";
 import { stat, readFile } from "node:fs/promises";
@@ -29,6 +29,14 @@ const host = process.env.HOST ?? "127.0.0.1";
 const port = integer(process.env.PORT, 8791);
 const runtimeId = requiredEnv("RUNTIME_ID");
 const agentHostConfig = process.env.AGENT_HOST_CONFIG_PATH ? await loadAgentHostConfig(resolve(appRoot, process.env.AGENT_HOST_CONFIG_PATH), runtimeId) : undefined;
+if (process.env.SKILL_STARTUP_DIAGNOSTIC_PATH) {
+  const { writeFileSync } = await import("node:fs");
+  process.on("uncaughtExceptionMonitor", error => {
+    const raw = (error as { code?: string }).code ?? error.message;
+    const code = typeof raw === "string" && raw.length <= 500 && /^(?:skill_[a-z_]+|runtime_package_hash_mismatch|managed_skill_[a-z_]+)(?::[A-Za-z0-9_.:-]+)*$/.test(raw) ? raw : "skill_runtime_start_failed";
+    try { writeFileSync(process.env.SKILL_STARTUP_DIAGNOSTIC_PATH!, JSON.stringify({ code }), { mode: 0o600 }); } catch {}
+  });
+}
 if (process.env.AGENTLOOP_RUNTIME_STATE_BACKEND === undefined && (process.env.AGENTLOOP_RUNTIME_STATE_DRIVER || process.env.AGENTLOOP_RUNTIME_STATE_DATABASE_URL))
   throw new Error("Legacy Runtime SQL history requires offline migration and an explicit AGENTLOOP_RUNTIME_STATE_BACKEND selection");
 const databasePath = resolve(appRoot, process.env.DATABASE_PATH ?? `./data/${runtimeId}/agentloop.db`);
@@ -79,6 +87,10 @@ assertRequiredRuntimeNodeModules(requiredRuntimeNodeModules(process.env.RUNTIME_
 // Skill roots are application configuration, not a Router or task input. Load
 // them before creating runtime state so a bad deployment fails without a
 // partially initialized Host database.
+if (agentHostConfig?.preparedSkills) {
+  const { verifySkillRequirements } = await import("../platform/skills/skill-runtime-requirements.ts");
+  await verifySkillRequirements(agentHostConfig.preparedSkills, agentHostConfig.moduleConfig?.python as string | undefined);
+}
 const customSkillDirectories = await loadSkillDirectoriesConfig({ appRoot, configPath: skillDirectoriesConfigPath });
 const skillDirectories = mergeSkillDirectories(bundledSkillDirectories(), customSkillDirectories);
 const stepExecutionStrategyConfig = await loadStepExecutionStrategyProfileConfig(stepExecutionStrategyConfigPath);
@@ -127,6 +139,9 @@ const hostIntegrations = await loadHostIntegrationTools({ client: integrationCli
   webDisabled: process.env.WEB_SEARCH_DISABLED === "1", webOptions: webToolsOptionsFromEnvironment(process.env),
   warn: message => process.stderr.write(`${runtimeId}: ${message}\n`) });
 const mcpIntegration = hostIntegrations.mcp;
+for (const skill of agentHostConfig?.preparedSkills ?? []) for (const key of skill.declaration.requirements?.mcpServers ?? []) {
+  if (!hostIntegrations.mcp.tools.some(tool => tool.source?.id === key)) throw new Error(`skill_mcp_missing:${skill.name}:${key}`);
+}
 const historyUrl = process.env.RUNTIME_HISTORY_DATABASE_URL ?? process.env.RUNTIME_HISTORY_TIDB_URL ?? process.env.RUNTIME_SUMMARY_TIDB_URL;
 const runtime = await createAgentRuntime({ runtimeId, state: runtimeState, catalogue: database,
   namespace: stateConfig.backend === "redis" ? stateConfig.namespace : stateConfig.filename, workspaceRoot,
@@ -161,11 +176,11 @@ const runtime = await createAgentRuntime({ runtimeId, state: runtimeState, catal
   ...(agentHostConfig ? { ...agentHostConfig, modelKeys: () => centralModels?.retainedModelKeys() ?? providers.modelKeys(), moduleAccess: async subject => {
     const response = await fetch(new URL("/v1/internal/module-access", routerUrl), { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${runtimeDispatchToken}` },
       body: JSON.stringify({ runtimeId, subject }), signal: AbortSignal.timeout(5000) });
-    if (!response.ok) throw new Error("module_access_denied"); return await response.json();
+    if (!response.ok) throw await routerAuthorizationError(response, "module_access_denied"); return await response.json();
   }, authorize: async envelope => {
     const response = await fetch(new URL("/v1/internal/agent-authorization", routerUrl), { method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${runtimeDispatchToken}` }, body: JSON.stringify(envelope), signal: AbortSignal.timeout(5000) });
-    if (!response.ok) throw new Error("agent_authorization_denied");
+    if (!response.ok) throw await routerAuthorizationError(response, "agent_authorization_denied");
   } } : {}),
 });
 const { runs, ledger: dispatchStore, host: runtimeHost, skillSync: skillDirectorySync } = runtime;
@@ -307,4 +322,10 @@ async function sendHeartbeat(status: "ready" | "draining" = "ready"): Promise<vo
   } catch (error) {
     process.stderr.write(`Runtime Host ${runtimeId} heartbeat failed: ${error instanceof Error ? error.message : String(error)}\n`);
   }
+}
+
+async function routerAuthorizationError(response: Response, fallback: string): Promise<PlatformError> {
+  const body = await response.json().catch(() => ({})) as {error?: unknown};
+  const code = typeof body.error === "string" && /^[A-Za-z0-9_.:-]{1,250}$/.test(body.error) ? body.error : fallback;
+  return new PlatformError(code, response.status);
 }

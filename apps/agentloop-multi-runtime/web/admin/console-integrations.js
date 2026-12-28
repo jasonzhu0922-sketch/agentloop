@@ -1,3 +1,4 @@
+import { searchSettingsFields, bindSearchSettings, readSearchSettings } from "./web-search-settings.js";
 import { escape as e, badge, dateTime } from './console-ui.js';
 import { card, table } from './console-views.js';
 import { requestHeadersFields, bindRequestHeaders, readRequestHeaders } from './mcp-request-headers.js';
@@ -45,7 +46,7 @@ export function createIntegrationsController({ api, perform, notify, openForm, c
       if (target.isConnected && target.dataset.generation === generation) { target.className = 'integration-probe-result failure'; target.textContent = error.message; }
     } finally { if (button.isConnected) { button.disabled = false; button.removeAttribute('aria-busy'); } }
   }
-  function readSearch() { return { enabled: $('search-enabled').checked, searchProvider: $('search-provider').value, searchEndpoint: $('search-endpoint').value.trim(), searchApiKey: $('search-key').value }; }
+  function readSearch() { return readSearchSettings($('search-form')); }
   function readMcp() {
     let operationCapabilities;
     try { operationCapabilities = JSON.parse($('mcp-operationCapabilities').value || '[]'); }
@@ -66,15 +67,13 @@ export function createIntegrationsController({ api, perform, notify, openForm, c
       $('integrations-content').querySelectorAll('[data-remove-mcp]').forEach(button => button.onclick = () => void confirm({ title: '删除 MCP', description: '删除后，该服务的后续调用将被拒绝。Agent 中的已有选择仍可取消。', label: '确认删除', danger: true, action: () => save({ mcpServers: config.mcpServers.filter(server => server.key !== button.dataset.removeMcp).map(writableServer) }) }));
       return;
     }
-    const search = config.webSearch ?? { enabled: false, searchProvider: 'bocha', searchEndpoint: 'https://api.bochaai.com/v1/web-search' };
+    const search = config.webSearch ?? { enabled: false, searchAuth: { kind: 'none' } };
     $('integrations-content').innerHTML = card('联网搜索', `统一配置所有 Agent 的搜索服务 · 配置 v${config.revision}`, `<form id="search-form" class="evaluation-form">${note}${!config.webSearch ? '<p class="note">尚未保存统一搜索配置，实例沿用部署环境变量。</p>' : ''}
       <label class="integration-toggle"><input id="search-enabled" type="checkbox" ${search.enabled ? 'checked' : ''}>启用联网搜索</label>
-      <label>服务协议<select id="search-provider"><option value="bocha">博查 API</option><option value="baidu">通用搜索 API / 百度</option><option value="bing">通用搜索 API / Bing</option></select></label>
-      <label>搜索端点<input id="search-endpoint" type="url" value="${e(search.searchEndpoint ?? '')}" placeholder="https://api.bochaai.com/v1/web-search" maxlength="4096"><small>API 端点使用 POST JSON 和 Bearer Key。百度 / Bing 留空时使用内置网页搜索。</small></label>
-      <label>API Key<input id="search-key" type="password" autocomplete="new-password" maxlength="4096" placeholder="${search.credentialConfigured ? '已配置，留空保留原 Key' : '填写 API Key'}"><small>Key 加密保存，更改协议或端点后须重新填写。</small></label>
+      ${searchSettingsFields(search, config.searchDefaults)}
       <fieldset class="integration-probe-section"><legend>连接测试</legend>${runtimePicker('search-probe-runtime')}<label>测试搜索词<input id="search-probe-query" value="AgentLoop" maxlength="512"></label><p class="muted small">发送一条实际搜索请求。测试不会保存配置或启用服务。</p><button type="button" id="test-search" ${probeDisabled()}>测试搜索</button><div id="search-probe-result" class="integration-probe-result" role="status" aria-live="polite"></div></fieldset>
       <p id="search-error" class="dialog-error" role="alert"></p><button class="primary" type="submit">保存搜索配置</button></form>`);
-    $('search-provider').value = search.searchProvider;
+    bindSearchSettings($('search-form'), search);
     bindProbeScope($('search-form'), 'search-probe-result');
     $('test-search').onclick = () => void testProbe(() => ({ kind: 'search', runtimeId: $('search-probe-runtime').value, webSearch: readSearch(), query: $('search-probe-query').value }), $('test-search'), 'search-probe-result', true);
     $('search-form').onsubmit = event => { event.preventDefault(); void perform(() => save({ webSearch: readSearch() }), event.submitter, 'search-error'); };

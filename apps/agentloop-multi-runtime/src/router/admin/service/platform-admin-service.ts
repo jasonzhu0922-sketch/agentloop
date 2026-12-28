@@ -12,9 +12,13 @@ import type { ModelCatalogService } from "../../models/model-catalog-service.ts"
 import type { RunSettingsService } from "../../settings/run-settings-service.ts";
 
 /** Account service establishes identity. Deployment assigns administrators; the request never assigns roles. */
-export async function platformAdminRequest(registry: AgentRegistry, principal: Principal, administrators: readonly { tenantId: string; userId: string }[], method: string | undefined, path: string, body?: unknown, canActivate?: (agentId: string, releaseId: string) => Promise<boolean>, accounts?: { client: AccountUserAdministrationPort; authorization?: string }, operations?: () => Promise<PlatformOperationsPort>, models?: Pick<ModelCatalogService, "adminSnapshot" | "save">, runSettings?: RunSettingsService, integrations?: IntegrationSettingsService, probes?: IntegrationProbeService, runs?: AdminRunTrackingPort, capabilities?: AgentCapabilityPort): Promise<unknown> {
+export async function platformAdminRequest(registry: AgentRegistry, principal: Principal, administrators: readonly { tenantId: string; userId: string }[], method: string | undefined, path: string, body?: unknown, canActivate?: (agentId: string, releaseId: string) => Promise<boolean>, accounts?: { client: AccountUserAdministrationPort; authorization?: string }, operations?: () => Promise<PlatformOperationsPort>, models?: Pick<ModelCatalogService, "adminSnapshot" | "save">, runSettings?: RunSettingsService, integrations?: IntegrationSettingsService, probes?: IntegrationProbeService, runs?: AdminRunTrackingPort, capabilities?: AgentCapabilityPort, skills?: import("../../../platform/skills/skill-assets.ts").SkillAssetService): Promise<unknown> {
   if (!administrators.some(actor => actor.tenantId === principal.tenantId && actor.userId === principal.userId)) throw new PlatformError("platform_admin_required", 403);
   const pathname = new URL(path, "http://platform.local").pathname;
+  if (/^\/v1\/platform\/admin\/(?:skills(?:\/|$)|skill-drafts(?:\/|$)|skill-versions(?:\/|$)|operations(?:\/|$)|agents\/[^/]+\/skill-draft(?:\/|$))/.test(pathname)) {
+    if (!skills) throw new PlatformError("skill_management_not_configured", 503);
+    return skills.route(method, path, body, `${principal.tenantId}/${principal.userId}`);
+  }
   const capabilityMatch = pathname.match(/^\/v1\/platform\/admin\/agents\/([^/]+)\/capabilities$/);
   if (capabilityMatch) {
     if (method !== "GET") throw new PlatformError("method_not_allowed", 405);
@@ -64,6 +68,7 @@ export async function platformAdminRequest(registry: AgentRegistry, principal: P
     agents: await registry.list("manifest"), releases: await registry.list("release"), deployments: await registry.list("deployment"),
     builtinAgents: await registry.builtinAgent("general-agent").then(agent => agent ? [agent] : []),
     userAgentAccess: await registry.userAgentAccess(),
+    defaultAgentAccess: await registry.get<{ agentId: string; defaultAccess: boolean }>("builtin-agent", "general-agent").then(agent => agent?.defaultAccess ? [{ agentId: agent.agentId, defaultAccess: true }] : []),
     agentSettings: await Promise.all((await registry.list<import("../../../platform/contracts.ts").AgentManifest>("manifest")).map(agent => registry.agentSettings(agent.agentId))),
     authorizationOptions: await Promise.all((await registry.list<import("../../../platform/contracts.ts").AgentManifest>("manifest")).map(agent => registry.authorizationOptions(agent.agentId))),
     active: await registry.list("active"), runtimeStates: await registry.list("runtime-state"),
@@ -91,8 +96,8 @@ export async function platformAdminRequest(registry: AgentRegistry, principal: P
     return { updated: true };
   }
   if (method === "POST" && path === "/v1/platform/admin/agent-settings") {
-    only(["agentId", "storageDomainId", "skillNames", "mcpServerKeys", "expectedRevision", "catalogReleaseId"]);
-    await registry.saveAgentSettings({ agentId: text("agentId"), skillNames: value.skillNames as string[], ...(value.mcpServerKeys === undefined ? {} : { mcpServerKeys: value.mcpServerKeys as string[] }), expectedRevision: value.expectedRevision as number,
+    only(["agentId", "storageDomainId", "skillNames", "suspendedSkillIds", "mcpServerKeys", "expectedRevision", "catalogReleaseId"]);
+    await registry.saveAgentSettings({ agentId: text("agentId"), ...(value.skillNames === undefined ? {} : { skillNames: value.skillNames as string[] }), ...(value.suspendedSkillIds === undefined ? {} : { suspendedSkillIds: value.suspendedSkillIds as string[] }), ...(value.mcpServerKeys === undefined ? {} : { mcpServerKeys: value.mcpServerKeys as string[] }), expectedRevision: value.expectedRevision as number,
       ...(value.storageDomainId === undefined ? {} : { storageDomainId: text("storageDomainId") }), ...(value.catalogReleaseId === undefined ? {} : { catalogReleaseId: text("catalogReleaseId") }) }, actor);
     return { updated: true };
   }

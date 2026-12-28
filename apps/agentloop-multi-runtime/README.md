@@ -362,3 +362,5 @@ D1–D5 的源码改造与验证见[实施记录](../../docs/sub-agent-boundarie
 `npm run package:report-agent -- <新产物目录>` 生成不可变部署包；`npm run test:report-agent` 运行离线模块/授权/沙箱/Prompt 协议验证。先按模块 README 安装独立 Python 依赖。配置、凭据和运行数据保留在包外。
 
 本机 `node scripts/start-local.mjs` 会先加载应用 `.env`（以及显式 `LLM_PROVIDER_ENV_FILE`），再解析业务 Host 部署设置；显式进程环境优先。不需要额外加 `--env-file` 才能启动已配置的业务 Host。模型清单仍由平台模型目录管理，不存放在 `.env`。
+
+联网搜索按认证方式配置，支持无需认证、Bearer、Header/查询参数 API Key、AK/SK 签名。管理页可自定义端点、方法、请求头、查询参数、JSON 请求体、query/numResults 绑定、超时及响应映射；认证不再决定供应商参数。凭据加密保存且不回显，保存后重启 Host 加载，旧指纹的后续调用立即拒绝。旧供应商分类一次性迁移，详见 [当前配置与验证](../../docs/authentication-led-web-search-20261227.md)。

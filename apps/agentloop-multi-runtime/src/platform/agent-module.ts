@@ -15,6 +15,7 @@ export interface AgentModuleContext {
   readonly deployment: AgentExecutionBinding;
   readonly release: AgentRelease;
   readonly workspaceRoot: string;
+  readonly preparedSkills?: readonly import("./skills/contracts.ts").PreparedAgentSkill[];
   readonly moduleConfig?: Readonly<Record<string, unknown>>;
 }
 /** Knowledge projection only: no model, Planner, Run identity or persistence access. */

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { dirname, extname, isAbsolute, relative, resolve, sep } from "node:path";
 import { AppError, badRequest } from "../shared/errors.ts";
 import { readSkillExecutionManifest, SKILL_EXECUTION_MANIFEST_FILE } from "./skill-execution-manifest.ts";
 import {
@@ -79,13 +79,13 @@ export interface SkillPackageInspection {
   readonly declarationSource?: SkillDeclarationSource;
 }
 
-export async function inspectSkillPackage(directory: string): Promise<SkillPackageInspection> {
+export async function inspectSkillPackage(directory: string, options: { readonly normalize?: boolean } = {}): Promise<SkillPackageInspection> {
   const root = await fs.realpath(resolve(directory)).catch(() => {
     throw badRequest("Skill package directory does not exist");
   });
   const rootStat = await fs.stat(root);
   if (!rootStat.isDirectory()) throw badRequest("Skill package source must be a directory");
-  await cleanTransientPackageArtifacts(root);
+  if (options.normalize !== false) await cleanTransientPackageArtifacts(root);
 
   const files: string[] = [];
   let totalBytes = 0;
@@ -101,6 +101,7 @@ export async function inspectSkillPackage(directory: string): Promise<SkillPacka
         continue;
       }
       if (!entry.isFile()) throw invalidPackage("Skill packages may contain only regular files and directories");
+      if (TRANSIENT_FILE_NAMES.has(entry.name) || TRANSIENT_FILE_EXTENSIONS.has(extname(entry.name))) continue;
       const absolute = resolve(current, entry.name);
       const stat = await fs.stat(absolute);
       const packagePath = toPackagePath(root, absolute);

@@ -25,7 +25,7 @@ import { historyChoices, bindHistory } from "./resolver-history.ts";
 import type { ConversationHistoryDiscovery } from "./conversation-history-discovery.ts";
 import { conversationGoalRunIds } from "./conversation-goals.ts";
 import type { InteractionMemoryProjection, MemoryIntentCandidate } from "./memory-plugin.ts";
-import { parseDeferredDecisionObligations, parsePendingTemporalRequirements, parseTemporalRoles, parseRecurringTimeCondition, parseResolvedTemporalScope, type RuntimeClock, type ResolvedTemporalScope } from "./runtime-clock.ts";
+import { resolverFixedPeriodChoices, parseDeferredDecisionObligations, parsePendingTemporalRequirements, parseTemporalRoles, parseRecurringTimeCondition, parseResolvedTemporalScope, type RuntimeClock, type ResolvedTemporalScope } from "./runtime-clock.ts";
 import { conversationTaskMutatesArtifact, resolveTaskIntent, parseConversationTaskIntent } from "./conversation-task-intent.ts";
 import { resolverControl, turnRelations, CONVERSATION_TURN_TOOL_NAME } from "./resolver-control.ts";
 export { CONVERSATION_TURN_TOOL_NAME } from "./resolver-control.ts";
@@ -35,7 +35,12 @@ function hasCalendarLookup(context: ConversationIntentExternalContext) {
   return context.availableTools?.some(tool => tool.providesTemporalDefinition) === true;
 }
 
-export function conversationTurnTool(context: ConversationIntentExternalContext): ModelToolDefinition {
+function inheritedFixedPeriods(resolution: ConversationTurnResolution | undefined): string[] {
+  return [resolution?.temporalScope, ...resolution?.temporalRoles?.map(role => role.scope) ?? []]
+    .flatMap(scope => typeof scope?.provenance?.specification.period === "string" ? [scope.provenance.specification.period] : []);
+}
+
+export function conversationTurnTool(context: ConversationIntentExternalContext, input = ""): ModelToolDefinition {
   const choices = historyChoices(context.conversationWorkingSet);
   const visibleDirectoryIds = context.visibleDirectories.map((directory) => directory.id);
   const catalog = resolverSourceCatalog(context);
@@ -43,6 +48,8 @@ export function conversationTurnTool(context: ConversationIntentExternalContext)
   return resolverControl({
     conditionalDelivery: context.conditionalDelivery,
     calendarLookup: hasCalendarLookup(context),
+    fixedPeriods: [...new Set([...resolverFixedPeriodChoices([input, ...acceptedHumanLoopUserTexts(context.humanLoopAnswers ?? [])]),
+      ...context.conversationWorkingSet?.resolvedIntents?.flatMap(item => inheritedFixedPeriods(item.resolution)) ?? []])],
     choices: { goals: new Set(choices.goals.keys()), results: new Set(choices.results.keys()),
       files: new Set(choices.files.keys()), workspace: new Set(choices.workspace.keys()) },
     visibleDirectoryIds, uploads, currentUploadIds: uploadChoices(catalog.filter(s => s.attachedToThisRun)),
@@ -51,20 +58,27 @@ export function conversationTurnTool(context: ConversationIntentExternalContext)
 
 export const CONVERSATION_TURN_RESOLUTION_ATTEMPTS = 3;
 
-function parseStructuredUserRequirements(value: unknown, historical = false): StructuredUserRequirement[] | undefined {
-  if (!Array.isArray(value) || value.length > 16) return undefined;
+function parseStructuredUserRequirements(value: unknown, historical = false, diagnostics?: PlanDiagnostic[]): StructuredUserRequirement[] | undefined {
+  if (!Array.isArray(value) || value.length > 16) {
+    diagnostics?.push(planDiagnostic("requirements", value, "Submit an array of at most 16 requirements. Use [] when none apply."));
+    return undefined;
+  }
   const ids = new Set<string>();
   const result: StructuredUserRequirement[] = [];
-  for (const item of value) {
+  for (const [index, item] of value.entries()) {
     const row = optionalRecord(item);
     if (typeof row.id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(row.id) || row.id.length > 64 || ids.has(row.id)
       || typeof row.statement !== "string" || row.statement.trim().length === 0 || row.statement.length > 500
       || (row.kind !== "scope" && row.kind !== "acceptance" && !(historical && row.kind === "constraint"))
-      || (row.basis !== "explicit" && row.basis !== "inferred")) return undefined;
+      || (row.basis !== "explicit" && row.basis !== "inferred")) {
+      diagnostics?.push({ ...planDiagnostic("requirements[" + index + "]", item,
+        "Supply a unique id, scope or acceptance kind, nonempty statement and explicit or inferred basis."), removable: true });
+      continue;
+    }
     ids.add(row.id);
     result.push({ id: row.id, kind: row.kind, statement: row.statement.trim(), basis: row.basis });
   }
-  return result;
+  return result.length === value.length ? result : undefined;
 }
 
 function parseMemoryIntentCandidates(
@@ -240,22 +254,25 @@ function checkConversationChoice(submitted: Record<string, unknown>, context: Co
   const argumentsRecord: Record<string, unknown> = {
     memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [], evidenceStrategy: "none", ...submitted,
   };
-  const control = conversationTurnTool(context).inputSchema as { properties: Record<string, unknown> };
+  const control = conversationTurnTool(context, input).inputSchema as { properties: Record<string, unknown> };
   const unknown = Object.keys(submitted).filter(key => !Object.hasOwn(control.properties, key)
     && !["targetGoalCandidateId", "temporalScope", "recurringTime", "pendingTemporalRequirements"].includes(key));
   if (unknown.length) return reject("Unknown control fields: " + unknown.join(", ") + ". Use only choices from the current control.");
   const priorRunIds = conversationTurnTargetRunIds(workset);
   const relation = argumentsRecord.relation === undefined && !priorRunIds.size ? "new_goal" : argumentsRecord.relation;
   const requestedEvidence = parseConversationEvidenceStrategy(argumentsRecord.evidenceStrategy);
-  if (!requestedEvidence || requestedEvidence === "bound_visible_sources") return reject("Choose only the additional observation required.");
-  const requirements = argumentsRecord.requirements === undefined ? [] : parseStructuredUserRequirements(argumentsRecord.requirements);
+  // Independent decisions must survive a malformed sibling. Only commit after
+  // the whole candidate passes, including edits made after a checkpoint.
+  const groundingDiagnostics: PlanDiagnostic[] = [];
+  if (!requestedEvidence || requestedEvidence === "bound_visible_sources")
+    groundingDiagnostics.push(planDiagnostic("evidenceStrategy", argumentsRecord.evidenceStrategy, "Choose only the additional observation required."));
+  const requirements = argumentsRecord.requirements === undefined ? [] : parseStructuredUserRequirements(argumentsRecord.requirements, false, groundingDiagnostics);
   const requiredCapabilityReferences = parseCapabilityReferenceEntries(argumentsRecord.requiredCapabilityReferences);
   const files = optionalRecord(argumentsRecord.taskIntent).fileRequests;
   const mode = argumentsRecord.mode === undefined
     ? purpose === "first_decision" && requiredCapabilityReferences?.length ? "execute" : "reply"
     : argumentsRecord.mode;
   const execution = Array.isArray(files) && files.length || requiredCapabilityReferences?.some(ref => ref.kind === "skill") ? "execute" : mode;
-  const groundingDiagnostics: PlanDiagnostic[] = [];
   const catalogNeeds = catalogNeedsContract.optional().safeParse(argumentsRecord.catalogNeeds);
   if (!catalogNeeds.success) for (const issue of catalogNeeds.error.issues) {
     groundingDiagnostics.push(planDiagnostic(["catalogNeeds", ...issue.path].join("."), argumentsRecord.catalogNeeds, issue.message));
@@ -329,13 +346,20 @@ function checkConversationChoice(submitted: Record<string, unknown>, context: Co
     missingAsEmpty: false,
     requireSourceQuote: true,
   });
-  if (mode !== "reply" && mode !== "execute") return reject("mode must be reply or execute. For ambiguous outcomes submit a goal clarification through the current control schema.");
-  if (requirements === undefined) return reject("requirements must be an array of at most 16 scope or acceptance statements with an explicit or inferred basis when present; use [] when none apply.");
-  if (!isConversationTurnRelation(normalizedRelation)) return reject("relation must be one of " + Object.keys(turnRelations).join(", "));
+  if (mode !== "reply" && mode !== "execute")
+    groundingDiagnostics.push(planDiagnostic("mode", mode, "mode must be reply or execute."));
+  if (!isConversationTurnRelation(normalizedRelation))
+    groundingDiagnostics.push(planDiagnostic("relation", relation, "Select a relation from the current schema."));
+  if (!effectiveGoal || effectiveGoal.length > 2_000)
+    groundingDiagnostics.push(planDiagnostic("effectiveGoal", submitted.effectiveGoal, "effectiveGoal must be a non-empty string no longer than 2000 characters."));
+  let scopeChanges = argumentsRecord.scopeChanges === undefined ? undefined : parseConversationScopeChanges(argumentsRecord.scopeChanges, userTexts);
+  if (argumentsRecord.scopeChanges !== undefined && scopeChanges === undefined)
+    groundingDiagnostics.push(planDiagnostic("scopeChanges", argumentsRecord.scopeChanges,
+      "Use at most four unique dimensions. Subject, definition and refresh changes require a verbatim user quote. Temporal changes use timeRequirements."));
   // Check independent time shapes now. Target membership can only be checked
   // against a successfully bound inventory, including after a local correction.
   const timeDecision = parseResolverTimeRequirements(argumentsRecord.timeRequirements, context.runtimeClock,
-    taskIntent?.deliverables.map(target => target.targetId), hasCalendarLookup(context));
+    (Array.isArray(files) && files.length ? taskIntent?.deliverables.map(target => target.targetId) : []), hasCalendarLookup(context), [...new Set([...resolverFixedPeriodChoices(requestTexts), ...inheritedFixedPeriods(priorGoal)])]);
   const timeDiagnostics: PlanDiagnostic[] = [...timeDecision.diagnostics];
   for (const field of ["temporalScope", "recurringTime", "pendingTemporalRequirements"]) {
     if (Object.hasOwn(argumentsRecord, field)) timeDiagnostics.push(planDiagnostic(field, argumentsRecord[field],
@@ -377,16 +401,18 @@ function checkConversationChoice(submitted: Record<string, unknown>, context: Co
     return { ...reject(expected), fieldDiagnostics: [...conflicts, ...other], bindingFailure: true };
   }
   const issues = [...outputDiagnostics, ...groundingDiagnostics, ...timeDiagnostics, ...historyChoice.diagnostics];
-  if (!taskIntent || !requiredCapabilityReferences || memoryIntents === undefined || issues.length) {
+  if (!taskIntent || !requiredCapabilityReferences || memoryIntents === undefined || issues.length
+      || !requirements || !requestedEvidence || requestedEvidence === "bound_visible_sources" || !isConversationTurnRelation(normalizedRelation)) {
     return { ...reject(issues.map(d => d.expected).join("\n")), fieldDiagnostics: issues,
       bindingFailure: historyChoice.diagnostics.some(isHistoryDiagnostic) };
   }
-  if (effectiveGoal.length === 0 || effectiveGoal.length > 2_000) return reject("effectiveGoal must be a non-empty string no longer than 2000 characters.");
   if (normalizedRelation !== "new_goal" && (!targetRunId || !priorRunIds.has(targetRunId)))
     return rejectBinding("Select a prior goal or discover the missing history.");
-  let scopeChanges = argumentsRecord.scopeChanges === undefined ? undefined : parseConversationScopeChanges(argumentsRecord.scopeChanges, userTexts);
-  if (argumentsRecord.scopeChanges !== undefined && scopeChanges === undefined) return reject("scopeChanges must contain at most four unique dimensions. Subject, definition and refresh changes require a verbatim sourceQuote from the current user request or accepted HIL answer. Temporal changes use timeRequirements and may name removedRoles.");
-  if (scopeChanges?.length && normalizedRelation === "continue_prior") return reject("Changed scope requires refine_prior or correct_prior.");
+  if (scopeChanges?.length && normalizedRelation === "continue_prior") {
+    const expected = "Changed scope requires refine_prior or correct_prior.";
+    return { ...reject(expected), fieldDiagnostics: [planDiagnostic("relation", relation, expected),
+      planDiagnostic("scopeChanges", argumentsRecord.scopeChanges, "Keep only changes requested by the user.")] };
+  }
   const fresh = !!scopeChanges?.length || requestedEvidence !== "none";
   if (scopeChanges?.length && resultInputs.length && requestedEvidence === "none")
     return { ...rejectBinding("An old observation cannot establish the changed scope."), fieldDiagnostics: [
@@ -403,7 +429,8 @@ function checkConversationChoice(submitted: Record<string, unknown>, context: Co
   const previousRoles = lineage?.temporalRoles ?? priorGoal?.temporalRoles;
   const removedRoles = scopeChanges?.find(change => change.dimension === "temporal")?.removedRoles ?? [];
   if (removedRoles.some(role => !previousRoles?.some(prior => prior.role === role))) {
-    return reject("Only a role of the selected prior goal can be removed by a temporal correction.");
+    const expected = "Only a role of the selected prior goal can be removed by a temporal correction.";
+    return { ...reject(expected), fieldDiagnostics: [planDiagnostic("scopeChanges", argumentsRecord.scopeChanges, expected)] };
   }
   const sameTargets = (left?: readonly string[], right?: readonly string[]) =>
     (left?.length ?? 0) === (right?.length ?? 0) && (left ?? []).every(id => right?.includes(id));

@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { createServer } from "node:net";
 import { mkdir, writeFile } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -35,16 +37,37 @@ export async function prepareLocalReportHosts({ appRoot, tempRoot, hostPaths, pl
     await mkdir(dirname(packageRoot), { recursive: true });
     const packaged = await packageReportAgent(packageRoot);
     const nextHosts = [];
+    const generated = new Map();
     for (const [index, item] of reportHostRows.entries()) {
-      const config = item.raw;
+      const config = item.raw, originalRuntimeId = item.raw.deployment.runtimeId;
       const release = platform.releases.find(value => value.agentId === "report-agent" && value.releaseId === config.release?.releaseId);
-      const refreshedRelease = { ...release, packagedAt: packaged.packagedAt, module: { ...release.module, sha256: packaged.inventorySha256 }, skills: packaged.inventorySha256 };
-      Object.assign(config, { release: refreshedRelease, modulePath: join(packageRoot, "module-inventory.json") });
-      platform.releases = platform.releases.map(value => value.agentId === "report-agent" && value.releaseId === release.releaseId ? refreshedRelease : value);
+      // Source refresh is a real deployment: never rewrite an old Release or reuse its endpoint.
+      let refreshedRelease = generated.get(release.releaseId);
+      if (!refreshedRelease) {
+        const releaseId = `report-headless-${packaged.inventorySha256.slice(0, 16)}-${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`;
+        refreshedRelease = { ...release, releaseId, packagedAt: packaged.packagedAt, module: { ...release.module, sha256: packaged.inventorySha256 }, skills: packaged.inventorySha256 };
+        generated.set(release.releaseId, refreshedRelease);
+        platform.releases.push(refreshedRelease);
+      }
+      const endpoint = new URL(config.deployment.endpoint ?? 'http://127.0.0.1:8791');
+      endpoint.port = String(await freePort(endpoint.hostname));
+      const deployment = { ...config.deployment, runtimeId: `report-source-${index}-${refreshedRelease.releaseId.slice(-20)}`, releaseId: refreshedRelease.releaseId, endpoint: endpoint.toString().replace(/\/$/, '') };
+      Object.assign(config, { release: refreshedRelease, deployment, modulePath: join(packageRoot, "module-inventory.json") });
+      platform.deployments.push({ ...platform.deployments.find(value => value.agentId === 'report-agent' && value.runtimeId === originalRuntimeId), ...deployment });
+      platform.currentReleases = [...(platform.currentReleases ?? []).filter(value => value.agentId !== 'report-agent'), { agentId: 'report-agent', releaseId: refreshedRelease.releaseId }];
       const configPath = join(tempRoot, `report-host-${index}.json`);
       await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
       nextHosts.push(configPath);
     }
+    // Source Host rows are packaging templates, not historical release records.
+    // Older launchers refreshed these fixed IDs in SQL; resubmitting the seed
+    // snapshot would conflict with the formal record before the new release boots.
+    // Leave SQL history untouched and register only this launch's replacements.
+    const sourceReleaseIds = new Set(generated.keys());
+    platform.releases = platform.releases.filter(release => release.agentId !== "report-agent" || !sourceReleaseIds.has(release.releaseId));
+    platform.deployments = platform.deployments.filter(deployment => deployment.agentId !== "report-agent" || !sourceReleaseIds.has(deployment.releaseId));
+    platform.initialActive = platform.initialActive?.map(active => active.agentId === "report-agent" && sourceReleaseIds.has(active.releaseId)
+      ? { ...active, releaseId: generated.get(active.releaseId).releaseId } : active);
     const nextPlatformConfigPath = join(tempRoot, "platform-latest-report-agent.json");
     await writeFile(nextPlatformConfigPath, `${JSON.stringify(platform, null, 2)}\n`, { mode: 0o600 });
     const refreshedPaths = new Map(reportHostRows.map((item, index) => [item.sourcePath, nextHosts[index]]));
@@ -52,4 +75,9 @@ export async function prepareLocalReportHosts({ appRoot, tempRoot, hostPaths, pl
     return { hostPaths, platformConfigPath: nextPlatformConfigPath, inventorySha256: packaged.inventorySha256 };
   }
   return { hostPaths, platformConfigPath };
+}
+
+async function freePort(host) {
+  const server = createServer();
+  return new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, host, () => { const port = server.address().port; server.close(error => error ? reject(error) : resolve(port)); }); });
 }

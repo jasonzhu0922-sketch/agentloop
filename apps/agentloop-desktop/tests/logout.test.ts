@@ -24,6 +24,7 @@ for (const statusCode of [200, 401]) {
       section("function busy(", "async function loadRuntimes("),
       section("element('logout').onclick =", "element('message').onkeydown ="),
     ].join("\n"), {
+      createRuntimePicker: () => ({ update() {} }), node() {}, startRuntimeConversation() {},
       element: (id: string) => controls.get(id) ?? null,
       conversationRuntimeLocked: false, runtimeNames: new Map(), runtimeId: "desktop-default", steerAccount: undefined, conversationId: undefined,
       csrf: "synthetic", generation: 0, locked: false, activeRun: undefined, cancelling: false,

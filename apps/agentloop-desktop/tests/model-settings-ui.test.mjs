@@ -105,7 +105,7 @@ async function fixture({ editable = true, failSave = false, failRefresh = false 
     if (failSave) throw new Error('model_configuration_stale');
     return { ...snapshot, revision: 'revision-2', configuration: { ...body.configuration, providers: body.configuration.providers.map(({ apiKey, ...provider }) => provider) } };
   };
-  const ui = module().installModelSettings({ api, element, managed: true, status() {}, async refreshModels() { if (failRefresh) throw Error('refresh-failed'); } });
+  const ui = module().installModelSettings({ api, element, status() {}, async refreshModels() { if (failRefresh) throw Error('refresh-failed'); } });
   await ui.load();
   const control = key => flatten(element('provider-editors')).find(item => item.dataset.fieldInput === key);
   // The production HTML owns these containers; link them in the minimal DOM.

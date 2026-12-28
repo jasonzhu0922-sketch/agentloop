@@ -94,7 +94,13 @@ export type {
   ToolExecutionPluginDecision,
   ToolExecutionPluginInput,
   WebToolsOptions,
+  WebSearchConfiguration,
+  WebSearchAuth,
+  WebSearchRequest,
+  WebSearchResponse,
+  WebSearchTemplate,
 } from "./tools/index.ts";
+export { parseWebSearchConfiguration, effectiveSearchAuth, assertSearchCredentials, DEFAULT_SEARCH_REQUEST, DEFAULT_SEARCH_RESPONSE } from "./tools/index.ts";
 export { runAgentLoop } from "./runtime/agent-loop.ts";
 export type { ContextPolicy, ContextAssembly } from "./runtime/context-assembler.ts";
 export {

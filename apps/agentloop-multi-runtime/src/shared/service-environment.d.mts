@@ -1,0 +1,1 @@
+export function localServiceEnvironment(role: string, environment: Record<string, string | undefined>, envContents?: string[], options?: { modelCredentialKeys?: string[] }): Record<string, string | undefined>;

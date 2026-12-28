@@ -33,9 +33,10 @@ export interface ResolverInputChoice {
 }
 
 /** A single catalog drives both the bounded control and the identity lookup. */
-export function resolverControl({ choices, visibleDirectoryIds, uploads, currentUploadIds, conditionalDelivery = false, calendarLookup = false }: {
+export function resolverControl({ choices, visibleDirectoryIds, uploads, currentUploadIds, conditionalDelivery = false, calendarLookup = false, fixedPeriods }: {
   readonly conditionalDelivery?: boolean;
   readonly calendarLookup?: boolean;
+  readonly fixedPeriods?: readonly string[];
   readonly choices: ResolverCandidateIds;
   readonly visibleDirectoryIds: readonly string[];
   readonly uploads: readonly string[];
@@ -122,7 +123,7 @@ export function resolverControl({ choices, visibleDirectoryIds, uploads, current
             } },
           ],
         } },
-        timeRequirements: resolverTimeSchema(calendarLookup),
+        timeRequirements: resolverTimeSchema(calendarLookup, fixedPeriods),
       },
     },
   };

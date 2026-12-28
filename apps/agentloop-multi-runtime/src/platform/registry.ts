@@ -1,3 +1,4 @@
+import { parseSkillVersionPolicy } from "./skills/contracts.ts";
 import { createHash, randomUUID } from "node:crypto";
 import type { SqlConnection } from "@zhujun/agentloop";
 import type { BuiltinAgentRegistration } from "./contracts.ts";
@@ -33,37 +34,13 @@ export class AgentRegistry {
     assertScope({ ...release, storageDomainId: "check" });
     if (release.defaultStorageDomainId !== undefined) assertScope({ ...release, storageDomainId: release.defaultStorageDomainId });
     if (release.modelCatalogRevision !== undefined && (!Number.isSafeInteger(release.modelCatalogRevision) || release.modelCatalogRevision < 1)) throw new PlatformError("invalid_model_catalog_revision", 400);
-    if (release.schema !== "agentloop.agentRelease/v1" || !/^[a-f0-9]{64}$/.test(release.module.sha256) || !release.module.specifier || !release.kernel || !release.skills || !release.python || !release.executionConfig || !Array.isArray(release.modelKeys)) throw new PlatformError("invalid_release", 400);
+    if (!["agentloop.agentRelease/v1", "agentloop.agentRelease/v2"].includes(release.schema) || !/^[a-f0-9]{64}$/.test(release.module.sha256) || !release.module.specifier || !release.kernel || !release.skills || !release.python || !release.executionConfig || !Array.isArray(release.modelKeys)) throw new PlatformError("invalid_release", 400);
+    if (release.schema === "agentloop.agentRelease/v2") {
+      if (!Array.isArray(release.skillBindings) || release.skillBindings.length > 512 || release.skillBindings.some(b => !b || !/^[a-f0-9]{64}$/.test(b.versionId) || Object.keys(b).some(k => k !== "versionId")) || new Set(release.skillBindings.map(b => b.versionId)).size !== release.skillBindings.length) throw new PlatformError("invalid_skill_bindings", 400);
+      for (const binding of release.skillBindings) if (!await this.get("skill-version", binding.versionId)) throw new PlatformError("skill_version_not_found", 400);
+    }
     if (!await this.get("manifest", release.agentId)) throw new PlatformError("unknown_agent", 404);
     await this.put("release", releaseKey(release.agentId, release.releaseId), release, true);
-  }
-  /** Local start-local only: refresh the immutable release snapshot from repository-owned source. */
-  async registerLocalLatestRelease(release: AgentRelease, actor: string): Promise<void> {
-    assertScope({ ...release, storageDomainId: "check" });
-    if (release.agentId !== "report-agent" || !release.releaseId.startsWith("report-headless-")
-      || !release.module.specifier.startsWith("workspace:agents/report-agent")
-      || !/^[a-f0-9]{64}$/.test(release.module.sha256)) throw new PlatformError("invalid_local_latest_report_release", 400);
-    if (!await this.get("manifest", release.agentId)) throw new PlatformError("unknown_agent", 404);
-    await this.db.transaction(async () => {
-      const key = releaseKey(release.agentId, release.releaseId), prior = await this.get<AgentRelease>("release", key);
-      if (prior && canonicalJson(prior) !== canonicalJson(release)) {
-        await this.put("release", key, release);
-        await this.audit(actor, "release.local_latest_refresh", release.agentId, {
-          releaseId: release.releaseId, priorSha256: prior.module.sha256, nextSha256: release.module.sha256,
-        });
-      } else if (!prior) await this.registerRelease(release);
-      // Local latest reloads both the module and Host/kernel Skills on each launch.
-      // Their creation-time projection must be registered by the new Hosts, even
-      // if a previous launch already refreshed the release but kept a stale catalog.
-      // Router bootstrap finishes before start-local launches these Hosts.
-      const catalog = await this.get<{ skills: AgentSkillSummary[] }>("skill-catalog", key);
-      if (catalog) {
-        await this.db.prepare("DELETE FROM mr_platform_records WHERE kind = ? AND id = ?").run("skill-catalog", key);
-        await this.audit(actor, "release.local_skill_catalog_reset", release.agentId, {
-          releaseId: release.releaseId, priorSkillCount: catalog.skills.length,
-        });
-      }
-    });
   }
   /** Register the real legacy pool without changing actors, workspaces or old Run receipts. */
   async registerBuiltinGeneral(runtimeIds: readonly string[]): Promise<void> {
@@ -87,7 +64,7 @@ export class AgentRegistry {
   async enabledAgentIds(tenantId: string, userId: string): Promise<string[]> {
     const access = (await this.userAgentAccess()).filter(row => row.tenantId === tenantId && row.userId === userId);
     const ids = new Set(access.filter(row => row.enabled).map(row => row.agentId));
-    const builtin = await this.builtinAgent("general-agent");
+    const builtin = await this.get<BuiltinAgentRegistration>("builtin-agent", "general-agent");
     if (builtin && !access.some(row => row.agentId === builtin.agentId)) ids.add(builtin.agentId);
     return [...ids].sort();
   }
@@ -138,13 +115,19 @@ export class AgentRegistry {
   async agentSettings(agentId: string): Promise<AgentSettings> {
     return await this.get<AgentSettings>("agent-settings", agentId) ?? { agentId, skillNames: ["*"], revision: 0 };
   }
-  async saveAgentSettings(input: { agentId: string; storageDomainId?: string; skillNames: readonly string[]; mcpServerKeys?: readonly string[]; expectedRevision: number; catalogReleaseId?: string }, actor: string): Promise<void> {
+  async saveAgentSettings(input: { agentId: string; storageDomainId?: string; skillNames?: readonly string[]; suspendedSkillIds?: readonly string[]; mcpServerKeys?: readonly string[]; expectedRevision: number; catalogReleaseId?: string }, actor: string): Promise<void> {
     if (!await this.get("manifest", input.agentId)) throw new PlatformError("unknown_agent", 404);
-    const names = input.skillNames;
+    const prior = await this.agentSettings(input.agentId);
+    const names = input.skillNames ?? prior.skillNames;
     if (!Array.isArray(names) || names.length > 512 || names.some(name => typeof name !== "string" || !name)) throw new PlatformError("invalid_skill_grant", 400);
     const options = await this.authorizationOptions(input.agentId);
     if (input.catalogReleaseId !== undefined && input.catalogReleaseId !== options.releaseId) throw new PlatformError("agent_skill_catalog_changed");
-    const prior = await this.agentSettings(input.agentId), retained = new Set(prior.skillNames);
+    const retained = new Set(prior.skillNames);
+    const currentRelease = options.releaseId ? await this.release(input.agentId, options.releaseId).catch(() => undefined) : undefined;
+    if (currentRelease?.schema === "agentloop.agentRelease/v2" && input.skillNames !== undefined) throw new PlatformError("skill_names_protocol_retired", 400);
+    if (input.suspendedSkillIds !== undefined && currentRelease?.schema !== "agentloop.agentRelease/v2") throw new PlatformError("skill_binding_protocol_required", 400);
+    if (input.suspendedSkillIds !== undefined && (!Array.isArray(input.suspendedSkillIds) || input.suspendedSkillIds.length > 512 || input.suspendedSkillIds.some(id => !/^[a-f0-9]{64}$/.test(id)))) throw new PlatformError("invalid_suspended_skills", 400);
+    for (const id of input.suspendedSkillIds ?? []) if (!await this.get("skill-asset", id)) throw new PlatformError("skill_not_found", 400);
     // Compatibility Hosts consume MCP policy, but do not enforce v2 Skill/storage policy.
     if (await this.builtinAgent(input.agentId) && (input.storageDomainId !== undefined || canonicalJson([...names].sort()) !== canonicalJson([...prior.skillNames].sort()))) throw new PlatformError("builtin_agent_policy_unsupported", 400);
     const available = new Set(options.skills?.map(skill => skill.name) ?? []);
@@ -163,8 +146,15 @@ export class AgentRegistry {
     await this.db.transaction(async () => {
       const current = await this.agentSettings(input.agentId);
       if (!Number.isSafeInteger(input.expectedRevision) || input.expectedRevision !== current.revision) throw new PlatformError("agent_settings_revision_conflict");
-      const settings: AgentSettings = { agentId: input.agentId, ...(input.storageDomainId ? { storageDomainId: input.storageDomainId } : {}), skillNames: [...new Set(names)], ...((input.mcpServerKeys ?? current.mcpServerKeys) === undefined ? {} : { mcpServerKeys: [...new Set(input.mcpServerKeys ?? current.mcpServerKeys)] }), revision: current.revision + 1 };
-      await this.put("agent-settings", input.agentId, settings);
+      const settings: AgentSettings = { agentId: input.agentId, ...(input.storageDomainId ? { storageDomainId: input.storageDomainId } : {}), skillNames: [...new Set(names)], ...((input.suspendedSkillIds ?? current.suspendedSkillIds) === undefined ? {} : { suspendedSkillIds: [...new Set(input.suspendedSkillIds ?? current.suspendedSkillIds)] }), ...((input.mcpServerKeys ?? current.mcpServerKeys) === undefined ? {} : { mcpServerKeys: [...new Set(input.mcpServerKeys ?? current.mcpServerKeys)] }), revision: current.revision + 1 };
+      const stored = await this.get<AgentSettings>("agent-settings", input.agentId);
+      if (stored) {
+        const updated = await this.db.prepare("UPDATE mr_platform_records SET payload = ? WHERE kind = ? AND id = ? AND payload = ?").run(canonicalJson(settings), "agent-settings", input.agentId, canonicalJson(stored));
+        if (Number(updated.changes) !== 1 || stored.revision !== input.expectedRevision) throw new PlatformError("agent_settings_revision_conflict", 409);
+      } else {
+        try { await this.db.prepare("INSERT INTO mr_platform_records(kind,id,payload) VALUES (?,?,?)").run("agent-settings", input.agentId, canonicalJson(settings)); }
+        catch (error) { if (["23505", "ER_DUP_ENTRY", "ERR_SQLITE_ERROR"].includes(String((error as {code?:string}).code))) throw new PlatformError("agent_settings_revision_conflict", 409); throw error; }
+      }
       await this.audit(actor, "agent.settings.update", input.agentId, { before: current, after: settings });
     });
   }
@@ -209,15 +199,23 @@ export class AgentRegistry {
       !skill || typeof skill.name !== "string" || !skill.name.trim() || skill.name !== skill.name.trim() || skill.name === "*" || skill.name.length > 191 ||
       typeof skill.description !== "string" || skill.description.length > 4000 ||
       (skill.displayName !== undefined && (typeof skill.displayName !== "string" || !skill.displayName.trim() || skill.displayName.length > 200)) ||
-      Object.keys(skill).some(key => !["name", "description", "displayName"].includes(key))) ||
+      Object.keys(skill).some(key => !["name", "description", "displayName", "versionId", "packageHash"].includes(key))) ||
       new Set(skills.map(skill => skill.name)).size !== skills.length) throw new PlatformError("invalid_skill_catalog", 400);
+    const release = await this.release(binding.agentId, binding.releaseId);
+    if (release.schema === "agentloop.agentRelease/v2") {
+      const expected = await Promise.all(release.skillBindings!.map(async b => { const version = await this.get<any>("skill-version", b.versionId); return { versionId: b.versionId, packageHash: version.packageHash, name: version.declaration.identity.name }; }));
+      if (canonicalJson(expected.sort((a,b) => a.name.localeCompare(b.name))) !== canonicalJson(skills.map(s => ({versionId: s.versionId, packageHash: s.packageHash, name: s.name})).sort((a,b) => a.name.localeCompare(b.name)))) throw new PlatformError("runtime_package_hash_mismatch", 409);
+    }
     const catalog = { agentId: binding.agentId, releaseId: binding.releaseId, skills: [...skills].sort((a, b) => a.name.localeCompare(b.name, "en")) };
     await this.put("skill-catalog", releaseKey(binding.agentId, binding.releaseId), catalog, true);
   }
   async authorize(tenantId: string, userId: string, scope: AgentExecutionScope): Promise<void> {
     if (this.legacyGeneral && canonicalJson(executionScope(scope)) === canonicalJson(LEGACY_GENERAL_SCOPE)) {
-      const builtin = await this.builtinAgent(scope.agentId);
+      // An adopted Agent does not erase the old pool's formal execution scope.
+      const builtin = await this.get<BuiltinAgentRegistration>("builtin-agent", scope.agentId);
       if (builtin) {
+        const active = await this.get<{enabled:boolean}>("active", scope.agentId);
+        if (active && !active.enabled) throw new PlatformError("agent_not_authorized", 403);
         const access = await this.get<UserAgentAccess>("agent-access", accessKey(tenantId, userId, scope.agentId));
         if (!(access?.enabled ?? builtin.defaultAccess)) throw new PlatformError("agent_not_authorized", 403);
         return;
@@ -226,13 +224,22 @@ export class AgentRegistry {
     }
     const active = await this.get<{ releaseId: string; enabled: boolean }>("active", scope.agentId);
     const access = await this.get<UserAgentAccess>("agent-access", accessKey(tenantId, userId, scope.agentId));
-    if (!active?.enabled || !access?.enabled) throw new PlatformError("agent_not_authorized", 403);
+    if (!active?.enabled || !(access?.enabled ?? (scope.agentId === "general-agent" && (await this.get<BuiltinAgentRegistration>("builtin-agent", "general-agent"))?.defaultAccess))) throw new PlatformError("agent_not_authorized", 403);
     if (!(await this.list<AgentDeployment>("deployment")).some(d => d.agentId === scope.agentId && d.releaseId === scope.releaseId && d.storageDomainId === scope.storageDomainId)) throw new PlatformError("agent_not_authorized", 403);
     await this.release(scope.agentId, scope.releaseId); // Existing sessions may retain a prior immutable Release.
   }
   async moduleAccess(tenantId: string, userId: string, scope: AgentExecutionScope): Promise<{ skillNames: readonly string[] }> {
     await this.authorize(tenantId, userId, scope);
-    return { skillNames: (await this.agentSettings(scope.agentId)).skillNames };
+    const release = await this.release(scope.agentId, scope.releaseId), settings = await this.agentSettings(scope.agentId);
+    if (release.schema !== "agentloop.agentRelease/v2") return { skillNames: settings.skillNames };
+    const allowed: string[] = [];
+    for (const binding of release.skillBindings!) {
+      const version = await this.get<any>("skill-version", binding.versionId), policy = await this.get<any>("skill-version-policy", binding.versionId);
+      if (!version) throw new PlatformError("skill_version_not_found", 503);
+      parseSkillVersionPolicy(policy, binding.versionId);
+      if (policy?.status !== "revoked" && !settings.suspendedSkillIds?.includes(version.skillId)) allowed.push(version.declaration.identity.name);
+    }
+    return { skillNames: allowed };
   }
 
   async resolve(tenantId: string, userId: string, agentId: string): Promise<AgentExecutionScope> {
@@ -243,7 +250,7 @@ export class AgentRegistry {
     const active = await this.get<{ releaseId: string; enabled: boolean }>("active", agentId);
     if (!active) throw new PlatformError("unknown_agent", 404);
     const access = await this.get<UserAgentAccess>("agent-access", accessKey(tenantId, userId, agentId));
-    if (!access?.enabled || !active.enabled) throw new PlatformError("agent_not_authorized", 403);
+    if (!(access?.enabled ?? (agentId === "general-agent" && (await this.get<BuiltinAgentRegistration>("builtin-agent", "general-agent"))?.defaultAccess)) || !active.enabled) throw new PlatformError("agent_not_authorized", 403);
     const scope = { agentId, releaseId: active.releaseId, storageDomainId: await this.configuredStorageDomain(agentId, await this.release(agentId, active.releaseId)) };
     await this.authorize(tenantId, userId, scope);
     return scope;

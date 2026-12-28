@@ -1,6 +1,7 @@
+import { canonicalWebSearchConnection, migrateLegacyWebSearch } from "../../shared/web-search-configuration.ts";
 import type { IntegrationProbePayload } from "../../shared/integration-probe-contracts.ts";
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto";
-import { MCP_HTTP_PROTOCOL_VERSIONS, parseMcpServersConfig, migrateOperationCapabilities as migrateCapabilityDocument, type SqlConnection, type McpServerRegistration } from "@zhujun/agentloop";
+import { MCP_HTTP_PROTOCOL_VERSIONS, DEFAULT_SEARCH_REQUEST, DEFAULT_SEARCH_RESPONSE, effectiveSearchAuth, assertSearchCredentials, parseMcpServersConfig, migrateOperationCapabilities as migrateCapabilityDocument, type SqlConnection, type McpServerRegistration } from "@zhujun/agentloop";
 import type { AgentRegistry } from "../../platform/registry.ts";
 import { canonicalJson, PlatformError } from "../../platform/contracts.ts";
 import type { IntegrationConfiguration, PlatformMcpServer, PlatformWebSearch, HostIntegrationConfiguration } from "../../shared/integration-contracts.ts";
@@ -45,6 +46,7 @@ export class IntegrationSettingsService {
   }
   private async read() {
     const current = await this.decodeStored();
+    if (current.configuration.webSearch && Object.hasOwn(current.configuration.webSearch, "searchProvider")) throw new PlatformError("web_search_configuration_migration_required", 409);
     if (current.configuration.mcpServers?.some(server => Object.hasOwn(server, "capabilities"))) throw new PlatformError("mcp_operation_capability_migration_required", 409);
     return current;
   }
@@ -61,6 +63,26 @@ export class IntegrationSettingsService {
       changed = true;
     });
     return { changed, ...(await this.adminSnapshot()) };
+  }
+  /** One-time stored configuration conversion; no legacy read path is retained. */
+  async migrateWebSearchConfiguration(override?: { expectedRevision: number; expectedEndpoint: string;
+    searchRequest?: PlatformWebSearch["searchRequest"]; searchResponse?: PlatformWebSearch["searchResponse"] }) {
+    let changed = false;
+    await this.database.transaction(async () => {
+      if (this.database.dialect === "postgres") await this.database.prepare("SELECT pg_advisory_xact_lock(hashtext(?))").get(kind);
+      const { stored, configuration } = await this.decodeStored(), search = configuration.webSearch;
+      if (!search) return;
+      if (override && (stored?.revision !== override.expectedRevision || search.searchEndpoint !== override.expectedEndpoint)) throw new PlatformError("integration_settings_revision_conflict", 409);
+      if (!Object.hasOwn(search, "searchProvider") && !override) return;
+      const converted = migrateLegacyWebSearch(search);
+      const next = normalizeWebSearch({ ...converted,
+        ...(override?.searchRequest ? { searchRequest: override.searchRequest } : {}),
+        ...(override?.searchResponse ? { searchResponse: override.searchResponse } : {}) });
+      if (canonicalJson(next) === canonicalJson(search)) return;
+      await this.persistConfiguration({ ...configuration, webSearch: next }, stored, "search-configuration-migration", "integrations.web_search_migration");
+      changed = true;
+    });
+    return { changed };
   }
   private async persistConfiguration(next: IntegrationConfiguration, stored: Stored | undefined, actor: string, auditEvent = "integrations.update") {
     const iv = randomBytes(12), cipher = createCipheriv("aes-256-gcm", this.key, iv); cipher.setAAD(Buffer.from(kind));
@@ -80,9 +102,12 @@ export class IntegrationSettingsService {
     const { stored, configuration } = await this.read();
     return { revision: stored?.revision ?? 0, updatedAt: stored?.updatedAt,
       mcpProtocolVersions: MCP_HTTP_PROTOCOL_VERSIONS,
+      searchDefaults: { request: DEFAULT_SEARCH_REQUEST, response: DEFAULT_SEARCH_RESPONSE },
       mcpConfigured: configuration.mcpServers !== undefined,
       mcpServers: (configuration.mcpServers ?? []).map(({ secret, ...server }) => ({ ...server, credentialConfigured: !!secret })),
-      webSearch: configuration.webSearch ? (({ searchApiKey, ...search }) => ({ ...search, credentialConfigured: !!searchApiKey }))(configuration.webSearch) : undefined };
+      webSearch: configuration.webSearch ? (({ searchApiKey, searchSecretKey, ...search }) => ({ ...search,
+        credentialConfigured: !!searchApiKey && (effectiveSearchAuth(search).kind !== "bws-hmac-sha256" || !!searchSecretKey),
+        ...(effectiveSearchAuth(search).kind === "bws-hmac-sha256" ? { secretKeyConfigured: !!searchSecretKey } : {}) }))(configuration.webSearch) : undefined };
   }
   async save(body: unknown, actor: string) {
     const input = object(body); only(input, ["expectedRevision", "mcpServers", "webSearch"]);
@@ -126,8 +151,10 @@ export class IntegrationSettingsService {
     if (!search || typeof (input.query ?? "AgentLoop") !== "string" || !(input.query ?? "AgentLoop").trim() || (input.query ?? "AgentLoop").length > 512) throw invalid();
     return { kind: "search", search: normalizeWebSearch({ ...search, enabled: true }, configuration.webSearch), query: (input.query ?? "AgentLoop").trim() };
   }
-  async forHost(agentId: string, accessOnly = false, headerBindingsSupported = false): Promise<HostIntegrationConfiguration> {
+  async forHost(agentId: string, accessOnly = false, headerBindingsSupported = false, searchHttpSupported = false): Promise<HostIntegrationConfiguration> {
     const { stored, configuration } = await this.read();
+    const search = configuration.webSearch;
+    if (!accessOnly && search?.enabled && !searchHttpSupported && (search.searchEndpoint || search.searchEngine || search.searchAuth || search.searchRequest || search.searchResponse || search.searchSecretKey)) throw new PlatformError("web_search_host_upgrade_required", 409);
     const selected = new Set((await this.registry.agentSettings(agentId)).mcpServerKeys ?? []);
     const servers = configuration.mcpServers?.filter(server => server.enabled && selected.has(server.key));
     const dynamic = servers?.filter(server => server.requestHeaders?.some(header => header.source === "userAttribute")) ?? [];
@@ -142,7 +169,7 @@ export class IntegrationSettingsService {
       ...(!accessOnly && configuration.webSearch ? { webSearch: configuration.webSearch } : {}) };
   }
   async executionHeaders(agentId: string, serverKey: string, expectedStamp: string, attributes: { userId: string; email?: string; userNumber?: string }) {
-    const current = await this.forHost(agentId, false, true);
+    const current = await this.forHost(agentId, false, true, true);
     if (current.stamps[`mcp:${serverKey}`] !== expectedStamp) throw new PlatformError("integration_changed_or_revoked_restart_host", 403);
     const headers: Record<string, string> = {};
     for (const binding of current.mcpRequestHeaders?.[serverKey] ?? []) {
@@ -211,11 +238,20 @@ function normalizeMcpServer(raw: unknown, previous?: PlatformMcpServer): Platfor
     ...(named ? { authName: server.authName } : {}), ...(value ? { secret: value } : {}) };
 }
 function normalizeWebSearch(raw: unknown, previous?: PlatformWebSearch): PlatformWebSearch {
-  const search = object(raw); only(search, ["enabled", "searchProvider", "searchEndpoint", "searchApiKey"]);
-  if (typeof search.enabled !== "boolean" || !["bocha", "baidu", "bing"].includes(search.searchProvider)) throw invalid();
-  const url = search.searchEndpoint ? endpoint(search.searchEndpoint) : undefined;
-  const sameTarget = previous?.searchEndpoint === url && previous?.searchProvider === search.searchProvider;
-  const value = secret(search.searchApiKey) ?? (sameTarget ? previous?.searchApiKey : undefined);
-  if (search.enabled && (search.searchProvider === "bocha" || url) && (!url || !value)) throw new PlatformError("integration_credential_required", 400);
-  return { enabled: search.enabled, searchProvider: search.searchProvider, ...(url ? { searchEndpoint: url } : {}), ...(value ? { searchApiKey: value } : {}) };
+  const { enabled, ...connection } = object(raw);
+  if (typeof enabled !== "boolean") throw invalid();
+  let parsed;
+  try { parsed = canonicalWebSearchConnection(connection); } catch { throw invalid(); }
+  const auth = effectiveSearchAuth(parsed);
+  const sameTarget = previous !== undefined && previous.searchEndpoint === parsed.searchEndpoint
+    && canonicalJson(effectiveSearchAuth(previous)) === canonicalJson(auth);
+  const key = auth.kind === "none" ? undefined : secret(parsed.searchApiKey) ?? (sameTarget ? previous?.searchApiKey : undefined);
+  const sk = auth.kind !== "bws-hmac-sha256" ? undefined : secret(parsed.searchSecretKey) ?? (sameTarget ? previous?.searchSecretKey : undefined);
+  const { searchApiKey: _key, searchSecretKey: _sk, ...metadata } = parsed;
+  const result: PlatformWebSearch = { ...metadata, enabled, searchAuth: auth,
+    ...(key ? { searchApiKey: key } : {}), ...(sk ? { searchSecretKey: sk } : {}) };
+  if (enabled) {
+    try { assertSearchCredentials(result); } catch { throw new PlatformError("integration_credential_required", 400); }
+  }
+  return result;
 }

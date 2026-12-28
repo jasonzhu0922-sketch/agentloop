@@ -136,8 +136,7 @@ export function createModelParameterForm(model, definition, schema, { editable, 
   return { element: root, read, controls };
 }
 
-export function installModelSettings({ api, element, refreshModels, status, managed = false }) {
-  const dialog = element('model-settings');
+export function installModelSettings({ api, element, refreshModels, status }) {
   let snapshot; let schema; let providers = []; let selected = -1; let selectedModel = -1; let dirty = false; let loading = false;
   let providerControls; let modelForm; let modelAdvancedOpen = false;
   const message = (text, error = false) => { element('model-settings-status').textContent = text; element('model-settings-status').classList.toggle('error', error); };
@@ -280,16 +279,12 @@ export function installModelSettings({ api, element, refreshModels, status, mana
     }
     return targets;
   }
-  function close(event) {
-    if (loading || dirty) { event?.preventDefault(); message(loading ? '正在处理，请稍候。' : '有未保存的更改，请先保存或放弃。', true); return; }
-    dialog.close();
+  function reset() {
+    providers = []; selected = -1; selectedModel = -1; snapshot = undefined; dirty = false;
+    element('provider-api-key').value = '';
+    element('model-test-status').textContent = '';
+    render();
   }
-  if (!managed) {
-    const open = async () => { if (!dialog.open) { dialog.showModal(); await load(); } };
-    element('model-settings-open').onclick = open; element('model-settings-mobile').onclick = open;
-    element('model-settings-close').onclick = () => close(); dialog.addEventListener('cancel', close);
-  }
-  dialog.addEventListener('close', () => { providers = []; selected = -1; selectedModel = -1; snapshot = undefined; dirty = false; render(); });
   element('model-settings-discard').onclick = () => { if (!loading) void load(); };
   element('provider-api-key').addEventListener('input', markDirty);
   element('provider-add').onclick = () => {
@@ -335,5 +330,5 @@ export function installModelSettings({ api, element, refreshModels, status, mana
     } catch (error) { message(saved ? '配置已保存，但模型目录刷新失败，请刷新页面。' : errors[error.message] ?? '保存失败，请重新读取配置核对。', true); }
     finally { loading = false; render(); }
   };
-  return { load, canLeave() { if (loading || dirty) { message(loading ? '正在处理，请稍候。' : '有未保存的模型更改，请先保存或放弃。', true); return false; } return true; } };
+  return { load, reset, canLeave() { if (loading || dirty) { message(loading ? '正在处理，请稍候。' : '有未保存的模型更改，请先保存或放弃。', true); return false; } return true; } };
 }

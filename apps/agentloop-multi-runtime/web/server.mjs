@@ -50,6 +50,13 @@ export function createWebServer({ routerUpstreamUrl = routerUrl, desktopUpdateDi
     // SSE/recovery implementation alive after the Router has been restarted.
     response.setHeader("cache-control", "no-store");
     const pathname = new URL(request.url ?? "/", "http://web.local").pathname;
+    if (["/cloud-skills", "/cloud-skills/", "/admin/cloud-skills.html", "/pages/cloud-skills.html"].includes(pathname)) {
+      response.writeHead(302, { location: "/admin/skills" }); response.end(); return;
+    }
+    if (pathname === "/api/operations/skill-configuration") {
+      response.writeHead(410, { "content-type": "application/json" });
+      response.end(JSON.stringify({ error: "skill_configuration_protocol_retired", managementUrl: "/admin/skills" })); return;
+    }
     if (pathname === "/admin/releases") {
       const agent = new URL(request.url, "http://web.local").searchParams.get("agent");
       response.writeHead(302, { location: "/admin/agents" + (agent ? "?agent=" + encodeURIComponent(agent) : "") }); response.end(); return;

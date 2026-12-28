@@ -1,4 +1,5 @@
 import { connectorCredentialStatus } from '../web/connector-status.js';
+import { createRuntimePicker } from '../web/runtime-picker.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
@@ -15,6 +16,10 @@ async function fixture(preferencesStorage = new Map(), running = false, runtimeC
   class Element {
     children = []; value = ''; hidden = false; disabled = false; textContent = ''; attributes = {};
     classList = { toggle() {} };
+    style = {};
+    get lastChild() { return this.children.at(-1); }
+    showModal() { this.open = true; }
+    close() { this.open = false; }
     append(...children) { this.children.push(...children); }
     replaceChildren(...children) { this.children = children; }
     get firstChild() { return this.children[0]; }
@@ -29,7 +34,9 @@ async function fixture(preferencesStorage = new Map(), running = false, runtimeC
   let confirmed = true; let failure; let clearCount = 0;
   const requests = []; const storage = new Map(recovery.storage);
   const noop = () => {};
+  element('runtime-dock').ownerDocument = { addEventListener: noop, defaultView: { matchMedia: () => ({ addEventListener: noop }) } };
   const sandbox = {
+    createRuntimePicker,
     document: { getElementById: element, createElement(tag) { const node = new Element(); node.tag = tag; return node; }, querySelectorAll: () => [], addEventListener: noop, documentElement: { dataset: {} } },
     window: { confirm: () => confirmed }, crypto: { randomUUID }, btoa: value => Buffer.from(value, 'binary').toString('base64'),
     sessionStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) },
@@ -40,7 +47,7 @@ async function fixture(preferencesStorage = new Map(), running = false, runtimeC
     connectorCredentialStatus, artifactsVisible, createTurn: run => ({ ...run, events: [], lastSeq: 0 }),
     updateTurn: (turn, run) => Object.assign(turn, run),
     readRunUpdate: () => new Promise(() => {}),
-    startDesktopPresence: noop, installCapabilitySettings: noop, resetComposerInput: noop, autoResizeComposerInput: noop,
+    startDesktopPresence: noop, installCapabilitySettings: noop, installSettingsPage: noop, resetComposerInput: noop, autoResizeComposerInput: noop,
     async fetch(path, options) {
       requests.push({ path, ...options }); const url = new URL(path, 'http://fixture'); let data;
       const rejected = recovery.failures?.get(url.pathname);
@@ -124,8 +131,8 @@ test('pending restoration still reads an existing conversation', async () => {
 test('an uncreated pending conversation can be left without attempting to delete it', async () => {
   const recovery = pendingRecovery(new Map([['/api/conversations/not-yet-created', { status: 404, error: 'NOT_FOUND' }]]));
   const ui = await fixture(new Map(), false, 2, recovery);
-  ui.element('runtime-robots').querySelectorAll('button')[0].onclick();
-  await new Promise(resolve => setImmediate(resolve));
+  ui.element('runtime-menu').onclick();
+  await ui.element('runtime-options').children[0].onclick();
   assert.equal(ui.element('runtime-select').value, 'runtime-a');
   assert.equal(ui.element('send').disabled, false);
   assert.equal(ui.requests.some(request => request.path.includes('/remove')), false);
@@ -204,14 +211,14 @@ test('a running conversation permits navigation and reconnects when selected aga
   assert.equal(ui.requests.filter(request => request.path.startsWith('/api/conversations/first?')).length, 2);
 });
 
-test('clicking a robot removes an empty conversation and starts the selected Runtime', async () => {
+test('choosing a Runtime from the list removes an empty conversation and switches once', async () => {
   const ui = await fixture();
   const initialConversation = ui.element('conversation-title').textContent;
   await ui.rows()[0].children[0].onclick();
-  assert.doesNotMatch(ui.element('runtime-robots').className, /runtime-arc/);
-  const robots = ui.element('runtime-robots').querySelectorAll('button');
-  robots[1].onclick(); await new Promise(resolve => setTimeout(resolve, 20));
-  assert.equal(ui.rows().length, 1);
+  ui.element('runtime-menu').onclick();
+  assert.equal(ui.element('runtime-picker').open, true);
+  await ui.element('runtime-options').children[1].onclick();
+  assert.equal(ui.element('runtime-picker').open, false);
   assert.equal(ui.rows().length, 1);
   assert.notEqual(ui.element('conversation-title').textContent, initialConversation);
   assert.equal(ui.element('status').textContent, '');
@@ -219,10 +226,42 @@ test('clicking a robot removes an empty conversation and starts the selected Run
   assert.equal(ui.requests.filter(request => request.path.includes('/remove')).length, 1);
 });
 
-test('more than three Runtimes use the compact arc launcher', async () => {
+test('the Runtime picker sits directly above New Chat in the sidebar', async () => {
+  const html = await readFile(new URL('../web/index.html', import.meta.url), 'utf8');
+  const sidebar = html.match(/<aside id="sidebar"[^>]*>([\s\S]*?)<\/aside>/)?.[1] ?? '';
+  assert.match(sidebar, /id="runtime-dock"[\s\S]*?id="runtime-carousel"[\s\S]*?<\/div>\s*<button id="new-conversation"/);
+  assert.equal(html.match(/id="runtime-carousel"/g)?.length, 1);
+});
+
+test('the text carousel previews without changing the draft or active Runtime until clicked', async () => {
   const ui = await fixture(new Map(), false, 4);
-  assert.match(ui.element('runtime-robots').className, /runtime-arc/);
-  assert.equal(ui.element('runtime-robots').querySelectorAll('button').length, 5);
+  const track = ui.element('runtime-track'), carousel = ui.element('runtime-carousel');
+  assert.equal(track.querySelectorAll('img').length, 0);
+  assert.deepEqual(track.children.map(card => card.firstChild.textContent), ['Runtime A', 'Runtime B', 'Runtime C', 'Runtime D']);
+  ui.element('message').value = '保留草稿';
+  const requests = ui.requests.length;
+  carousel.onkeydown({ key: 'ArrowLeft', preventDefault() {} });
+  assert.equal(carousel.title, 'Runtime D');
+  assert.equal(track.style.transform, 'translateX(-300%)');
+  assert.equal(ui.element('runtime-select').value, 'runtime-a');
+  assert.equal(ui.element('message').value, '保留草稿');
+  assert.equal(ui.requests.length, requests);
+  carousel.onpointerdown({ target: { closest: () => track.children[0] } });
+  assert.equal(carousel.title, 'Runtime A', 'pressing the outgoing card stops on that card');
+  carousel.onkeydown({ key: 'ArrowLeft', preventDefault() {} });
+  await carousel.onclick();
+  assert.equal(ui.element('runtime-select').value, 'runtime-d');
+  assert.equal(track.children[3].lastChild.textContent, '当前 Runtime');
+});
+
+test('a single Runtime has no switching controls and running tasks disable switching', async () => {
+  const single = await fixture(new Map(), false, 1);
+  assert.equal(single.element('runtime-menu').hidden, true);
+  assert.equal(single.element('runtime-carousel').disabled, true);
+  const running = await fixture(new Map(), true);
+  await running.rows()[0].children[0].onclick();
+  assert.equal(running.element('runtime-menu').disabled, true);
+  assert.equal(running.element('runtime-carousel').disabled, true);
 });
 
 test('uploading an attachment binds the new conversation to its runtime', async () => {

@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
+import { canonicalWebSearchConnection } from "./web-search-configuration.ts";
 import { assertPracticeProfileCatalog, type PracticeProfileCatalog, type WebToolsOptions } from "@zhujun/agentloop";
 import type { RuntimeInstance, RuntimeProfile } from "./contracts.ts";
 
@@ -43,16 +44,20 @@ export interface PracticeProfileConfig extends PracticeProfileCatalog {}
 export function webToolsOptionsFromEnvironment(
   environment: Readonly<Record<string, string | undefined>>,
 ): WebToolsOptions {
-  return {
-    ...(environment.WEB_SEARCH_PROVIDER === undefined ? {} : { searchProvider: parseWebSearchProvider(environment.WEB_SEARCH_PROVIDER) }),
+  const json = (name: string) => {
+    const raw = environment[name]; if (raw === undefined) return undefined;
+    try { return JSON.parse(raw); } catch { throw new Error(`${name} must be valid JSON`); }
+  };
+  if (environment.WEB_SEARCH_PROVIDER) throw new Error("WEB_SEARCH_PROVIDER is retired; configure WEB_SEARCH_AUTH, WEB_SEARCH_REQUEST and WEB_SEARCH_RESPONSE explicitly");
+  return canonicalWebSearchConnection({
+    ...(environment.WEB_SEARCH_ENGINE === undefined ? {} : { searchEngine: environment.WEB_SEARCH_ENGINE }),
     ...(environment.WEB_SEARCH_ENDPOINT === undefined ? {} : { searchEndpoint: environment.WEB_SEARCH_ENDPOINT }),
     ...(environment.WEB_SEARCH_API_KEY === undefined ? {} : { searchApiKey: environment.WEB_SEARCH_API_KEY }),
-  };
-}
-
-function parseWebSearchProvider(value: string): "bocha" | "baidu" | "bing" {
-  if (value === "bocha" || value === "baidu" || value === "bing") return value;
-  throw new Error('WEB_SEARCH_PROVIDER must be "bocha", "baidu", or "bing"');
+    ...(environment.WEB_SEARCH_SECRET_KEY === undefined ? {} : { searchSecretKey: environment.WEB_SEARCH_SECRET_KEY }),
+    ...(environment.WEB_SEARCH_AUTH === undefined ? {} : { searchAuth: json("WEB_SEARCH_AUTH") }),
+    ...(environment.WEB_SEARCH_REQUEST === undefined ? {} : { searchRequest: json("WEB_SEARCH_REQUEST") }),
+    ...(environment.WEB_SEARCH_RESPONSE === undefined ? {} : { searchResponse: json("WEB_SEARCH_RESPONSE") }),
+  });
 }
 
 export async function loadMultiRuntimeConfig(path: string): Promise<MultiRuntimeConfig> {

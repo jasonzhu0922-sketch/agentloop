@@ -104,7 +104,7 @@ test("unknown dispatch is retried with original instance and key after lease exp
   } finally { await f.db.close(); }
 });
 
-test("current deployment is set by trusted config and admins cannot switch to historical packages", async () => {
+test("bootstrap config cannot overwrite an existing current release and admins cannot switch historical packages", async () => {
   const f = await fixture();
   const { platformAdminRequest } = await import("../src/router/admin/service/platform-admin-service.ts");
   const { registerPlatformConfig } = await import("../src/platform/deployment-config.ts");
@@ -119,9 +119,9 @@ test("current deployment is set by trusted config and admins cannot switch to hi
   try {
     await f.registry.disable("report", "test-admin");
     await registerPlatformConfig(f.registry, config);
-    assert.deepEqual(await f.registry.get("active", "report"), { agentId: "report", releaseId: "r2", enabled: false });
+    assert.deepEqual(await f.registry.get("active", "report"), { agentId: "report", releaseId: "r1", enabled: false });
     await assert.rejects(platformAdminRequest(f.registry, principal, admins, "POST", "/v1/platform/admin/activate",
-      { agentId: "report", releaseId: "r1" }, async () => true), /release_managed_by_deployment/);
+      { agentId: "report", releaseId: "r2" }, async () => true), /release_managed_by_deployment/);
     assert.equal((await f.registry.release("report", "r1")).releaseId, "r1");
     await assert.rejects(registerPlatformConfig(f.registry, { ...config, currentReleases: [...config.currentReleases, ...config.currentReleases] }), /invalid_current_releases/);
   } finally { await f.db.close(); }

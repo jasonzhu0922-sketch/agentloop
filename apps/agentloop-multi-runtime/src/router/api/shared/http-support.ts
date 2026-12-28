@@ -1,8 +1,8 @@
 import { readBoundedJson } from "../../../shared/http-json.ts";
 import type { RuntimeRunEvent, RuntimeRunStatus } from "../../../shared/contracts.ts";
 import type { RouterTaskApi } from "../contracts.ts";
-export async function readJson(request: import("node:http").IncomingMessage): Promise<unknown> {
-  return readBoundedJson(request, 36 * 1024 * 1024);
+export async function readJson(request: import("node:http").IncomingMessage, maxBytes = 36 * 1024 * 1024): Promise<unknown> {
+  return readBoundedJson(request, maxBytes);
 }
 
 export function sessionResponse(session: import("../../identity/service.ts").IdentitySession) {

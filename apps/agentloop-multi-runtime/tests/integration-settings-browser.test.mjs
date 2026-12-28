@@ -80,7 +80,7 @@ test('admin registers and edits MCP, selects it for Agent, configures search, re
   assert.equal(hostServer.auth.value, 'synthetic-map-secret');
   assert.deepEqual(hostServer.aliases, aliases); assert.deepEqual(hostServer.capabilities, capabilities); assert.equal(hostServer.timeoutMs, 15000); assert.equal(hostServer.protocolVersion, '2025-03-26');
   await page.screenshot({ path: evidence + 'agent-selection.png', fullPage: true });
-  await page.goto(origin + '/admin/search'); await page.locator('#search-enabled').check(); await page.locator('#search-key').fill('synthetic-search-secret');
+  await page.goto(origin + '/admin/search'); await page.locator('#search-enabled').check(); await page.locator('#search-auth').selectOption('bearer'); await page.locator('#search-endpoint').fill('https://api.bochaai.com/v1/web-search'); await page.locator('#search-key').fill('synthetic-search-secret');
   await page.getByRole('button', { name: '保存搜索配置', exact: true }).click();
   await page.waitForFunction(() => document.querySelector('#search-key')?.placeholder.includes('已配置'));
   assert.equal((await integrations.adminSnapshot()).webSearch.searchEndpoint, 'https://api.bochaai.com/v1/web-search');
@@ -88,7 +88,7 @@ test('admin registers and edits MCP, selects it for Agent, configures search, re
   await page.screenshot({ path: evidence + 'search-desktop.png', fullPage: true });
   await page.reload(); await page.locator('#search-key').waitFor(); assert.equal(await page.locator('#search-key').inputValue(), '');
   const revision = (await integrations.adminSnapshot()).revision;
-  await integrations.save({ expectedRevision: revision, webSearch: { enabled: false, searchProvider: 'bocha', searchEndpoint: 'https://api.bochaai.com/v1/web-search' } }, 'other-admin');
+  await integrations.save({ expectedRevision: revision, webSearch: { enabled: false, searchAuth: { kind: 'bearer' }, searchEndpoint: 'https://api.bochaai.com/v1/web-search' } }, 'other-admin');
   await page.getByRole('button', { name: '保存搜索配置', exact: true }).click(); await page.locator('#search-error').getByText('服务配置已被其他管理员更新，请刷新后重新编辑。', { exact: true }).waitFor();
   assert.equal((await integrations.adminSnapshot()).webSearch.enabled, false);
   await page.locator('#refresh').click(); await page.waitForFunction(() => document.querySelector('#search-enabled')?.checked === false);

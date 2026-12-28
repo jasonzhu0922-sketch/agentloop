@@ -1,4 +1,5 @@
 import { assertModelRequestCurrent, ModelRequestInvalidated } from "./model-request-guard.ts";
+import { decodeToolContainers } from "./tool-container-decoding.ts";
 import { assertSameToolCall, coalesceProviderToolCalls } from "./tool-call-protocol.ts";
 import { PromptCacheDiagnostics, providerCacheUsage, attachPromptDiagnostics } from "./prompt-cache-diagnostics.ts";
 import { assertInputTokens } from "./model-input-budget.ts";
@@ -29,6 +30,7 @@ class AiSdkModel implements ModelAdapter {
   readonly completedExchangePolicy: "retain" | "releasable";
   readonly reasoningHistoryPolicy: "retain" | "releasable";
   readonly reasoningVisibility: "visible" | "hidden";
+  private readonly decodeContainers: boolean;
   private readonly providerKind: ModelProviderKind;
   private readonly reasoning?: ModelReasoning;
   private readonly providerOptions?: Readonly<Record<string, unknown>>;
@@ -62,6 +64,7 @@ class AiSdkModel implements ModelAdapter {
   private readonly prefixDiagnosticsScope: string;
   constructor(options: OpenAICompatibleModelOptions, protocol: ProviderProtocol) {
     this.protocol = protocol;
+    this.decodeContainers = options.decodeToolContainers === true;
     this.prefixDiagnostics = options.prefixDiagnostics ?? new PromptCacheDiagnostics();
     this.prefixDiagnosticsScope = options.prefixDiagnosticsScope ?? "direct-adapter";
     this.completedExchangePolicy = options.reasoningEncryptedContent ? "retain" : "releasable";
@@ -406,7 +409,12 @@ class AiSdkModel implements ModelAdapter {
         if (!stream) {
           result = this.decode(await provider.doGenerate(call), transport.jsonPayload);
         } else {
-          try { result = await this.consumeSdkStream(provider, call, transport, sink, budget); }
+          // Keep the wire calls intact for identity, byte budgets and duplicate
+          // checks. Ready events and the final response expose the same values.
+          const output: ModelStreamSink | undefined = this.decodeContainers && sink
+            ? event => sink(event.type === "tool_call_ready" ? decodeToolContainers(event, invocation.tools).call : event)
+            : sink;
+          try { result = await this.consumeSdkStream(provider, call, transport, output, budget); }
           catch (error) {
             if (transport.failure instanceof JsonProviderResponse && transport.jsonPayload) result = await this.decodeSnapshot(transport.jsonPayload, call);
             else throw error;
@@ -417,6 +425,12 @@ class AiSdkModel implements ModelAdapter {
         this.rememberContinuation(invocation.runId, transport.terminal ?? transport.jsonPayload);
         if (transport.response) result = { ...result, ...policy.providerRequestIdentity(transport.response) };
         const attemptRecord = attempts.at(-1);
+        if (this.decodeContainers && result.toolCalls.length) {
+          const decoded = result.toolCalls.map(tool => decodeToolContainers(tool, invocation.tools));
+          const count = decoded.reduce((sum, item) => sum + item.count, 0);
+          if (count) result = { ...result, toolCalls: decoded.map(item => item.call) };
+          if (attemptRecord) attemptRecord.decodedToolContainers = count;
+        }
         if (attemptRecord) Object.assign(attemptRecord, { contextTransport: {
           httpAttempted: transport.diagnostics.transportRequestStartedAt !== undefined,
           responseReceived: transport.response !== undefined, responseCompleted: true, decisionCommitted: "unknown",

@@ -53,7 +53,7 @@ function correctionValue(schema: unknown, checkpoint: ResolverCheckpoint, pointe
 }
 
 function removalOnly(code: string) {
-  return code === UNGROUNDED_METHOD || code === "UNKNOWN_OUTPUT_FIELD" || code === "UNAVAILABLE_GOAL_SELECTOR";
+  return code === UNGROUNDED_METHOD || code === "UNKNOWN_TIME_FIELD" || code === "UNKNOWN_OUTPUT_FIELD" || code === "UNAVAILABLE_GOAL_SELECTOR";
 }
 
 export function resolverCorrectionTool(checkpoint: ResolverCheckpoint, replacementSchema?: unknown) {
@@ -69,7 +69,7 @@ export function resolverCorrectionTool(checkpoint: ResolverCheckpoint, replaceme
         properties: { pointer: properties.pointer, remove: { type: "boolean", enum: [true] } },
       };
       // Array members are replace-only unless the diagnostic explicitly allows deletion.
-      if (code === "DISPUTED_GOAL" && ["relation", "taskIntent", "effectiveGoal"].some(key => pointer === "/" + key)
+      if (pointer === "/effectiveGoal" || pointer === "/relation" || code === "DISPUTED_GOAL" && pointer === "/taskIntent"
         || pointer === "/targetGoalCandidateId" && !Object.hasOwn(checkpoint.candidate as object, "targetGoalCandidateId")
         || pointer === "/inputs" || pointer.endsWith("/format")
         || !removable && (code === "MISSING_OUTPUT_FIELD" || /^\d+$/u.test(pointer.split("/").at(-1)!))) {
@@ -98,6 +98,8 @@ export function resolverCorrectionTool(checkpoint: ResolverCheckpoint, replaceme
 function requiresLocalEdit(checkpoint: ResolverCheckpoint) {
   return checkpoint.diagnostics.some(d => isHistoryDiagnostic(d) || d.pointer === "/inputs" || d.pointer.startsWith("/inputs/")
     || isMethodDiagnostic(d)
+    || ["/requirements", "/mode", "/evidenceStrategy", "/effectiveGoal"].includes(d.pointer)
+    || d.pointer.startsWith("/requirements/")
     || d.pointer === "/catalogNeeds" || d.pointer.startsWith("/catalogNeeds/")
     || d.pointer === "/memoryAction" || d.pointer === "/memoryIntents"
     || d.pointer === "/taskIntent" || d.pointer.startsWith("/taskIntent/"))
@@ -125,8 +127,8 @@ export function applyResolverFieldEdits(checkpoint: ResolverCheckpoint, value: u
       const action = retainedAction(checkpoint, diagnostic.pointer);
       if (action && edit.value?.action !== action) throw new Error("Preserve the existing file action when correcting this member.");
     }
-    if (diagnostic?.code === "DISPUTED_GOAL" && edit.remove === true &&
-        ["/relation", "/taskIntent", "/effectiveGoal"].includes(diagnostic.pointer)) throw new Error("Supply the corrected decision.");
+    if (diagnostic && edit.remove === true && (["/relation", "/effectiveGoal"].includes(diagnostic.pointer)
+        || diagnostic.code === "DISPUTED_GOAL" && diagnostic.pointer === "/taskIntent")) throw new Error("Supply the corrected decision.");
     if (diagnostic && removalOnly(diagnostic.code) && edit.remove !== true) throw new Error(diagnostic.expected);
     // The shared editor can replace a fully diagnosed array. A rejected
     // name must never be swapped through its parent collection either.

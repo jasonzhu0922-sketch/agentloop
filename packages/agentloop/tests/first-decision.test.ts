@@ -399,7 +399,7 @@ test("a rejected text answer can become source-grounded work without a duplicate
 });
 
 test("methods and strict source/time constraints reach execution in one first decision", async () => {
-  const result = await exercise("Read the current amount.", [amount], (_, index) => index === 1
+  const result = await exercise("Read the amount for 2026 in UTC.", [amount], (_, index) => index === 1
     ? call("submit_first_decision", { taskIntent: { fileRequests: [] },
       evidenceStrategy: "source_grounded", requiredCapabilityReferences: [], capabilityIds: ["books.amount"],
       timeRequirements: [{ kind: "interval", expression: "2026", period: "2026", timeZone: "UTC" }] })

@@ -37,19 +37,22 @@ export async function registerPlatformConfig(registry: AgentRegistry, config: Ag
     throw new PlatformError("invalid_current_releases", 400);
   }
   for (const agent of config.agents) await registry.registerAgent(agent);
-  for (const release of config.releases) {
-    if (options.localLatestReportAgent && release.agentId === "report-agent") await registry.registerLocalLatestRelease(release, "local-latest-report-agent");
-    else await registry.registerRelease(release);
-  }
+  for (const release of config.releases) await registry.registerRelease(release);
   for (const deployment of config.deployments) {
     if (!Number.isSafeInteger(deployment.maxConcurrentRuns) || deployment.maxConcurrentRuns < 1) throw new PlatformError("invalid_runtime_capacity", 400);
     await registry.registerDeployment(deployment);
   }
-  for (const current of currentReleases) await registry.activate(current.agentId, current.releaseId, "deployment-config", "deploy");
+  for (const current of currentReleases) {
+    const active = await registry.get<{releaseId:string}>("active", current.agentId);
+    // Explicit source refresh can advance its legacy bootstrap deployment, but never a managed binding.
+    const sourceRefresh = options.localLatestReportAgent && current.agentId === "report-agent" && active
+      && (await registry.release(current.agentId, active.releaseId)).schema === "agentloop.agentRelease/v1";
+    if (!active || sourceRefresh) await registry.activate(current.agentId, current.releaseId, "deployment-config", "deploy");
+  }
   for (const active of config.initialActive) if (!await registry.get("active", active.agentId)) await registry.activate(active.agentId, active.releaseId, "deployment-bootstrap");
 }
-export async function loadAgentHostConfig(path: string, runtimeId: string): Promise<{ deployment: AgentDeployment; release: AgentRelease; module: AgentModule; moduleConfig?: Readonly<Record<string, unknown>> }> {
-  const config = JSON.parse(await readFile(path, "utf8")) as { schema: string; deployment: AgentDeployment; release: AgentRelease; modulePath?: string; moduleConfig?: Readonly<Record<string, unknown>> };
+export async function loadAgentHostConfig(path: string, runtimeId: string): Promise<{ deployment: AgentDeployment; release: AgentRelease; module: AgentModule; moduleConfig?: Readonly<Record<string, unknown>>; preparedSkills?: readonly import("./skills/contracts.ts").PreparedAgentSkill[] }> {
+  const config = JSON.parse(await readFile(path, "utf8")) as { schema: string; deployment: AgentDeployment; release: AgentRelease; modulePath?: string; moduleConfig?: Readonly<Record<string, unknown>>; preparedSkills?: readonly import("./skills/contracts.ts").PreparedAgentSkill[] };
   if (config.schema !== "agentloop.agentHost/v1") throw new PlatformError("invalid_host_config", 400);
   assertScope(config.deployment);
   if (config.deployment.runtimeId !== runtimeId || config.deployment.agentId !== config.release.agentId || config.deployment.releaseId !== config.release.releaseId) throw new PlatformError("host_release_mismatch", 503);

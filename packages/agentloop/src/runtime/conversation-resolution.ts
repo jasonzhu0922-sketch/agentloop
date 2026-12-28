@@ -69,7 +69,7 @@ export async function decideConversationWork(
   const scope = resolverScope(resolver, decisionPurpose);
   const computeResolverBasis = () => {
     const { runId: _requestScope, historyDiscovery: _historyProvider, ...resolverFacts } = context;
-    return observationHash({ scope, resolverKnowledge, input, conversationHistory, decisionSchema: conversationTurnTool(context).inputSchema, context: { ...resolverFacts,
+    return observationHash({ scope, resolverKnowledge, input, conversationHistory, decisionSchema: conversationTurnTool(context, input).inputSchema, context: { ...resolverFacts,
       runtimeCapabilitySnapshots: context.runtimeCapabilitySnapshots?.map(({ capturedAt: _time, ...snapshot }) => snapshot),
     } });
   };
@@ -154,7 +154,7 @@ export async function decideConversationWork(
   for (let attempt = used + 1; attempt <= CONVERSATION_TURN_RESOLUTION_ATTEMPTS; attempt += 1) {
     resolutionAttempts = attempt;
     await checkReadBasis();
-    const resolverTool = openingEligible ? firstSemanticTool(conversationTurnTool(context)) : conversationTurnTool(context);
+    const resolverTool = openingEligible ? firstSemanticTool(conversationTurnTool(context, input)) : conversationTurnTool(context, input);
     const selectedTool = draft === undefined ? resolverTool : resolverCorrectionTool(draft, resolverTool.inputSchema);
     const openingOptions = openingEligible && !draft && !reconstructing && !historyReads
       ? firstDecisionOptions(openingCatalog!,

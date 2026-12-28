@@ -8,6 +8,7 @@ export const pages = {
   mcp: { title: "MCP 管理", eyebrow: "MCP SERVICES", description: "登记 MCP 服务与认证信息，供 Agent 按需选择。", icon: "server", url: "/admin/mcp" },
   search: { title: "联网搜索", eyebrow: "WEB SEARCH", description: "统一管理联网搜索端点和 API Key。", icon: "search", url: "/admin/search" },
   evaluation: { title: "运行设置", eyebrow: "RUN SETTINGS", description: "统一管理答案评估方式与模型请求的前缀缓存布局。", icon: "check", url: "/admin/evaluation" },
+  skills: { title: "Skill 管理", eyebrow: "SKILL ASSETS", description: "上传 Skill、确认元数据并发布版本，供 Agent 选择使用。", icon: "grid", url: "/admin/skills" },
   agents: { title: "Agent 管理", eyebrow: "AGENT WORKSPACE", description: "管理通用助手、业务 Agent 与可用 MCP 服务。", icon: "agent", url: "/admin/agents" },
   runs: { title: "运行记录", eyebrow: "RUN TRACKING", description: "追踪每次提问的模型、Runtime、回复、终态与 Token 消耗。", icon: "clock", url: "/admin/runs" },
   runtimes: { title: "Runtime 实例", eyebrow: "INFRASTRUCTURE", description: "观察真实心跳、执行容量与实例调度状态。", icon: "server", url: "/admin/runtimes" },

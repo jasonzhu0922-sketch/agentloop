@@ -117,6 +117,8 @@ interface ParsedProviderDocument {
 }
 
 export interface LlmProviderRegistryOptions {
+  /** Trusted host switch. Never a provider parameter or model choice. */
+  readonly decodeToolContainers?: boolean;
   /** Deployment-owned persistence for anomalous raw provider streams. */
   readonly streamRawCaptureWriter?: ModelStreamRawCaptureWriter;
 }
@@ -136,6 +138,7 @@ export class LlmProviderRegistry {
   private readonly models: ReadonlyMap<string, OpenAICompatibleModelConfig>;
   private readonly environment: Readonly<Record<string, string | undefined>>;
   private readonly reasoningContinuationStore: ResponsesReasoningContinuationStore;
+  private readonly decodeToolContainers: boolean;
   private readonly prefixDiagnostics = new PromptCacheDiagnostics();
   private readonly streamRawCaptureWriter?: ModelStreamRawCaptureWriter;
 
@@ -150,6 +153,7 @@ export class LlmProviderRegistry {
     this.models = new Map(parsed.models.map((model) => [model.key, model]));
     this.environment = environment;
     this.reasoningContinuationStore = new InMemoryResponsesReasoningContinuationStore();
+    this.decodeToolContainers = options.decodeToolContainers === true;
     this.streamRawCaptureWriter = options.streamRawCaptureWriter;
   }
 
@@ -243,6 +247,7 @@ export class LlmProviderRegistry {
     const modelOptions = {
       prefixDiagnostics: this.prefixDiagnostics,
       prefixDiagnosticsScope: model.key,
+      decodeToolContainers: this.decodeToolContainers,
       providerKind: model.kind,
       reasoning: model.reasoning,
       providerOptions: model.providerOptions,

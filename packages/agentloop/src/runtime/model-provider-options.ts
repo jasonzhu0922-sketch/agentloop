@@ -3,6 +3,8 @@ import type { ModelRetryReporter, ModelStreamRawCaptureWriter } from "./contract
 import type { RuntimeContextPlacement } from "./prompt-protocol.ts";
 
 export interface OpenAICompatibleModelOptions {
+  /** Opt in to lossless decoding of stringified array/object fields in offered tools. */
+  readonly decodeToolContainers?: boolean;
   /** Registry-owned, bounded wire fingerprints; never sent to a provider. */
   readonly prefixDiagnostics?: import("./prompt-cache-diagnostics.ts").PromptCacheDiagnostics;
   /** Isolates model profiles sharing the same registry. */

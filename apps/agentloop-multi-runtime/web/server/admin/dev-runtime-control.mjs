@@ -2,16 +2,8 @@ import { createHash } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { tmpdir } from "node:os";
-import { validateSkillArchive } from "./skill-archive-validator.mjs";
+import { validateSkillArchive, SKILL_ARCHIVE_LIMITS } from "./skill-archive-validator.mjs";
 import { mergeEnvLines } from "../../admin/cloud-model-config.js";
-
-const SKILL_ARCHIVE_LIMITS = Object.freeze({
-  maxArchiveBytes: 90 * 1024 * 1024,
-  maxFiles: 2000,
-  maxFileBytes: 16 * 1024 * 1024,
-  maxTotalBytes: 100 * 1024 * 1024,
-  maxCompressionRatio: 100,
-});
 
 // Development-only substitute for the host-owned production control daemon.
 // It intentionally writes below data/local and never invokes Docker or shell.

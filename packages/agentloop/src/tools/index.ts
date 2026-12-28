@@ -15,6 +15,8 @@ export { createComputerTools, DANGEROUS_COMPUTER_TOOL_NAMES } from "./computer-t
 export { VISIBLE_DIRECTORY_TOOL_NAMES, createVisibleDirectoryTools } from "./visible-directory-tools.ts";
 export { createWebTools } from "./web-tools.ts";
 export type { WebToolsOptions } from "./web-tools.ts";
+export { parseWebSearchConfiguration, effectiveSearchAuth, assertSearchCredentials, DEFAULT_SEARCH_REQUEST, DEFAULT_SEARCH_RESPONSE } from "./search-http.ts";
+export type { WebSearchConfiguration, WebSearchAuth, WebSearchRequest, WebSearchResponse, WebSearchTemplate } from "./search-http.ts";
 export { createSourceTools } from "./source-tools.ts";
 export { SKILL_LOADER_TOOL_NAME, createSkillLoader, skillExecutionCwd, skillExecutionRootEnvName } from "./skill-loader.ts";
 export { assertNoDuplicateTools, composeRunTools, createCoreTools } from "./compose.ts";

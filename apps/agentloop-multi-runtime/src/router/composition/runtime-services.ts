@@ -74,7 +74,7 @@ export function createRuntimeServices(input: {
         : !input.legacyRuntimeIds?.includes(value.runtimeId)) throw new PlatformError("deployment_binding_denied", 403);
       if (!input.integrations) throw new PlatformError("integrations_not_configured", 503);
       const agentId = deployment?.agentId ?? "general-agent";
-      const current = await input.integrations.forHost(agentId, value.accessOnly, value.capabilities?.includes("mcp-request-headers-v1"));
+      const current = await input.integrations.forHost(agentId, value.accessOnly, value.capabilities?.includes("mcp-request-headers-v1"), value.capabilities?.includes("search-http-configuration-v2"));
       if (value.execution !== undefined) {
         const execution = value.execution;
         if (!execution || typeof execution.serverKey !== "string" || typeof execution.stamp !== "string" || !execution.dispatch || execution.dispatch.binding?.runtimeId !== value.runtimeId) throw new PlatformError("invalid_integration_execution", 400);

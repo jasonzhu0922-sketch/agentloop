@@ -45,7 +45,7 @@ export async function probeFixture(options: { probeSupported?: boolean } = {}) {
   await store.heartbeat({ runtimeId: binding.runtimeId, status: "ready", activeRunCount: 0, queuedRunCount: 0, observedAt: Date.now() });
   const settings = new IntegrationSettingsService(db, registry, Buffer.alloc(32, 1));
   const mcp = { key: "amap-maps", displayName: "高德地图", enabled: true, authKind: "query_parameter", authName: "key", trust: "untrusted", url: origin + "/mcp", timeoutMs: 1000 };
-  const search = { enabled: true, searchProvider: "bocha", searchEndpoint: origin + "/search" };
+  const search = { enabled: true, searchAuth: { kind: "bearer" as const }, searchRequest: { body: { query: { binding: "query" as const }, count: { binding: "numResults" as const }, freshness: "noLimit", summary: true } }, searchResponse: { itemsPointer: "/data/webPages/value", titlePointer: "/name", urlPointer: "/url", snippetPointer: "/snippet" }, searchEndpoint: origin + "/search" };
   await settings.save({ expectedRevision: 0, mcpServers: [{ ...mcp, secret }], webSearch: { ...search, searchApiKey: secret } }, "fixture");
   const services = createRuntimeServices({ deployments: [deployment], environment: { HOST_TOKEN: token }, legacyGeneral: false, dispatchToken: token, attachmentToken: token, store, registry, integrations: settings });
   const operations = () => store.adminOperations(120000), probes = new IntegrationProbeService(settings, operations, services.probeIntegration);

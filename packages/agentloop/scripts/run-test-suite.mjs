@@ -70,6 +70,7 @@ const suites = Object.freeze({
   ],
   kernel: [
     "tests/tool-protocol-chain.test.ts",
+    "tests/search-http.test.ts",
     "tests/tool-output-protocol.test.ts",
     "tests/internal-information-policy.test.ts",
     "tests/json-stream-projection.test.ts",
@@ -180,6 +181,7 @@ const suites = Object.freeze({
     "tests/kernel-boundary.test.ts",
     "tests/mcp-loader.test.ts",
     "tests/model-request-logging.test.ts",
+    "tests/tool-container-binding.test.ts",
     "tests/models.test.ts",
     "tests/provider-registry.test.ts",
     "tests/provider-registry-config.test.ts",

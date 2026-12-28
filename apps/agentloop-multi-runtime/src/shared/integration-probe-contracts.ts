@@ -16,7 +16,7 @@ export interface IntegrationProbeResult {
 }
 /** Never forward credentials from provider errors or reflected tool names into admin responses. */
 export function probeSecrets(payload: IntegrationProbePayload): string[] {
-  if (payload.kind === "search") return payload.search.searchApiKey ? [payload.search.searchApiKey] : [];
+  if (payload.kind === "search") return [payload.search.searchApiKey, payload.search.searchSecretKey, ...Object.values(payload.search.searchRequest?.headers ?? {})].filter((value): value is string => !!value);
   const auth = payload.server.auth;
   const headers = Object.values(payload.server.headers ?? {});
   if (auth?.kind === "query_parameter" || auth?.kind === "api_key_header") return [...headers, auth.value];

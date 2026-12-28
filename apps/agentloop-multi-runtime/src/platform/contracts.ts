@@ -7,7 +7,8 @@ export interface AgentManifest {
   readonly capabilities: readonly string[];
 }
 export interface AgentRelease {
-  readonly schema: "agentloop.agentRelease/v1";
+  readonly schema: "agentloop.agentRelease/v1" | "agentloop.agentRelease/v2";
+  readonly skillBindings?: readonly import("./skills/contracts.ts").AgentSkillBinding[];
   readonly agentId: string;
   readonly releaseId: string;
   readonly module: { readonly specifier: string; readonly sha256: string };
@@ -25,6 +26,8 @@ export interface AgentRelease {
   readonly defaultStorageDomainId?: string;
 }
 export interface AgentSkillSummary {
+  readonly versionId?: string;
+  readonly packageHash?: string;
   readonly name: string;
   readonly displayName?: string;
   readonly description: string;
@@ -43,6 +46,8 @@ export interface AgentSettings {
   /** Central MCP selection. Missing preserves deployment-file behavior until the central catalog is saved. */
   readonly mcpServerKeys?: readonly string[];
   readonly skillNames: readonly string[];
+  /** Immediate narrowing only; deployed content is owned by AgentRelease. */
+  readonly suspendedSkillIds?: readonly string[];
   readonly revision: number;
 }
 /** Managed identity for the existing built-in Host pool; not a fabricated v2 deployment. */

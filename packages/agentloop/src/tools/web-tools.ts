@@ -1,7 +1,8 @@
 import { toolPurpose } from "./tool-catalog-view.ts";
 import { builtinToolCapabilities } from "../planning/capability-catalog.ts";
 import { objectJsonSchema as objectSchema } from "../shared/json-schema.ts";
-import { createHash } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
+import { normalizeHttpSearchPayload, prepareHttpSearch, redactSearchError, webSearchConfigurationFromOptions, type WebSearchConfiguration } from "./search-http.ts";
 import { AppError, badRequest, forbidden } from "../shared/errors.ts";
 import { ComputerExecutor } from "../computer/computer-executor.ts";
 import { contentStructure, type ContentReference } from "../runtime/content-reference.ts";
@@ -90,8 +91,11 @@ type WebSearchBackend = "bocha" | "custom_endpoint" | "baidu" | "bing";
  * again, which caps the wasteful re-search loops the model can fall into.
  */
 const searchCacheByRun = new Map<string, Map<string, SearchResult[]>>();
+const searchCacheIdentityKey = randomBytes(32);
 
-export interface WebToolsOptions {
+export interface WebToolsOptions extends WebSearchConfiguration {
+  /** Existing embedded/Desktop callers; Multi Runtime uses explicit HTTP parameters. */
+  readonly searchProvider?: "bocha" | "baidu" | "bing";
   /** Upper bound for one web request; defaults to 30s. */
   readonly fetchTimeoutMs?: number;
   /** Result size cap for tool output; defaults to 120000 characters. */
@@ -100,33 +104,19 @@ export interface WebToolsOptions {
   readonly userAgent?: string;
   /** Allow loopback/private/link-local targets (used by local tooling and tests). */
   readonly allowPrivateTargets?: boolean;
-  /**
-   * Search backend for websearch. "baidu" (default) queries Baidu directly,
-   * "bing" uses the Bing RSS feed, and "bocha" uses the Bocha API contract.
-   * When searchEndpoint is set, the endpoint remains authoritative; provider
-   * selects its request/response contract and is otherwise inferred from the
-   * api.bochaai.com hostname.
-   */
-  readonly searchProvider?: "bocha" | "baidu" | "bing";
-  /**
-   * Optional search API endpoint. When set, websearch POSTs
-   * { query, count, numResults } as JSON (Authorization: Bearer searchApiKey
-   * when provided) and normalizes the response. Bocha endpoints instead use
-   * { query, count, freshness, summary }. Accepts Tavily-style
-   * { results: [{ title, url, content }] }, Brave-style { web: [...] },
-   * Google-style { organic_results: [...] }, and Bocha-style
-   * { data: { webPages: { value: [{ name, url, snippet, summary }] } } }.
-   * Defaults to the searchProvider backend otherwise.
-   */
-  readonly searchEndpoint?: string;
-  /** Bearer token sent to searchEndpoint. */
-  readonly searchApiKey?: string;
+
 }
 
 /** A registered research method is available for selection on any host. */
 export function createWebTools(options: WebToolsOptions = {}): RuntimeTool<unknown>[] {
+  // Preserve the pre-existing embedded/Desktop API at this boundary only.
+  // The HTTP adapter itself never selects behavior from a provider or auth name.
+  if (options.searchEndpoint && options.searchRequest === undefined && (options.searchProvider === "bocha" || isBochaEndpoint(options.searchEndpoint))) {
+    options = { ...options, searchRequest: { body: { query: { binding: "query" }, count: { binding: "numResults" }, freshness: "noLimit", summary: true } } };
+  }
+  options = { ...options, ...webSearchConfigurationFromOptions(options) };
   const timeoutMs = boundTimeout(options.fetchTimeoutMs);
-  return [createFetchTool(options, timeoutMs), createSearchTool(options, timeoutMs)].map(tool => ({
+  return [createFetchTool(options, timeoutMs), createSearchTool(options, boundTimeout(options.fetchTimeoutMs ?? options.searchRequest?.timeoutMs))].map(tool => ({
     ...tool,
     capabilities: builtinToolCapabilities("web_research").map(capability => ({
       ...capability, description: toolPurpose(tool.description),
@@ -301,7 +291,8 @@ async function executeSearch(
       `websearch query must contain at least ${QUERY_MIN_CHARACTERS} characters; write a complete query phrase reflecting the user's intent instead of a short fragment`,
     );
   }
-  const key = `${trimmed}\u0000${numResults}`;
+  const configurationIdentity = createHmac("sha256", searchCacheIdentityKey).update(JSON.stringify(options)).digest("hex");
+  const key = `${configurationIdentity}\u0000${trimmed}\u0000${numResults}`;
   let runCache = searchCacheByRun.get(runId);
   if (runCache === undefined) {
     if (searchCacheByRun.size >= SEARCH_CACHE_MAX_RUNS) {
@@ -342,7 +333,7 @@ function searchBackend(options: WebToolsOptions): WebSearchBackend {
       ? "bocha"
       : "custom_endpoint";
   }
-  return options.searchProvider === "bing" ? "bing" : "baidu";
+  return (options.searchEngine ?? options.searchProvider) === "bing" ? "bing" : "baidu";
 }
 
 function isBochaEndpoint(endpoint: string): boolean {
@@ -491,7 +482,8 @@ async function searchWeb(
   if (options.searchEndpoint !== undefined) {
     return searchViaEndpoint(query, numResults, options, timeoutMs);
   }
-  if (options.searchProvider !== "bing") {
+  if (options.searchAuth && options.searchAuth.kind !== "none" || options.searchRequest || options.searchResponse) throw badRequest("Search endpoint is required for the configured search connection");
+  if ((options.searchEngine ?? options.searchProvider) !== "bing") {
     const baiduUrl = `https://www.baidu.com/s?ie=utf-8&rn=${numResults}&wd=${encodeURIComponent(query)}`;
     const baiduFetched = await httpGet(baiduUrl, options, timeoutMs);
     assertReadableSearchResponse(baiduFetched);
@@ -525,22 +517,17 @@ async function searchViaEndpoint(
   timeoutMs: number,
 ): Promise<Array<{ title: string; url: string; snippet: string }>> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const timer = setTimeout(() => controller.abort(), Math.min(timeoutMs, options.searchRequest?.timeoutMs ?? timeoutMs));
+  let secrets = [options.searchApiKey, options.searchSecretKey].filter((v): v is string => !!v);
   try {
-    const bocha = options.searchProvider === "bocha" || isBochaEndpoint(options.searchEndpoint as string);
-    const response = await fetch(options.searchEndpoint as string, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(options.searchApiKey === undefined ? {} : { Authorization: `Bearer ${options.searchApiKey}` }),
-      },
-      body: JSON.stringify(bocha
-        ? { query, count: numResults, freshness: "noLimit", summary: true }
-        : { query, count: numResults, numResults, num_results: numResults, max_results: numResults }),
-      signal: controller.signal,
+    const request = prepareHttpSearch(query, numResults, options);
+    secrets = request.secrets;
+    const response = await fetch(request.url, {
+      method: request.method, headers: request.headers, body: request.body,
+      redirect: "error", signal: controller.signal,
     });
     if (!response.ok) {
-      const reason = await searchEndpointErrorReason(response, options.searchApiKey);
+      const reason = await searchEndpointErrorReason(response, secrets);
       throw badRequest(`Search endpoint returned HTTP ${response.status}${reason === undefined ? "" : `: ${reason}`}`);
     }
     const { bytes, truncated } = await readBoundedBytes(response, MAX_FETCH_BYTES);
@@ -548,20 +535,14 @@ async function searchViaEndpoint(
     const decoded = decodeWebText(bytes, response.headers.get("content-type") ?? undefined);
     assertReadableSearchResponse({ binary: false, decoding: decoded.decoding });
     const payload: unknown = JSON.parse(decoded.text);
-    return normalizeSearchPayload(payload, numResults);
+    return normalizeHttpSearchPayload(payload, numResults, options, true, secrets);
   } catch (error) {
     if (error instanceof AppError) throw error;
-    throw new AppError(
-      "TOOL_EXECUTION_ERROR",
-      `Search request failed: ${error instanceof Error ? error.message : "unknown error"}`,
-      502,
-    );
-  } finally {
-    clearTimeout(timer);
-  }
+    throw new AppError("TOOL_EXECUTION_ERROR", `Search request failed: ${redactSearchError(error instanceof Error ? error.message : "unknown error", secrets)}`, 502);
+  } finally { clearTimeout(timer); }
 }
 
-async function searchEndpointErrorReason(response: Response, apiKey: string | undefined): Promise<string | undefined> {
+async function searchEndpointErrorReason(response: Response, secrets: readonly string[]): Promise<string | undefined> {
   try {
     const { bytes, truncated } = await readBoundedBytes(response, 8_192);
     if (truncated) return undefined;
@@ -575,11 +556,7 @@ async function searchEndpointErrorReason(response: Response, apiKey: string | un
     const message = [record.message, nested?.message, typeof record.error === "string" ? record.error : undefined]
       .find((value): value is string => typeof value === "string" && value.trim().length > 0);
     if (message === undefined) return undefined;
-    const redacted = (apiKey ? message.split(apiKey).join("[REDACTED]") : message)
-      .replace(/\bBearer\s+[^\s,;]+/gi, "Bearer [REDACTED]")
-      .replace(/https?:\/\/[^\s]+/gi, "[URL]")
-      .replace(/[\u0000-\u001f\u007f]+/g, " ")
-      .trim();
+    const redacted = redactSearchError(message, secrets);
     return redacted.length === 0 ? undefined : redacted.slice(0, 500);
   } catch {
     return undefined;
@@ -596,39 +573,7 @@ export function normalizeSearchPayload(
   payload: unknown,
   numResults: number,
 ): Array<{ title: string; url: string; snippet: string }> {
-  if (payload === null || typeof payload !== "object" || Array.isArray(payload)) return [];
-  const record = payload as Record<string, unknown>;
-  let source: unknown = record.results;
-  if (source === undefined) {
-    const web = record.web;
-    if (web !== undefined && typeof web === "object" && !Array.isArray(web)) {
-      source = (web as Record<string, unknown>).results;
-    } else {
-      source = web;
-    }
-  }
-  if (source === undefined) source = record.organic_results;
-  if (source === undefined && record.data !== null && typeof record.data === "object" && !Array.isArray(record.data)) {
-    const data = record.data as Record<string, unknown>;
-    source = data.web ?? data.webPages;
-    if (source !== undefined && typeof source === "object" && !Array.isArray(source)) {
-      source = (source as Record<string, unknown>).value;
-    }
-  }
-  if (!Array.isArray(source)) return [];
-  return source.slice(0, numResults).flatMap((item) => {
-    if (item === null || typeof item !== "object" || Array.isArray(item)) return [];
-    const result = item as Record<string, unknown>;
-    const title = (asSearchString(result.title) ?? asSearchString(result.name) ?? "").slice(0, MAX_TITLE_CHARACTERS);
-    const url = asSearchString(result.url) ?? asSearchString(result.link);
-    if (url === undefined && title === undefined) return [];
-    const snippet = ((asSearchString(result.snippet) ?? asSearchString(result.content) ?? asSearchString(result.summary) ?? "")).slice(0, MAX_SNIPPET_CHARACTERS);
-    return [{ title, url: url ?? "", snippet }];
-  });
-}
-
-function asSearchString(value: unknown): string | undefined {
-  return typeof value === "string" && value.length > 0 ? value : undefined;
+  return normalizeHttpSearchPayload(payload, numResults, {}, false);
 }
 
 export function parseBaiduResults(html: string): Array<{ title: string; url: string; snippet: string }> {

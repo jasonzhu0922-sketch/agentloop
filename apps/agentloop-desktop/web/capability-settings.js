@@ -11,8 +11,8 @@ const runtimeIconUrl = key => `/assets/${RUNTIME_ICON_ASSETS[key] || RUNTIME_ICO
 
 // Desktop-owned presentation and transport. No cloud/Router management client.
 export function installCapabilitySettings({ api, element, refreshModels, status, currentRuntime, refreshCapabilities }) {
-  const models = installModelSettings({ api, element, refreshModels, status, managed: true });
-  const dialog = element('model-settings'), body = element('capability-body');
+  const models = installModelSettings({ api, element, refreshModels, status });
+  const page = element('model-settings'), body = element('capability-body');
   let tab = 'general', target, runtimeDetail, runtimeDetailMode = 'view', dirty = false, working = false, snapshot, runtimeList = [], packages = [], mcpCatalog = [];
   const setupSkillIds = new Set();
   let metadataDrawer;
@@ -75,7 +75,7 @@ export function installCapabilitySettings({ api, element, refreshModels, status,
     else if (tab === 'connectors') await renderConnectors();
     if (tab !== 'general' && tab !== 'web-search' && tab !== 'runtimes' && tab !== 'mcp') body.append(button('放弃更改并重新读取', load));
     if (tab === 'runtimes' && runtimeDetail !== undefined) renderRuntimeDetail();
-    dirty = false; message(tab === 'general' ? '当前账号配置已读取。' : '配置已读取。凭据不会回显；导入和保存不代表真实执行已验收。');
+    dirty = false; message(tab === 'general' ? '' : '配置已读取。凭据不会回显；导入和保存不代表真实执行已验收。');
   }
   function detail(rows) {
     const list = el('dl', undefined, 'capability-details');
@@ -231,14 +231,14 @@ export function installCapabilitySettings({ api, element, refreshModels, status,
           drawer.close();
         });
         // A native modal keeps keyboard focus inside the drawer. Match its
-        // bounds to the settings dialog even when the window is resized.
+        // bounds to the settings page even when the window is resized.
         const position = () => {
-          const bounds = dialog.getBoundingClientRect(), width = Math.min(640, bounds.width - 2);
+          const bounds = page.getBoundingClientRect(), width = Math.min(640, bounds.width - 2);
           Object.assign(drawer.style, { left: `${bounds.right - width - 1}px`, top: `${bounds.top + 1}px`, width: `${width}px`, height: `${bounds.height - 2}px` });
         };
         const observer = new ResizeObserver(position);
         drawer.addEventListener('close', () => { observer.disconnect(); drawer.remove(); if (metadataDrawer === drawer) metadataDrawer = undefined; if (metadataButton.isConnected) metadataButton.focus(); }, { once: true });
-        metadataDrawer = drawer; dialog.append(drawer); position(); drawer.showModal(); observer.observe(dialog);
+        metadataDrawer = drawer; page.append(drawer); position(); drawer.showModal(); observer.observe(page);
       });
       metadataButton.dataset.metadataPackageId = p.packageId; metadataButton.setAttribute('aria-haspopup', 'dialog'); actions.append(metadataButton);
       if (p.validationStatus === 'valid') actions.append(button('依赖诊断', async () => {
@@ -540,20 +540,44 @@ export function installCapabilitySettings({ api, element, refreshModels, status,
       const result = await api('/api/connectors', { connector }); dirty = false; await load(); await changed(); message(result.credentialCleanupPending ? '连接已保存，旧凭据清理未完成。' : '连接已保存，全部 Runtime 已同步；请在对话中勾选本轮授权。');
     }
   }
+  const tabs = [...document.querySelectorAll('[data-settings-tab]')];
+  let onTab;
   async function show(next) {
     if (!canLeave()) return;
-    tab = next; element('settings-models').hidden = tab !== 'models'; element('settings-capabilities').hidden = tab === 'models';
-    for (const b of document.querySelectorAll('[data-settings-tab]')) { b.classList.toggle('active', b.dataset.settingsTab === tab); b.setAttribute('aria-pressed', String(b.dataset.settingsTab === tab)); }
-    if (tab === 'models') await models.load();
-    else { element('capability-title').textContent = labels[tab][0]; element('capability-description').textContent = labels[tab][1]; element('capability-scope').textContent = ['skills', 'mcp', 'connectors'].includes(tab) ? '跨 Runtime 共享' : '仅本机保存'; await load(); }
+    tab = next;
+    onTab?.(tab);
+    element('settings-models').hidden = tab !== 'models';
+    element('settings-capabilities').hidden = tab === 'models';
+    element(tab === 'models' ? 'settings-models' : 'settings-capabilities').scrollTop = 0;
+    for (const b of tabs) {
+      b.classList.toggle('active', b.dataset.settingsTab === tab);
+      b.setAttribute('aria-pressed', String(b.dataset.settingsTab === tab));
+      b.disabled = true;
+    }
+    working = true;
+    try {
+      if (tab === 'models') await models.load();
+      else {
+        element('capability-title').textContent = labels[tab][0];
+        element('capability-description').textContent = labels[tab][1];
+        element('capability-scope').textContent = ['skills', 'mcp', 'connectors'].includes(tab) ? '跨 Runtime 共享' : '仅本机保存';
+        await load();
+      }
+    } catch { message('设置读取失败。', true); }
+    finally { working = false; for (const b of tabs) b.disabled = false; }
   }
-  for (const b of document.querySelectorAll('[data-settings-tab]')) b.onclick = () => void perform(() => show(b.dataset.settingsTab));
-  // show() checks canLeave before perform sets working.
-  for (const b of document.querySelectorAll('[data-settings-tab]')) b.onclick = () => { if (canLeave()) { const next = b.dataset.settingsTab; void show(next).catch(() => message('设置读取失败。', true)); } };
-  async function open() { if (dialog.open) return; target = currentRuntime(); tab = 'general'; dirty = false; dialog.showModal(); await show('general'); }
-  element('model-settings-open').onclick = () => void open(); element('model-settings-mobile').onclick = () => void open();
-  const close = event => { if (!canLeave()) { event?.preventDefault(); return; } dialog.close(); };
-  element('model-settings-close').onclick = () => close(); dialog.addEventListener('cancel', close);
-  element('model-settings-done').onclick = () => close();
-  dialog.addEventListener('close', () => { reset(); target = undefined; });
+  for (const b of tabs) b.onclick = () => show(b.dataset.settingsTab);
+  return {
+    open(section, remember) {
+      target = currentRuntime();
+      onTab = remember;
+      return show(tabs.some(b => b.dataset.settingsTab === section) ? section : 'general');
+    },
+    canLeave,
+    reset() {
+      reset(); models.reset();
+      target = runtimeDetail = onTab = undefined;
+      tab = 'general';
+    },
+  };
 }

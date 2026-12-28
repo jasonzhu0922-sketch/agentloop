@@ -78,8 +78,8 @@ for (const corrected of [false, true]) for (const partial of [false, true]) test
   const database = new AppDatabase(':memory:'), workspaceRoot = await mkdtemp(join(tmpdir(), 'time-first-choice-'));
   t.after(async () => { await database.close(); await rm(workspaceRoot, { recursive: true, force: true }); });
   const expression = partial ? '今年截至当前' : '今年全年', goal = '给出' + expression + '三个已选指标的具体数值';
-  const decision = { kind: 'interval', expression, window: { kind: 'calendar', unit: 'year', count: 1, offset: 0,
-    end: partial ? 'instant' : 'period_end' } };
+  const decision = { kind: 'interval', expression, window: { kind: 'calendar', unit: 'year', relation: 'current',
+    through: partial ? 'now' : 'period_end' } };
   let calls = 0, plans = 0;
   const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), workspaceRoot,
     timeZone: clock.timeZone, clock: () => Date.parse(clock.anchorDateTimeIso), promptLayout: 'history-prefix-v1',
@@ -122,11 +122,16 @@ for (const Model of [OpenAICompatibleModel, ResponsesModel]) test(Model.name + '
     const parameters = wire.function?.parameters ?? wire.parameters;
     assert.deepEqual(parameters, request.tools[0].inputSchema);
     if (request.tools[0].name === 'resolve_conversation_turn') {
+      const time = parameters.properties.timeRequirements.items.properties;
+      assert.equal(time.targetIds, undefined);
+      assert.ok(time.outputIndexes);
+      assert.equal(time.window.properties.offset, undefined);
+      assert.equal(time.window.properties.end, undefined);
       assert.equal(parameters.properties.temporalScope, undefined);
       assert.equal(parameters.properties.recurringTime, undefined);
       assert.equal(parameters.properties.pendingTemporalRequirements, undefined);
       const schema = z.fromJSONSchema(parameters.properties.timeRequirements);
-      assert.equal(schema.safeParse([{ kind: 'interval', expression: '今年全年', window: { kind: 'calendar', unit: 'year', count: 1, offset: 0, end: 'period_end' } }]).success, true);
+      assert.equal(schema.safeParse([{ kind: 'interval', expression: '今年全年', window: { kind: 'calendar', unit: 'year', relation: 'current', through: 'period_end' } }]).success, true);
       assert.equal(schema.safeParse([{ kind: 'interval', expression: '今年', startInclusive: '2026-01-01' }]).success, false);
     }
     const tail = (body.messages ?? body.input).at(-1);

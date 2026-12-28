@@ -116,14 +116,14 @@ for (const fixture of [
               ["/targetGoalCandidateId", ...(invalidQuote ? ["/timeRequirements/0"] : [])]);
             return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "repair-goal", name: "submit_conversation_turn_correction",
               arguments: { edits: [{ pointer: "/targetGoalCandidateId", value: candidate.candidateId },
-                ...(invalidQuote ? [{ pointer: "/timeRequirements/0", value: { kind: "interval", expression: "昨天", window: { kind: "calendar", unit: "day", count: 1, offset: -1, end: "period_end" } } }] : [])] } }] };
+                ...(invalidQuote ? [{ pointer: "/timeRequirements/0", value: { kind: "interval", expression: "昨天", window: { kind: "calendar", unit: "day", relation: "past" } } }] : [])] } }] };
           }
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `intent-${attempts}`, name: "resolve_conversation_turn", arguments: {
             mode: "execute", relation, inputs: [], effectiveGoal: followup,
             taskIntent: { fileRequests: [{ targetId: "mail-summary", purpose: followup, requestQuote: followup, kind: "html", format: "html" }] },
             evidenceStrategy: "source_grounded", userConstraints: [],
             memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-            timeRequirements: [{ kind: 'interval', expression: "昨天", window: { kind: "calendar", unit: "day", count: invalidQuote ? 0 : 1, offset: -1, end: "period_end" } }],
+            timeRequirements: [{ kind: 'interval', expression: "昨天", window: { kind: "calendar", unit: "day", count: invalidQuote ? 0 : 1, relation: "past" } }],
           } }] };
         } }),
         compiledPlan: () => ({ plan: async (task) => {
@@ -295,7 +295,7 @@ test("all model phases use one persisted clock across midnight; derived bounds r
             taskIntent: { fileRequests: [], operation: "answer" },
             evidenceStrategy: "none", userConstraints: [{ op: "add", id: "u1" }],
             memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-            timeRequirements: [{ kind: 'interval', expression: "昨天", window: { kind: "calendar", unit: "day", count: 1, offset: -1, end: "period_end" } }],
+            timeRequirements: [{ kind: 'interval', expression: "昨天", window: { kind: "calendar", unit: "day", relation: "past" } }],
           } }] };
         }
         return { content: "按本轮开始时的日期解释，范围包含今天这个尚未结束的自然日。", finishReason: "stop", toolCalls: [] };
@@ -398,7 +398,7 @@ for (const simultaneous of [false, true]) test(`bounded resolver repair preserve
     taskIntent: { fileRequests: [], operation: "answer" },
     evidenceStrategy: "none", userConstraints: [{ op: "add", id: validConstraints ? "u1" : "u99" }], memoryAction: "none", memoryIntents: [],
     requiredCapabilityReferences: validCapabilities ? [] : [{ kind: "tool", reference: "invented-tool" }],
-    timeRequirements: [{ kind: validTime ? "interval" : "invalid", expression: "昨天", window: { kind: "calendar", unit: "day", count: 1, offset: -1, end: "period_end" } }],
+    timeRequirements: [{ kind: validTime ? "interval" : "invalid", expression: "昨天", window: { kind: "calendar", unit: "day", relation: "past" } }],
   });
   try {
     const service = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), workspaceRoot: root,

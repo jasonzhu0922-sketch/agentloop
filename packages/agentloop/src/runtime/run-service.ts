@@ -910,9 +910,9 @@ export class RunService {
   }
 
   /** Read-only configured inventory. This is not a Run grant or a model tool catalog. */
-  configuredToolCatalog(): { name: string; description: string; availability: "configured" | "skill" | "uploaded_source" | "visible_directory" }[] {
+  configuredToolCatalog(): { name: string; description: string; availability: "configured" | "skill" | "uploaded_source" | "visible_directory"; capabilityIds?: readonly string[] }[] {
     const summarize = (tools: readonly RuntimeTool<unknown>[], availability: "configured" | "skill" | "uploaded_source" | "visible_directory") =>
-      tools.map(({ name, description }) => ({ name, description, availability }));
+      tools.map(({ name, description, capabilities }) => ({ name, description, availability, ...(capabilities?.length ? { capabilityIds: [...new Set(capabilities.map(capability => capability.id))] } : {}) }));
     return [
       ...summarize(this.coreTools, "configured"),
       ...summarize([createSkillLoader([])], "skill"),

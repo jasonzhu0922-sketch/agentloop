@@ -1,5 +1,5 @@
 import { createHmac, randomBytes } from "node:crypto";
-import { createWebTools, loadMcpToolsFromConfig, loadOptionalMcpToolsFromConfigFile, parseMcpServersConfig, type RuntimeTool, type ToolExecutionContext } from "@zhujun/agentloop";
+import { parseWebSearchConfiguration, assertSearchCredentials, createWebTools, loadMcpToolsFromConfig, loadOptionalMcpToolsFromConfigFile, parseMcpServersConfig, type RuntimeTool, type ToolExecutionContext } from "@zhujun/agentloop";
 import type { HostIntegrationConfiguration } from "../../shared/integration-contracts.ts";
 import type { RuntimeDispatchEnvelope } from "../../shared/contracts.ts";
 import { parseMcpRequestHeaders, validHeaderValue } from "../../shared/mcp-request-headers.ts";
@@ -13,7 +13,7 @@ export class RouterIntegrations {
   async load(accessOnly = false, execution?: { dispatch: RuntimeDispatchEnvelope; serverKey: string; stamp: string }, legacy = false): Promise<HostIntegrationConfiguration | undefined> {
     const response = await (this.options.fetchImpl ?? fetch)(new URL("/v1/internal/integrations", this.options.routerUrl), {
       method: "POST", redirect: "error", signal: AbortSignal.timeout(10_000), headers: { authorization: `Bearer ${this.options.token}`, "content-type": "application/json" },
-      body: JSON.stringify({ runtimeId: this.options.runtimeId, ...(this.options.binding ? { binding: this.options.binding } : {}), accessOnly, ...(!legacy ? { capabilities: ["mcp-request-headers-v1"] } : {}), ...(execution ? { execution } : {}) }),
+      body: JSON.stringify({ runtimeId: this.options.runtimeId, ...(this.options.binding ? { binding: this.options.binding } : {}), accessOnly, ...(!legacy ? { capabilities: ["mcp-request-headers-v1", "search-http-configuration-v2"] } : {}), ...(execution ? { execution } : {}) }),
     });
     if (response.status === 404 && !accessOnly) return undefined;
     if (!response.ok) {
@@ -29,7 +29,12 @@ export class RouterIntegrations {
     if (value.mcpServers !== undefined) parseMcpServersConfig({ servers: value.mcpServers });
     for (const bindings of Object.values(value.mcpRequestHeaders ?? {})) parseMcpRequestHeaders(bindings);
     if (value.executionHeaders !== undefined && Object.values(value.executionHeaders).some(header => !validHeaderValue(header))) throw new Error("router_integrations_invalid");
-    if (value.webSearch !== undefined && (typeof value.webSearch.enabled !== "boolean" || !["bocha", "baidu", "bing"].includes(value.webSearch.searchProvider))) throw new Error("router_integrations_invalid");
+    if (value.webSearch !== undefined) {
+      const { enabled, ...search } = value.webSearch;
+      if (typeof enabled !== "boolean" || !search.searchAuth) throw new Error("router_integrations_invalid");
+      parseWebSearchConfiguration(search);
+      if (enabled) assertSearchCredentials(search);
+    }
     return value;
   }
   async scopedHeaders(serverKey: string, context: ToolExecutionContext, initial: HostIntegrationConfiguration) {

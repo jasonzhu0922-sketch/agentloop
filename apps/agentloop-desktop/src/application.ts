@@ -38,6 +38,8 @@ export type DesktopApplication = { existing: true; origin: string; browserOpened
 async function assets(webDirectory?: string): Promise<ReadonlyMap<string, StaticAsset>> {
   const entries = await Promise.all([
     ["/", "index.html", "text/html; charset=utf-8"],
+    ["/settings", "index.html", "text/html; charset=utf-8"],
+    ["/settings-page.js", "settings-page.js", "text/javascript; charset=utf-8"],
     ["/memory", "memory.html", "text/html; charset=utf-8"],
     ["/memory.js", "memory.js", "text/javascript; charset=utf-8"],
     ["/memory.css", "memory.css", "text/css; charset=utf-8"],
@@ -48,6 +50,7 @@ async function assets(webDirectory?: string): Promise<ReadonlyMap<string, Static
     ["/app.js", "app.js", "text/javascript; charset=utf-8"],
     ["/client-presence.js", "client-presence.js", "text/javascript; charset=utf-8"],
     ["/composer-preferences.js", "composer-preferences.js", "text/javascript; charset=utf-8"],
+    ["/runtime-picker.js", "runtime-picker.js", "text/javascript; charset=utf-8"],
     ["/model-settings.js", "model-settings.js", "text/javascript; charset=utf-8"],
     ["/capability-settings.js", "capability-settings.js", "text/javascript; charset=utf-8"],
     ["/mcp-settings-form.js", "mcp-settings-form.js", "text/javascript; charset=utf-8"],

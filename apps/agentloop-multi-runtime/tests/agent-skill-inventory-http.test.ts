@@ -95,40 +95,29 @@ test("new Host explicitly supports an older Router and retries inventory synchro
   supported = true; await publisher.synchronize(); await publisher.synchronize(); assert.equal(calls, 3);
 });
 
-test("local Report restart replaces a stale inventory through Host HTTP registration and restores ready heartbeats", async t => {
+test("local Report refresh registers a new immutable release and preserves old Host inventory", async t => {
   const db = new AppDatabase(":memory:"), registry = new AgentRegistry(db, false), store = new ControlPlaneStore(db, registry);
   await store.ready();
   const binding = { agentId: "report-agent", releaseId: "report-headless-local", runtimeId: "report-03", storageDomainId: "report-data", protocolVersion: 2 as const };
   const release = { schema: "agentloop.agentRelease/v1" as const, agentId: binding.agentId, releaseId: binding.releaseId,
     module: { specifier: "workspace:agents/report-agent", sha256: "2".repeat(64) }, kernel: "local", skills: "2".repeat(64), python: "local", executionConfig: "local", modelKeys: ["fixture"] };
   const deployment = { ...binding, endpoint: "http://fixture", serviceTokenEnv: "HOST_TOKEN", modelKeys: ["fixture"], capabilities: [], maxConcurrentRuns: 1 };
-  const config = { schema: "agentloop.platformConfig/v2" as const, legacyGeneral: false,
-    agents: [{ schema: "agentloop.agentManifest/v1" as const, agentId: binding.agentId, displayName: "Report", description: "Local", capabilities: [] }],
-    releases: [release], deployments: [deployment], initialActive: [{ agentId: binding.agentId, releaseId: binding.releaseId }] };
-  await registerPlatformConfig(registry, config);
-  const oldSkills = [{ name: "prepay-overdue-report", description: "Old directory workflow" }];
-  const skills = [{ name: "prepay-overdue-report", description: "Current MCP directory workflow" }];
+  const manifest = { schema: "agentloop.agentManifest/v1" as const, agentId: binding.agentId, displayName: "Report", description: "Local", capabilities: [] };
+  await registerPlatformConfig(registry, { schema: "agentloop.platformConfig/v2", legacyGeneral: false, agents: [manifest], releases: [release], deployments: [deployment], initialActive: [{agentId:binding.agentId,releaseId:binding.releaseId}] });
+  const oldSkills = [{ name: "prepay-overdue-report", description: "Old directory workflow" }], skills = [{ name: "prepay-overdue-report", description: "Current directory workflow" }];
   await registry.registerRuntimeSkills(binding, oldSkills);
-  await store.seedRuntimes([{ id: binding.runtimeId, endpoint: deployment.endpoint, profile: "general", capabilities: [], activeRunCount: 0, status: "ready", maxConcurrentRuns: 1 }]);
-  const token = "synthetic-report-host-token";
-  const services = createRuntimeServices({ deployments: [deployment], environment: { HOST_TOKEN: token }, registry, store, legacyGeneral: false, dispatchToken: "unused", attachmentToken: "unused" });
-  const router = new RouterService({ registry, store, endpointFactory: () => { throw Error("unexpected dispatch"); } });
-  const server = createRouterHttpServer(router, services.api), routerUrl = await listen(server);
-  t.after(async () => { await close(server); await db.close(); });
-  const publisher = new RouterSkillCatalog({ routerUrl, token, binding, skills });
-  const heartbeat = async () => {
-    await publisher.synchronize();
-    return fetch(`${routerUrl}/v1/internal/runtimes/${binding.runtimeId}/heartbeat`, { method: "POST",
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ binding, status: "ready", activeRunCount: 0, queuedRunCount: 0, maxConcurrentRuns: 1 }) });
-  };
-  await assert.rejects(heartbeat(), /skill-catalog_immutable/);
-  assert.equal(await store.deploymentReady(binding.runtimeId), false);
-  // The previous broken launch already refreshed the release hash; only its catalog is stale.
-  await registerPlatformConfig(registry, config, { localLatestReportAgent: true });
-  assert.equal((await heartbeat()).status, 204);
-  assert.equal(await store.deploymentReady(binding.runtimeId), true);
-  assert.deepEqual((await registry.authorizationOptions(binding.agentId)).skills, skills);
-  const disagreeingReplica = new RouterSkillCatalog({ routerUrl, token, binding, skills: oldSkills });
-  await assert.rejects(disagreeingReplica.synchronize(), /skill-catalog_immutable/, "refresh does not permit replica drift");
+  const nextBinding = { ...binding, releaseId: "report-headless-new", runtimeId: "report-04" };
+  const nextRelease = { ...release, releaseId: nextBinding.releaseId, module: { ...release.module, sha256: "3".repeat(64) } };
+  const nextDeployment = { ...deployment, ...nextBinding, endpoint: "http://new-fixture" };
+  await registerPlatformConfig(registry, { schema: "agentloop.platformConfig/v2", legacyGeneral: false, agents: [manifest], releases: [nextRelease], deployments: [nextDeployment], initialActive: [], currentReleases: [{agentId:binding.agentId,releaseId:nextBinding.releaseId}] }, {localLatestReportAgent:true});
+  await store.seedRuntimes([{ id: nextBinding.runtimeId, endpoint: nextDeployment.endpoint, profile: "general", capabilities: [], activeRunCount: 0, status: "ready", maxConcurrentRuns: 1 }]);
+  const token = "synthetic-report-host-token", services = createRuntimeServices({ deployments: [deployment,nextDeployment], environment: {HOST_TOKEN:token}, registry, store, legacyGeneral:false, dispatchToken:"unused", attachmentToken:"unused" });
+  const router = new RouterService({registry,store,endpointFactory:()=>{throw Error("unexpected dispatch");}}), server = createRouterHttpServer(router,services.api), url = await listen(server);
+  t.after(async()=>{await close(server);await db.close();});
+  const oldPublisher = new RouterSkillCatalog({routerUrl:url,token,binding,skills});await assert.rejects(oldPublisher.synchronize(),/skill-catalog_immutable/);
+  const publisher = new RouterSkillCatalog({routerUrl:url,token,binding:nextBinding,skills});await publisher.synchronize();
+  const heartbeat = await fetch(`${url}/v1/internal/runtimes/${nextBinding.runtimeId}/heartbeat`,{method:"POST",headers:{authorization:`Bearer ${token}`,"content-type":"application/json"},body:JSON.stringify({binding:nextBinding,status:"ready",activeRunCount:0,queuedRunCount:0,maxConcurrentRuns:1})});assert.equal(heartbeat.status,204);
+  assert.equal(await store.deploymentReady(nextBinding.runtimeId),true);assert.deepEqual((await registry.authorizationOptions(binding.agentId)).skills,skills);
+  assert.deepEqual(await registry.release(binding.agentId,binding.releaseId),release);
+  await assert.rejects(new RouterSkillCatalog({routerUrl:url,token,binding:nextBinding,skills:oldSkills}).synchronize(),/skill-catalog_immutable/);
 });

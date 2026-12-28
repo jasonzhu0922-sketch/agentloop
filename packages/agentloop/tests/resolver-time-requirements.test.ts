@@ -20,7 +20,9 @@ import { approvingTestAssessor, singleStepTestPlanner, TEST_MODEL_LIMITS } from 
 
 const input = "分析一下附件的绩效评价情况。要注意分组打分差异";
 const clock = createRuntimeClock(Date.parse("2026-12-18T11:54:38Z"), "Asia/Shanghai");
-const calendar = (unit: "day" | "month", offset: number) => ({ kind: "calendar", unit, count: 1, offset, end: "period_end" });
+const calendar = (unit: "day" | "month", offset: number) => offset === 0
+  ? { kind: "calendar", unit, relation: "current", through: "period_end" }
+  : { kind: "calendar", unit, relation: "past" };
 const quote = (expression: string, kind = "interval") => ({ kind, expression, ...(kind !== "interval" ? {} :
   expression === "昨天" ? { window: calendar("day", -1) } : expression === "今天" ? { window: calendar("day", 0) }
     : expression === "上月" ? { window: calendar("month", -1) } : { period: "2026-10" }) });
@@ -349,7 +351,7 @@ test("distinct role and deliverable intervals compile without quoting or compari
   const parsed = parseResolverTimeRequirements([
     { kind: "interval", expression: "上个月（上海时区）", window: calendar("month", -1), role: "下单" },
     { kind: "interval", expression: "这个月", window: calendar("month", 0), role: "付款" },
-    { kind: "interval", expression: "November total", period: "2026-11", targetIds: ["volume"] },
+    { kind: "interval", expression: "November total", period: "2026-11", outputIndexes: [0] },
   ], clock, ["volume", "orders"]);
   assert.deepEqual(parsed.diagnostics, []);
   const prepared = prepareResolverTimeRequirements(parsed.requirements);
@@ -357,6 +359,6 @@ test("distinct role and deliverable intervals compile without quoting or compari
   assert.deepEqual(prepared.temporalScope?.targetIds, ["volume"]);
   assert.deepEqual(prepared.temporalRoles.map(item => [item.role, item.scope?.expression, item.scope?.startInclusive]),
     [["下单", "上个月（上海时区）", "2026-10-31T16:00:00.000Z"], ["付款", "这个月", "2026-11-30T16:00:00.000Z"]]);
-  assert.equal(parseResolverTimeRequirements([{ ...quote("上月"), targetIds: ["invented"] }], clock, ["volume"]).diagnostics.length, 1);
+  assert.equal(parseResolverTimeRequirements([{ ...quote("上月"), outputIndexes: [9] }], clock, ["volume"]).diagnostics.length, 1);
   assert.equal(parseResolverTimeRequirements([{ ...quote("上月"), window: {} }], clock).diagnostics[0]?.pointer, "/timeRequirements/0");
 });

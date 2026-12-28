@@ -14,7 +14,9 @@ export default {
     const root = dirname(fileURLToPath(import.meta.url));
     const config = context.moduleConfig ?? {};
     if (typeof config.python !== 'string' || !config.python.startsWith('/')) throw new Error('report_module_python_required');
-    const skillNames = await discoverReportSkillNames(join(root, 'skills'));
+    const prepared = context.preparedSkills;
+    const skillNames = prepared ? prepared.filter(skill => skill.origin === 'agent').map(skill => skill.name) : await discoverReportSkillNames(join(root, 'skills'));
+    const skillRoot = name => prepared ? prepared.find(skill => skill.name === name)?.packageRoot : join(root, 'skills', name);
     const kernelSkillNames = config.kernelSkillNames ?? [];
     if (!Array.isArray(kernelSkillNames) || kernelSkillNames.some(name => typeof name !== 'string' || !name)) throw new Error('report_kernel_skill_selection_invalid');
     const pythonRoot = resolve(dirname(config.python), '..');
@@ -23,8 +25,8 @@ export default {
     if (probe.status !== 0) throw new Error('report_python_library_probe_failed');
     const python = JSON.parse(probe.stdout);
     return {
-      skillOptions: { skillPackageRoots: skillNames.map(name => join(root, 'skills', name)) },
-      skillSelection: [...skillNames.map(name => ({ name, origin: 'agent', invocationMode: 'named-actions' })), ...kernelSkillNames.map(name => ({ name, origin: 'kernel' }))],
+      ...(prepared ? {} : { skillOptions: { skillPackageRoots: skillNames.map(name => skillRoot(name)) } }),
+      skillSelection: [...skillNames.map(name => ({ name, origin: 'agent', invocationMode: 'named-actions' })), ...(prepared ? prepared.filter(skill => skill.origin !== 'agent').map(skill => ({ name: skill.name, origin: skill.origin })) : kernelSkillNames.map(name => ({ name, origin: 'kernel' })))],
       planningKnowledge: { name: 'report-agent', forSkills: reportPlanningExtensionContext, resolverGuidance: REPORT_RESOLVER_PLANNING_GUIDANCE },
       runOptions: {
         skillActionContinuation: Object.assign((input) => reportContinuation(input), {
@@ -36,17 +38,17 @@ export default {
           },
           noMatch: async input => {
             if (skillNames.includes(input.skillName) && await emptyReportSources(input))
-              return { packageRoot: join(root, "skills", input.skillName) };
+              return { packageRoot: skillRoot(input.skillName) };
           },
           deliverySet: input => {
             const members = reportDeliverySet(input);
             if (members && skillNames.includes(input.skillName))
-              return { packageRoot: join(root, "skills", input.skillName), outputId: "report", members };
+              return { packageRoot: skillRoot(input.skillName), outputId: "report", members };
           },
           requiredInput: input => {
             const parameter = requiredReportInput(input);
             return parameter && skillNames.includes(input.skillName)
-              ? { parameter, packageRoot: join(root, "skills", input.skillName), inputSha256: JSON.parse(input.stdout).inputSha256 } : undefined;
+              ? { parameter, packageRoot: skillRoot(input.skillName), inputSha256: JSON.parse(input.stdout).inputSha256 } : undefined;
           },
         }),
         systemPrompt: reportSystemPrompt, timeZone: 'Asia/Shanghai',

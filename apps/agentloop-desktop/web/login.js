@@ -1,5 +1,6 @@
 const element = id => document.getElementById(id);
-const destination = new URLSearchParams(location.search).get('next') === '/memory' ? '/memory' : '/';
+const next = new URLSearchParams(location.search).get('next');
+const destination = ['/memory', '/settings'].includes(next) ? next : '/';
 const registering = location.pathname === '/register';
 const form = element('auth-form');
 const submit = element('auth-submit');

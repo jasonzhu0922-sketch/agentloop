@@ -1,3 +1,4 @@
+import { installSettingsPage } from './settings-page.js';
 import { connectorCredentialStatus } from './connector-status.js';
 import { startDesktopPresence } from './client-presence.js';
 import { createBrowserSteerDrafts, createSteerQueueView } from './reference/ui/steer-queue.js';
@@ -8,8 +9,7 @@ import { artifactsVisible, createTurn, updateTurn } from './turn-projection.js';
 import { readRunUpdate } from './run-polling.js';
 import { createConversationView } from './conversation.js';
 import { autoResizeComposerInput, resetComposerInput, shouldSubmitComposerOnKeydown } from './reference/ui/composer-input.js';
-const RUNTIME_ICON_ASSETS = Object.freeze({ xuanwu: 'xuanwu-mascot-icon.png', qinglong: 'runtime-qinglong.png', baihu: 'runtime-baihu.png', zhuque: 'runtime-zhuque.png', qilin: 'runtime-qilin.png', taotie: 'runtime-taotie.png', yinglong: 'runtime-yinglong.png', pixiu: 'runtime-pixiu.png' });
-const runtimeIconUrl = key => `/assets/${RUNTIME_ICON_ASSETS[key] || RUNTIME_ICON_ASSETS.xuanwu}`;
+import { createRuntimePicker } from './runtime-picker.js';
 const element = id => document.getElementById(id);
 let csrf; let conversationId; let activeRun; let pending; let selectedSources = []; let runtimeId; const runtimeNames = new Map(); const runtimeIcons = new Map();
 let conversationRuntimeLocked = false; let conversationPersisted = false;
@@ -67,7 +67,7 @@ async function api(path, body) {
     ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   const data = await response.json();
   if (!response.ok) {
-    if (response.status === 401) { generation++; busy(true); location.replace('/login'); }
+    if (response.status === 401) { generation++; busy(true); location.replace(location.pathname === '/settings' ? '/login?next=/settings' : '/login'); }
     const error = new Error(data.error || '请求失败'); error.status = response.status; throw error;
   }
   return data;
@@ -99,18 +99,13 @@ function busy(value) {
   for (const checkbox of element('run-connectors').querySelectorAll('input')) checkbox.disabled = locked;
   for (const button of element('conversations').querySelectorAll('button')) button.disabled = value;
 }
+const runtimePicker = createRuntimePicker({ element, node, onSelect: startRuntimeConversation });
 function updateRuntimePicker() {
   const select = element('runtime-select');
   select.disabled = operationLocked || conversationRuntimeLocked;
-  const hint = element('runtime-lock-hint');
-  if (hint) hint.textContent = conversationRuntimeLocked ? '会话已绑定' : operationLocked ? '正在准备' : '单击机器人开始新会话';
   const badge = element('runtime-badge-name');
   if (badge) badge.textContent = runtimeNames.get(runtimeId) || runtimeId || '本机 Runtime';
-  for (const button of element('runtime-robots').querySelectorAll('button')) {
-    button.disabled = operationLocked || Boolean(activeRun);
-    const current = button.runtimeId === runtimeId;
-    button.classList.toggle('current', current); button.setAttribute('aria-pressed', String(current));
-  }
+  runtimePicker.update(runtimeId, operationLocked || Boolean(activeRun));
 }
 function decorateRun(run) {
   if (!run) return run;
@@ -122,38 +117,9 @@ async function loadRuntimes() {
   const select = element('runtime-select'); select.replaceChildren();
   for (const runtime of runtimes) { const option = node('option', '', `${runtime.displayName} · ${runtime.status}`); option.value = runtime.id; select.append(option); }
   select.value = runtimeId || runtimes[0]?.id || 'desktop-default'; runtimeId = select.value;
-  renderRuntimeRobots(runtimes);
+  runtimePicker.setRuntimes(runtimes);
   updateRuntimePicker();
   return runtimes;
-}
-function renderRuntimeRobots(runtimes) {
-  const container = element('runtime-robots'); container.replaceChildren();
-  const shape = runtimes.length > 3 ? 'runtime-arc' : '';
-  container.className = `runtime-robots${shape ? ` ${shape}` : ''}`;
-  if (runtimes.length > 3) {
-    const current = runtimes.find(runtime => runtime.id === runtimeId) || runtimes[0];
-    const hub = node('button', 'runtime-hub'); hub.type = 'button'; hub.runtimeId = current.id; hub.title = `使用「${current.displayName}」开启新会话`;
-    const avatar = document.createElement('img'); avatar.src = runtimeIconUrl(current.iconKey); avatar.alt = `${current.displayName} Runtime`;
-    hub.append(avatar); hub.onclick = () => void startRuntimeConversation(current.id);
-    container.append(hub);
-  }
-  const robotTints = ['#d7eee4', '#dbe5ff', '#f7e3c4', '#eadcf7', '#f7dada', '#d9eef3'];
-  for (const runtime of runtimes) {
-    const button = node('button', 'runtime-robot'); button.type = 'button'; button.runtimeId = runtime.id;
-    button.style?.setProperty('--robot-tint', robotTints[runtimes.indexOf(runtime) % robotTints.length]);
-    button.title = `单击以使用「${runtime.displayName}」开启新会话`;
-    const avatar = document.createElement('img'); avatar.src = runtimeIconUrl(runtime.iconKey); avatar.alt = `${runtime.displayName} Runtime`;
-    button.replaceChildren(avatar, ...(runtimes.length > 3 ? [] : [node('span', '', runtime.displayName)]));
-    if (runtimes.length > 3) {
-      const index = runtimes.indexOf(runtime); const angle = runtimes.length === 1 ? -90 : -150 + (120 * index / (runtimes.length - 1));
-      button.style?.setProperty('--arc-x', `${Math.round(Math.cos(angle * Math.PI / 180) * 100)}px`);
-      button.style?.setProperty('--arc-y', `${Math.round(Math.sin(angle * Math.PI / 180) * 75)}px`);
-      button.title = `单击以使用「${runtime.displayName}」开启新会话`;
-    }
-    button.onclick = () => void startRuntimeConversation(runtime.id);
-    container.append(button);
-  }
-  updateRuntimePicker();
 }
 function restoreConnectors() {
   const selected = new Set(preferences?.connectors(runtimeId, conversationId) || []);
@@ -366,8 +332,8 @@ element('new-conversation').onclick = () => {
 };
 async function startRuntimeConversation(targetRuntimeId) {
   if (operationLocked) return;
+  if (!runtimeNames.has(targetRuntimeId) || targetRuntimeId === runtimeId) return;
   if (activeRun) { status('当前任务仍在执行，请完成或取消后再切换 Runtime。', true); return; }
-  const targetName = runtimeNames.get(targetRuntimeId) || targetRuntimeId;
   const hasRounds = orderedRunIds.length > 0 || turns.size > 0;
   const shouldRemoveEmpty = !hasRounds && conversationPersisted && conversationId;
   busy(true);
@@ -440,14 +406,19 @@ element('logout').onclick = async () => {
     // The fixed flag reports unconfirmed cloud revocation without reflecting
     // arbitrary query text, credentials or server exception messages.
     location.replace(result.cloudRevoked ? '/login' : '/login?logout=local-only');
-  } catch (error) { status(`退出结果未确认：${error.message}`, true); button.disabled = false; }
+  } catch (error) {
+    const text = `退出结果未确认：${error.message}`;
+    if (location.pathname === '/settings') element('settings-logout-error').textContent = text;
+    else status(text, true);
+    button.disabled = false;
+  }
 };
 element('message').onkeydown = event => {
   if (shouldSubmitComposerOnKeydown(event) && !operationLocked) { event.preventDefault(); element('composer').requestSubmit(); }
 };
 element('message').oninput = () => autoResizeComposerInput(element('message'));
 for (const button of document.querySelectorAll('.suggestion')) button.onclick = () => { if (!locked) { element('message').value = button.textContent; autoResizeComposerInput(element('message')); element('message').focus(); } };
-document.addEventListener('keydown', event => { if (event.key === 'Escape') { details(false); navigation(false); } });
+document.addEventListener('keydown', event => { if (event.key === 'Escape' && element('model-settings').hidden) { details(false); navigation(false); } });
 async function refreshModels() {
   const scope = runtimeId;
   const { models, displayNames = {} } = await api('/api/models');
@@ -464,7 +435,7 @@ async function refreshModels() {
   if (turns.size) renderTurns();
   return models;
 }
-installCapabilitySettings({ api, element, refreshModels, status, currentRuntime: () => runtimeId, refreshCapabilities: async () => { await loadRuntimes(); await loadConnectors(); } });
+const settings = installCapabilitySettings({ api, element, refreshModels, status, currentRuntime: () => runtimeId, refreshCapabilities: async () => { await loadRuntimes(); await loadConnectors(); } });
 busy(true);
 let initializationPhase = '账号确认';
 try {
@@ -480,7 +451,7 @@ try {
   element('account-identity').title = session.user.email;
   await loadRuntimes(); await loadConnectors();
   const models = await refreshModels();
-  await conversations(); status(models.length ? (element('model').value ? '请选择任务并发送。' : '请选择本机模型后发送。') : '尚未配置本机模型。请在本机能力设置中添加 Provider 和模型。');
+  await conversations(); status(models.length ? (element('model').value ? '请选择任务并发送。' : '请选择本机模型后发送。') : '尚未配置本机模型。请在「设置」的「模型配置」中添加服务和模型。');
   initializationPhase = '会话恢复';
   const saved = sessionStorage.getItem(PENDING_KEY);
   if (saved) {
@@ -506,3 +477,4 @@ try {
   if (initializationPhase === '账号确认') element('account-identity').textContent = '云端账号确认失败';
   status(`${initializationPhase}失败：${error.message}。${initializationPhase === '账号确认' ? '可退出后重新登录。' : '请检查本机配置或刷新页面重试。'}`, true);
 }
+if (csrf) installSettingsPage({ element, settings });

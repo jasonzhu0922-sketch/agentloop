@@ -17,7 +17,7 @@ import { approvingTestAssessor, singleStepTestPlanner, TEST_MODEL_LIMITS } from 
 
 const clock = createRuntimeClock(Date.parse('2026-12-15T14:13:37.885Z'), 'Asia/Shanghai');
 const input = 'Show the amounts by category for the last year.';
-const scope = { expression: 'the last year', window: { kind: 'rolling', unit: 'year', count: 1, end: 'day_start' } };
+const scope = { expression: 'the last year', window: { kind: 'duration', direction: 'past', unit: 'year', count: 1, anchor: 'today_start' } };
 const rejected = { effectiveGoal: input, userConstraints: [{ op: 'add', id: 'u1' }], temporalScope: { expression: '2025-12-15', basis: 'user_explicit', periodShape: 'range', timeZone: clock.timeZone } };
 test('a malformed time decision is repaired atomically and survives reopening', () => {
   const candidate = { effectiveGoal: input, userConstraints: [{ op: 'add', id: 'u1' }],
@@ -37,9 +37,9 @@ test('a malformed time decision is repaired atomically and survives reopening', 
 test('relative interval representations remain explicit at the interpretation boundary', () => {
   for (const spec of [
     scope,
-    { expression: 'this year', window: { kind: 'calendar', unit: 'year', count: 1, offset: 0, end: 'period_end' } },
-    { expression: 'last month', window: { kind: 'calendar', unit: 'month', count: 1, offset: -1, end: 'period_end' } },
-    { expression: 'two hours', window: { kind: 'rolling', unit: 'hour', count: 2, end: 'instant' } },
+    { expression: 'this year', window: { kind: 'calendar', unit: 'year', relation: 'current', through: 'period_end' } },
+    { expression: 'last month', window: { kind: 'calendar', unit: 'month', relation: 'past' } },
+    { expression: 'two hours', window: { kind: 'duration', direction: 'past', unit: 'hour', count: 2, anchor: 'now' } },
   ]) {
     assert.equal(z.fromJSONSchema(TEMPORAL_SCOPE_SPEC_SCHEMA as any).safeParse(spec).success, true);
     assert.equal(resolveTemporalScope(spec, clock, [spec.expression]).basis, 'runtime_clock');
@@ -48,13 +48,13 @@ test('relative interval representations remain explicit at the interpretation bo
 
 test('rolling day_end includes the entire local date and preserves instant precision as a distinct choice', () => {
   const local = createRuntimeClock(Date.parse('2026-03-08T15:01:00Z'), 'America/New_York');
-  const spec = { expression: 'through today', window: { kind: 'rolling', unit: 'day', count: 1, end: 'day_end' } };
+  const spec = { expression: 'through today', window: { kind: 'duration', direction: 'past', unit: 'day', count: 1, anchor: 'today_end' } };
   const schema = z.fromJSONSchema(TEMPORAL_SCOPE_SPEC_SCHEMA as any);
   assert.ok(schema.safeParse(spec).success);
   const day = resolveTemporalScope(spec, local, [spec.expression]);
   assert.equal(day.startInclusive, '2026-03-08T05:00:00.000Z');
   assert.equal(day.endExclusive, '2026-03-09T04:00:00.000Z');
-  const year = resolveTemporalScope({ ...scope, window: { ...scope.window, end: 'day_end' } }, clock, [input]);
+  const year = resolveTemporalScope({ ...scope, window: { ...scope.window, anchor: 'today_end' } }, clock, [input]);
   assert.equal(year.startInclusive, '2025-12-15T16:00:00.000Z');
   assert.equal(year.endExclusive, '2026-12-15T16:00:00.000Z');
   for (const change of [{ unit: 'hour' }, { kind: 'calendar', offset: 0 }]) {

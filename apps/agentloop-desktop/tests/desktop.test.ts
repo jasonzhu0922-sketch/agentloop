@@ -264,9 +264,13 @@ test("Desktop serves its own Multi Runtime presentation without importing the cl
   for (const className of ["app-shell", "sidebar", "conversation-scroll", "composer-box", "artifact-workspace"]) assert.ok(page.includes(className));
   assert.match(page, /account-identity/);
   assert.doesNotMatch(page, /details-toggle|产物与事件|持久化事件/);
-  for (const className of ["agent-settings-card", "agent-settings-layout", "agent-settings-nav", "agent-settings-content"]) assert.ok(page.includes(className), `settings shell missing ${className}`);
-  for (const label of ["常规", "模型配置", "Skill 管理", "MCP 配置", "Runtime 管理", "Connector 配置", "完成"]) assert.ok(page.includes(label), `settings navigation missing ${label}`);
-  for (const path of ["/app.js", "/composer-preferences.js", "/artifact-workspace.js", "/model-settings.js", "/conversation.js", "/turn-projection.js", "/run-polling.js", "/conversation.css", "/markdown.js", "/markdown.css", "/reference/ui/scroll-follow.js", "/reference/ui/composer-input.js", "/reference/ui/message-selection.js", "/reference/presentation/assistant-message-presentation.js", "/reference/projections/assistant-event-projection.js", "/reference/projections/execution-detail-projection.js", "/styles.css", "/multi-runtime.css", "/assets/xuanwu-mascot-icon.png"]) {
+  const settings = await fetch(app.origin + "/settings");
+  assert.equal(settings.status, 200);
+  assert.equal(await settings.text(), page);
+  assert.match(page, /<main id="model-settings"/);
+  assert.doesNotMatch(page, /<dialog id="model-settings"/);
+  for (const label of ["返回对话", "常规", "模型配置", "联网搜索", "Skill 管理", "MCP 配置", "Runtime 管理", "Connector 配置"]) assert.ok(page.includes(label), `settings navigation missing ${label}`);
+  for (const path of ["/app.js", "/settings-page.js", "/runtime-picker.js", "/composer-preferences.js", "/artifact-workspace.js", "/model-settings.js", "/conversation.js", "/turn-projection.js", "/run-polling.js", "/conversation.css", "/markdown.js", "/markdown.css", "/reference/ui/scroll-follow.js", "/reference/ui/composer-input.js", "/reference/ui/message-selection.js", "/reference/presentation/assistant-message-presentation.js", "/reference/projections/assistant-event-projection.js", "/reference/projections/execution-detail-projection.js", "/styles.css", "/multi-runtime.css", "/assets/xuanwu-mascot-icon.png"]) {
     const response = await fetch(`${app.origin}${path}`); assert.equal(response.status, 200);
     assert.equal(response.headers.get("access-control-allow-origin"), null);
     assert.match(response.headers.get("content-security-policy")!, /default-src 'none'/);

@@ -170,6 +170,11 @@ children.push(start("router", "src/router/main.ts", {
   HOST: routerHost,
   PORT: String(routerPort),
   RUNTIME_CONFIG_PATH: configPath,
+  SKILL_ASSET_ROOT: resolve(runtimeDataRoot, "skill-assets"),
+  SKILL_DEPLOYMENT_TEMPLATES: JSON.stringify([
+    { agentId: "general-agent", modelCredentialKeys, skillDirectories: JSON.parse(readFileSync(resolve(appRoot, process.env.SKILL_DIRECTORIES_CONFIG_PATH ?? "config/skill-directories.json"), "utf8")).customSkillDirectories ?? [], environment: { ROUTER_URL: publicRouterUrl, WORKSPACE_ROOT: sharedWorkspaceRoot, LLM_PROVIDER_CONFIG_PATH: providerConfigPath, MCP_SERVERS_CONFIG_PATH: mcpConfigurationPath, STEP_EXECUTION_STRATEGY_CONFIG_PATH: stepExecutionStrategyConfigPath, MAX_CONCURRENT_RUNS: String(positiveInteger(process.env.MAX_CONCURRENT_RUNS, 2)), PLATFORM_MODEL_CATALOG_ENABLED: process.env.PLATFORM_MODEL_CATALOG_ENABLED ?? providerEnvironment.PLATFORM_MODEL_CATALOG_ENABLED ?? "0" } },
+    ...extraHosts.filter((item, index, all) => all.findIndex(other => other.deployment.agentId === item.deployment.agentId) === index).map(item => ({ agentId: item.deployment.agentId, modelCredentialKeys, hostConfigPath: item.configPath, environment: { ...item.environment, ROUTER_URL: publicRouterUrl, WORKSPACE_ROOT: resolve(appRoot, `data/${item.deployment.runtimeId}/workspace`), LLM_PROVIDER_CONFIG_PATH: providerConfigPath, MAX_CONCURRENT_RUNS: String(positiveInteger(process.env.MAX_CONCURRENT_RUNS, 2)), PATH: [item.moduleConfig?.python ? dirname(item.moduleConfig.python) : "", common.PATH].filter(Boolean).join(":"), PLATFORM_MODEL_CATALOG_ENABLED: "1" } })),
+  ]),
   IDENTITY_SERVICE_URL: process.env.IDENTITY_SERVICE_URL ?? "http://127.0.0.1:8795",
   WEB_ORIGIN: process.env.WEB_ORIGIN ?? defaultWebOrigins,
   ATTACHMENT_BASE_URL: process.env.ATTACHMENT_BASE_URL ?? publicRouterUrl,

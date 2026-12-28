@@ -54,13 +54,13 @@ for (const invalidFirst of [false, true]) test(`resolver reaches one admitted pl
           taskIntent: { fileRequests: [], operation: 'lookup' },
           evidenceStrategy: 'none', userConstraints: [],
           memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
-          timeRequirements: [{ kind: invalidFirst ? 'invalid' : 'interval', expression: scope.expression, window: { kind: 'rolling', unit: 'year', count: 1, end: 'instant' } }],
+          timeRequirements: [{ kind: invalidFirst ? 'invalid' : 'interval', expression: scope.expression, window: { kind: 'duration', direction: 'past', unit: 'year', count: 1, anchor: 'now' } }],
         } }] };
         assert.equal(request.tools[0].name, 'submit_conversation_turn_correction');
         const draft = JSON.parse(request.runtimeContext!.promptSections!.sections.find(s => s.key === 'resolver.correction')!.content);
         assert.deepEqual(draft.diagnostics.map((d: any) => d.pointer), ['/timeRequirements/0']);
         return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'correction', name: 'submit_conversation_turn_correction', arguments: {
-          edits: [{ pointer: '/timeRequirements/0', value: { kind: 'interval', expression: scope.expression, window: { kind: 'rolling', unit: 'year', count: 1, end: 'instant' } } }],
+          edits: [{ pointer: '/timeRequirements/0', value: { kind: 'interval', expression: scope.expression, window: { kind: 'duration', direction: 'past', unit: 'year', count: 1, anchor: 'now' } } }],
         } }] };
       } }), compiledPlan: () => ({ plan: async task => {
         plannerCalls++;
