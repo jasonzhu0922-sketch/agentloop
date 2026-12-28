@@ -17,6 +17,23 @@ uv pip sync --python /absolute/path/to/browser-component/bin/python --require-ha
 
 The trusted development host reads `AGENTLOOP_BROWSER_USE_PYTHON` and `AGENTLOOP_BROWSER_USE_CHROME` as absolute executable entry paths. Keep the virtual environment entry, even when it is a symlink; the host verifies its target. These paths are never model arguments or renderer settings. Use a new Desktop development data directory for testing; no running Desktop is replaced by this implementation.
 
+## 本机当前开发分支的启动
+
+实现位于独立工作树 `/Users/zhujun/coding/agentloop-browser-use`；原主工作树 `/Users/zhujun/coding/agentloop` 没有 `build:browser-use` 脚本。不要为了启动此功能而切换或覆盖共享主工作树。
+
+本机本轮已准备独立 Python 环境，可运行：
+
+```sh
+cd /Users/zhujun/coding/agentloop-browser-use
+npm run build:kernel
+npm run build:browser-use
+AGENTLOOP_BROWSER_USE_PYTHON="$PWD/verification/browser-use-20261228/venv/bin/python" \
+AGENTLOOP_BROWSER_USE_CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
+npm run start:desktop
+```
+
+`start:desktop` 的 Desktop prestart 会自动重建内核及现有前置包；浏览器新增包需先单独 build。`electron_mirror` 是 npm 配置警告，与缺少脚本无关。新建工作树/其他机器需要先准备前述独立 Python 环境；不要假定验证目录自动存在。
+
 In Desktop: **设置 → 浏览器控制**. Enable, enter exact allowed site origins (scheme + host + optional port), save, then explicitly start/connect the dedicated Chrome. Stop and start the intended Runtime using its existing lifecycle controls to apply the tools; active Run restrictions remain in force. Saving a changed scope revokes the old connection. Disabling takes effect immediately, closes this dedicated Chrome, and invalidates old tool objects. Reenable/reconnect requires a new Runtime contribution; old Run bindings are never revived. Logout disconnects immediately. Reopening preserves the preference, not the connection.
 
 `tools()` is a host contribution of standard RuntimeTool objects. Capability metadata and schemas have one source. Every call checks the current resource revision, account, kernel grant, tab and origin; conflicting actions fail as busy instead of being replayed. The Worker has bounded stdio frames, an allowlisted environment, no inherited credentials, no default .env loading, no raw third-party logs and no automatic action retry. It uses fixed trusted DOM reads, not model-supplied eval. Native password/file inputs are excluded from observations. Site enforcement is an adapter restriction on a powerful CDP connection, not Chrome isolation from other same-user processes.

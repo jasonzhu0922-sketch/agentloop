@@ -10,6 +10,7 @@ export async function launchDedicatedBrowser(options: { executable: string; dire
   const child: ChildProcess = spawn(options.executable, [
     ...(options.headless ? ['--headless=new'] : []), '--remote-debugging-port=0', `--user-data-dir=${profile}`,
     '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--disable-sync',
+    '--window-size=1440,1000', '--mute-audio', '--autoplay-policy=user-gesture-required',
     '--disable-extensions', '--disable-component-update', '--disable-default-apps', 'about:blank',
   ], { stdio: 'ignore', env: { ...(process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot, LOCALAPPDATA: options.directory } : {}), PATH: '' } });
   let failed = false; child.on('error', () => { failed = true; });

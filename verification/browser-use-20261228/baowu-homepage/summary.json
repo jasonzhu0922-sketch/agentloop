@@ -1,0 +1,108 @@
+{
+  "startedAt": "2026-12-28T02:25:57.594Z",
+  "source": "Desktop account model configuration (read-only) → DesktopAccountManagers → Local Runtime facade",
+  "modelKey": "local:deepseek4.1",
+  "modelDisplayName": "百炼 DS flash",
+  "providerDisplayName": "阿里云百炼",
+  "providerModel": "deepseek-v4.1-flash",
+  "protocol": "configured default",
+  "realSupplierModel": true,
+  "mockedModel": false,
+  "sourceDesktopDataModified": false,
+  "fixtureOnly": false,
+  "targetUrl": "https://www.baowugroup.com",
+  "success": false,
+  "runtimeId": "desktop-default",
+  "browser": {
+    "enabled": true,
+    "origins": [
+      "https://www.baowugroup.com"
+    ],
+    "revision": 2,
+    "connected": true,
+    "mode": "dedicated",
+    "product": "Chrome/159.0.8154.113",
+    "visualInput": false,
+    "screenshotAvailable": true,
+    "componentAvailable": true,
+    "configuredRevision": 1,
+    "dedicatedBrowserRunning": true,
+    "appliedRuntimes": [
+      {
+        "runtimeId": "desktop-default",
+        "effective": true
+      }
+    ],
+    "supportedMode": "dedicated",
+    "dailyChromeAttachmentVerified": false
+  },
+  "runId": "2b09e66c-b4fc-44c9-a0d8-48f86e6c7f0c",
+  "status": "failed",
+  "lastEventSeq": 281,
+  "errorCode": "STEP_NOT_COMPLETED",
+  "output": "未能取得宝武集团官网首页首屏截图：浏览器访问 `https://www.baowugroup.com/` 时被网站的安全拦截页阻断，页面标题为“您的访问请求可能对网站造成安全威胁，请求已被阻断。”，正文提示请求已被拦截，未显示官网首页内容。换一个标签页重新打开后仍是同一拦截页，因此无法确认官网首页的实际内容和标题。\n\n`baowu-homepage.png` 已生成（1440×913 的视口 PNG），但它是拦截提示页的截图，不是官网首页。按你的要求，它不能冒充正式交付文件，本次没有可下载的正式截图交付。",
+  "observations": [
+    {
+      "url": "https://www.baowugroup.com/",
+      "title": "您的访问请求可能对网站造成安全威胁，请求已被阻断。",
+      "ready": "complete",
+      "textPreview": "您的请求可能存在威胁，已被拦截！\n\nEventID: 9c81cd1165b54f3a8eee95df50019cee\n\n拦截时间: 2026-12-28 10:26\n\n如存在错误拦截，请联系网站管理员并提供 Event ID"
+    },
+    {
+      "url": "https://www.baowugroup.com/",
+      "title": "您的访问请求可能对网站造成安全威胁，请求已被阻断。",
+      "ready": "complete",
+      "textPreview": "您的请求可能存在威胁，已被拦截！\n\nEventID: 8af0d38ad8c34519bf4dbd195fbd0c64\n\n拦截时间: 2026-12-28 10:26\n\n如存在错误拦截，请联系网站管理员并提供 Event ID"
+    },
+    {
+      "url": "https://www.baowugroup.com/",
+      "title": "您的访问请求可能对网站造成安全威胁，请求已被阻断。",
+      "ready": "complete",
+      "textPreview": "您的请求可能存在威胁，已被拦截！\n\nEventID: fac06873f5e24209bb58ae451984b936\n\n拦截时间: 2026-12-28 10:26\n\n如存在错误拦截，请联系网站管理员并提供 Event ID"
+    }
+  ],
+  "toolCalls": [
+    {
+      "seq": 47,
+      "toolName": "browser_open_tab"
+    },
+    {
+      "seq": 70,
+      "toolName": "browser_observe"
+    },
+    {
+      "seq": 93,
+      "toolName": "browser_list_tabs"
+    },
+    {
+      "seq": 116,
+      "toolName": "browser_navigate"
+    },
+    {
+      "seq": 139,
+      "toolName": "browser_observe"
+    },
+    {
+      "seq": 162,
+      "toolName": "browser_open_tab"
+    },
+    {
+      "seq": 185,
+      "toolName": "browser_observe"
+    },
+    {
+      "seq": 230,
+      "toolName": "browser_screenshot"
+    }
+  ],
+  "modelRequests": 13,
+  "modelEventTypes": [
+    "model.request.started",
+    "model.request.completed",
+    "model.stream.first_event",
+    "model.input_budget.checked"
+  ],
+  "terminalDeliveryCommitted": false,
+  "artifacts": [],
+  "finishedAt": "2026-12-28T02:26:14.188Z"
+}
