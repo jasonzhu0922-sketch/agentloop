@@ -1,0 +1,9 @@
+{
+  "realDesktopServer": true,
+  "fixtureAccountOnly": true,
+  "realBrowserUI": true,
+  "saveConnectDisable": true,
+  "navigationAfterSave": true,
+  "pageErrors": [],
+  "realModel": false
+}

@@ -14,3 +14,5 @@ export { LocalRuntimeConfigurationStoreError } from "./configuration/local-runti
 export { LocalRuntimeSupervisorError } from "./contracts/host.ts";
 export type { SkillRequirementsDiagnosis, RequirementCheck, SkillInstallation } from "./service/skill-requirements.ts";
 export { generateSkillMetadata, type SkillMetadataModelInvoker, type GeneratedSkillMetadata } from "./service/skill-metadata-generator.ts";
+
+export type { LocalRuntimeToolContribution } from "./contracts/host.ts";

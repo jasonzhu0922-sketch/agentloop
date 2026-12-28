@@ -31,7 +31,7 @@ test('real dedicated Chrome: native actors, scoped origins, observations, PNG re
  await assert.rejects(invoke('browser_navigate',{tabRef,url:'https://example.com'}),/browser_origin_not_authorized/);
  observation=await invoke('browser_observe',{tabRef});const forbidden=observation.elements.find((e:any)=>e.label==='Forbidden');await invoke('browser_click',{tabRef,observationRef:observation.observationRef,elementRef:forbidden.elementRef});
  if(process.env.BROWSER_USE_TEST_REPORT_DIRECTORY){ const directory=process.env.BROWSER_USE_TEST_REPORT_DIRECTORY;await mkdir(directory,{recursive:true});await writeFile(join(directory,'tool-screenshot.png'),await readFile(join(root,png.path)));await writeFile(join(directory,'tool-screenshot.json'),JSON.stringify({ ...png,source:{captureScope:png.source.captureScope},toolRegistry:true,realWorker:true,dedicatedChrome:true,realModel:false },null,2)); }
- const tabs=await invoke('browser_list_tabs',{});assert.ok(tabs.tabs.every((tab:any)=>tab.url==='about:blank'||tab.url.startsWith(origin))); 
+ const tabs=await invoke('browser_list_tabs',{});assert.ok(tabs.tabs.every((tab:any)=>tab.url==='about:blank'||tab.url.startsWith(origin)));
  console.error('live: revoking');await plugin.disable();assert.equal(registry.materialize(g).definitions.length,0);
  plugin.enable();assert.equal(registry.materialize(g).definitions.length,0);
 });

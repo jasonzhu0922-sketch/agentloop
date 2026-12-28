@@ -1,0 +1,12 @@
+✔ Desktop browser settings persist in the account database without starting an optional component (9.164334ms)
+✔ Desktop HTTP browser API uses authenticated account, CSRF and sanitized component failures (160.721125ms)
+✔ real Desktop host contribution revokes old Runtime tools and reconnect requires new contribution (2119.060167ms)
+✔ Desktop contribution flows through Local Runtime selection, Action/Result and terminal delivery (684.625542ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 3434.4045

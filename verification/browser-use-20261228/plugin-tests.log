@@ -1,0 +1,28 @@
+npm warn Unknown builtin config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @zhujun/agentloop-browser-use@0.1.0 test
+> node --test tests/*.test.ts
+
+live: connecting
+live: opening
+live: observing
+live: filling
+live: screenshot
+live: revoking
+✔ real dedicated Chrome: native actors, scoped origins, observations, PNG revision and revocation (2162.413875ms)
+✔ disabled plugin has no schema or worker; connection does not grant another account (2.057583ms)
+✔ disable revokes old materializations at invocation and subsequent projection; reenable cannot revive them (1.367583ms)
+✔ one connection is claimed by one account; schemas reject endpoint and identity injection (0.315333ms)
+✔ connection cancellation closes in-flight transport and does not retain its claim (0.3515ms)
+✔ busy resource rejects rather than duplicating or replaying the dispatched action (0.473459ms)
+✔ resource configuration requires explicit local websocket, origins and attached tab selection (0.17525ms)
+✔ revocation during a dispatched action preserves unknown outcome and fences later calls (0.46725ms)
+✔ browser schemas reach Chat and Responses HTTP requests without host resource identifiers (39.996375ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 9
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2614.850917

@@ -193,6 +193,7 @@ export class LocalRuntimeFactory {
     let settlementWorker: MemorySettlementWorker | undefined;
     let memoryFeedback: LocalMemoryFeedback | undefined;
     let memoryOutcomes: LocalMemoryOutcomes | undefined;
+    let hostContribution: import("../contracts/host.ts").LocalRuntimeToolContribution | undefined;
     let settlementTimer: NodeJS.Timeout | undefined;
     let planningRecoveryTimer: NodeJS.Timeout | undefined;
     try {
@@ -324,6 +325,7 @@ export class LocalRuntimeFactory {
         sandbox: this.input.computerCommandSandbox,
       });
       const executorVerification = await verifyRuntimeExecutor(executor, { workspaceRoot: sharedStorageRoot });
+      hostContribution = await this.input.createToolContribution?.(definition);
       const runs = new RunService({ decisions: { resolver: createDefaultResolver(), planner: createDefaultPlanner(), workPolicy: OPEN_WORK_POLICY },
         executionLimits: this.input.executionLimits,
         runtimeExecutor: executor,
@@ -354,10 +356,11 @@ export class LocalRuntimeFactory {
         stepExecutionStrategy: policy?.stepExecutionStrategy,
         practiceProfileCatalog: policy?.practiceProfileCatalog,
         runToolProvider: connectorRuntimeService,
-        runtimeCapabilitySnapshotProvider: () => [configuredMcpCapabilitySnapshot(configuration, mcpIntegration, webTools)],
+        runtimeCapabilitySnapshotProvider: async () => [configuredMcpCapabilitySnapshot(configuration, mcpIntegration, webTools), ...(await hostContribution?.capabilitySnapshots?.() ?? [])],
         tools: [
           ...webTools,
           ...mcpIntegration.tools,
+          ...(hostContribution?.tools ?? []),
         ],
         ...(this.input.runEventLogSink === undefined ? {} : { runEventLogSink: (line) => this.input.runEventLogSink!(definition, line) }),
       });
@@ -425,6 +428,7 @@ export class LocalRuntimeFactory {
         close: async () => {
           if (settlementTimer !== undefined) clearInterval(settlementTimer);
           if (planningRecoveryTimer !== undefined) clearInterval(planningRecoveryTimer);
+          await hostContribution?.close?.();
           await runs.closeRunEvents();
           await maintenance.close();
           try { await memory?.close?.(); }
@@ -438,6 +442,7 @@ export class LocalRuntimeFactory {
     } catch (error) {
       if (settlementTimer !== undefined) clearInterval(settlementTimer);
       if (planningRecoveryTimer !== undefined) clearInterval(planningRecoveryTimer);
+      await hostContribution?.close?.().catch(() => undefined);
       await maintenance.close().catch(() => undefined);
       await memory?.close?.().catch(() => undefined);
       try { await memoryDatabase?.close(); }

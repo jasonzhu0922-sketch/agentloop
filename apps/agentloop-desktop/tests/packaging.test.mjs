@@ -98,3 +98,15 @@ test('dependency closure preserves nested versions and excludes workspace secret
     await assert.rejects(access(join(output, 'node_modules/@test/kernel/config/private.json')));
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+test('workspace dependency packaging preserves declared Worker, lock and license assets',async t=>{
+ const root=await mkdtemp(join(tmpdir(),'desktop-plugin-assets-'));t.after(()=>rm(root,{recursive:true,force:true}));
+ const repo=join(root,'repo'),source=join(repo,'packages','browser'),output=join(root,'output');await mkdir(source,{recursive:true});
+ const packageRoot=join(repo,'node_modules','@test');await mkdir(packageRoot,{recursive:true});
+ const {symlink}=await import('node:fs/promises');await symlink(source,join(packageRoot,'browser'));
+ await writeFile(join(source,'package.json'),JSON.stringify({name:'@test/browser',version:'1.0.0',files:['dist','python','requirements','THIRD-PARTY-NOTICES.md']}));
+ for(const directory of ['dist','python','requirements'])await mkdir(join(source,directory));
+ await writeFile(join(source,'dist','index.js'),'export {};');await writeFile(join(source,'python','worker.py'),'# fixed worker');await writeFile(join(source,'requirements','runtime.lock'),'fixed==1');await writeFile(join(source,'THIRD-PARTY-NOTICES.md'),'notice');await writeFile(join(source,'python','.env'),'fixture secret excluded');
+ await copyRuntimeDependencies(repo,output,['@test/browser']);const target=join(output,'node_modules','@test','browser');
+ assert.equal(await readFile(join(target,'python','worker.py'),'utf8'),'# fixed worker');assert.equal(await readFile(join(target,'requirements','runtime.lock'),'utf8'),'fixed==1');assert.equal(await readFile(join(target,'THIRD-PARTY-NOTICES.md'),'utf8'),'notice');await assert.rejects(access(join(target,'python','.env')));
+});

@@ -1,0 +1,15 @@
+✔ update package configuration requires a separately supplied Ed25519 trust root (5.303834ms)
+✔ package accepts optional search defaults and does not accept insecure endpoints (2.274042ms)
+✔ package snapshots only validated turn limits from Desktop environment (1.799292ms)
+✔ macOS tray starts Node with system trust and preserves a configured CA bundle (0.551083ms)
+✔ local and production packages keep endpoints and identities distinct (0.381333ms)
+✔ dependency closure preserves nested versions and excludes workspace secrets and source files (17.40575ms)
+✔ workspace dependency packaging preserves declared Worker, lock and license assets (9.011916ms)
+ℹ tests 7
+ℹ suites 0
+ℹ pass 7
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 111.508917

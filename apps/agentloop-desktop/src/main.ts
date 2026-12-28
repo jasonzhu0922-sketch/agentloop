@@ -72,6 +72,7 @@ async function main(): Promise<void> {
   }));
   const app = await startDesktop({ mode: "development", dataDirectory: dataDirectory ?? defaultDataDirectory(), runtimeEnvironmentDirectory: DESKTOP_DEVELOPMENT_ENV_DIRECTORY, models: configuredModels(), openBrowser, port: DESKTOP_DEVELOPMENT_PORT, log,
     computerCommandEnvironment: await developmentToolEnvironment(),
+    ...(process.env.AGENTLOOP_BROWSER_USE_PYTHON && process.env.AGENTLOOP_BROWSER_USE_CHROME ? { browserUse: { python: process.env.AGENTLOOP_BROWSER_USE_PYTHON, chrome: process.env.AGENTLOOP_BROWSER_USE_CHROME } } : {}),
     cloudAuth: authUrl ? new CloudAccountAuth(authUrl) : undefined,
     // Built-ins are selected by the Desktop host, never by the browser. The
     // environment remains available for additional host-approved modules.

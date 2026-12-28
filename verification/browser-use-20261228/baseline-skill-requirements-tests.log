@@ -1,0 +1,39 @@
+✔ import automatically diagnoses requirements without modifying the Skill or installing packages (275.520292ms)
+✔ device diagnosis and installation plans use the shared library and MCP catalog independently of Runtime selection (522.394541ms)
+✔ requirements reject path escapes and invalid schema values before any process is started (0.414375ms)
+✔ unsafe requirements and optional files remain explicit and are never executed (285.40325ms)
+✔ version ranges and platform markers are checked against actual distribution metadata (249.941542ms)
+✔ an installed Python package cannot hide a missing dependency of its requested extra (1590.767041ms)
+✔ a failed installation leaves the active environment and package bytes unchanged (1561.553791ms)
+✔ a reviewed installation plan becomes stale after metadata changes (313.233166ms)
+✖ one installed wheel is shared by existing and new Runtimes, survives Runtime deletion and stays account isolated (2259.506542ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 8
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 7524.744458
+
+✖ failing tests:
+
+test at verification/browser-use-20261228/baseline/packages/agentloop-local-runtime/tests/skill-requirements.test.ts:138:1
+✖ one installed wheel is shared by existing and new Runtimes, survives Runtime deletion and stays account isolated (2259.506542ms)
+  AssertionError [ERR_ASSERTION]: dyld[49916]: Library not loaded: /Users/zhujun/.pyenv/versions/3.12.8/lib/libpython3.12.dylib
+    Referenced from: <2F91D370-1C94-3A43-967C-AC345A590853> /Users/zhujun/.pyenv/versions/3.12.8/bin/python3.12
+    Reason: tried: '/Users/zhujun/.pyenv/versions/3.12.8/lib/libpython3.12.dylib' (blocked by sandbox), '/System/Volumes/Preboot/Cryptexes/OS/Users/zhujun/.pyenv/versions/3.12.8/lib/libpython3.12.dylib' (no such file), '/Users/zhujun/.pyenv/versions/3.12.8/lib/libpython3.12.dylib' (blocked by sandbox)
+
+
+  null !== 0
+
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop-browser-use/verification/browser-use-20261228/baseline/packages/agentloop-local-runtime/tests/skill-requirements.test.ts:156:10)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: null,
+    expected: 0,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
