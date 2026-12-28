@@ -2,7 +2,7 @@
 
 Optional Desktop browser execution, with one decision maker: AgentLoop. Uses pinned browser-use **0.13.14** Page/Element actors and cdp-use **1.4.5**. It does not construct Agent, BrowserSession, another LLM, a shared browser-harness daemon, or a profile-copy service.
 
-Verified: macOS arm64, Python 3.12.8, Chrome 159.0.8154.113, a dedicated temporary profile and local fixture pages. Ordinary daily Chrome attachment, native image input, Windows/other macOS architectures and production installers are **not verified**. The Desktop UI currently offers dedicated Chrome only. The package's explicit attached-resource API is experimental and requires a local browser websocket, selected tab IDs and exact origins; Desktop does not expose it yet.
+Verified: macOS arm64, Python 3.12.8, Chrome 159.0.8154.113, a dedicated temporary profile and local fixture pages. A real Bailian DS flash Run through the Desktop host and its isolated Local Runtime completed browser interaction, PNG registration and formal delivery; reopening/readback decoded the identical registered version. See `docs/desktop-browser-use-bailian-ds-validation-20261228.md`. Ordinary daily Chrome attachment, native image input, Windows/other macOS architectures and production installers are **not verified**. The Desktop UI currently offers dedicated Chrome only. The package's explicit attached-resource API is experimental and requires a local browser websocket, selected tab IDs and exact origins; Desktop does not expose it yet.
 
 ## Build and development setup
 

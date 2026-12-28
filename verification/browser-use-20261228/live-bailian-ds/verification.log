@@ -1,0 +1,12 @@
+verification:{"stage":"ready","model":"百炼 DS flash","runtimeId":"desktop-default"}
+verification:{"stage":"run_started","runId":"82133e81-7a91-4ddb-9fbd-b1674b139388"}
+verification:{"stage":"tool_completed","toolName":"browser_open_tab","seq":47}
+verification:{"stage":"tool_completed","toolName":"browser_observe","seq":70}
+verification:{"stage":"tool_completed","toolName":"browser_fill","seq":93}
+verification:{"stage":"tool_completed","toolName":"browser_observe","seq":116}
+verification:{"stage":"tool_completed","toolName":"browser_click","seq":139}
+verification:{"stage":"tool_completed","toolName":"browser_observe","seq":162}
+verification:{"stage":"tool_completed","toolName":"browser_screenshot","seq":185}
+verification:{"stage":"tool_completed","toolName":"register_artifacts","seq":208}
+verification:{"stage":"terminal","status":"completed","toolCalls":["browser_open_tab","browser_observe","browser_fill","browser_observe","browser_click","browser_observe","browser_screenshot","register_artifacts"],"fixtureSubmitted":true,"delivery":true,"artifactCount":1}
+verification:{"stage":"finished","runId":"82133e81-7a91-4ddb-9fbd-b1674b139388","success":true}
