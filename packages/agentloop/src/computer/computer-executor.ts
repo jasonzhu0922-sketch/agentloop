@@ -1346,6 +1346,27 @@ export class ComputerExecutor {
     return output;
   }
 
+  /** Trusted-host binary import. Uses the same workspace and revision owner as text writes. */
+  async writeBinaryFile(path: string, content: Uint8Array): Promise<{
+    path: string; mode: "create"; writtenBytes: number; bytes: number; sha256: string; revisionId?: string;
+  }> {
+    if (!(content instanceof Uint8Array) || content.byteLength === 0 || content.byteLength > 32 * 1024 * 1024) {
+      throw badRequest("Binary content must contain 1 to 33554432 bytes");
+    }
+    if (isAbsolute(path) || path.replace(/\\/g, "/").split("/").includes("..")) throw forbidden("Binary path must be workspace relative");
+    const target = await this.resolveWritable(path);
+    const bytes = Buffer.from(content);
+    try { await fs.writeFile(target, bytes, { flag: "wx", mode: 0o600 }); }
+    catch (error) {
+      if (isFileAlreadyExistsError(error)) throw conflict("File already exists; binary import only creates new files");
+      throw error;
+    }
+    const workspacePath = relative(this.workspaceRoot, target).split(sep).join("/");
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    return { path: workspacePath, mode: "create", writtenBytes: bytes.length, bytes: bytes.length, sha256,
+      ...(await this.issueFileRevision({ absolutePath: target, workspacePath }, sha256)) };
+  }
+
   async writeFile(path: string, content: string, mode: WriteFileMode | boolean): Promise<{
     path: string;
     mode: WriteFileMode;

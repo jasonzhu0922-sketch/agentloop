@@ -1,0 +1,37 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+import { ComputerExecutor, createCapabilityGrant, ToolRegistry } from '@zhujun/agentloop';
+import { BrowserPlugin, WorkerClient, launchDedicatedBrowser, browserUseWorkerPath } from '../src/index.ts';
+test('real dedicated Chrome: native actors, scoped origins, observations, PNG revision and revocation', { timeout: 90000, skip: !process.env.BROWSER_USE_TEST_PYTHON || !process.env.BROWSER_USE_TEST_CHROME }, async t => {
+ const root=await mkdtemp(join(tmpdir(),'browser-live-'));
+ const server=createServer((req,res)=>{res.setHeader('Content-Type','text/html');res.end('<!doctype html><title>Browser plugin fixture</title><h1>local test</h1><input aria-label="Name"><input type="password" value="fixture-secret-hidden"><button onclick="document.querySelector(\'output\').textContent=\'clicked\'">Apply</button><output>pending</output><a href="http://localhost:1/forbidden">Forbidden</a>');});
+ await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const origin=`http://127.0.0.1:${(server.address() as {port:number}).port}`;
+ const browser=await launchDedicatedBrowser({executable:process.env.BROWSER_USE_TEST_CHROME!,directory:root,headless:true});
+ const plugin=new BrowserPlugin('test-owner',()=>new WorkerClient({python:process.env.BROWSER_USE_TEST_PYTHON!,entry:fileURLToPath(browserUseWorkerPath),directory:root}),async(context,input)=>new ComputerExecutor(context.grant.workspaceRoot!,{fileRevisionScope:context.grant.runId}).writeBinaryFile(input.path,input.bytes));t.after(async()=>{ await plugin.disable(); await browser.close(); server.closeAllConnections(); await new Promise<void>(resolve=>server.close(()=>resolve())); await rm(root,{recursive:true,force:true,maxRetries:10,retryDelay:100}); });
+ console.error('live: connecting');plugin.enable();await plugin.connect({endpoint:browser.endpoint,mode:'dedicated',origins:[origin]});
+ const tools=plugin.tools(), g=createCapabilityGrant({actorUserId:'test-owner',runId:'live-browser-run',depth:0,workspaceRoot:root,allowedToolNames:tools.map(t=>t.name),allowedSkillIds:[]}), registry=new ToolRegistry(tools);
+ let count=0;
+ const invoke=async(name:string,args:object)=>await registry.materialize(g).prepare({id:`call-${++count}`,name,arguments:args}).execute({grant:g}) as any;
+ console.error('live: opening');const opened=await invoke('browser_open_tab',{url:origin});const tabRef=opened.tabRef;
+ await invoke('browser_wait',{tabRef,timeoutMs:10000});
+ console.error('live: observing');let observation=await invoke('browser_observe',{tabRef});assert.match(observation.text,/local test/);assert.doesNotMatch(JSON.stringify(observation),/fixture-secret-hidden/);
+ const input=observation.elements.find((e:any)=>e.label==='Name');assert.ok(input);
+ console.error('live: filling');await invoke('browser_fill',{tabRef,observationRef:observation.observationRef,elementRef:input.elementRef,text:'typed locally'});
+ await assert.rejects(invoke('browser_click',{tabRef,observationRef:observation.observationRef,elementRef:input.elementRef}),/browser_observation_stale/);
+ observation=await invoke('browser_observe',{tabRef});const button=observation.elements.find((e:any)=>e.label==='Apply');
+ await invoke('browser_click',{tabRef,observationRef:observation.observationRef,elementRef:button.elementRef});
+ observation=await invoke('browser_observe',{tabRef});assert.match(observation.text,/clicked/);
+ console.error('live: screenshot');const png=await invoke('browser_screenshot',{tabRef,path:'screenshots/test.png'});assert.equal(png.nativeImageProvided,false);assert.match(png.revisionId,/^rev_/);assert.ok(png.width>0&&png.height>0);assert.deepEqual((await readFile(join(root,png.path))).subarray(0,8),Buffer.from('89504e470d0a1a0a','hex'));assert.ok(!('imageBase64' in png));
+ await assert.rejects(invoke('browser_navigate',{tabRef,url:'https://example.com'}),/browser_origin_not_authorized/);
+ observation=await invoke('browser_observe',{tabRef});const forbidden=observation.elements.find((e:any)=>e.label==='Forbidden');await invoke('browser_click',{tabRef,observationRef:observation.observationRef,elementRef:forbidden.elementRef});
+ if(process.env.BROWSER_USE_TEST_REPORT_DIRECTORY){ const directory=process.env.BROWSER_USE_TEST_REPORT_DIRECTORY;await mkdir(directory,{recursive:true});await writeFile(join(directory,'tool-screenshot.png'),await readFile(join(root,png.path)));await writeFile(join(directory,'tool-screenshot.json'),JSON.stringify({ ...png,source:{captureScope:png.source.captureScope},toolRegistry:true,realWorker:true,dedicatedChrome:true,realModel:false },null,2)); }
+ const tabs=await invoke('browser_list_tabs',{});assert.ok(tabs.tabs.every((tab:any)=>tab.url==='about:blank'||tab.url.startsWith(origin)));
+ console.error('live: revoking');await plugin.disable();assert.equal(registry.materialize(g).definitions.length,0);
+ plugin.enable();assert.equal(registry.materialize(g).definitions.length,0);
+});

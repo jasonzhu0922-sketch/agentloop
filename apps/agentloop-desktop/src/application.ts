@@ -13,6 +13,7 @@ import type { CloudAuthPort } from "./auth/cloud-auth.ts";
 import type { ConnectorModuleRegistration } from "@zhujun/agentloop-local-runtime/connectors";
 
 export interface DesktopOptions {
+  readonly browser?: import("./browser/browser-host.ts").DesktopBrowserBinding;
   readonly mode: "development" | "packaged";
   /** Required for packaged hosts; all renderer assets are prepared at build time. */
   readonly webDirectory?: string;
@@ -53,6 +54,7 @@ async function assets(webDirectory?: string): Promise<ReadonlyMap<string, Static
     ["/runtime-picker.js", "runtime-picker.js", "text/javascript; charset=utf-8"],
     ["/model-settings.js", "model-settings.js", "text/javascript; charset=utf-8"],
     ["/capability-settings.js", "capability-settings.js", "text/javascript; charset=utf-8"],
+    ["/browser-settings.js", "browser-settings.js", "text/javascript; charset=utf-8"],
     ["/mcp-settings-form.js", "mcp-settings-form.js", "text/javascript; charset=utf-8"],
     ["/connector-status.js", "connector-status.js", "text/javascript; charset=utf-8"],
     ["/skill-settings.js", "skill-settings.js", "text/javascript; charset=utf-8"],
@@ -112,7 +114,7 @@ export async function startDesktop(options: DesktopOptions): Promise<DesktopAppl
     });
     const address = server.address(); if (!address || typeof address === "string") throw new Error("desktop_bind_failed");
     api.origin = new URL(`http://127.0.0.1:${address.port}`).origin;
-    const accounts = new DesktopAccountManagers({ dataDirectory: lock.dataDirectory, defaultRuntimeId: DEFAULT_RUNTIME_ID,
+    const accounts = new DesktopAccountManagers({ browser: options.browser, dataDirectory: lock.dataDirectory, defaultRuntimeId: DEFAULT_RUNTIME_ID,
       runtimeEnvironmentDirectory: options.runtimeEnvironmentDirectory,
       runtimeTurnDefaults: options.runtimeTurnDefaults,
       models: options.models, bundledSkillDirectories: options.bundledSkillDirectories,

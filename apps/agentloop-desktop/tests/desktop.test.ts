@@ -37,7 +37,7 @@ test("root development scripts pin the Account Service and Desktop topology", as
   assert.equal(manifest.scripts["restart:accounts"], "node apps/agentloop-account-service/scripts/local-service-manager.mjs --background");
   assert.equal(manifest.scripts["start:desktop"], "npm run restart:accounts && AGENTLOOP_DESKTOP_AUTH_BASE_URL=http://127.0.0.1:8795 npm run start --workspace agentloop-desktop -- --development");
   const desktop = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")) as { scripts: Record<string, string> };
-  assert.equal(desktop.scripts.prestart, "npm run build --workspace @zhujun/agentloop && npm run build --workspace @zhujun/agentloop-resolver-default && npm run build --workspace @zhujun/agentloop-planner-default && npm run build --workspace @zhujun/agentloop-memory && npm run build --workspace @zhujun/agentloop-artifact-preview && npm run build --workspace @zhujun/agentloop-local-runtime");
+  assert.equal(desktop.scripts.prestart, "npm run build --workspace @zhujun/agentloop && npm run build --workspace @zhujun/agentloop-resolver-default && npm run build --workspace @zhujun/agentloop-planner-default && npm run build --workspace @zhujun/agentloop-memory && npm run build --workspace @zhujun/agentloop-artifact-preview && npm run build --workspace @zhujun/agentloop-local-runtime && npm run build --workspace @zhujun/agentloop-browser");
 });
 
 test("Desktop host approves the built-in Connector modules", () => {
@@ -269,8 +269,8 @@ test("Desktop serves its own Multi Runtime presentation without importing the cl
   assert.equal(await settings.text(), page);
   assert.match(page, /<main id="model-settings"/);
   assert.doesNotMatch(page, /<dialog id="model-settings"/);
-  for (const label of ["返回对话", "常规", "模型配置", "联网搜索", "Skill 管理", "MCP 配置", "Runtime 管理", "Connector 配置"]) assert.ok(page.includes(label), `settings navigation missing ${label}`);
-  for (const path of ["/app.js", "/settings-page.js", "/runtime-picker.js", "/composer-preferences.js", "/artifact-workspace.js", "/model-settings.js", "/conversation.js", "/turn-projection.js", "/run-polling.js", "/conversation.css", "/markdown.js", "/markdown.css", "/reference/ui/scroll-follow.js", "/reference/ui/composer-input.js", "/reference/ui/message-selection.js", "/reference/presentation/assistant-message-presentation.js", "/reference/projections/assistant-event-projection.js", "/reference/projections/execution-detail-projection.js", "/styles.css", "/multi-runtime.css", "/assets/xuanwu-mascot-icon.png"]) {
+  for (const label of ["返回对话", "常规", "模型配置", "浏览器控制", "联网搜索", "Skill 管理", "MCP 配置", "Runtime 管理", "Connector 配置"]) assert.ok(page.includes(label), `settings navigation missing ${label}`);
+  for (const path of ["/app.js", "/settings-page.js", "/browser-settings.js", "/runtime-picker.js", "/composer-preferences.js", "/artifact-workspace.js", "/model-settings.js", "/conversation.js", "/turn-projection.js", "/run-polling.js", "/conversation.css", "/markdown.js", "/markdown.css", "/reference/ui/scroll-follow.js", "/reference/ui/composer-input.js", "/reference/ui/message-selection.js", "/reference/presentation/assistant-message-presentation.js", "/reference/projections/assistant-event-projection.js", "/reference/projections/execution-detail-projection.js", "/styles.css", "/multi-runtime.css", "/assets/xuanwu-mascot-icon.png"]) {
     const response = await fetch(`${app.origin}${path}`); assert.equal(response.status, 200);
     assert.equal(response.headers.get("access-control-allow-origin"), null);
     assert.match(response.headers.get("content-security-policy")!, /default-src 'none'/);
@@ -294,6 +294,7 @@ test("Desktop serves its own Multi Runtime presentation without importing the cl
   assert.match(settingsScript, /runtime-config-actions/);
   assert.match(settingsScript, /选择扩展 Skills/);
   assert.match(settingsScript, /function runtimeActionMenu/);
+  assert.match(page, /data-settings-tab="browser"/);
   assert.match(page, /data-settings-tab="mcp"/);
   assert.match(settingsScript, /renderDeviceMcp/);
   assert.match(settingsScript, /renderSharedMcp/);

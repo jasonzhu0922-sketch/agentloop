@@ -1,0 +1,20 @@
+{
+  "path": "screenshots/test.png",
+  "mode": "create",
+  "writtenBytes": 10066,
+  "bytes": 10066,
+  "sha256": "c58f606e803724352febf467886a607d830dbc236345bb72ac6384cdf1d749e7",
+  "revisionId": "rev_2aab9088b7be4507bbbadf75cef14db2",
+  "mime": "image/png",
+  "width": 756,
+  "height": 469,
+  "source": {
+    "captureScope": "viewport"
+  },
+  "saved": true,
+  "nativeImageProvided": false,
+  "toolRegistry": true,
+  "realWorker": true,
+  "dedicatedChrome": true,
+  "realModel": false
+}

@@ -1,3 +1,4 @@
+import { browserHostError } from "../browser/browser-host.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { AppError, MODEL_CONFIGURATION_EDITOR_SCHEMA } from "@zhujun/agentloop";
 import type { LocalRuntimeManager, ManagedLocalRuntime, LocalModelConfigurationInput, LocalExecutionContext } from "@zhujun/agentloop-local-runtime";
@@ -144,6 +145,7 @@ export class DesktopApi {
       }
       if (write && url.pathname === "/api/auth/logout") {
         fields(await readJson(request), []);
+        await this.accounts.revokeBrowser(session.ownerUserId);
         this.#sessions.revoke(session, response);
         let cloudRevoked = true;
         try { await this.#cloud.logout(session.cloudToken); } catch { cloudRevoked = false; }
@@ -162,6 +164,17 @@ export class DesktopApi {
       }
       const context = Object.freeze({ ownerUserId: session.ownerUserId });
       const manager = await this.accounts.forOwner(context.ownerUserId);
+      if (url.pathname === "/api/browser" || url.pathname.startsWith("/api/browser/")) {
+        const browser = this.accounts.browser(context.ownerUserId);
+        try {
+          if (request.method === "GET" && url.pathname === "/api/browser") { json(response, 200, browser.view()); return; }
+          if (write && url.pathname === "/api/browser") { json(response, 200, await browser.save(await readJson(request))); return; }
+          if (write && url.pathname === "/api/browser/connect") { fields(await readJson(request), []); json(response, 200, await browser.connect()); return; }
+          if (write && url.pathname === "/api/browser/disconnect") { fields(await readJson(request), []); await browser.disconnect(); json(response, 200, browser.view()); return; }
+        } catch (error) { if (error instanceof HttpError) throw error; browserHostError(error); }
+        throw new HttpError(404, "not_found");
+      }
+
       if (url.pathname === "/api/memory" || url.pathname.startsWith("/api/memory/")) {
         if (request.method !== "GET") throw new HttpError(405, "memory_query_read_only");
         const reader = this.accounts.memoryQuery(context.ownerUserId);
@@ -321,7 +334,7 @@ export class DesktopApi {
       }
       else if (error instanceof AppError) {
         const safe = new Set(["account_storage_outside_scope", "account_data_migration_failed", "request_id_payload_conflict", "admission_outcome_unknown", "admission_run_deleted", "runtime_capacity_exhausted", "local_model_unavailable", "model_configuration_stale", "model_configuration_read_only", "model_configuration_invalid", "runtime_active_runs_prevent_reconfiguration", "runtime_operation_in_progress"]);
-        json(response, error.status, { error: safe.has(error.message) ? error.message : error.code });
+        json(response, error.status, { error: safe.has(error.message) || /^browser_[a-z_]{1,80}$/.test(error.message) ? error.message : error.code });
       } else json(response, 500, { error: "desktop_operation_failed" });
     } finally { this.activeRequests--; }
   };

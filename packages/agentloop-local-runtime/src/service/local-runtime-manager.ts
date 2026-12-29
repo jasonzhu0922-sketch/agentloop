@@ -71,6 +71,7 @@ export interface LocalRuntimeManagerOptions {
   readonly executionLimits?: LocalRuntimeHostOptions["executionLimits"];
   readonly planningMaxTurns?: number;
   readonly stepMaxTurns?: number;
+  readonly createToolContribution?: LocalRuntimeHostOptions["createToolContribution"];
   readonly authorizeStorage?: (input: LocalRuntimeDeviceStorageInput) => Promise<void>;
 }
 
@@ -146,7 +147,7 @@ export async function createLocalRuntimeManager(options: LocalRuntimeManagerOpti
     options.connectorSecrets ?? new (await import("../persistence/encrypted-local-runtime-secret-store.ts")).EncryptedLocalRuntimeSecretStore(join(options.dataDirectory, "private", "connector-secrets")), options.connectorModules);
   const factory = new LocalRuntimeFactory({ databasePath: join(options.dataDirectory, "runtime.db"),
     stateConfig: options.stateConfig, runtimeDataRoot: join(options.dataDirectory, "runtimes"), skillPackageStoreRoot: join(options.dataDirectory, "skill-packages"),
-    models: options.models, identity: options.identity,
+    models: options.models, identity: options.identity, createToolContribution: options.createToolContribution,
     computerCommandEnvironment: options.computerCommandEnvironment, runEventLogSink: options.runEventLogSink,
     computerCommandSandbox: options.computerCommandSandbox,
     webToolsOptions: options.webSearch,

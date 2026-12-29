@@ -1,0 +1,212 @@
+{
+  "startedAt": "2026-12-28T02:31:54.383Z",
+  "source": "Desktop account model configuration (read-only) → DesktopAccountManagers → Local Runtime facade",
+  "modelKey": "local:deepseek4.1",
+  "modelDisplayName": "百炼 DS flash",
+  "providerDisplayName": "阿里云百炼",
+  "providerModel": "deepseek-v4.1-flash",
+  "protocol": "configured default",
+  "realSupplierModel": true,
+  "mockedModel": false,
+  "sourceDesktopDataModified": false,
+  "fixtureOnly": false,
+  "targetUrl": "https://www.baowugroup.com",
+  "browserMode": "headed dedicated Chrome",
+  "success": true,
+  "runtimeId": "desktop-default",
+  "browser": {
+    "enabled": true,
+    "origins": [
+      "https://www.baowugroup.com"
+    ],
+    "revision": 2,
+    "connected": true,
+    "mode": "dedicated",
+    "product": "Chrome/159.0.8154.113",
+    "visualInput": false,
+    "screenshotAvailable": true,
+    "componentAvailable": true,
+    "configuredRevision": 1,
+    "dedicatedBrowserRunning": true,
+    "appliedRuntimes": [
+      {
+        "runtimeId": "desktop-default",
+        "effective": true
+      }
+    ],
+    "supportedMode": "dedicated",
+    "dailyChromeAttachmentVerified": false
+  },
+  "runId": "d4c68e42-309c-4f3c-a62c-bf5a93a136ab",
+  "status": "completed",
+  "lastEventSeq": 393,
+  "output": "宝武集团官网首页首屏截图已保存为 baowu-homepage.png（2880×1826）。\n\n本轮已等待页面达到 document_complete，并确认页面已显示实际首页内容：顶部导航（关于我们、投资者关系、品牌建设、社会责任、媒体中心、党的建设、加入宝武、员工发展）、轮播 banner，以及“时政要闻 / 国资动态 / 宝武新闻”等栏目和新闻列表，不是 Logo 启动画面。\n\n文件：baowu-homepage.png\n\n[宝武集团官网首页首屏截图](baowu-homepage.png)",
+  "observations": [
+    {
+      "url": "https://www.baowugroup.com/home",
+      "title": "中国宝武钢铁集团有限公司",
+      "ready": "complete",
+      "textPreview": ""
+    },
+    {
+      "url": "https://www.baowugroup.com/home",
+      "title": "中国宝武钢铁集团有限公司",
+      "ready": "complete",
+      "textPreview": ""
+    },
+    {
+      "url": "https://www.baowugroup.com/home",
+      "title": "中国宝武钢铁集团有限公司",
+      "ready": "complete",
+      "textPreview": "搜索\nCN/EN\n中国宝武钢铁集团有限公司\n关于我们\n投资者关系\n品牌建设\n社会责任\n媒体中心\n党的建设\n加入宝武\n员工发展\n专题\n\nSPECIAL FEATURE\n\n时政要闻\n国资动态\n宝武新闻\n中央生态环境保护督察\n查看更多\n新媒体\n\nSOCIAL MEDIA\n\n查看更多\n信息公开\n\nINFORMATION DISCLOSURE\n\n查看更多\n党的建设\n\nPARTY BUILDING\n\n查看更多\n实时股价\n\nSTOCK PRICE\n\n名称\t代码\t实时行情\t开盘\t最高\t最低\n宝钢股份\t600019.SS\t\n\n5.93\n0.08\n1.36%\n\n\t5.86\t5.94\t5.85\n马钢股份\t600808.SS\t\n\n1.93\n0.03\n1.57%\n\n\t1.9\t1.93\t1.88\n太钢不锈\t000825.SZ\t\n\n2.97\n0.02\n0.67%\n\n\t2.94\t2.99\t2.93\n八一钢铁\t600581.SS\t\n\n1.87\n0\n-0.53%\n\n\t1.86\t1.89\t1.84\n中南股份\t000717.SZ\t\n\n1.74\n0.05\n2.95%\n\n\t1.69\t1.8\t1.67\n重庆钢铁\t601005.SS\t\n\n1\n0.03\n3.09%\n\n\t1.02\t1.03\t0.99\n新钢股份\t600782.SS\t\n\n2.42\n0\n0%\n\n\t2.41\t2.44\t2.4\n宝信软件\t600845.SS\t\n\n19.04\n0.25\n1.38%\n\n\t18.72\t19.12\t18.68\n中钢天源\t002057.SZ\t\n\n7.46\n0.05\n0.81%\n\n\t7.31\t7.51\t7.26\n中钢国际\t000928.SZ\t\n\n5.43\n0.01\n0.36%\n\n\t5.41\t5.49\t5.4\n宝钢包装\t601968.SS\t\n\n4.46\n-0.02\n-0.44%\n\n\t4.47\t4.5\t4.45\n中钢洛耐\t688119.SS\t\n\n3.1\n0.04\n1.3%\n\n\t3.06\t3.11\t3.03\n西藏矿业\t000762.SZ\t\n\n16.27\n0.03\n0.24%\n\n\t16.15\t16.45\t16.04\n\n更新时间：2026-12-28 10:29:31\n\n中国宝武钢铁集团有限公司\n\n地址：\n上海市浦东新区世博大道1859号宝武大厦\n\n邮编：\n200126\n\n电话：\n86-21-20658888\n\n工作时间：\n工作日8:30-17:00\n\n网站邮箱：\nwebmaster@baowugroup.com\n\n销售邮箱：\ncustomer@baosteel.com\n\n采购邮箱：\nbaobuy@baosteel.com\n\n联系我们\n姓名：\n邮箱：\n电话：\n咨询信息\n验证码\n提交\n关于我们\n公司简介\n组织机构\n使命愿景\n董事会\n管理团队\n子公司\n投资者关系\n财务摘要\n信用评级\n上市公司\n品牌建设\n品牌视觉\n品牌族群\n品牌声量\n视频矩阵\n品牌"
+    },
+    {
+      "url": "https://www.baowugroup.com/home",
+      "title": "中国宝武钢铁集团有限公司",
+      "ready": "complete",
+      "textPreview": "搜索\nCN/EN\n中国宝武钢铁集团有限公司\n关于我们\n投资者关系\n品牌建设\n社会责任\n媒体中心\n党的建设\n加入宝武\n员工发展\n01\n02\n03\n04\n05\n06\n07\n专题\n\nSPECIAL FEATURE\n\n时政要闻\n国资动态\n宝武新闻\n中央生态环境保护督察\n\n2026-12-24\n\n习近平对全国老干部工作作出重要指示\n\n2026-12-22\n\n中共中央政治局常务委员会召开会议　研究部署甘肃会宁抗震救灾工作　中共中央总书...\n\n2026-12-22\n\n总书记的人民情怀　|　“以高品质生态环境支撑高质量发展”\n\n2026-12-17\n\n习近平圆满结束出席二十国集团领导人第二十一次峰会\n查看更多\n微信公众号\n微信视频号\n抖音\n微博\n新媒体\n\nSOCIAL MEDIA\n\n查看更多\n信息公开\n\nINFORMATION DISCLOSURE\n\n查看更多\n\n2026-09-28\n\n关于公开受理中小企业反映拖欠线索的信访联系方式\n\n2025-02-21\n\n中共中国宝武钢铁集团有限公司委员会关于二十届中央第二轮巡视整改进展情况的通报\n党的建设\n\nPARTY BUILDING\n\n查看更多\n一基五元\n\nONE BASE FIVE FUNDAMENTALS\n\n01\n钢铁制造业\n筑牢钢铁制造业基础地位，增强“顶梁柱”作用。在基本完成沿江沿海“弯弓搭箭”布局基础上，国内重点优化存量结构，加快推进集团内部钢铁制造业务的整合融合。以“一带一路”为重点，聚焦全球具备绿色资源和能源禀赋、物流和市场优势的区域，实现海外绿色钢铁制造基地布局突破，在国际化实践中提升全球资源配置能力。推进“高端、绿色、智慧”的技术创新，优化品种结构，围绕“高强度、高耐蚀、高效能”方向，加快产品高端化升级，进一步提升先进钢铁材料的比重。打造数字钢铁，提高产业能级，建设高效钢企，增强钢铁产业原创技术策源地功能，巩固和提升新型低碳冶金现代产业链链长地位和作用，成为全球一流的全品类、全产业覆盖的智造服务商和低碳发展引领者。\n钢铁制造业\n绿色资源业\n先进材料业\n智慧服务业\n产业不动产业务\n产业金融业务\n实时股价\n\nSTOCK PRICE\n\n名称\t代码\t实时行情\t开盘\t最高\t最低\n宝钢股份\t600019.SS\t\n\n5.93\n0.08\n1.36%\n\n\t5.86\t5.94\t5.85\n马钢股份\t600808.SS\t\n\n1.93\n0.03\n1.57%\n\n\t1.9\t1.93\t1.88\n太钢不锈\t000825.SZ\t\n\n2.97\n0.02\n0.67%\n\n\t2.94\t2.99\t2.93\n八一钢铁\t600581.SS\t\n\n1.87\n0\n-0.53%\n\n\t1.86\t1.89\t1.84\n中南股份\t000717.SZ\t\n\n1.74\n0.05\n2.95%\n\n\t1.69\t1.8\t1.67\n重庆钢铁\t601005.SS\t\n\n1\n0.03\n3.09%\n"
+    }
+  ],
+  "toolCalls": [
+    {
+      "seq": 47,
+      "toolName": "browser_list_tabs"
+    },
+    {
+      "seq": 70,
+      "toolName": "browser_navigate"
+    },
+    {
+      "seq": 93,
+      "toolName": "browser_wait"
+    },
+    {
+      "seq": 116,
+      "toolName": "browser_observe"
+    },
+    {
+      "seq": 139,
+      "toolName": "browser_wait"
+    },
+    {
+      "seq": 162,
+      "toolName": "browser_wait"
+    },
+    {
+      "seq": 186,
+      "toolName": "browser_observe"
+    },
+    {
+      "seq": 209,
+      "toolName": "browser_scroll"
+    },
+    {
+      "seq": 233,
+      "toolName": "browser_wait"
+    },
+    {
+      "seq": 241,
+      "toolName": "browser_observe"
+    },
+    {
+      "seq": 264,
+      "toolName": "browser_scroll"
+    },
+    {
+      "seq": 287,
+      "toolName": "browser_wait"
+    },
+    {
+      "seq": 310,
+      "toolName": "browser_observe"
+    },
+    {
+      "seq": 333,
+      "toolName": "browser_screenshot"
+    },
+    {
+      "seq": 356,
+      "toolName": "register_artifacts"
+    }
+  ],
+  "modelRequests": 17,
+  "modelEventTypes": [
+    "model.request.started",
+    "model.request.completed",
+    "model.stream.first_event",
+    "model.input_budget.checked"
+  ],
+  "terminalDeliveryCommitted": true,
+  "artifacts": [
+    {
+      "runId": "d4c68e42-309c-4f3c-a62c-bf5a93a136ab",
+      "id": "afed88bf331547afb18044bccbec22718d2d8317f8a1e0d1f50413dfbb845305",
+      "path": "baowu-homepage.png",
+      "name": "baowu-homepage.png",
+      "title": "宝武集团官网首页首屏截图",
+      "bytes": 2840428,
+      "sha256": "b94f928d98d1e6425078a0723b9bcb1b1d6c2b4ba444d4a04dae8d2d529ba362",
+      "mimeType": "image/png",
+      "previewable": true,
+      "role": "final",
+      "sourceTool": "register_artifacts",
+      "registration": {
+        "status": "registered",
+        "versionId": "b94f928d98d1e6425078a0723b9bcb1b1d6c2b4ba444d4a04dae8d2d529ba362",
+        "registeredAt": 1798425130371,
+        "sourceRunId": "d4c68e42-309c-4f3c-a62c-bf5a93a136ab"
+      },
+      "verification": {
+        "file": "unverified",
+        "result": "accepted",
+        "delivery": "committed",
+        "targetIds": [
+          "baowu-homepage"
+        ],
+        "limitations": []
+      },
+      "artifactRef": "ar_2de7b45d50e633280ea78b06af457677b14e4694f8dfa832701f975bc8ea6be0"
+    }
+  ],
+  "finishedAt": "2026-12-28T02:32:13.571Z",
+  "usage": {
+    "modelRequests": 17,
+    "byPhase": {
+      "planning": 1,
+      "execution": 15,
+      "assessment": 1
+    },
+    "inputTokens": 426448,
+    "outputTokens": 1500,
+    "cacheReadInputTokens": 81920,
+    "inputTokensNoCache": 344528,
+    "reportedRequestCount": 17
+  },
+  "elapsedMs": 16670,
+  "artifactReadback": {
+    "via": "Desktop Local Runtime readArtifact",
+    "hostReopened": true,
+    "readbackInvokedModel": false,
+    "sha256": "b94f928d98d1e6425078a0723b9bcb1b1d6c2b4ba444d4a04dae8d2d529ba362",
+    "bytes": 2840428,
+    "width": 2880,
+    "height": 1826,
+    "registrationVersionMatches": true,
+    "formalDeliveryCommitted": true,
+    "decodedByPillow": true
+  },
+  "screenshotReceipt": {
+    "path": "baowu-homepage.png",
+    "revisionId": "rev_8699d8ebb06946bdb7d6a12062a272f2",
+    "sha256": "b94f928d98d1e6425078a0723b9bcb1b1d6c2b4ba444d4a04dae8d2d529ba362",
+    "bytes": 2840428,
+    "width": 2880,
+    "height": 1826,
+    "nativeImageProvided": false
+  },
+  "failureCount": 0,
+  "externalValidation": {
+    "passed": true,
+    "finding": "Decoded screenshot visually inspected: BAOWU logo, actual top navigation and homepage hero banner present. Not a WAF page or loading splash."
+  }
+}

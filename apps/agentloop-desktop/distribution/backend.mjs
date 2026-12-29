@@ -38,7 +38,10 @@ try {
   const computerCommandEnvironment = await packagedToolEnvironment(root, config);
   await verifyPackagedPython(root, config, computerCommandEnvironment);
   Object.assign(process.env, computerCommandEnvironment);
+  let browser;
+  try { browser = await (await import("@zhujun/agentloop-browser")).defaultDesktopBrowserBinding(); } catch { /* Optional component; unrelated capabilities remain usable. */ }
   desktop = await startDesktop({
+    browser,
     computerCommandEnvironment,
     mode: 'packaged', dataDirectory: process.env.AGENTLOOP_DESKTOP_DATA_DIR,
     // stdout is reserved for the tray protocol; the native host persists stderr.

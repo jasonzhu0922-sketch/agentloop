@@ -1,5 +1,5 @@
 import { cp, mkdir, readFile, readdir, realpath, writeFile, access } from 'node:fs/promises';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parseEnv } from 'node:util';
 import { createPublicKey } from 'node:crypto';
 
@@ -113,7 +113,8 @@ export async function copyRuntimeDependencies(repositoryRoot, destination, roots
     const target = targetFor(source);
     await mkdir(target, { recursive: true });
     if (workspaceRoots.has(source)) {
-      for (const file of ['package.json', 'dist', 'skills', 'LICENSE', 'README.md', 'THIRD_PARTY_NOTICES.md']) {
+      const declaredAssets = (manifest.files ?? []).filter(file => typeof file === 'string' && file && !isAbsolute(file) && !file.split(/[\\/]/).includes('..') && !/[\*?{}]/.test(file));
+      for (const file of new Set(['package.json', 'dist', 'skills', 'LICENSE', 'README.md', 'THIRD_PARTY_NOTICES.md', ...declaredAssets])) {
         if (await exists(join(source, file))) await cp(join(source, file), join(target, file), { recursive: true, dereference: true,
           filter: path => !path.split(sep).some(part => ['__pycache__', '.DS_Store', '.env'].includes(part)) });
       }

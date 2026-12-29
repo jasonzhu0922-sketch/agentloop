@@ -8,6 +8,8 @@ import { createLocalRuntimeManager, EncryptedLocalRuntimeSecretStore, type Local
 import { migrateLegacyAccount, type AccountMigration } from "./legacy-account-migration.ts";
 import { MemoryQuery } from "../memory/memory-query.ts";
 
+import { DesktopBrowserHost, type DesktopBrowserBinding } from "../browser/browser-host.ts";
+
 export function accountDataDirectory(root: string, owner: string): string {
   if (!/^cloud_[a-f0-9]{64}$/.test(owner)) throw new TypeError("desktop_account_id_invalid");
   return join(root, "accounts", owner);
@@ -67,6 +69,7 @@ type Options = Pick<LocalRuntimeManagerOptions, "models" | "identity" | "bundled
   readonly runtimeEnvironmentDirectory?: string;
   readonly runtimeTurnDefaults?: Pick<LocalRuntimeManagerOptions, "webSearch" | "planningMaxTurns" | "stepMaxTurns" | "stateConfig">;
   readonly defaultRuntimeId: string;
+  readonly browser?: DesktopBrowserBinding;
 };
 
 /** The authenticated account chooses the entire manager, not just a SQL
@@ -74,6 +77,7 @@ type Options = Pick<LocalRuntimeManagerOptions, "models" | "identity" | "bundled
  * this same boundary; the renderer cannot select another account namespace. */
 export class DesktopAccountManagers {
   private readonly managers = new Map<string, Promise<LocalRuntimeManager>>();
+  private readonly browsers = new Map<string, DesktopBrowserHost>();
   private readonly migrations = new Map<string, AccountMigration>();
   private readonly grantWrites = new Map<string, Promise<void>>();
   private closed = false;
@@ -100,6 +104,8 @@ export class DesktopAccountManagers {
     }
     return promise;
   }
+  browser(owner: string): DesktopBrowserHost { const browser = this.browsers.get(owner); if (!browser) throw new AppError("CONFLICT", "browser_host_not_ready", 409); return browser; }
+  async revokeBrowser(owner: string): Promise<void> { await this.browsers.get(owner)?.disconnect(); }
   migration(owner: string): AccountMigration | undefined { return this.migrations.get(owner); }
   memoryQuery(owner: string): MemoryQuery { return new MemoryQuery(accountDataDirectory(this.options.dataDirectory, owner), owner); }
 
@@ -181,7 +187,12 @@ export class DesktopAccountManagers {
     }
     const runtimeEnvironment = await desktopRuntimeEnvironment(this.options.runtimeEnvironmentDirectory ?? this.options.dataDirectory, this.options.runtimeTurnDefaults);
     const configuredState = runtimeEnvironment.stateConfig;
-    const manager = await createLocalRuntimeManager({ ...this.options, dataDirectory: root,
+    const browser = new DesktopBrowserHost(root, owner, this.options.browser);
+    this.browsers.set(owner, browser);
+    let manager: LocalRuntimeManager;
+    try {
+      await browser.prepare();
+      manager = await createLocalRuntimeManager({ ...this.options, dataDirectory: root,
       ...runtimeEnvironment,
       stateConfig: configuredState === undefined ? undefined : definition => {
         const config = configuredState(definition);
@@ -194,9 +205,10 @@ export class DesktopAccountManagers {
       webSearchSecrets: new EncryptedLocalRuntimeSecretStore(join(root, "private", "web-search-secrets")),
       computerCommandSandbox: { mode: "required", readOnlyRoots },
       sharedMcpCatalog: true,
-    });
+      createToolContribution: async definition => browser.contribution(definition.id),
+    }); } catch (error) { await browser.close(); this.browsers.delete(owner); throw error; }
     try { await authorizeStorage(await manager.deviceStorageConfiguration()); }
-    catch (error) { await manager.close(); throw error; }
+    catch (error) { await manager.close(); await browser.close(); this.browsers.delete(owner); throw error; }
     return manager;
   }
 
@@ -206,6 +218,7 @@ export class DesktopAccountManagers {
     const managers = await Promise.all(this.managers.values());
     await Promise.all(managers.map(manager => manager.assertIdle()));
     this.closed = true;
+    await Promise.all([...this.browsers.values()].map(browser => browser.close()));
     await Promise.all(managers.map(manager => manager.close()));
   }
 }

@@ -1,0 +1,4 @@
+verification:{"stage":"ready","model":"百炼 DS flash","runtimeId":"desktop-default"}
+verification:{"stage":"run_started","runId":"7214d2b2-f209-4fcc-909f-a719226efe3b"}
+verification:{"stage":"terminal","status":"failed","toolCalls":[],"delivery":false,"artifactCount":0}
+verification:{"stage":"finished","runId":"7214d2b2-f209-4fcc-909f-a719226efe3b","success":false}

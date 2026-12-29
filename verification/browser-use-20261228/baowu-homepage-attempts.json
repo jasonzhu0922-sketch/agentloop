@@ -1,0 +1,71 @@
+{
+  "attempts": [
+    {
+      "directory": "baowu-homepage",
+      "runId": "2b09e66c-b4fc-44c9-a0d8-48f86e6c7f0c",
+      "formalStatus": "failed",
+      "businessPassed": false,
+      "errorCode": "STEP_NOT_COMPLETED",
+      "usage": {
+        "modelRequests": 13,
+        "inputTokens": 257715,
+        "outputTokens": 1505
+      }
+    },
+    {
+      "directory": "baowu-homepage-headed",
+      "runId": "7214d2b2-f209-4fcc-909f-a719226efe3b",
+      "formalStatus": "failed",
+      "businessPassed": false,
+      "errorCode": "CAPABILITY_UNAVAILABLE",
+      "usage": {
+        "modelRequests": 1,
+        "inputTokens": 9183,
+        "outputTokens": 348
+      }
+    },
+    {
+      "directory": "baowu-homepage-desktop",
+      "runId": "257f08ea-fe34-4c86-999a-52fd589018d2",
+      "formalStatus": "completed",
+      "businessPassed": false,
+      "errorCode": null,
+      "usage": {
+        "modelRequests": 9,
+        "byPhase": {
+          "planning": 1,
+          "execution": 7,
+          "assessment": 1
+        },
+        "inputTokens": 169152,
+        "outputTokens": 867,
+        "cacheReadInputTokens": 34304,
+        "inputTokensNoCache": 134848,
+        "reportedRequestCount": 9
+      }
+    },
+    {
+      "directory": "baowu-homepage-ready",
+      "runId": "d4c68e42-309c-4f3c-a62c-bf5a93a136ab",
+      "formalStatus": "completed",
+      "businessPassed": true,
+      "errorCode": null,
+      "usage": {
+        "modelRequests": 17,
+        "byPhase": {
+          "planning": 1,
+          "execution": 15,
+          "assessment": 1
+        },
+        "inputTokens": 426448,
+        "outputTokens": 1500,
+        "cacheReadInputTokens": 81920,
+        "inputTokensNoCache": 344528,
+        "reportedRequestCount": 17
+      }
+    }
+  ],
+  "allAttemptsModelRequests": 40,
+  "allAttemptsInputTokens": 862498,
+  "allAttemptsOutputTokens": 4220
+}

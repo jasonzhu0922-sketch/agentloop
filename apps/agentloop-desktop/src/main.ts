@@ -70,8 +70,11 @@ async function main(): Promise<void> {
   const log = (entry: string) => console.log(formatDesktopTerminalLog(entry, new Date().toISOString(), {
     colorMode: process.env.AGENTLOOP_LOG_COLOR, isTTY: process.stdout.isTTY, noColor: process.env.NO_COLOR,
   }));
+  let browser: import("./browser/browser-host.ts").DesktopBrowserBinding | undefined;
+  try { browser = await (await import("@zhujun/agentloop-browser")).defaultDesktopBrowserBinding(); } catch { /* Browser is optional; other Desktop capabilities remain usable. */ }
   const app = await startDesktop({ mode: "development", dataDirectory: dataDirectory ?? defaultDataDirectory(), runtimeEnvironmentDirectory: DESKTOP_DEVELOPMENT_ENV_DIRECTORY, models: configuredModels(), openBrowser, port: DESKTOP_DEVELOPMENT_PORT, log,
     computerCommandEnvironment: await developmentToolEnvironment(),
+    browser,
     cloudAuth: authUrl ? new CloudAccountAuth(authUrl) : undefined,
     // Built-ins are selected by the Desktop host, never by the browser. The
     // environment remains available for additional host-approved modules.

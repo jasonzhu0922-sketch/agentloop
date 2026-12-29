@@ -1,0 +1,113 @@
+[
+  {
+    "seq": 1,
+    "type": "run.started",
+    "createdAt": 1798424832238,
+    "data": {
+      "runId": "7214d2b2-f209-4fcc-909f-a719226efe3b"
+    }
+  },
+  {
+    "seq": 2,
+    "type": "runtime.capability_snapshot.created",
+    "createdAt": 1798424832250
+  },
+  {
+    "seq": 3,
+    "type": "runtime.capability_snapshot.created",
+    "createdAt": 1798424832250
+  },
+  {
+    "seq": 4,
+    "type": "runtime.capability_snapshot.created",
+    "createdAt": 1798424832251
+  },
+  {
+    "seq": 5,
+    "type": "conversation.turn.resolution_started",
+    "createdAt": 1798424832254
+  },
+  {
+    "seq": 6,
+    "type": "conversation.turn.attempt_started",
+    "createdAt": 1798424832270
+  },
+  {
+    "seq": 7,
+    "type": "action.created",
+    "createdAt": 1798424832272
+  },
+  {
+    "seq": 8,
+    "type": "action.leased",
+    "createdAt": 1798424832272
+  },
+  {
+    "seq": 9,
+    "type": "action.dispatched",
+    "createdAt": 1798424832272
+  },
+  {
+    "seq": 10,
+    "type": "context.decision_inputs.observed",
+    "createdAt": 1798424832275
+  },
+  {
+    "seq": 11,
+    "type": "model.request.started",
+    "createdAt": 1798424832278,
+    "data": {
+      "phase": "planning",
+      "requestId": "conversation-turn:269f831c-b8ad-405b-8176-25ec9d4424bf"
+    }
+  },
+  {
+    "seq": 12,
+    "type": "model.request.completed",
+    "createdAt": 1798424834514,
+    "data": {
+      "phase": "planning",
+      "usage": {
+        "inputTokens": 9183,
+        "outputTokens": 348,
+        "cacheReadInputTokens": 1024,
+        "inputTokensNoCache": 8159
+      },
+      "requestId": "conversation-turn:269f831c-b8ad-405b-8176-25ec9d4424bf",
+      "durationMs": 2236
+    }
+  },
+  {
+    "seq": 13,
+    "type": "action.result_committed",
+    "createdAt": 1798424834515
+  },
+  {
+    "seq": 14,
+    "type": "conversation.turn.resolved",
+    "createdAt": 1798424834520
+  },
+  {
+    "seq": 15,
+    "type": "conversation.intent.classified",
+    "createdAt": 1798424834520
+  },
+  {
+    "seq": 16,
+    "type": "canonical_run_state.initialized",
+    "createdAt": 1798424834528
+  },
+  {
+    "seq": 17,
+    "type": "planning.capability.unavailable",
+    "createdAt": 1798424834528
+  },
+  {
+    "seq": 18,
+    "type": "run.failed",
+    "createdAt": 1798424834530,
+    "data": {
+      "runId": "7214d2b2-f209-4fcc-909f-a719226efe3b"
+    }
+  }
+]

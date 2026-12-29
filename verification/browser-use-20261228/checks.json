@@ -1,0 +1,61 @@
+{
+  "schema": "browser-use.verification/v1",
+  "baseline": "d8f9265dfdb627b623f5a5f6fe46bc8c403bed72",
+  "browserUse": "0.13.14",
+  "cdpUse": "1.4.5",
+  "platform": "macOS arm64",
+  "chrome": "159.0.8154.113",
+  "realBrowser": true,
+  "realSupplierModel": true,
+  "dailyChromeAttached": false,
+  "nativeImageProvided": false,
+  "tests": {
+    "plugin": {
+      "passed": 9,
+      "failed": 0
+    },
+    "desktopBrowser": {
+      "passed": 4,
+      "failed": 0
+    },
+    "kernelRelated": {
+      "passed": 61,
+      "failed": 0
+    },
+    "packaging": {
+      "passed": 7,
+      "failed": 0
+    },
+    "desktopFullEarlier": {
+      "passed": 258,
+      "failed": 0,
+      "skipped": 1
+    },
+    "localFull": {
+      "passed": 137,
+      "failed": 1,
+      "sameFailureOnCleanBaseline": true
+    }
+  },
+  "typechecks": {
+    "desktop": "passed",
+    "multiRuntime": "passed",
+    "dataAgent": "same pre-existing decodeToolContainers error on baseline and candidate"
+  },
+  "ui": "passed",
+  "imageDecode": "passed",
+  "productionInstalled": false,
+  "published": false,
+  "liveBailianDs": {
+    "runId": "82133e81-7a91-4ddb-9fbd-b1674b139388",
+    "status": "completed",
+    "model": "deepseek-v4.1-flash",
+    "desktopLocalRuntime": true,
+    "isolatedInstance": true,
+    "elapsedMs": 10940,
+    "modelRequests": 11,
+    "formalFileDelivery": true,
+    "reopenedArtifactReadback": true,
+    "pngDecoded": true
+  }
+}

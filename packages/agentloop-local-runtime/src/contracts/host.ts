@@ -98,6 +98,15 @@ export interface LocalRuntimeExecutionPolicy {
   readonly practiceProfileCatalog?: KernelOptions["practiceProfileCatalog"];
 }
 
+/** Optional host tools; schemas and capability metadata remain RuntimeTool-owned. */
+export interface LocalRuntimeToolContribution {
+  readonly tools: readonly import("@zhujun/agentloop").RuntimeTool<unknown>[];
+  /** Trusted installed Skill packages contributed by the same host resource. */
+  readonly skillPackageRoots?: readonly string[];
+  readonly capabilitySnapshots?: import("@zhujun/agentloop").RuntimeCapabilitySnapshotProvider;
+  readonly close?: () => Promise<void>;
+}
+
 export interface LocalRuntimeHostOptions {
   readonly databasePath: string;
   /** Per-device Runtime state configuration. The callback must isolate each Runtime namespace/file. */
@@ -120,6 +129,7 @@ export interface LocalRuntimeHostOptions {
   readonly cloudModelFactory?: ModelFactory;
   readonly databases?: LocalRuntimeDatabaseRegistry;
   readonly webToolsOptions?: WebToolsOptions;
+  readonly createToolContribution?: (runtime: LocalRuntimeDefinition) => Promise<LocalRuntimeToolContribution>;
 }
 
 export class LocalRuntimeSupervisorError extends Error {
