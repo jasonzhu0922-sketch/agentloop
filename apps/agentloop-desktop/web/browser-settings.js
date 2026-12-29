@@ -2,12 +2,14 @@ export async function renderBrowserSettings({ container, api, perform, message, 
   const state = await api('/api/browser');
   const node = (tag, text) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; return e; };
   const section = node('section'); section.className = 'capability-card'; section.dataset.browserSettings = '';
-  section.append(node('strong', '浏览器控制 · browser-use'));
-  section.append(node('p', '使用独立的专用 Chrome。网页内容由当前任务选用的模型处理；截图保存不代表模型已收到图像。'));
+  section.append(node('strong', '浏览器控制 · Vercel agent-browser'));
+  section.append(node('p', '使用 Vercel agent-browser 的独立专用 Chrome 与宿主适配 Skill。启用后，服务重启后的首次登录会在 Runtime 启动前自动准备新的专用浏览器；不会附加日常 Chrome。网页内容由当前任务选用的模型处理；截图保存不代表模型已收到图像。'));
+  if (state.preparationError) section.append(node('p', `浏览器准备失败：${state.preparationError}。请检查组件后重新连接并应用到 Runtime。`));
   const enabled = node('input'); enabled.type = 'checkbox'; enabled.checked = state.enabled;
   const label = node('label', '启用浏览器控制 '); label.prepend(enabled); section.append(label);
-  const origins = node('textarea'); origins.rows = 3; origins.value = state.origins.join('\n'); origins.placeholder = '每行一个允许的网站，例如 https://example.com'; origins.setAttribute('aria-label', '允许操作的网站');
-  const sites = node('label', '允许操作的网站（每行一个完整网站地址）'); sites.append(origins); section.append(sites);
+  const origins = node('textarea'); origins.rows = 3; origins.value = state.origins.join('\n'); origins.placeholder = '留空允许所有网站；填写时每行一个，例如 https://example.com'; origins.setAttribute('aria-label', '允许操作的网站');
+  const sites = node('label', '允许操作的网站（可选，每行一个完整网站地址）'); sites.append(origins); section.append(sites);
+  section.append(node('p', '留空允许所有网站；填写后仅允许列表中的网站（协议、域名和端口须匹配）。'));
   const applied = state.appliedRuntimes.filter(runtime => runtime.effective).length;
   section.append(node('p', applied ? `已应用到 ${applied} 个 Runtime。` : '尚未应用到运行中的 Runtime。'));
   section.append(node('p', state.connected ? `已连接专用 Chrome（${state.product || '版本未知'}）` : '当前未连接浏览器。'));

@@ -287,11 +287,12 @@ export class LocalRuntimeFactory {
           ...(settlementModel === undefined ? {} : { settlementModel }),
         });
       }
+      hostContribution = await this.input.createToolContribution?.(definition);
       const packaged = environment.AGENTLOOP_BUNDLED_SKILL_DIRECTORIES?.split(",").map((path) => path.trim()).filter(Boolean);
       const skills = new SkillService(database, {
         packageStoreRoot: this.input.skillPackageStoreRoot,
         skillDirectories: packaged?.length ? packaged : bundledSkillDirectories(),
-        skillPackageRoots: configuration.customSkillDirectories,
+        skillPackageRoots: [...configuration.customSkillDirectories, ...(hostContribution?.skillPackageRoots ?? [])],
         skillPackageDeclarations: configuration.skillPackageDeclarations,
       });
       const skillSync = await skills.syncSkillDirectories();
@@ -325,7 +326,6 @@ export class LocalRuntimeFactory {
         sandbox: this.input.computerCommandSandbox,
       });
       const executorVerification = await verifyRuntimeExecutor(executor, { workspaceRoot: sharedStorageRoot });
-      hostContribution = await this.input.createToolContribution?.(definition);
       const runs = new RunService({ decisions: { resolver: createDefaultResolver(), planner: createDefaultPlanner(), workPolicy: OPEN_WORK_POLICY },
         executionLimits: this.input.executionLimits,
         runtimeExecutor: executor,

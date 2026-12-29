@@ -69,7 +69,7 @@ type Options = Pick<LocalRuntimeManagerOptions, "models" | "identity" | "bundled
   readonly runtimeEnvironmentDirectory?: string;
   readonly runtimeTurnDefaults?: Pick<LocalRuntimeManagerOptions, "webSearch" | "planningMaxTurns" | "stepMaxTurns" | "stateConfig">;
   readonly defaultRuntimeId: string;
-  readonly browserUse?: DesktopBrowserBinding;
+  readonly browser?: DesktopBrowserBinding;
 };
 
 /** The authenticated account chooses the entire manager, not just a SQL
@@ -187,10 +187,12 @@ export class DesktopAccountManagers {
     }
     const runtimeEnvironment = await desktopRuntimeEnvironment(this.options.runtimeEnvironmentDirectory ?? this.options.dataDirectory, this.options.runtimeTurnDefaults);
     const configuredState = runtimeEnvironment.stateConfig;
-    const browser = new DesktopBrowserHost(root, owner, this.options.browserUse);
+    const browser = new DesktopBrowserHost(root, owner, this.options.browser);
     this.browsers.set(owner, browser);
     let manager: LocalRuntimeManager;
-    try { manager = await createLocalRuntimeManager({ ...this.options, dataDirectory: root,
+    try {
+      await browser.prepare();
+      manager = await createLocalRuntimeManager({ ...this.options, dataDirectory: root,
       ...runtimeEnvironment,
       stateConfig: configuredState === undefined ? undefined : definition => {
         const config = configuredState(definition);

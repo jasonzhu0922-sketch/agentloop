@@ -101,6 +101,8 @@ export interface LocalRuntimeExecutionPolicy {
 /** Optional host tools; schemas and capability metadata remain RuntimeTool-owned. */
 export interface LocalRuntimeToolContribution {
   readonly tools: readonly import("@zhujun/agentloop").RuntimeTool<unknown>[];
+  /** Trusted installed Skill packages contributed by the same host resource. */
+  readonly skillPackageRoots?: readonly string[];
   readonly capabilitySnapshots?: import("@zhujun/agentloop").RuntimeCapabilitySnapshotProvider;
   readonly close?: () => Promise<void>;
 }
