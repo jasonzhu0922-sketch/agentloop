@@ -4,7 +4,7 @@ import { RESOLVER_METHODS_SCHEMA } from "./method-references.ts";
 import { parseCapabilityReferenceEntries } from "../planning/capability-references.ts";
 import type { RequiredCapabilityReference } from "../planning/capability-references.ts";
 import { resolverControl, type ResolverCandidateIds, type ResolverInputChoice } from "./resolver-control.ts";
-import { RESOLVER_TIME_REQUIREMENTS_SCHEMA } from "./resolver-time-schema.ts";
+import { resolverTimeSchema } from "./resolver-time-schema.ts";
 
 const kinds = ["amend", "progress_question", "clarify", "cancel"] as const;
 
@@ -16,10 +16,11 @@ export type RunInputDraft = { readonly explanation: string } & (
 
 /** Only offered IDs can be selected. Runtime resolves the current submission
  * and binds delivery requirements against the previous committed decision. */
-export function runInputControl(ready: readonly string[], history?: ResolverCandidateIds, directories: readonly string[] = [], inheritsGoal = false, currentUploadIds: readonly string[] = [], userClauseIds: readonly string[] = [], conditionalDelivery = false) {
+export function runInputControl(ready: readonly string[], history?: ResolverCandidateIds, directories: readonly string[] = [], inheritsGoal = false, currentUploadIds: readonly string[] = [], userClauseIds: readonly string[] = [], conditionalDelivery = false, fixedPeriods?: readonly string[]) {
   const choices = history ?? { goals: new Set<string>(), files: new Set<string>(), workspace: new Set<string>(), results: new Set<string>() };
   const ids = new Set([...ready, ...choices.files, ...choices.results, ...choices.workspace, ...directories]);
   const { inputs, taskIntent } = resolverControl({ choices, uploads: ready, currentUploadIds, visibleDirectoryIds: directories, conditionalDelivery }).inputSchema.properties as Record<string, object>;
+  const time = resolverTimeSchema(false, fixedPeriods);
   const properties = {
     kind: { type: "string", enum: kinds, description: "A change of subject requires amend even if the operation stays the same." },
     explanation: { type: "string", minLength: 1, maxLength: 8000 },
@@ -36,7 +37,9 @@ export function runInputControl(ready: readonly string[], history?: ResolverCand
     taskIntent: { ...taskIntent, description: "Only when delivery changes: complete replacement fileRequests and conversationOutputs. Omit to inherit all delivery identities. Never copy canonical deliverables into this proposal." },
     requiredCapabilityReferences: { ...RESOLVER_METHODS_SCHEMA,
       description: "Only when the user changes mandatory methods, supply the complete retained and changed requirements. Omit to inherit. Use [] only when the user removes all mandatory methods. This does not select optional methods or grant permission." },
-    timeRequirements: RESOLVER_TIME_REQUIREMENTS_SCHEMA,
+    timeRequirements: { ...time, minItems: 1, items: { ...time.items, properties: { ...time.items.properties,
+      expression: { ...time.items.properties.expression, description: "Quote the changed condition from the current user message." },
+    } } },
     ...(inheritsGoal ? { detachPriorGoal: { const: true,
       description: "Only if the user rejects the previously selected goal. A material change alone does not cancel inherited requirements." } } : {}),
     ...(ids.size ? { inputs: { description: "Retain the bound inputs by default. Supply the complete changed selection when replacing materials.",

@@ -21,7 +21,7 @@ const candidate = (key: string, title: string, extra: Partial<MemoryCandidate> =
   } }, proposedContentMarkdown: "AUDIT ONLY 38932", ...extra,
 });
 
-test("all application targets require positive topic evidence and reject uncertain conventions despite lexical overlap", async () => {
+test("method and artifact guidance require positive topic evidence; interaction records are read locally", async () => {
   const store = new InMemoryMemoryStore();
   const targets = ["planner", "response", "execution", "artifact", "human_loop"] as const;
   for (const [key, description, score] of [
@@ -45,8 +45,9 @@ test("all application targets require positive topic evidence and reject uncerta
       budget: { maxItems: 12, maxTokens: 2000 }, onDiagnostic: async value => { diagnostic = value; } });
     assert.ok(projection);
     const active = await store.active(scope);
-    assert.deepEqual(new Set(projection.memoryRevisionIds), new Set(active.filter(row => ["global", "relevant"].includes(row.item.subtype)).map(row => row.revision.id)));
-    assert.equal(diagnostic.semanticStatus, "succeeded");
+    const interactionRead = target === "response" || target === "human_loop";
+    assert.deepEqual(new Set(projection.memoryRevisionIds), new Set(active.filter(row => interactionRead || ["global", "relevant"].includes(row.item.subtype)).map(row => row.revision.id)));
+    assert.equal(diagnostic.semanticStatus, interactionRead ? "disabled" : "succeeded");
     assert.deepEqual(diagnostic.budgetExcludedRevisionIds, [], "irrelevance is a filtering decision, not token starvation");
   }
   assert.equal(calls, 1, "the same topic judgments are reused across targets");
@@ -154,7 +155,7 @@ test("source-scoped methods never reach semantic recall outside their exact sele
   assert.equal(calls, 0);
 });
 
-test("explicit global interaction scope survives unrelated goals and model outages, while task conventions and facts remain relevance-bound", async () => {
+test("local interaction reads survive model outages and preserve task applicability for the answering agent", async () => {
   const store = new InMemoryMemoryStore();
   const global = await store.commit(scope, candidate("unseen.convention", "Use the user's chosen interaction convention", {
     proposedKind: "preference", proposedSubtype: "unseen.convention", proposedExperienceMaturity: undefined,
@@ -178,7 +179,9 @@ test("explicit global interaction scope survives unrelated goals and model outag
     }});
     for (const goal of ["Debug a failing service", "设计一个交互式作品集", "Prepare a travel itinerary"]) for (const target of ["response", "human_loop"] as const) {
       const projection = await memory.recall({runId: "current", target, stepContext: {goal}, budget: {maxItems: 8, maxTokens: 1500}});
-      assert.deepEqual(projection?.memoryRevisionIds, [global.revision.id]);
+      assert.ok(projection?.memoryRevisionIds.includes(global.revision.id));
+      assert.equal(projection?.preferences?.length, 2);
+      assert.deepEqual(projection?.preferences?.find(row => row.subtype === "topic")?.applicability, { scope: "task", conditions: [], exclusions: [] });
     }
     assert.equal(await memory.recall({runId: "current", target: "planner", stepContext: {goal: "Debug a failing service"}, budget: {maxItems: 8, maxTokens: 1500}}), undefined);
   }
@@ -203,4 +206,67 @@ test("global interaction scope still obeys exact context, expiry, owner and curr
   assert.ok(await memory.recall({runId: "current", target: "response", stepContext: {goal: "Unrelated work", channel: "accessible"}, budget: {maxItems: 8, maxTokens: 1500}}));
   const expired = createMemoryPlugin({store, resolveRunScope: async () => scope, now: () => 21});
   assert.equal(await expired.recall({runId: "current", target: "response", stepContext: {goal: "Unrelated work", channel: "accessible"}, budget: {maxItems: 8, maxTokens: 1500}}), undefined);
+});
+
+test("legacy saved facts and preferences are locally readable without semantic calls or broadened selectors", async () => {
+  const store = new InMemoryMemoryStore();
+  const base = candidate("legacy", "Use the chosen form of address in future conversations", {
+    proposedKind: "preference", proposedSubtype: "interaction.address", proposedExperienceMaturity: undefined,
+    proposedPreferenceEffect: "default", proposedValue: { preferredAddress: "Reader" }, authority: "explicit_user",
+    persistenceIntent: "explicit", activation: { mode: "always" }, applicationTargets: ["response", "human_loop"],
+    proposedApplicability: { conditions: [], exclusions: [] },
+  });
+  const saved = await store.commit(scope, base, 1);
+  await store.commit(scope, candidate("fact", "The user supplied a profile fact", {
+    proposedKind: "fact", proposedExperienceMaturity: undefined, proposedValue: { favoriteColor: "blue" },
+    authority: "explicit_user", persistenceIntent: "explicit", activation: { mode: "always" }, applicationTargets: ["response"],
+    proposedApplicability: { conditions: ["Only discuss when asked about the profile"], exclusions: ["Never use as a business default"] },
+  }), 1);
+  await store.commit(scope, { ...base, id: "scoped", proposedCanonicalKey: "scoped", proposedSubtype: "scoped",
+    proposedApplicability: { conditions: [], exclusions: [], context: { sourceVersion: ["v3"] } } }, 1);
+  let calls = 0, diagnostic: any;
+  const memory = createMemoryPlugin({ store, now: () => 10, resolveRunScope: async runId => runId === "foreign"
+    ? { ...scope, ownerUserId: "other", runId } : { ...scope, runId },
+    recallModel: { modelKey: "local:offline", complete: async () => { calls++; throw new Error("offline"); } } });
+  const read = await memory.recall({ runId: "another-conversation", target: "response", stepContext: { goal: "你好，告诉我你记得什么" },
+    budget: { maxItems: 8, maxTokens: 1600 }, onDiagnostic: async value => { diagnostic = value; } });
+  assert.equal(calls, 0, "saved records cannot depend on the background model");
+  assert.ok(read?.memoryRevisionIds.includes(saved.revision.id));
+  assert.equal(read?.memoryRevisionIds.length, 2, "unknown exact selectors stay excluded");
+  assert.equal(read?.target, "response");
+  if (read?.target !== "response") return;
+  assert.deepEqual(read.facts?.[0]?.applicability, { conditions: ["Only discuss when asked about the profile"], exclusions: ["Never use as a business default"] });
+  assert.equal(diagnostic.semanticStatus, "disabled");
+  assert.equal(await memory.recall({ runId: "foreign", target: "response", budget: { maxItems: 8, maxTokens: 1600 } }), undefined);
+  let limited: any;
+  await memory.recall({ runId: "current", target: "response", budget: { maxItems: 0, maxTokens: 1600 },
+    onDiagnostic: async value => { limited = value; } });
+  assert.equal(limited.projectedRevisionIds.length, 0);
+  assert.equal(limited.budgetExcludedRevisionIds.length, 2, "budget omissions remain observable");
+});
+
+test("a persisted legacy revision remains readable after SQLite reopen with the learning model offline", async t => {
+  const { AppDatabase } = await import("@zhujun/agentloop");
+  const { createLocalMemoryPlugin } = await import("../src/plugin.ts");
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const root = await mkdtemp(join(tmpdir(), "legacy-memory-"));
+  const filename = join(root, "memory.db");
+  let database = new AppDatabase(filename);
+  t.after(async () => { await database.close(); await rm(root, { recursive: true, force: true }); });
+  let memory = await createLocalMemoryPlugin({ database, resolveRunScope: async runId => ({ ...scope, runId }), now: () => 10 });
+  const saved = await memory.store.commit(scope, candidate("persisted", "Call the user Reader in future conversations", {
+    proposedKind: "preference", proposedSubtype: "interaction.address", proposedExperienceMaturity: undefined,
+    proposedPreferenceEffect: "default", proposedValue: { preferredAddress: "Reader" }, authority: "explicit_user",
+    persistenceIntent: "explicit", activation: { mode: "always" }, applicationTargets: ["response", "human_loop"],
+    proposedApplicability: { conditions: [], exclusions: [] },
+  }), 1);
+  await database.close();
+  database = new AppDatabase(filename);
+  memory = await createLocalMemoryPlugin({ database, resolveRunScope: async runId => ({ ...scope, runId }), now: () => 10,
+    recallModel: { modelKey: "local:offline", complete: async () => { assert.fail("must not call the learning model"); } } });
+  const projection = await memory.recall({ runId: "new-conversation", target: "response", stepContext: { goal: "What do you remember?" },
+    budget: { maxItems: 8, maxTokens: 1200 } });
+  assert.deepEqual(projection?.memoryRevisionIds, [saved.revision.id]);
 });

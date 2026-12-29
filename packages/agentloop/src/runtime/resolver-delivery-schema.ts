@@ -60,7 +60,7 @@ export const resolverFileFields = {
   expectedArtifactCount: { ...fields.expectedArtifactCount,
     description: "Count independent instances requested by the user. Omit for one. Workflow package members are determined by execution receipts." },
   action: { ...fields.action, enum: fileActions, description: "Use modify to edit an existing file and transform to convert or restructure one. Omit for new files." },
-  targetId: { ...fields.targetId, description: "Omit unless a time condition identifies this member. Runtime binds input outputIndexes to the corresponding fileRequests positions." },
+  targetId: { ...fields.targetId, description: "Omit for new outputs. Runtime binds input and time outputIndexes to fileRequests positions." },
 } as const;
 
 /** Model decisions projected into the canonical inventory by Runtime. */

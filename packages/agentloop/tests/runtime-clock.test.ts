@@ -113,10 +113,10 @@ for (const fixture of [
             assert.deepEqual(draft.candidate.inputs, []);
             assert.equal(draft.candidate.relation, relation);
             assert.deepEqual(draft.diagnostics.map((d: any) => d.pointer).sort(),
-              ["/targetGoalCandidateId", ...(invalidQuote ? ["/timeRequirements/0"] : [])]);
+              ["/targetGoalCandidateId", ...(invalidQuote ? ["/timeRequirements/0/window/count"] : [])]);
             return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "repair-goal", name: "submit_conversation_turn_correction",
               arguments: { edits: [{ pointer: "/targetGoalCandidateId", value: candidate.candidateId },
-                ...(invalidQuote ? [{ pointer: "/timeRequirements/0", value: { kind: "interval", expression: "昨天", window: { kind: "calendar", unit: "day", relation: "past" } } }] : [])] } }] };
+                ...(invalidQuote ? [{ pointer: "/timeRequirements/0/window/count", value: 1 }] : [])] } }] };
           }
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `intent-${attempts}`, name: "resolve_conversation_turn", arguments: {
             mode: "execute", relation, inputs: [], effectiveGoal: followup,

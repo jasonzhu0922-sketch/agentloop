@@ -46,6 +46,12 @@ for (const scenario of ["reuse", "refresh", "invalid", "retired", "combine"]) te
         inputs: combine ? [{ id: reply.id, quote: input }, { id }] : refresh ? [{ id }] : [{ id: "directory_candidate_1", quote: input }],
         ...(refresh ? { scopeChanges: [{ dimension: "refresh", sourceQuote: input }] } : {}),
       };
+      if (requests.length === 2 && scenario === "retired") {
+        const { diagnostics } = JSON.parse(request.runtimeContext!.promptSections!.sections.find(s => s.key === "resolver.correction")!.content);
+        assert.deepEqual(diagnostics.map(d => d.pointer), ["/inputMode", "/targetArtifact"]);
+        return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "fix-retired", name: request.tools[0].name,
+          arguments: { edits: diagnostics.map(({ pointer }) => ({ pointer, remove: true })) } }] };
+      }
       if (requests.length === 2 && scenario === "invalid") {
         assert.equal(request.tools[0].name, "submit_conversation_turn_correction");
         return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "fix", name: request.tools[0].name,
@@ -74,7 +80,7 @@ for (const scenario of ["reuse", "refresh", "invalid", "retired", "combine"]) te
   await assert.rejects(service.executeConversation("owner", input, { conversationId, sourceIds: [id] }), /verified input choice/);
   assert.equal(requests.length, scenario === "invalid" || scenario === "retired" ? 2 : 1);
   assert.equal(requests[0].tools[0].name, "resolve_conversation_turn");
-  if (scenario === "retired") assert.equal(requests[1].tools[0].name, "resolve_conversation_turn");
+  if (scenario === "retired") assert.equal(requests[1].tools[0].name, "submit_conversation_turn_correction");
   const bodies: any[] = [];
   t.mock.method(globalThis, "fetch", async (url: unknown, init: RequestInit) => {
     bodies.push(JSON.parse(String(init.body)));

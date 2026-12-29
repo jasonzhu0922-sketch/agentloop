@@ -80,6 +80,10 @@ test("resume grounds one undecided goal, its methods, clauses and original uploa
     submissionRunIds: { a: ["original"], b: ["other"] }, conversationWorkingSet: workset,
     sources: ["a", "b"].map(id => ({ id, status: "ready", originalName: id + ".pdf", sha256: id.repeat(64) })) };
   const [first, second] = priorGoalView(context.conversationWorkingSet, [], {}, [], true);
+  const timeSchema = (conversationTurnTool(context, "继续").inputSchema as any).properties.timeRequirements;
+  assert.deepEqual(timeSchema.items.properties.period.enum, ["2026-10"]);
+  const incomplete = { ...context, conversationWorkingSet: { ...workset, runCount: 3 } };
+  assert.equal((conversationTurnTool(incomplete, "继续").inputSchema as any).properties.timeRequirements.items.properties.period, undefined);
   const clause = first.resumeClauses!.find(c => c.text === "保留页码")!;
   const scopes = [{ kind: "all_text", quote: "读取全文" }];
   const choice = { ...splitDecision, targetGoalCandidateId: first.candidateId,

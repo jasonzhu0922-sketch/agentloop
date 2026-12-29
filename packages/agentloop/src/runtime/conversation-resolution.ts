@@ -1,3 +1,4 @@
+import { MEMORY_READ_POLICY } from "./memory-read-state.ts";
 import { currentUserClauses } from "./resolver-constraints.ts";
 import { prepareResolver, resolverScope, type ResolverDecisions } from "./resolver-module.ts";
 import { checkDecisionCancellation, requestDecision } from "./decision-request.ts";
@@ -33,6 +34,14 @@ import { optionalRecord } from "./decision-values.ts";
 
 export function submissionMessage(userText: string, currentUserAttachments?: readonly { id: string; name: string }[]): ModelMessage {
   return { role: "user", content: currentUserAttachments?.length ? JSON.stringify({ currentUserAttachments, userText }) : userText };
+}
+
+function bindingBlocker(diagnostics?: readonly PlanDiagnostic[]) {
+  const gaps = diagnostics?.filter(d => !d.allowedPaths.length);
+  if (!gaps?.length) return;
+  const reason = gaps.some(d => d.stage === "admission") ? "capability_unavailable" : "runtime_capacity";
+  return new AppError("PLANNING_ERROR", gaps.map(d => d.path + ": " + d.expected).join("\n"), 422,
+    { reason, initialPlanningTechnicalFailure: true, planDiagnostics: diagnostics });
 }
 
 export async function decideConversationWork(
@@ -85,6 +94,8 @@ export async function decideConversationWork(
     const stopped = { ...stoppedFirstDecision(input, methodCorrection, savedOpening.stopped), requestId: savedOpening.requestId };
     const parsed = bindChoice(stopped.resolutionInput, false);
     if (parsed.valid) return { resolution: parsed.resolution, opening: stopped };
+    const blocked = bindingBlocker(parsed.fieldDiagnostics);
+    if (blocked) throw blocked;
     if (!parsed.fieldDiagnostics?.length) throw new AppError("PLANNING_ERROR", parsed.feedback, 422, { initialPlanningTechnicalFailure: true });
     pendingMethods = { requestId: savedOpening.requestId, stoppedMethods: stopped.stoppedMethods };
     draft = { revision: ++candidateRevision, basis: resolverBasis, candidate: stopped.resolutionInput, diagnostics: parsed.fieldDiagnostics };
@@ -92,6 +103,8 @@ export async function decideConversationWork(
   }
   if (draft !== undefined) {
     const parsed = bindChoice(optionalRecord(draft.candidate), true);
+    const blocked = !parsed.valid && bindingBlocker(parsed.fieldDiagnostics);
+    if (blocked) throw blocked;
     // Recompute diagnostics with the current parser; never trust saved paths.
     draft = !parsed.valid && parsed.fieldDiagnostics?.length
       ? { ...draft, diagnostics: parsed.fieldDiagnostics } : undefined;
@@ -172,7 +185,7 @@ export async function decideConversationWork(
     const methodReview = draft?.diagnostics.some(isMethodDiagnostic) === true;
     const scopeOnly = inputDetailOnly && draft?.diagnostics.every(d => d.pointer.includes("/scopes/"));
     const decisionContext = scopeOnly ? {
-      ...context, conversationWorkingSet: undefined, historyDiscovery: undefined, priorPreferences: undefined,
+      ...context, conversationWorkingSet: undefined, historyDiscovery: undefined, priorPreferences: undefined, priorFacts: undefined,
       visibleDirectories: [], sources: context.sources.filter(source =>
         (draft?.candidate as { inputs: { id: string }[] }).inputs.some(choice => choice.id === source.id)),
     } : context;
@@ -212,13 +225,13 @@ export async function decideConversationWork(
       if (prepared.proposal.control === "clarify_goal") return ask(prepared.proposal.arguments);
       const candidate = optionalRecord(prepared.proposal.arguments);
       const parsed = bindConversationChoice(candidate, context, input, false);
-      if (!parsed.valid) throw new AppError("PLANNING_ERROR", parsed.feedback, 422,
+      if (!parsed.valid) throw bindingBlocker(parsed.fieldDiagnostics) ?? new AppError("PLANNING_ERROR", parsed.feedback, 422,
         { initialPlanningTechnicalFailure: true, planDiagnostics: parsed.fieldDiagnostics });
       return { resolution: await bound({ ...parsed.resolution, source: "deterministic" }, parsed.workspaceIds) };
     }
     const system = renderPromptBlocks([
       { key: "resolver.rules", stability: "stable", content: [INTERNAL_INFORMATION_POLICY, USER_AUTHORITY_INSTRUCTION,
-        USER_DELIVERY_SCOPE_INSTRUCTION, prepared.prompt.instructions].join("\n") },
+        USER_DELIVERY_SCOPE_INSTRUCTION, MEMORY_READ_POLICY, prepared.prompt.instructions].join("\n") },
       ...(repairFeedback === undefined ? [] : [{ key: "resolver.feedback", content: 'The previous turn-resolution response was invalid.\n' + repairFeedback }]),
     ]);
     const runtime = renderPromptBlocks([
@@ -435,13 +448,15 @@ export async function decideConversationWork(
     } else repairFeedback = undefined;
     // Compare the bound draft shape on both first decision and local edits.
     // The first control omits derived fields that are present after a merge.
+    const blocked = bindingBlocker(parsed.fieldDiagnostics);
     const failure = rejection(draft ? draft.diagnostics.map(d => [d.code, d.pointer.replace(/\/\d+(?=\/|$)/g, "/*"), d.expected]).sort()
       : effectiveResponse.toolCalls.map(call => call.name), draft ? "decision_conflict" : parsed.feedback);
     await emit({
       type: "conversation.turn.resolution_rejected",
       data: {
         resolverAttempt: attempt, ...failure,
-        category: "shape_contract",
+        category: blocked?.details?.reason ?? (draft?.diagnostics.some(d => d.code === "DECISION_CONFLICT") ? "decision_conflict" : "shape_contract"),
+        ...(blocked && { reason: blocked.details?.reason }),
         ...(draft === undefined ? {} : { privateResolverDraft: draft.candidate, candidateRevision: draft.revision,
           fieldDiagnostics: draft.diagnostics, ...savedMethods() }),
         ...(parsed.bindingFailure ? { boundary: "prior_work_binding" } : {}),
@@ -449,6 +464,7 @@ export async function decideConversationWork(
         ...conversationTurnResolutionAttemptSummary(effectiveResponse, parsed.fieldDiagnostics),
       },
     });
+    if (blocked) throw blocked;
     if (failure.reason) break;
     if (lastFailureWasBinding && !draft) await beginReconstruction(attempt);
   }
@@ -462,7 +478,8 @@ export async function decideConversationWork(
     "PLANNING_ERROR",
     `Conversation turn resolver failed its canonical contract after ${resolutionAttempts} attempts`,
     422,
-    { repairFeedback: repairFeedback ?? draft?.diagnostics.map(d => d.expected).join("\n"), initialPlanningTechnicalFailure: true },
+    { repairFeedback: repairFeedback ?? draft?.diagnostics.map(d => d.path + ": " + d.expected).join("\n"),
+      planDiagnostics: draft?.diagnostics, initialPlanningTechnicalFailure: true },
   );
 }
 
@@ -554,11 +571,13 @@ function formatConversationTurnContext(context: ConversationIntentExternalContex
         role: "capabilities" as const, value: opening.skillOperations }] : []),
       { key: "runtimeCapabilityInventories", sourceId: "resolver:runtimeCapabilityInventories", role: "capabilities" as const, value: (context.runtimeCapabilitySnapshots ?? []).map(capabilityInventoryView) },
     ]),
-  ], advisoryKeys: ["priorPreferences", "resolverKnowledge"], historicalKeys: ["conversationWorkingSet", "historyReconstruction"], supporting: {
+  ], advisoryKeys: ["priorPreferences", "priorFacts", "resolverKnowledge"], historicalKeys: ["conversationWorkingSet", "historyReconstruction"], supporting: {
     schema: "agentloop.conversationTurnContext/v1",
     ...(resolverKnowledge && { resolverKnowledge }),
     ...(reconstructing ? { historyReconstruction: conversationReconstructionContext(workset, goalCandidateIdByRunId) } : {}),
     ...(context.priorPreferences === undefined ? {} : { priorPreferences: context.priorPreferences }),
+    ...(context.priorFacts === undefined ? {} : { priorFacts: context.priorFacts }),
+    ...(context.memoryReadState === undefined ? {} : { memoryReadState: context.memoryReadState }),
     ...(context.runtimeClock === undefined ? {} : { runtimeClock: context.runtimeClock }),
     externalContextPolicy: {
       purpose: opening ? "first_decision" : "intent_classification_only",

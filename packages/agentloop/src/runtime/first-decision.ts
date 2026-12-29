@@ -64,8 +64,8 @@ export function firstDecisionOptions({ skillIds, capabilityIds, skillOperations 
   const answerFields = (z.toJSONSchema(answerShape, { target: "draft-7" }) as ObjectSchema).properties;
   const selection = selectionTool(policy.allowFirstMethods ? { skillIds, capabilityIds } : { skillIds: [], capabilityIds: [] }, draft);
   const methodSchema = selection.inputSchema as ObjectSchema;
-  const { scopeChanges, inputs, relation, targetGoalCandidateId, effectiveGoal, mode, ...workFields } = semantic.properties;
-  const workProperties: Record<string, unknown> = { ...workFields,
+  const { scopeChanges, inputs, relation, targetGoalCandidateId, effectiveGoal, mode, taskIntent, timeRequirements, ...workFields } = semantic.properties;
+  const workProperties: Record<string, unknown> = { timeRequirements, taskIntent, ...workFields,
     ...(mode ? { mode } : {}), ...(needsGoalSummary ? { effectiveGoal } : {}), ...methodSchema.properties };
   const clarification = INTENT_INPUT_TOOL.inputSchema as ObjectSchema;
   // Keep the three mutually exclusive shapes local to their branches. The
@@ -147,7 +147,10 @@ export function firstDecisionOptions({ skillIds, capabilityIds, skillOperations 
       if (!policy.allowFirstMethods && methodKeys.some(key => Object.hasOwn(args, key)))
         return { feedback: "Method selection is unavailable. Use an offered alternative." };
       const unknown = Object.keys(args).filter(key => !Object.hasOwn(workProperties, key) && !methodKeys.includes(key as typeof methodKeys[number]));
-      if (unknown.length) return { feedback: `Unknown work fields: ${unknown.map(key => "/" + key).join(", ")}. Use the current schema; Runtime derives short goals and memory bookkeeping.` };
+      // An identifiable work proposal can retain its methods and semantic choices
+      // while the binder diagnoses extraneous fields. Never pass through a field
+      // hidden from this opening but meaningful to the wider conversation control.
+      if (unknown.length && (!args.taskIntent || unknown.some(key => Object.hasOwn(semantic.properties, key) || key === "memoryAction"))) return { feedback: `Unknown work fields: ${unknown.map(key => "/" + key).join(", ")}. Use the current schema; Runtime derives short goals and memory bookkeeping.` };
       if (needsGoalSummary && (typeof chosenGoal !== "string" || !chosenGoal || chosenGoal.length > goalSchema!.maxLength || chosenGoal === input))
         return { feedback: "Use /effectiveGoal for the current business outcome within the declared goal limit; preserve the original requirements." };
       const { skillIds: skills, capabilityIds: capabilities, ...resolutionInput } = args;

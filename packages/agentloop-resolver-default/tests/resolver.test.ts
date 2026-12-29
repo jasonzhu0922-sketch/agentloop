@@ -43,7 +43,8 @@ test("first decision owns a complete answer without turning classification into 
   assert.match(opening, /work alternative records remaining work, optional method choices and user constraints together/);
   assert.match(opening, /Choose the schema alternative by what remains to be done/);
   assert.match(opening, /Preserve user-mandated methods regardless of availability/);
-  assert.match(opening, /source requirements, time conditions and supplied prior preferences/);
+  assert.match(opening, /source requirements and supplied prior preferences/);
+  assert.match(opening, /timeRequirements.*Runtime alone computes relative dates/);
   assert.match(opening, /durable memory, record its proposals in work/);
   assert.match(opening, /Runtime supplies memoryAction, memory schema and canonicalKey/);
   assert.doesNotMatch(opening, /Classify the requested outcome before considering feasibility/);

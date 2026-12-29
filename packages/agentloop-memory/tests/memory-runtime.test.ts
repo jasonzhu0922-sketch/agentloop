@@ -19,11 +19,9 @@ test("an incomplete Memory commit is repaired before an unseen preference is com
   let runs: RunService;
   const memory = await createLocalMemoryPlugin({
     database,
-    // This fixture's convention is universal. As in the local host, provide
-    // a relevance model so unrelated goal wording need not match its text.
-    recallModel: { modelKey: "local:fixture", complete: async ({ input }) => ({ content: JSON.stringify({
-      matches: (input as any).candidates.map((candidate: any) => ({ id: candidate.id, relevanceScore: 1 })),
-    }) }) },
+    // Background learning is offline. Explicit saved interaction records must
+    // still reach Resolver, Plan admission, execution and subsequent revisions.
+    recallModel: { modelKey: "local:offline", complete: async () => { assert.fail("interaction reads must not invoke the learning model"); } },
     resolveRunScope: async (runId) => {
       const run = await runs.get(owner, runId);
       return { runId, tenantId: "tenant", ownerUserId: run.ownerUserId };
@@ -41,10 +39,10 @@ test("an incomplete Memory commit is repaired before an unseen preference is com
           const queryingName = latest === nameQuery;
           const renaming = latest === rename;
           if (establishing && ++establishingResolverAttempts === 1) {
-            return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve-omitted-memory", name: "resolve_conversation_turn", arguments: {
+            return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve-omitted-memory", name: request.tools[0].name, arguments: {
               mode: "reply", relation: "new_goal", inputs: [],
               effectiveGoal: "确认用户今后以玄武称呼助手，助手应将其视为自己的名字。",
-              taskIntent: { fileRequests: [] }, memoryAction: "commit", memoryIntents: [],
+              taskIntent: { fileRequests: [] }, memoryAction: "commit", memoryIntents: [{}],
               evidenceStrategy: "none", userConstraints: [], requiredCapabilityReferences: [],
             } }] };
           }
@@ -54,7 +52,7 @@ test("an incomplete Memory commit is repaired before an unseen preference is com
             assert.equal(prior[0].value.name, renaming || queryingName ? "玄武" : "小武");
           }
           const replyOnly = establishing || queryingName || renaming;
-          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
+          const semantic = {
             mode: replyOnly ? "reply" : "execute", relation: "new_goal", inputs: [], effectiveGoal: latest,
             taskIntent: { operation: replyOnly ? "answer" : "analysis", fileRequests: [] },
             evidenceStrategy: "none", userConstraints: [], requiredCapabilityReferences: [],
@@ -66,7 +64,11 @@ test("an incomplete Memory commit is repaired before an unseen preference is com
               applicability: { conditions: ["适合称呼助手时"], exclusions: [] }, validFrom: 0, expiresAt: 4_000_000_000_000,
               persistenceIntent: "future_oriented", sensitivity: "normal", applicationTargets: ["response", "human_loop"], confidence: 1,
             }] : [],
-          } }] };
+          };
+          const correction = request.tools[0].name === "submit_conversation_turn_correction";
+          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: request.tools[0].name,
+            arguments: correction ? { edits: [{ pointer: "/memoryIntents", value: semantic.memoryIntents }] } : semantic,
+          }] };
         }
         const context = request.runtimeContext?.content ?? "";
         observedContexts.push(context);
@@ -95,7 +97,7 @@ test("an incomplete Memory commit is repaired before an unseen preference is com
     assert.equal(active[0].revision.expiresAt, 4_000_000_000_000);
     const firstEvents = await runs.events(owner, first.id);
     assert.ok(firstEvents.some((event) => event.type === "conversation.turn.resolution_rejected"
-      && event.data.feedback === "memoryAction=commit requires at least one structured memoryIntents candidate."));
+      && (event.data.fieldDiagnostics as any[])?.some(diagnostic => diagnostic.pointer === "/memoryIntents")));
     assert.ok(firstEvents.some((event) => event.type === "memory.explicit_commit"));
     assert.ok(firstEvents.some((event) => event.type === "memory.recalled" && Array.isArray(event.data.memoryRevisionIds)));
     assert.equal(establishingResolverAttempts, 2);

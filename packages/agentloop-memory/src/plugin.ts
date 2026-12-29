@@ -198,7 +198,11 @@ export function createMemoryPlugin(options: MemoryPluginOptions): AgentLoopMemor
       const invalidatedRuns = new Set(await store.invalidatedRuns(scope));
       const currentNow = now();
       const context = { ...input.taskFingerprint, ...input.stepContext };
+      // Saved interaction facts are read locally. The answering agent owns
+      // applicability; background learning cannot gate access to formal records.
+      const interactionRead = input.target === "response" || input.target === "human_loop";
       const eligible = active
+        .filter(({ item }) => !interactionRead || item.kind !== "experience")
         .filter(({ item, revision }) => item.subtype !== "experience.knowledge" || knowledgeOriginCurrent(revision, active))
         .filter(({ item, revision }) => !input.stepContext?.knowledgeOnly || item.subtype === "experience.knowledge")
         .filter(({ revision }) => !input.stepContext?.knowledgeLayer || (revision.value.taskKnowledge as Record<string, unknown> | undefined)?.layer === input.stepContext.knowledgeLayer)
@@ -219,13 +223,13 @@ export function createMemoryPlugin(options: MemoryPluginOptions): AgentLoopMemor
         && revision.applicability.scope === "global_interaction"
         && ["explicit_user", "user_confirmed"].includes(revision.authority)
         && ["response", "human_loop"].includes(input.target)).map(entry => entry.revision.id));
-      const semantic: SemanticRecallResult = typeof context.goal === "string" && semanticRecall
+      const semantic: SemanticRecallResult = typeof context.goal === "string" && semanticRecall && !interactionRead
         ? await semanticRecall(input.runId, context.goal, eligible.filter(entry => !globalInteraction.has(entry.revision.id)).sort((a, b) =>
           scores.get(b.revision.id)!.score - scores.get(a.revision.id)!.score
           || scores.get(b.revision.id)!.fingerprint - scores.get(a.revision.id)!.fingerprint
           || b.revision.createdAt - a.revision.createdAt).map(entry => entry.revision), JSON.stringify([scope.tenantId, scope.ownerUserId]))
         : { status: "disabled", judgments: new Map(), candidateRevisionIds: [], elapsedMs: 0 };
-      // A relevance model can take seconds. Revocation, replacement or feedback
+      // Store reads and method ranking yield. Revocation, replacement or feedback
       // during that await must fence out the old snapshot before publication.
       const currentActive = await store.active(scope);
       const currentActiveIds = new Set(currentActive.map(entry => entry.revision.id));
@@ -240,7 +244,7 @@ export function createMemoryPlugin(options: MemoryPluginOptions): AgentLoopMemor
           const judgment = semantic.judgments.get(entry.revision.id);
           const semanticScore = judgment?.relevant && judgment.confidence >= 0.8 ? judgment.confidence : 0;
           return { ...entry, retrieval: { ...scores.get(entry.revision.id)!, semantic: semanticScore },
-            relevance: scores.get(entry.revision.id)!.score + semanticScore + Number(globalInteraction.has(entry.revision.id)),
+            relevance: scores.get(entry.revision.id)!.score + semanticScore + Number(globalInteraction.has(entry.revision.id)) + Number(interactionRead),
             // An uncertain or negative topic judgment is not permission to
             // apply a convention. This policy is the same for every target.
             excluded: judgment !== undefined && (!judgment.relevant || judgment.confidence < 0.8) };

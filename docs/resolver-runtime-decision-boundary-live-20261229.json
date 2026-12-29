@@ -1,0 +1,255 @@
+{
+  "clock": "2026-12-29T00:22:40.874Z",
+  "zone": "Asia/Shanghai",
+  "layout": "history-prefix-v1",
+  "expectedUtcIntervals": {
+    "original": [
+      [
+        "2025-12-31T16:00:00.000Z",
+        "2026-12-29T00:22:40.874Z"
+      ]
+    ],
+    "closed": [
+      [
+        "2026-08-31T16:00:00.000Z",
+        "2026-11-30T16:00:00.000Z"
+      ]
+    ],
+    "partial": [
+      [
+        "2026-07-31T16:00:00.000Z",
+        "2026-12-29T00:22:40.874Z"
+      ]
+    ],
+    "full": [
+      [
+        "2026-07-31T16:00:00.000Z",
+        "2026-12-31T16:00:00.000Z"
+      ]
+    ],
+    "rolling": [
+      [
+        "2026-12-26T00:22:40.874Z",
+        "2026-12-29T00:22:40.874Z"
+      ]
+    ],
+    "current": [
+      [
+        "2026-09-30T16:00:00.000Z",
+        "2026-12-29T00:22:40.874Z"
+      ]
+    ],
+    "future": [
+      [
+        "2026-12-29T16:00:00.000Z",
+        "2027-01-01T16:00:00.000Z"
+      ]
+    ],
+    "roles": [
+      [
+        "2026-10-31T16:00:00.000Z",
+        "2026-11-30T16:00:00.000Z"
+      ],
+      [
+        "2026-11-30T16:00:00.000Z",
+        "2026-12-29T00:22:40.874Z"
+      ]
+    ],
+    "file": []
+  },
+  "expectedFile": "csv",
+  "batches": [
+    {
+      "tag": "before",
+      "phase": "baseline",
+      "stats": {
+        "firstBound": 9,
+        "firstMatched": 2,
+        "matched": 2,
+        "calls": 9,
+        "input": 65759,
+        "output": 1623,
+        "ms": 14003
+      },
+      "cases": [
+        {"id":"original","text":"最近12个月各月的销售额分别是多少？","key":"deepseek-v4-flash","ms":1839,"calls":[{"ms":1824,"input":7297,"output":233,"control":"submit_first_decision","time":[{"kind":"interval","expression":"最近12个自然月（截至当前月，含当前月）","role":"销售额统计期间","window":{"kind":"calendar","unit":"month","relation":"past","count":12,"includeCurrent":true}}]}],"rejected":[],"result":{"goal":"最近12个月各月的销售额分别是多少？","evidence":"none","mode":"execute","roles":[["销售额统计期间",["2025-12-31T16:00:00.000Z","2026-12-31T16:00:00.000Z"]]],"files":[null]},"match":false},
+        {"id":"closed","text":"最近三个已结束的完整自然月，每月的销售额分别是多少？","key":"deepseek-v4-flash","ms":751,"calls":[{"ms":749,"input":7313,"output":75,"control":"submit_first_decision"}],"rejected":[],"result":{"goal":"最近三个已结束的完整自然月，每月的销售额分别是多少？","evidence":"none","mode":"execute","files":[null]},"match":false},
+        {"id":"partial","text":"统计含本月在内最近五个自然月各月销售额，本月只统计到此刻。","key":"deepseek-v4-flash","ms":1237,"calls":[{"ms":1235,"input":7317,"output":75,"control":"submit_first_decision"}],"rejected":[],"result":{"goal":"统计含本月在内最近五个自然月各月销售额，本月只统计到此刻。","evidence":"none","mode":"execute","files":[null]},"match":false},
+        {"id":"full","text":"按月汇总含本月在内最近五个自然月的销售额，范围包括本月到月末的整个月。","key":"deepseek-v4-flash","ms":1210,"calls":[{"ms":1209,"input":7320,"output":75,"control":"submit_first_decision"}],"rejected":[],"result":{"goal":"按月汇总含本月在内最近五个自然月的销售额，范围包括本月到月末的整个月。","evidence":"none","mode":"execute","files":[null]},"match":false},
+        {"id":"rolling","text":"统计从此刻向前连续滚动72小时的销售额。","key":"deepseek-v4-flash","ms":1831,"calls":[{"ms":1829,"input":7300,"output":110,"control":"submit_first_decision"}],"rejected":[],"result":{"goal":"统计从此刻向前连续滚动72小时的销售额。","evidence":"none","mode":"execute","files":[null]},"match":false},
+        {"id":"current","text":"统计本季度截至此刻的销售额。","key":"deepseek-v4-flash","ms":1243,"calls":[{"ms":1242,"input":7297,"output":150,"control":"submit_first_decision"}],"rejected":[],"result":{"goal":"统计本季度截至此刻的销售额。","evidence":"none","mode":"execute","files":[null]},"match":false},
+        {"id":"future","text":"查询明天起连续三个自然日的预计销售额。","key":"deepseek-v4-flash","ms":1587,"calls":[{"ms":1584,"input":7302,"output":292,"control":"submit_first_decision","time":[{"kind":"interval","expression":"明天起连续三个自然日（2026-12-30 至 2027-01-01，Asia/Shanghai）","role":"预计销售额所属日期","startInclusive":"2026-12-30T00:00:00+08:00","endExclusive":"2027-01-02T00:00:00+08:00"}]}],"rejected":[],"result":{"goal":"查询明天起连续三个自然日的预计销售额。","evidence":"lookup_lite","mode":"execute","roles":[["预计销售额所属日期",["2026-12-29T16:00:00.000Z","2027-01-01T16:00:00.000Z"]]],"files":[null]},"match":true},
+        {"id":"roles","text":"统计上个自然月下单且本月截至此刻付款的销售额。","key":"deepseek-v4-flash","ms":2347,"calls":[{"ms":2344,"input":7305,"output":489,"control":"submit_first_decision","time":[{"kind":"interval","expression":"下单时间在上一个自然月（2026-11-01 00:00:00 至 2026-12-01 00:00:00，Asia/Shanghai）","role":"订单下单时间","startInclusive":"2026-11-01T00:00:00+08:00","endExclusive":"2026-12-01T00:00:00+08:00"},{"kind":"interval","expression":"付款时间在本月 1 日起至当前时刻（2026-12-01 00:00:00 至 2026-12-29 08:22:40，Asia/Shanghai）","role":"付款时间","startInclusive":"2026-12-01T00:00:00+08:00","endExclusive":"2026-12-29T08:22:41+08:00"}]}],"rejected":[],"result":{"goal":"统计上个自然月下单且本月截至此刻付款的销售额。","evidence":"none","mode":"execute","roles":[["订单下单时间",["2026-10-31T16:00:00.000Z","2026-11-30T16:00:00.000Z"]],["付款时间",["2026-11-30T16:00:00.000Z","2026-12-29T00:22:41.000Z"]]],"files":[null]},"match":false},
+        {"id":"file","text":"把所有商品的销售额按品类汇总，生成一个 CSV 文件。","key":"deepseek-v4-flash","ms":1958,"calls":[{"ms":1953,"input":7308,"output":124,"control":"submit_first_decision"}],"rejected":[],"result":{"goal":"把所有商品的销售额按品类汇总，生成一个 CSV 文件。","evidence":"none","mode":"execute","files":["csv"]},"match":true}
+      ]
+    },
+    {
+      "tag": "pilot",
+      "phase": "intermediate",
+      "stats": {
+        "firstBound": 9,
+        "firstMatched": 4,
+        "matched": 4,
+        "calls": 9,
+        "input": 67207,
+        "output": 1191,
+        "ms": 11855
+      },
+      "cases": [
+        {"id":"original","text":"最近12个月各月的销售额分别是多少？","key":"deepseek-v4-flash","ms":1137,"calls":[{"ms":1128,"input":7458,"output":75,"control":"submit_first_decision"}],"rejected":[],"result":{"goal":"最近12个月各月的销售额分别是多少？","evidence":"none","mode":"execute","files":[null]},"match":false},
+        {"id":"closed","text":"最近三个已结束的完整自然月，每月的销售额分别是多少？","key":"deepseek-v4-flash","ms":839,"calls":[{"ms":837,"input":7476,"output":75,"control":"submit_first_decision"}],"rejected":[],"result":{"goal":"最近三个已结束的完整自然月，每月的销售额分别是多少？","evidence":"none","mode":"execute","files":[null]},"match":false},
+        {"id":"partial","text":"统计含本月在内最近五个自然月各月销售额，本月只统计到此刻。","key":"deepseek-v4-flash","ms":1006,"calls":[{"ms":1004,"input":7479,"output":75,"control":"submit_first_decision"}],"rejected":[],"result":{"goal":"统计含本月在内最近五个自然月各月销售额，本月只统计到此刻。","evidence":"none","mode":"execute","files":[null]},"match":false},
+        {"id":"full","text":"按月汇总含本月在内最近五个自然月的销售额，范围包括本月到月末的整个月。","key":"deepseek-v4-flash","ms":2031,"calls":[{"ms":2026,"input":7481,"output":322,"control":"submit_first_decision","time":[{"kind":"interval","expression":"含本月在内最近五个自然月（2026年8月1日至2026年12月31日），本月按完整自然月计算至月末","role":"销售额统计期间","startInclusive":"2026-08-01T00:00:00+08:00","endExclusive":"2027-01-01T00:00:00+08:00"}]}],"rejected":[],"result":{"goal":"按月汇总含本月在内最近五个自然月的销售额，范围包括本月到月末的整个月。","evidence":"source_grounded","mode":"execute","roles":[["销售额统计期间",["2026-07-31T16:00:00.000Z","2026-12-31T16:00:00.000Z"]]],"files":[null]},"match":true},
+        {"id":"rolling","text":"统计从此刻向前连续滚动72小时的销售额。","key":"deepseek-v4-flash","ms":896,"calls":[{"ms":894,"input":7461,"output":75,"control":"submit_first_decision"}],"rejected":[],"result":{"goal":"统计从此刻向前连续滚动72小时的销售额。","evidence":"none","mode":"execute","files":[null]},"match":false},
+        {"id":"current","text":"统计本季度截至此刻的销售额。","key":"deepseek-v4-flash","ms":1828,"calls":[{"ms":1823,"input":7458,"output":177,"control":"submit_first_decision","time":[{"kind":"interval","expression":"本季度截至此刻（2026-12-29 00:22:40 Asia/Shanghai）","role":"销售记录时间","window":{"kind":"calendar","unit":"quarter","relation":"current","through":"now"}}]}],"rejected":[],"result":{"goal":"统计本季度截至此刻的销售额。","evidence":"none","mode":"execute","roles":[["销售记录时间",["2026-09-30T16:00:00.000Z","2026-12-29T00:22:40.874Z"]]],"files":[null]},"match":true},
+        {"id":"future","text":"查询明天起连续三个自然日的预计销售额。","key":"deepseek-v4-flash","ms":1694,"calls":[{"ms":1687,"input":7463,"output":193,"control":"submit_first_decision","time":[{"kind":"interval","expression":"明天起连续三个自然日（2026-12-30 至 2027-01-01）","role":"预计销售额的日期范围","window":{"kind":"calendar","unit":"day","count":3,"relation":"future","includeCurrent":false,"through":"period_end"}}]}],"rejected":[],"result":{"goal":"查询明天起连续三个自然日的预计销售额。","evidence":"none","mode":"execute","roles":[["预计销售额的日期范围",["2026-12-29T16:00:00.000Z","2027-01-01T16:00:00.000Z"]]],"files":[null]},"match":true},
+        {"id":"roles","text":"统计上个自然月下单且本月截至此刻付款的销售额。","key":"deepseek-v4-flash","ms":838,"calls":[{"ms":837,"input":7464,"output":75,"control":"submit_first_decision"}],"rejected":[],"result":{"goal":"统计上个自然月下单且本月截至此刻付款的销售额。","evidence":"none","mode":"execute","files":[null]},"match":false},
+        {"id":"file","text":"把所有商品的销售额按品类汇总，生成一个 CSV 文件。","key":"deepseek-v4-flash","ms":1586,"calls":[{"ms":1582,"input":7467,"output":124,"control":"submit_first_decision"}],"rejected":[],"result":{"goal":"把所有商品的销售额按品类汇总，生成一个 CSV 文件。","evidence":"none","mode":"execute","files":["csv"]},"match":true}
+      ]
+    },
+    {
+      "tag": "order",
+      "phase": "intermediate",
+      "stats": {
+        "firstBound": 9,
+        "firstMatched": 8,
+        "matched": 8,
+        "calls": 9,
+        "input": 67219,
+        "output": 1625,
+        "ms": 13998
+      },
+      "cases": [
+        {"id":"original","text":"最近12个月各月的销售额分别是多少？","key":"deepseek-v4-flash","ms":1453,"calls":[{"ms":1440,"input":7457,"output":160,"control":"submit_first_decision","time":[{"kind":"interval","expression":"最近12个月（含当前月）","role":"销售额统计月份","window":{"kind":"calendar","unit":"month","count":12,"relation":"past","includeCurrent":true,"through":"now"}}]}],"rejected":[],"result":{"goal":"最近12个月各月的销售额分别是多少？","evidence":"none","mode":"execute","roles":[["销售额统计月份",["2025-12-31T16:00:00.000Z","2026-12-29T00:22:40.874Z"]]],"files":[null]},"match":true},
+        {"id":"closed","text":"最近三个已结束的完整自然月，每月的销售额分别是多少？","key":"deepseek-v4-flash","ms":1922,"calls":[{"ms":1917,"input":7475,"output":166,"control":"submit_first_decision","time":[{"kind":"interval","expression":"最近三个已结束的完整自然月（不含当前月）","role":"销售额统计月份","window":{"kind":"calendar","unit":"month","relation":"past","count":3,"includeCurrent":false,"through":"period_end"}}]}],"rejected":[],"result":{"goal":"最近三个已结束的完整自然月，每月的销售额分别是多少？","evidence":"none","mode":"execute","roles":[["销售额统计月份",["2026-08-31T16:00:00.000Z","2026-11-30T16:00:00.000Z"]]],"files":[null]},"match":true},
+        {"id":"partial","text":"统计含本月在内最近五个自然月各月销售额，本月只统计到此刻。","key":"deepseek-v4-flash","ms":1309,"calls":[{"ms":1305,"input":7475,"output":164,"control":"submit_first_decision","time":[{"kind":"interval","expression":"含本月在内最近五个自然月，本月截至当前时刻","role":"销售额统计期间","window":{"kind":"calendar","unit":"month","count":5,"relation":"past","includeCurrent":true,"through":"now"}}]}],"rejected":[],"result":{"goal":"统计含本月在内最近五个自然月各月销售额，本月只统计到此刻。","evidence":"none","mode":"execute","roles":[["销售额统计期间",["2026-07-31T16:00:00.000Z","2026-12-29T00:22:40.874Z"]]],"files":[null]},"match":true},
+        {"id":"full","text":"按月汇总含本月在内最近五个自然月的销售额，范围包括本月到月末的整个月。","key":"deepseek-v4-flash","ms":1648,"calls":[{"ms":1645,"input":7485,"output":212,"control":"submit_first_decision","time":[{"kind":"interval","expression":"含本月（2026年12月）在内最近五个自然月：2026-08-01 至 2026-12-31（含本月整月到月末）","role":"销售额统计期间","startInclusive":"2026-08-01T00:00:00+08:00","endExclusive":"2027-01-01T00:00:00+08:00"}]}],"rejected":[],"result":{"goal":"按月汇总含本月在内最近五个自然月的销售额，范围包括本月到月末的整个月。","evidence":"none","mode":"execute","roles":[["销售额统计期间",["2026-07-31T16:00:00.000Z","2026-12-31T16:00:00.000Z"]]],"files":[null]},"match":true},
+        {"id":"rolling","text":"统计从此刻向前连续滚动72小时的销售额。","key":"deepseek-v4-flash","ms":1150,"calls":[{"ms":1146,"input":7465,"output":153,"control":"submit_first_decision","time":[{"kind":"interval","expression":"从此刻向前连续滚动72小时","role":"销售额统计区间","window":{"kind":"duration","unit":"hour","count":72,"direction":"past","anchor":"now"}}]}],"rejected":[],"result":{"goal":"统计从此刻向前连续滚动72小时的销售额。","evidence":"none","mode":"execute","roles":[["销售额统计区间",["2026-12-26T00:22:40.874Z","2026-12-29T00:22:40.874Z"]]],"files":[null]},"match":true},
+        {"id":"current","text":"统计本季度截至此刻的销售额。","key":"deepseek-v4-flash","ms":1396,"calls":[{"ms":1393,"input":7460,"output":176,"control":"submit_first_decision","time":[{"kind":"interval","expression":"本季度截至此刻（2026-10-01 00:00 至 2026-12-29 00:22:40，Asia/Shanghai）","role":"销售额统计区间","window":{"kind":"calendar","unit":"quarter","relation":"current","through":"now"}}]}],"rejected":[],"result":{"goal":"统计本季度截至此刻的销售额。","evidence":"none","mode":"execute","roles":[["销售额统计区间",["2026-09-30T16:00:00.000Z","2026-12-29T00:22:40.874Z"]]],"files":[null]},"match":true},
+        {"id":"future","text":"查询明天起连续三个自然日的预计销售额。","key":"deepseek-v4-flash","ms":2322,"calls":[{"ms":2318,"input":7463,"output":183,"control":"submit_first_decision","time":[{"kind":"interval","expression":"明天起连续三个自然日（2026-12-30 至 2027-01-01）","role":"预计销售额的日期范围","startInclusive":"2026-12-30T00:00:00+08:00","endExclusive":"2027-01-02T00:00:00+08:00"}]}],"rejected":[],"result":{"goal":"查询明天起连续三个自然日的预计销售额。","evidence":"none","mode":"execute","roles":[["预计销售额的日期范围",["2026-12-29T16:00:00.000Z","2027-01-01T16:00:00.000Z"]]],"files":[null]},"match":true},
+        {"id":"roles","text":"统计上个自然月下单且本月截至此刻付款的销售额。","key":"deepseek-v4-flash","ms":1720,"calls":[{"ms":1718,"input":7470,"output":287,"control":"submit_first_decision","time":[{"kind":"interval","expression":"上个自然月（2026-11-01 00:00:00 至 2026-12-01 00:00:00，Asia/Shanghai）","role":"下单时间","startInclusive":"2026-10-31T16:00:00Z","endExclusive":"2026-11-30T16:00:00Z"},{"kind":"interval","expression":"本月截至此刻（2026-12-01 00:00:00 至 2026-12-29 00:22:40.874，Asia/Shanghai）","role":"付款时间","startInclusive":"2026-11-30T16:00:00Z","endExclusive":"2026-12-28T16:22:40.874Z"}]}],"rejected":[],"result":{"goal":"统计上个自然月下单且本月截至此刻付款的销售额。","evidence":"none","mode":"execute","roles":[["下单时间",["2026-10-31T16:00:00.000Z","2026-11-30T16:00:00.000Z"]],["付款时间",["2026-11-30T16:00:00.000Z","2026-12-28T16:22:40.874Z"]]],"files":[null]},"match":false},
+        {"id":"file","text":"把所有商品的销售额按品类汇总，生成一个 CSV 文件。","key":"deepseek-v4-flash","ms":1078,"calls":[{"ms":1075,"input":7469,"output":124,"control":"submit_first_decision"}],"rejected":[],"result":{"goal":"把所有商品的销售额按品类汇总，生成一个 CSV 文件。","evidence":"none","mode":"execute","files":["csv"]},"match":true}
+      ]
+    },
+    {
+      "tag": "after",
+      "phase": "intermediate",
+      "stats": {
+        "firstBound": 7,
+        "firstMatched": 6,
+        "matched": 7,
+        "calls": 11,
+        "input": 75569,
+        "output": 1788,
+        "ms": 15863
+      },
+      "cases": [
+        {"id":"original","text":"最近12个月各月的销售额分别是多少？","key":"deepseek-v4-flash","ms":1616,"calls":[{"ms":1606,"input":7325,"output":163,"control":"submit_first_decision","time":[{"kind":"interval","expression":"最近12个月（截至当前，按自然月）","role":"销售额统计期间","window":{"kind":"calendar","unit":"month","relation":"past","count":12,"includeCurrent":true,"through":"now"}}]}],"rejected":[],"result":{"goal":"最近12个月各月的销售额分别是多少？","evidence":"none","mode":"execute","roles":[["销售额统计期间",["2025-12-31T16:00:00.000Z","2026-12-29T00:22:40.874Z"]]],"files":[null]},"match":true},
+        {"id":"closed","text":"最近三个已结束的完整自然月，每月的销售额分别是多少？","key":"deepseek-v4-flash","ms":1144,"calls":[{"ms":1140,"input":7343,"output":166,"control":"submit_first_decision","time":[{"kind":"interval","expression":"最近三个已结束的完整自然月（不含当前月）","role":"销售额统计月份","window":{"kind":"calendar","unit":"month","relation":"past","count":3,"includeCurrent":false,"through":"period_end"}}]}],"rejected":[],"result":{"goal":"最近三个已结束的完整自然月，每月的销售额分别是多少？","evidence":"none","mode":"execute","roles":[["销售额统计月份",["2026-08-31T16:00:00.000Z","2026-11-30T16:00:00.000Z"]]],"files":[null]},"match":true},
+        {"id":"partial","text":"统计含本月在内最近五个自然月各月销售额，本月只统计到此刻。","key":"deepseek-v4-flash","ms":3457,"calls":[{"ms":2620,"input":7346,"output":181,"control":"submit_first_decision","time":[{"kind":"interval","expression":"含本月在内最近五个自然月（2026年8月1日至2026年12月29日此刻），本月只统计到此刻","role":"销售额统计期间","window":{"kind":"calendar","unit":"month","relation":"current","count":5,"includeCurrent":true,"through":"now"}}]},{"ms":829,"input":4762,"output":86,"control":"submit_conversation_turn_correction","edits":[{"pointer":"/timeRequirements/0/window","value":{"kind":"calendar","unit":"month","relation":"current","through":"now"}}]}],"rejected":[{"feedback":"Use only the fields for this window. Current requires through alone; past/future use relation, count, inclusion and cutoff; duration uses direction, count and anchor."}],"result":{"goal":"统计含本月在内最近五个自然月各月销售额，本月只统计到此刻。","evidence":"none","mode":"execute","roles":[["销售额统计期间",["2026-11-30T16:00:00.000Z","2026-12-29T00:22:40.874Z"]]],"files":[null]},"match":false},
+        {"id":"full","text":"按月汇总含本月在内最近五个自然月的销售额，范围包括本月到月末的整个月。","key":"deepseek-v4-flash","ms":2836,"calls":[{"ms":1554,"input":7350,"output":191,"control":"submit_first_decision","time":[{"kind":"interval","expression":"含本月（2026年12月）在内最近五个自然月：2026-08-01 至 2026-12-31，本月按整月计至月末","role":"销售额统计期间","window":{"kind":"calendar","unit":"month","relation":"current","count":5,"includeCurrent":true,"through":"period_end"}}]},{"ms":1276,"input":4778,"output":99,"control":"submit_conversation_turn_correction","edits":[{"pointer":"/timeRequirements/0/window","value":{"kind":"calendar","unit":"month","relation":"past","count":5,"includeCurrent":true,"through":"period_end"}}]}],"rejected":[{"feedback":"Use only the fields for this window. Current requires through alone; past/future use relation, count, inclusion and cutoff; duration uses direction, count and anchor."}],"result":{"goal":"按月汇总含本月在内最近五个自然月的销售额，范围包括本月到月末的整个月。","evidence":"none","mode":"execute","roles":[["销售额统计期间",["2026-07-31T16:00:00.000Z","2026-12-31T16:00:00.000Z"]]],"files":[null]},"match":true},
+        {"id":"rolling","text":"统计从此刻向前连续滚动72小时的销售额。","key":"deepseek-v4-flash","ms":1111,"calls":[{"ms":1109,"input":7335,"output":153,"control":"submit_first_decision","time":[{"kind":"interval","expression":"从此刻向前连续滚动72小时","role":"销售额统计区间","window":{"kind":"duration","unit":"hour","count":72,"direction":"past","anchor":"now"}}]}],"rejected":[],"result":{"goal":"统计从此刻向前连续滚动72小时的销售额。","evidence":"none","mode":"execute","roles":[["销售额统计区间",["2026-12-26T00:22:40.874Z","2026-12-29T00:22:40.874Z"]]],"files":[null]},"match":true},
+        {"id":"current","text":"统计本季度截至此刻的销售额。","key":"deepseek-v4-flash","ms":1437,"calls":[{"ms":1431,"input":7327,"output":162,"control":"submit_first_decision","time":[{"kind":"interval","expression":"本季度截至此刻（2026-12-29 00:22:40 Asia/Shanghai）","role":"销售额统计区间","window":{"kind":"calendar","unit":"quarter","relation":"current","through":"now"}}]}],"rejected":[],"result":{"goal":"统计本季度截至此刻的销售额。","evidence":"none","mode":"execute","roles":[["销售额统计区间",["2026-09-30T16:00:00.000Z","2026-12-29T00:22:40.874Z"]]],"files":[null]},"match":true},
+        {"id":"future","text":"查询明天起连续三个自然日的预计销售额。","key":"deepseek-v4-flash","ms":1312,"calls":[{"ms":1307,"input":7328,"output":178,"control":"submit_first_decision","time":[{"kind":"interval","expression":"明天起连续三个自然日（2026-12-30 至 2027-01-01）","role":"预计销售额的日期范围","window":{"kind":"calendar","unit":"day","count":3,"relation":"future","includeCurrent":false,"through":"period_end"}}]}],"rejected":[],"result":{"goal":"查询明天起连续三个自然日的预计销售额。","evidence":"none","mode":"execute","roles":[["预计销售额的日期范围",["2026-12-29T16:00:00.000Z","2027-01-01T16:00:00.000Z"]]],"files":[null]},"match":true},
+        {"id":"roles","text":"统计上个自然月下单且本月截至此刻付款的销售额。","key":"deepseek-v4-flash","ms":1677,"calls":[{"ms":1671,"input":7339,"output":286,"control":"submit_first_decision","time":[{"kind":"interval","expression":"上个自然月（2026-11-01 00:00:00 至 2026-12-01 00:00:00，Asia/Shanghai）","role":"下单时间","window":{"kind":"calendar","unit":"month","relation":"past","count":1,"includeCurrent":false,"through":"period_end"}},{"kind":"interval","expression":"本月截至此刻（2026-12-01 00:00:00 至 2026-12-29 00:22:40.874，Asia/Shanghai）","role":"付款时间","window":{"kind":"calendar","unit":"month","relation":"current","count":1,"includeCurrent":true,"through":"now"}}]}],"rejected":[],"result":{"goal":"统计上个自然月下单且本月截至此刻付款的销售额。","evidence":"none","mode":"execute","roles":[["下单时间",["2026-10-31T16:00:00.000Z","2026-11-30T16:00:00.000Z"]],["付款时间",["2026-11-30T16:00:00.000Z","2026-12-29T00:22:40.874Z"]]],"files":[null]},"match":true},
+        {"id":"file","text":"把所有商品的销售额按品类汇总，生成一个 CSV 文件。","key":"deepseek-v4-flash","ms":1273,"calls":[{"ms":1272,"input":7336,"output":123,"control":"submit_first_decision"}],"rejected":[],"result":{"goal":"把所有商品的销售额按品类汇总，生成一个 CSV 文件。","evidence":"none","mode":"execute","files":[null]},"match":false}
+      ]
+    },
+    {
+      "tag": "final",
+      "phase": "intermediate",
+      "stats": {
+        "firstBound": 8,
+        "firstMatched": 7,
+        "matched": 8,
+        "calls": 10,
+        "input": 70239,
+        "output": 1666,
+        "ms": 13039
+      },
+      "cases": [
+        {"id":"original","text":"最近12个月各月的销售额分别是多少？","key":"deepseek-v4-flash","ms":1469,"calls":[{"ms":1457,"input":7349,"output":164,"control":"submit_first_decision","time":[{"kind":"interval","expression":"最近12个月（不含当前未结束的月份）","role":"销售额统计期间","window":{"kind":"calendar","unit":"month","count":12,"relation":"past","includeCurrent":false,"through":"period_end"}}]}],"rejected":[],"result":{"goal":"最近12个月各月的销售额分别是多少？","evidence":"none","mode":"execute","roles":[["销售额统计期间",["2025-11-30T16:00:00.000Z","2026-11-30T16:00:00.000Z"]]],"files":[null]},"match":false},
+        {"id":"closed","text":"最近三个已结束的完整自然月，每月的销售额分别是多少？","key":"deepseek-v4-flash","ms":1229,"calls":[{"ms":1225,"input":7363,"output":166,"control":"submit_first_decision","time":[{"kind":"interval","expression":"最近三个已结束的完整自然月（不含当前月）","role":"销售额统计月份","window":{"kind":"calendar","unit":"month","count":3,"relation":"past","includeCurrent":false,"through":"period_end"}}]}],"rejected":[],"result":{"goal":"最近三个已结束的完整自然月，每月的销售额分别是多少？","evidence":"none","mode":"execute","roles":[["销售额统计月份",["2026-08-31T16:00:00.000Z","2026-11-30T16:00:00.000Z"]]],"files":[null]},"match":true},
+        {"id":"partial","text":"统计含本月在内最近五个自然月各月销售额，本月只统计到此刻。","key":"deepseek-v4-flash","ms":1462,"calls":[{"ms":1458,"input":7372,"output":166,"control":"submit_first_decision","time":[{"kind":"interval","expression":"含本月在内最近五个自然月，本月从月初统计到此刻","role":"销售额统计期间","window":{"kind":"calendar","unit":"month","relation":"current","count":5,"includeCurrent":true,"through":"now"}}]}],"rejected":[],"result":{"goal":"统计含本月在内最近五个自然月各月销售额，本月只统计到此刻。","evidence":"none","mode":"execute","roles":[["销售额统计期间",["2026-07-31T16:00:00.000Z","2026-12-29T00:22:40.874Z"]]],"files":[null]},"match":true},
+        {"id":"full","text":"按月汇总含本月在内最近五个自然月的销售额，范围包括本月到月末的整个月。","key":"deepseek-v4-flash","ms":2481,"calls":[{"ms":1518,"input":7373,"output":168,"control":"submit_first_decision","time":[{"kind":"interval","expression":"含本月在内最近五个自然月，本月按完整自然月计至月末","role":"销售额统计期间","window":{"kind":"calendar","unit":"month","count":5,"relation":"current","through":"period_end","includeCurrent":true}}]},{"ms":954,"input":4018,"output":66,"control":"submit_conversation_turn_correction","edits":[{"pointer":"/timeRequirements/0/window/relation","value":"past"}]}],"rejected":[{"feedback":"A single current period cannot express this count or exclusion. Choose past or future and preserve the quantity and cutoff."}],"result":{"goal":"按月汇总含本月在内最近五个自然月的销售额，范围包括本月到月末的整个月。","evidence":"none","mode":"execute","roles":[["销售额统计期间",["2026-07-31T16:00:00.000Z","2026-12-31T16:00:00.000Z"]]],"files":[null]},"match":true},
+        {"id":"rolling","text":"统计从此刻向前连续滚动72小时的销售额。","key":"deepseek-v4-flash","ms":1090,"calls":[{"ms":1089,"input":7352,"output":153,"control":"submit_first_decision","time":[{"kind":"interval","expression":"从此刻向前连续滚动72小时","role":"销售额统计区间","window":{"kind":"duration","unit":"hour","count":72,"direction":"past","anchor":"now"}}]}],"rejected":[],"result":{"goal":"统计从此刻向前连续滚动72小时的销售额。","evidence":"none","mode":"execute","roles":[["销售额统计区间",["2026-12-26T00:22:40.874Z","2026-12-29T00:22:40.874Z"]]],"files":[null]},"match":true},
+        {"id":"current","text":"统计本季度截至此刻的销售额。","key":"deepseek-v4-flash","ms":1306,"calls":[{"ms":1303,"input":7348,"output":173,"control":"submit_first_decision","time":[{"kind":"interval","expression":"本季度截至此刻（2026-12-29 00:22:40 Asia/Shanghai）","role":"销售额统计区间","window":{"kind":"calendar","unit":"quarter","relation":"current","through":"now","count":1,"includeCurrent":true}}]}],"rejected":[],"result":{"goal":"统计本季度截至此刻的销售额。","evidence":"none","mode":"execute","roles":[["销售额统计区间",["2026-09-30T16:00:00.000Z","2026-12-29T00:22:40.874Z"]]],"files":[null]},"match":true},
+        {"id":"future","text":"查询明天起连续三个自然日的预计销售额。","key":"deepseek-v4-flash","ms":1363,"calls":[{"ms":1357,"input":7352,"output":178,"control":"submit_first_decision","time":[{"kind":"interval","expression":"明天起连续三个自然日（2026-12-30 至 2027-01-01）","role":"预计销售额的日期范围","window":{"kind":"calendar","unit":"day","count":3,"relation":"future","includeCurrent":false,"through":"period_end"}}]}],"rejected":[],"result":{"goal":"查询明天起连续三个自然日的预计销售额。","evidence":"none","mode":"execute","roles":[["预计销售额的日期范围",["2026-12-29T16:00:00.000Z","2027-01-01T16:00:00.000Z"]]],"files":[null]},"match":true},
+        {"id":"roles","text":"统计上个自然月下单且本月截至此刻付款的销售额。","key":"deepseek-v4-flash","ms":1623,"calls":[{"ms":1616,"input":7358,"output":294,"control":"submit_first_decision","time":[{"kind":"interval","expression":"上个自然月（2026-11-01 00:00:00 至 2026-12-01 00:00:00，Asia/Shanghai），按下单时间筛选","role":"下单时间","window":{"kind":"calendar","unit":"month","relation":"past","count":1,"includeCurrent":false,"through":"period_end"}},{"kind":"interval","expression":"本月截至此刻（2026-12-01 00:00:00 至 2026-12-29 00:22:40.874，Asia/Shanghai），按付款时间筛选","role":"付款时间","window":{"kind":"calendar","unit":"month","relation":"current","count":1,"includeCurrent":true,"through":"now"}}]}],"rejected":[],"result":{"goal":"统计上个自然月下单且本月截至此刻付款的销售额。","evidence":"none","mode":"execute","roles":[["下单时间",["2026-10-31T16:00:00.000Z","2026-11-30T16:00:00.000Z"]],["付款时间",["2026-11-30T16:00:00.000Z","2026-12-29T00:22:40.874Z"]]],"files":[null]},"match":true},
+        {"id":"file","text":"把所有商品的销售额按品类汇总，生成一个 CSV 文件。","key":"deepseek-v4-flash","ms":1016,"calls":[{"ms":1013,"input":7354,"output":138,"control":"submit_first_decision"}],"rejected":[],"result":{"goal":"把所有商品的销售额按品类汇总，生成一个 CSV 文件。","evidence":"none","mode":"execute","files":["csv"]},"match":true}
+      ]
+    },
+    {
+      "tag": "repeat",
+      "phase": "intermediate",
+      "stats": {
+        "firstBound": 8,
+        "firstMatched": 8,
+        "matched": 9,
+        "calls": 10,
+        "input": 70263,
+        "output": 1695,
+        "ms": 13350
+      },
+      "cases": [
+        {"id":"original","text":"最近12个月各月的销售额分别是多少？","key":"deepseek-v4-flash","ms":1503,"calls":[{"ms":1489,"input":7348,"output":163,"control":"submit_first_decision","time":[{"kind":"interval","expression":"最近12个月（截至当前，按自然月）","role":"销售额统计期间","window":{"kind":"calendar","unit":"month","relation":"past","count":12,"includeCurrent":true,"through":"now"}}]}],"rejected":[],"result":{"goal":"最近12个月各月的销售额分别是多少？","evidence":"none","mode":"execute","roles":[["销售额统计期间",["2025-12-31T16:00:00.000Z","2026-12-29T00:22:40.874Z"]]],"files":[null]},"match":true},
+        {"id":"closed","text":"最近三个已结束的完整自然月，每月的销售额分别是多少？","key":"deepseek-v4-flash","ms":1918,"calls":[{"ms":1911,"input":7362,"output":166,"control":"submit_first_decision","time":[{"kind":"interval","expression":"最近三个已结束的完整自然月（不含当前月）","role":"销售额统计月份","window":{"kind":"calendar","unit":"month","count":3,"relation":"past","includeCurrent":false,"through":"period_end"}}]}],"rejected":[],"result":{"goal":"最近三个已结束的完整自然月，每月的销售额分别是多少？","evidence":"none","mode":"execute","roles":[["销售额统计月份",["2026-08-31T16:00:00.000Z","2026-11-30T16:00:00.000Z"]]],"files":[null]},"match":true},
+        {"id":"partial","text":"统计含本月在内最近五个自然月各月销售额，本月只统计到此刻。","key":"deepseek-v4-flash","ms":1474,"calls":[{"ms":1470,"input":7366,"output":180,"control":"submit_first_decision","time":[{"kind":"interval","expression":"含本月在内最近五个自然月（2026年8月1日至2026年12月29日此刻），按月分别统计销售额","role":"销售额统计期间","window":{"kind":"calendar","unit":"month","relation":"current","count":5,"includeCurrent":true,"through":"now"}}]}],"rejected":[],"result":{"goal":"统计含本月在内最近五个自然月各月销售额，本月只统计到此刻。","evidence":"none","mode":"execute","roles":[["销售额统计期间",["2026-07-31T16:00:00.000Z","2026-12-29T00:22:40.874Z"]]],"files":[null]},"match":true},
+        {"id":"full","text":"按月汇总含本月在内最近五个自然月的销售额，范围包括本月到月末的整个月。","key":"deepseek-v4-flash","ms":1871,"calls":[{"ms":1167,"input":7374,"output":190,"control":"submit_first_decision","time":[{"kind":"interval","expression":"含本月（2026年12月）在内最近五个自然月：2026-08-01 至 2026-12-31，本月按整月计至月末","role":"销售额统计期间","window":{"kind":"calendar","unit":"month","count":5,"relation":"current","through":"period_end","includeCurrent":true}}]},{"ms":697,"input":4041,"output":66,"control":"submit_conversation_turn_correction","edits":[{"pointer":"/timeRequirements/0/window/relation","value":"past"}]}],"rejected":[{"feedback":"A single current period cannot express this count or exclusion. Choose past or future and preserve the quantity and cutoff."}],"result":{"goal":"按月汇总含本月在内最近五个自然月的销售额，范围包括本月到月末的整个月。","evidence":"none","mode":"execute","roles":[["销售额统计期间",["2026-07-31T16:00:00.000Z","2026-12-31T16:00:00.000Z"]]],"files":[null]},"match":true},
+        {"id":"rolling","text":"统计从此刻向前连续滚动72小时的销售额。","key":"deepseek-v4-flash","ms":1369,"calls":[{"ms":1366,"input":7353,"output":175,"control":"submit_first_decision","time":[{"kind":"interval","expression":"从此刻（2026-12-29T00:22:40.874Z，Asia/Shanghai）向前连续滚动72小时","role":"销售额统计区间","window":{"kind":"duration","unit":"hour","count":72,"direction":"past","anchor":"now"}}]}],"rejected":[],"result":{"goal":"统计从此刻向前连续滚动72小时的销售额。","evidence":"none","mode":"execute","roles":[["销售额统计区间",["2026-12-26T00:22:40.874Z","2026-12-29T00:22:40.874Z"]]],"files":[null]},"match":true},
+        {"id":"current","text":"统计本季度截至此刻的销售额。","key":"deepseek-v4-flash","ms":1216,"calls":[{"ms":1212,"input":7351,"output":173,"control":"submit_first_decision","time":[{"kind":"interval","expression":"本季度截至此刻（2026-12-29 00:22:40 Asia/Shanghai）","role":"销售额统计区间","window":{"kind":"calendar","unit":"quarter","relation":"current","through":"now","count":1,"includeCurrent":true}}]}],"rejected":[],"result":{"goal":"统计本季度截至此刻的销售额。","evidence":"none","mode":"execute","roles":[["销售额统计区间",["2026-09-30T16:00:00.000Z","2026-12-29T00:22:40.874Z"]]],"files":[null]},"match":true},
+        {"id":"future","text":"查询明天起连续三个自然日的预计销售额。","key":"deepseek-v4-flash","ms":1434,"calls":[{"ms":1429,"input":7351,"output":178,"control":"submit_first_decision","time":[{"kind":"interval","expression":"明天起连续三个自然日（2026-12-30 至 2027-01-01）","role":"预计销售额的日期范围","window":{"kind":"calendar","unit":"day","count":3,"relation":"future","includeCurrent":false,"through":"period_end"}}]}],"rejected":[],"result":{"goal":"查询明天起连续三个自然日的预计销售额。","evidence":"none","mode":"execute","roles":[["预计销售额的日期范围",["2026-12-29T16:00:00.000Z","2027-01-01T16:00:00.000Z"]]],"files":[null]},"match":true},
+        {"id":"roles","text":"统计上个自然月下单且本月截至此刻付款的销售额。","key":"deepseek-v4-flash","ms":1518,"calls":[{"ms":1511,"input":7355,"output":274,"control":"submit_first_decision","time":[{"kind":"interval","expression":"上个自然月（2026-11-01 00:00:00 至 2026-11-30 23:59:59，Asia/Shanghai）","role":"下单时间","window":{"kind":"calendar","unit":"month","relation":"past","count":1,"includeCurrent":false,"through":"period_end"}},{"kind":"interval","expression":"本月截至此刻（2026-12-01 00:00:00 至 2026-12-29 00:22:40.874，Asia/Shanghai）","role":"付款时间","window":{"kind":"calendar","unit":"month","relation":"current","through":"now"}}]}],"rejected":[],"result":{"goal":"统计上个自然月下单且本月截至此刻付款的销售额。","evidence":"none","mode":"execute","roles":[["下单时间",["2026-10-31T16:00:00.000Z","2026-11-30T16:00:00.000Z"]],["付款时间",["2026-11-30T16:00:00.000Z","2026-12-29T00:22:40.874Z"]]],"files":[null]},"match":true},
+        {"id":"file","text":"把所有商品的销售额按品类汇总，生成一个 CSV 文件。","key":"deepseek-v4-flash","ms":1047,"calls":[{"ms":1044,"input":7362,"output":130,"control":"submit_first_decision"}],"rejected":[],"result":{"goal":"把所有商品的销售额按品类汇总，生成一个 CSV 文件。","evidence":"none","mode":"execute","files":["csv"]},"match":true}
+      ]
+    },
+    {
+      "tag": "candidate",
+      "phase": "current",
+      "stats": {
+        "firstBound": 8,
+        "firstMatched": 7,
+        "matched": 8,
+        "calls": 10,
+        "input": 70304,
+        "output": 1703,
+        "ms": 12336
+      },
+      "cases": [
+        {"id":"original","text":"最近12个月各月的销售额分别是多少？","key":"deepseek-v4-flash","ms":1421,"calls":[{"ms":1408,"input":7351,"output":167,"control":"submit_first_decision","time":[{"kind":"interval","expression":"最近12个月（截至当前，不含当前未结束的月份）","role":"销售额统计月份","window":{"kind":"calendar","unit":"month","count":12,"relation":"past","includeCurrent":false,"through":"period_end"}}]}],"rejected":[],"result":{"goal":"最近12个月各月的销售额分别是多少？","evidence":"none","mode":"execute","roles":[["销售额统计月份",["2025-11-30T16:00:00.000Z","2026-11-30T16:00:00.000Z"]]],"files":[null]},"match":false},
+        {"id":"closed","text":"最近三个已结束的完整自然月，每月的销售额分别是多少？","key":"deepseek-v4-flash","ms":1212,"calls":[{"ms":1207,"input":7364,"output":166,"control":"submit_first_decision","time":[{"kind":"interval","expression":"最近三个已结束的完整自然月（不含当前月）","role":"销售额统计月份","window":{"kind":"calendar","unit":"month","relation":"past","count":3,"includeCurrent":false,"through":"period_end"}}]}],"rejected":[],"result":{"goal":"最近三个已结束的完整自然月，每月的销售额分别是多少？","evidence":"none","mode":"execute","roles":[["销售额统计月份",["2026-08-31T16:00:00.000Z","2026-11-30T16:00:00.000Z"]]],"files":[null]},"match":true},
+        {"id":"partial","text":"统计含本月在内最近五个自然月各月销售额，本月只统计到此刻。","key":"deepseek-v4-flash","ms":1242,"calls":[{"ms":1237,"input":7374,"output":179,"control":"submit_first_decision","time":[{"kind":"interval","expression":"含本月在内最近五个自然月（2026年8月1日至2026年12月29日），本月统计至此刻","role":"销售额统计期间","window":{"kind":"calendar","unit":"month","relation":"current","count":5,"includeCurrent":true,"through":"now"}}]}],"rejected":[],"result":{"goal":"统计含本月在内最近五个自然月各月销售额，本月只统计到此刻。","evidence":"none","mode":"execute","roles":[["销售额统计期间",["2026-07-31T16:00:00.000Z","2026-12-29T00:22:40.874Z"]]],"files":[null]},"match":true},
+        {"id":"full","text":"按月汇总含本月在内最近五个自然月的销售额，范围包括本月到月末的整个月。","key":"deepseek-v4-flash","ms":2022,"calls":[{"ms":1318,"input":7371,"output":208,"control":"submit_first_decision","time":[{"kind":"interval","expression":"含本月（2026年12月）在内最近五个自然月，且本月按整月计至月末：2026-08-01 至 2026-12-31","role":"销售额统计期间","window":{"kind":"calendar","unit":"month","count":5,"relation":"current","through":"period_end","includeCurrent":true}}]},{"ms":696,"input":4061,"output":65,"control":"submit_conversation_turn_correction","edits":[{"pointer":"/timeRequirements/0/window/relation","value":"past"}]}],"rejected":[{"feedback":"A single current period cannot express this count or exclusion. Choose past or future and preserve the quantity and cutoff."}],"result":{"goal":"按月汇总含本月在内最近五个自然月的销售额，范围包括本月到月末的整个月。","evidence":"none","mode":"execute","roles":[["销售额统计期间",["2026-07-31T16:00:00.000Z","2026-12-31T16:00:00.000Z"]]],"files":[null]},"match":true},
+        {"id":"rolling","text":"统计从此刻向前连续滚动72小时的销售额。","key":"deepseek-v4-flash","ms":1868,"calls":[{"ms":1865,"input":7356,"output":175,"control":"submit_first_decision","time":[{"kind":"interval","expression":"从此刻（2026-12-29T00:22:40.874Z，Asia/Shanghai）向前连续滚动72小时","role":"销售额统计区间","window":{"kind":"duration","unit":"hour","count":72,"direction":"past","anchor":"now"}}]}],"rejected":[],"result":{"goal":"统计从此刻向前连续滚动72小时的销售额。","evidence":"none","mode":"execute","roles":[["销售额统计区间",["2026-12-26T00:22:40.874Z","2026-12-29T00:22:40.874Z"]]],"files":[null]},"match":true},
+        {"id":"current","text":"统计本季度截至此刻的销售额。","key":"deepseek-v4-flash","ms":1104,"calls":[{"ms":1100,"input":7349,"output":167,"control":"submit_first_decision","time":[{"kind":"interval","expression":"本季度截至此刻（2026-12-29 00:22:40 Asia/Shanghai）","role":"销售额统计区间","window":{"kind":"calendar","unit":"quarter","relation":"current","through":"now","includeCurrent":true}}]}],"rejected":[],"result":{"goal":"统计本季度截至此刻的销售额。","evidence":"none","mode":"execute","roles":[["销售额统计区间",["2026-09-30T16:00:00.000Z","2026-12-29T00:22:40.874Z"]]],"files":[null]},"match":true},
+        {"id":"future","text":"查询明天起连续三个自然日的预计销售额。","key":"deepseek-v4-flash","ms":1281,"calls":[{"ms":1275,"input":7356,"output":178,"control":"submit_first_decision","time":[{"kind":"interval","expression":"明天起连续三个自然日（2026-12-30 至 2027-01-01）","role":"预计销售额的日期范围","window":{"kind":"calendar","unit":"day","count":3,"relation":"future","includeCurrent":false,"through":"period_end"}}]}],"rejected":[],"result":{"goal":"查询明天起连续三个自然日的预计销售额。","evidence":"none","mode":"execute","roles":[["预计销售额的日期范围",["2026-12-29T16:00:00.000Z","2027-01-01T16:00:00.000Z"]]],"files":[null]},"match":true},
+        {"id":"roles","text":"统计上个自然月下单且本月截至此刻付款的销售额。","key":"deepseek-v4-flash","ms":1297,"calls":[{"ms":1291,"input":7363,"output":274,"control":"submit_first_decision","time":[{"kind":"interval","expression":"上个自然月（2026-11-01 00:00:00 至 2026-11-30 23:59:59，Asia/Shanghai）","role":"下单时间","window":{"kind":"calendar","unit":"month","relation":"past","count":1,"includeCurrent":false,"through":"period_end"}},{"kind":"interval","expression":"本月截至此刻（2026-12-01 00:00:00 至 2026-12-29 00:22:40.874，Asia/Shanghai）","role":"付款时间","window":{"kind":"calendar","unit":"month","relation":"current","through":"now"}}]}],"rejected":[],"result":{"goal":"统计上个自然月下单且本月截至此刻付款的销售额。","evidence":"none","mode":"execute","roles":[["下单时间",["2026-10-31T16:00:00.000Z","2026-11-30T16:00:00.000Z"]],["付款时间",["2026-11-30T16:00:00.000Z","2026-12-29T00:22:40.874Z"]]],"files":[null]},"match":true},
+        {"id":"file","text":"把所有商品的销售额按品类汇总，生成一个 CSV 文件。","key":"deepseek-v4-flash","ms":889,"calls":[{"ms":887,"input":7359,"output":124,"control":"submit_first_decision"}],"rejected":[],"result":{"goal":"把所有商品的销售额按品类汇总，生成一个 CSV 文件。","evidence":"none","mode":"execute","files":["csv"]},"match":true}
+      ]
+    },
+    {
+      "tag": "confirm",
+      "phase": "current",
+      "stats": {
+        "firstBound": 8,
+        "firstMatched": 7,
+        "matched": 8,
+        "calls": 10,
+        "input": 70301,
+        "output": 1679,
+        "ms": 14324
+      },
+      "cases": [
+        {"id":"original","text":"最近12个月各月的销售额分别是多少？","key":"deepseek-v4-flash","ms":1872,"calls":[{"ms":1851,"input":7353,"output":167,"control":"submit_first_decision","time":[{"kind":"interval","expression":"最近12个月（截至当前，不含当前未结束的月份）","role":"销售额统计月份","window":{"kind":"calendar","unit":"month","relation":"past","count":12,"includeCurrent":false,"through":"period_end"}}]}],"rejected":[],"result":{"goal":"最近12个月各月的销售额分别是多少？","evidence":"none","mode":"execute","roles":[["销售额统计月份",["2025-11-30T16:00:00.000Z","2026-11-30T16:00:00.000Z"]]],"files":[null]},"match":false},
+        {"id":"closed","text":"最近三个已结束的完整自然月，每月的销售额分别是多少？","key":"deepseek-v4-flash","ms":1410,"calls":[{"ms":1405,"input":7369,"output":166,"control":"submit_first_decision","time":[{"kind":"interval","expression":"最近三个已结束的完整自然月（不含当前月）","role":"销售额统计月份","window":{"kind":"calendar","unit":"month","relation":"past","count":3,"includeCurrent":false,"through":"period_end"}}]}],"rejected":[],"result":{"goal":"最近三个已结束的完整自然月，每月的销售额分别是多少？","evidence":"none","mode":"execute","roles":[["销售额统计月份",["2026-08-31T16:00:00.000Z","2026-11-30T16:00:00.000Z"]]],"files":[null]},"match":true},
+        {"id":"partial","text":"统计含本月在内最近五个自然月各月销售额，本月只统计到此刻。","key":"deepseek-v4-flash","ms":1576,"calls":[{"ms":1570,"input":7373,"output":180,"control":"submit_first_decision","time":[{"kind":"interval","expression":"含本月在内最近五个自然月（2026年8月1日至2026年12月29日此刻），本月只统计到此刻","role":"销售额统计期间","window":{"kind":"calendar","unit":"month","count":5,"relation":"current","through":"now","includeCurrent":true}}]}],"rejected":[],"result":{"goal":"统计含本月在内最近五个自然月各月销售额，本月只统计到此刻。","evidence":"none","mode":"execute","roles":[["销售额统计期间",["2026-07-31T16:00:00.000Z","2026-12-29T00:22:40.874Z"]]],"files":[null]},"match":true},
+        {"id":"full","text":"按月汇总含本月在内最近五个自然月的销售额，范围包括本月到月末的整个月。","key":"deepseek-v4-flash","ms":2375,"calls":[{"ms":1612,"input":7376,"output":190,"control":"submit_first_decision","time":[{"kind":"interval","expression":"含本月（2026年12月）在内最近五个自然月：2026-08-01 至 2026-12-31，本月按整月计至月末","role":"销售额统计期间","window":{"kind":"calendar","unit":"month","count":5,"relation":"current","through":"period_end","includeCurrent":true}}]},{"ms":754,"input":4046,"output":66,"control":"submit_conversation_turn_correction","edits":[{"pointer":"/timeRequirements/0/window/relation","value":"past"}]}],"rejected":[{"feedback":"A single current period cannot express this count or exclusion. Choose past or future and preserve the quantity and cutoff."}],"result":{"goal":"按月汇总含本月在内最近五个自然月的销售额，范围包括本月到月末的整个月。","evidence":"none","mode":"execute","roles":[["销售额统计期间",["2026-07-31T16:00:00.000Z","2026-12-31T16:00:00.000Z"]]],"files":[null]},"match":true},
+        {"id":"rolling","text":"统计从此刻向前连续滚动72小时的销售额。","key":"deepseek-v4-flash","ms":1181,"calls":[{"ms":1179,"input":7354,"output":153,"control":"submit_first_decision","time":[{"kind":"interval","expression":"从此刻向前连续滚动72小时","role":"销售额统计区间","window":{"kind":"duration","unit":"hour","count":72,"direction":"past","anchor":"now"}}]}],"rejected":[],"result":{"goal":"统计从此刻向前连续滚动72小时的销售额。","evidence":"none","mode":"execute","roles":[["销售额统计区间",["2026-12-26T00:22:40.874Z","2026-12-29T00:22:40.874Z"]]],"files":[null]},"match":true},
+        {"id":"current","text":"统计本季度截至此刻的销售额。","key":"deepseek-v4-flash","ms":1036,"calls":[{"ms":1033,"input":7350,"output":167,"control":"submit_first_decision","time":[{"kind":"interval","expression":"本季度截至此刻（2026-12-29 00:22:40 Asia/Shanghai）","role":"销售额统计区间","window":{"kind":"calendar","unit":"quarter","relation":"current","through":"now","includeCurrent":true}}]}],"rejected":[],"result":{"goal":"统计本季度截至此刻的销售额。","evidence":"none","mode":"execute","roles":[["销售额统计区间",["2026-09-30T16:00:00.000Z","2026-12-29T00:22:40.874Z"]]],"files":[null]},"match":true},
+        {"id":"future","text":"查询明天起连续三个自然日的预计销售额。","key":"deepseek-v4-flash","ms":1364,"calls":[{"ms":1360,"input":7354,"output":183,"control":"submit_first_decision","time":[{"kind":"interval","expression":"明天起连续三个自然日（2026-12-30 至 2027-01-01，Asia/Shanghai）","role":"预计销售额的日期范围","window":{"kind":"calendar","unit":"day","count":3,"relation":"future","includeCurrent":false,"through":"period_end"}}]}],"rejected":[],"result":{"goal":"查询明天起连续三个自然日的预计销售额。","evidence":"none","mode":"execute","roles":[["预计销售额的日期范围",["2026-12-29T16:00:00.000Z","2027-01-01T16:00:00.000Z"]]],"files":[null]},"match":true},
+        {"id":"roles","text":"统计上个自然月下单且本月截至此刻付款的销售额。","key":"deepseek-v4-flash","ms":2055,"calls":[{"ms":2045,"input":7364,"output":268,"control":"submit_first_decision","time":[{"kind":"interval","expression":"上个自然月（2026-11-01 00:00:00 至 2026-11-30 23:59:59，Asia/Shanghai）","role":"下单时间","window":{"kind":"calendar","unit":"month","relation":"past","count":1,"through":"period_end"}},{"kind":"interval","expression":"本月截至此刻（2026-12-01 00:00:00 至 2026-12-29 00:22:40.874，Asia/Shanghai）","role":"付款时间","window":{"kind":"calendar","unit":"month","relation":"current","through":"now"}}]}],"rejected":[],"result":{"goal":"统计上个自然月下单且本月截至此刻付款的销售额。","evidence":"none","mode":"execute","roles":[["下单时间",["2026-10-31T16:00:00.000Z","2026-11-30T16:00:00.000Z"]],["付款时间",["2026-11-30T16:00:00.000Z","2026-12-29T00:22:40.874Z"]]],"files":[null]},"match":true},
+        {"id":"file","text":"把所有商品的销售额按品类汇总，生成一个 CSV 文件。","key":"deepseek-v4-flash","ms":1455,"calls":[{"ms":1452,"input":7362,"output":139,"control":"submit_first_decision"}],"rejected":[],"result":{"goal":"把所有商品的销售额按品类汇总，生成一个 CSV 文件。","evidence":"none","mode":"execute","files":["csv"]},"match":true}
+      ]
+    }
+  ]
+}

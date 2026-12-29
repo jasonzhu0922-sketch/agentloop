@@ -24,7 +24,7 @@ export function historyChoices(workset: ConversationWorkingSet | undefined) {
 
 /** Only a failed, undecided goal can supply original instructions. A gap
  * after it could hide a correction. Never promote a draft, reply or grant. */
-function resumableRequest(workset: ConversationWorkingSet | undefined, runId: string, candidateId: string) {
+export function resumableRequest(workset: ConversationWorkingSet | undefined, runId: string, candidateId: string) {
   const run = workset?.priorRuns?.find(item => item.runId === runId);
   if (!workset || !run?.unresolvedRequest || run.status !== "failed" || !run.input.trim()
     || workset.resolvedIntents?.some(item => item.runId === runId || item.resolution.targetRunId === runId)

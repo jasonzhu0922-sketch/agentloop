@@ -1,4 +1,4 @@
-import { elapsedScopeOffsetLimit, temporalWindowUnitLimits, TEMPORAL_WINDOW_SCHEMA } from "../shared/temporal-window.ts";
+import { elapsedScopeOffsetLimit, temporalWindowUnitLimits, temporalWindowIssues, TEMPORAL_WINDOW_SCHEMA } from "../shared/temporal-window.ts";
 export { TEMPORAL_WINDOW_SCHEMA } from "../shared/temporal-window.ts";
 import { appendDynamicPromptSection } from "./prompt-sections.ts";
 import type { ModelInvocation } from "./contracts.ts";
@@ -396,37 +396,30 @@ function validateOffsetPair(spec: Record<string, unknown>, startKey: string, end
 type TemporalWindow = { kind: "rolling" | "calendar"; unit: keyof typeof temporalWindowUnitLimits; count: number; end: "instant" | "day_start" | "day_end" | "period_end"; offset?: number; direction?: "past" | "future" };
 
 export function readTemporalWindow(value: unknown): TemporalWindow {
-  const invalid = () => new TemporalScopeFieldError("Select one complete semantic time window.", [
-    planDiagnostic("temporalScope.window", value, "calendar: unit and past/future relation, optional user count/includeCurrent; current relation requires through=now|period_end. duration: unit and past/future direction, optional user count/anchor. Runtime computes offsets; offset/end and rolling inputs are retired.")]);
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw invalid();
   const w = value as Record<string, unknown>;
-  const count = w.count === undefined ? 1 : w.count;
-  if (typeof w.unit !== "string" || !Object.hasOwn(temporalWindowUnitLimits, w.unit)
-    || !Number.isSafeInteger(count) || Number(count) < 1 || Number(count) > (temporalWindowUnitLimits as Record<string, number>)[w.unit]!) throw invalid();
+  const issues = temporalWindowIssues(value);
+  if (issues.length) throw new TemporalScopeFieldError(issues[0]!.expected, issues.map(({ key, expected, conflict, unknown }) => ({
+    ...planDiagnosticAt(key ? ["temporalScope", "window", key] : ["temporalScope", "window"], key ? w[key] : value, expected),
+    ...(unknown && { code: "UNKNOWN_TIME_FIELD", removable: true }),
+    ...(conflict && { code: "DECISION_CONFLICT" }),
+  })));
   const unit = w.unit as TemporalWindow["unit"];
+  const count = Number(w.count ?? 1);
+  const limit = temporalWindowUnitLimits[unit];
+  if (count > limit) throw compilationGap("window.count", count, "Runtime supports at most " + limit + " units of " + unit + " per window.");
   if (w.kind === "calendar") {
-    if (!["day", "month", "quarter", "year"].includes(unit)) throw invalid();
-    if (w.relation === "current") {
-      if (Object.keys(w).some(key => !["kind", "unit", "relation", "through"].includes(key))
-        || !["now", "period_end"].includes(String(w.through))) throw invalid();
-      return { kind: "calendar", unit, count: 1, offset: 0, end: w.through === "now" ? "instant" : "period_end" };
-    }
-    if (Object.keys(w).some(key => !["kind", "unit", "relation", "count", "includeCurrent"].includes(key))
-      || w.relation !== "past" && w.relation !== "future"
-      || w.includeCurrent !== undefined && typeof w.includeCurrent !== "boolean") throw invalid();
-    const offset = w.relation === "future" ? Number(count) - (w.includeCurrent === true ? 1 : 0)
-      : w.includeCurrent === true ? 0 : -1;
-    return { kind: "calendar", unit, count: Number(count), offset, end: "period_end" };
+    const included = w.relation === "current" || w.through === "now" || w.includeCurrent === true;
+    const offset = w.relation === "future" ? count - Number(included) : included ? 0 : -1;
+    return { kind: "calendar", unit, count, offset, end: w.through === "now" ? "instant" : "period_end" };
   }
-  if (w.kind === "duration") {
-    if (Object.keys(w).some(key => !["kind", "unit", "direction", "count", "anchor"].includes(key))
-      || w.direction !== "past" && w.direction !== "future"
-      || w.anchor !== undefined && !["now", "today_start", "today_end"].includes(String(w.anchor))
-      || w.anchor === "today_end" && ["second", "minute", "hour"].includes(unit)) throw invalid();
-    return { kind: "rolling", unit, count: Number(count), direction: w.direction,
-      end: w.anchor === "today_start" ? "day_start" : w.anchor === "today_end" ? "day_end" : "instant" };
-  }
-  throw invalid();
+  return { kind: "rolling", unit, count, direction: w.direction as "past" | "future",
+    end: w.anchor === "today_start" ? "day_start" : w.anchor === "today_end" ? "day_end" : "instant" };
+}
+
+function compilationGap(field: string, value: unknown, reason: string) {
+  return new TemporalScopeFieldError(reason, [{
+    ...planDiagnostic("temporalScope." + field, value, reason, []), stage: "compile", code: "RUNTIME_CAPACITY",
+  }]);
 }
 
 /** Calendar arithmetic over a model-selected window; no language classification. */
@@ -479,8 +472,7 @@ export function compileResolverTemporalScope(spec: Readonly<Record<string, unkno
   try { return compileTemporalScope(spec, clock, spec.expression); }
   catch (error) {
     if (!(error instanceof RangeError)) throw error;
-    throw new TemporalScopeFieldError("The selected window has no valid civil boundary in this time zone", "window", spec.window,
-      "a valid nonempty window supported in the selected IANA time zone");
+    throw compilationGap("window", spec.window, "Runtime cannot resolve the selected civil boundary in this time zone: " + error.message);
   }
 }
 
@@ -499,9 +491,14 @@ function compileTemporalScope(submittedSpecification: Record<string, unknown>, c
     selectedWindow = readTemporalWindow(spec.window);
     const w = selectedWindow;
     if (w.kind === "calendar") {
-      const keys = w.unit === "day" ? ["startDayOffset", "endDayOffset"] : w.unit === "month" ? ["startMonthOffset", "endMonthOffset"] : ["startPeriodOffset", "endPeriodOffset"];
-      spec = { expression, timeZone, basis: "runtime_clock", alignment: "calendar_" + w.unit, periodShape: "range",
-        [keys[0]!]: w.offset! - w.count + 1, ...(w.end === "instant" ? { endAtReferenceInstant: true } : { [keys[1]!]: w.offset! + 1 }) };
+      // A local week is seven civil dates, never a fixed number of seconds.
+      const week = w.unit === "week";
+      const unit = week ? "day" : w.unit;
+      const keys = unit === "day" ? ["startDayOffset", "endDayOffset"] : unit === "month" ? ["startMonthOffset", "endMonthOffset"] : ["startPeriodOffset", "endPeriodOffset"];
+      const monday = week ? (new Date(localDateAt(Date.parse(clock.anchorDateTimeIso), timeZone)).getUTCDay() + 6) % 7 : 0;
+      const boundary = (n: number) => week ? n * 7 - monday : n;
+      spec = { expression, timeZone, basis: "runtime_clock", alignment: "calendar_" + unit, periodShape: "range",
+        [keys[0]!]: boundary(w.offset! - w.count + 1), ...(w.end === "instant" ? { endAtReferenceInstant: true } : { [keys[1]!]: boundary(w.offset! + 1) }) };
     } else spec = { expression, timeZone, basis: "runtime_clock", alignment: w.unit === "year" ? "rolling_year" : "elapsed_seconds" };
   }
   let start: number;
@@ -514,7 +511,11 @@ function compileTemporalScope(submittedSpecification: Record<string, unknown>, c
   if (civilLiteral !== undefined) {
     const field = grounding ? "expression" : "period";
     try { civil = fixedCivilPeriod(civilLiteral, timeZone); }
-    catch { throw new ImmediateTemporalScopeFieldError("Invalid fixed civil date", field, civilLiteral, "a valid complete civil date"); }
+    catch (error) {
+      if (!grounding && error instanceof RangeError && resolverFixedPeriodChoices([civilLiteral]).includes(civilLiteral))
+        throw compilationGap(field, civilLiteral, "Runtime cannot resolve this fixed period in the selected time zone: " + error.message);
+      throw new ImmediateTemporalScopeFieldError("Invalid fixed civil date", field, civilLiteral, "a valid complete civil date");
+    }
     if (!grounding && !civil) throw new TemporalScopeFieldError("Invalid civil period", field, civilLiteral,
       "one complete calendar date, month, quarter, half year or year");
   }
@@ -619,7 +620,7 @@ function compileTemporalScope(submittedSpecification: Record<string, unknown>, c
         if (!rolling && spec.endAtReferenceInstant === true && spec.endPeriodOffset !== undefined) throw new TemporalScopeFieldError(
           "Use either endPeriodOffset or endAtReferenceInstant", "endPeriodOffset", spec.endPeriodOffset,
           "omit endPeriodOffset when endAtReferenceInstant is true");
-        if (!rolling) validateCalendarOffsetPair(spec);
+        if (!rolling && !selectedWindow) validateCalendarOffsetPair(spec);
         const instant = Date.parse(clock.anchorDateTimeIso);
         const [year, month, day] = localDateAt(instant, timeZone).split("-").map(Number) as [number, number, number];
         if (rolling) {
@@ -645,7 +646,7 @@ function compileTemporalScope(submittedSpecification: Record<string, unknown>, c
         if (spec.endAtReferenceInstant !== undefined && typeof spec.endAtReferenceInstant !== "boolean") throw controlsError("endAtReferenceInstant must be boolean", ["endAtReferenceInstant"]);
         if (spec.endAtReferenceInstant === true && spec.endMonthOffset !== undefined) throw controlsError("Use either endAtReferenceInstant or endMonthOffset, not both", ["endAtReferenceInstant", "endMonthOffset"]);
         const endMonthOffset = spec.periodShape === "single" ? Number(spec.startMonthOffset) + 1 : spec.endMonthOffset;
-        validateCalendarOffsetPair(spec);
+        if (!selectedWindow) validateCalendarOffsetPair(spec);
         const reference = new Date(`${localDateAt(Date.parse(clock.anchorDateTimeIso), timeZone).slice(0, 7)}-01T00:00:00Z`);
         const month = (offset: unknown) => {
           const date = new Date(reference);
@@ -659,7 +660,7 @@ function compileTemporalScope(submittedSpecification: Record<string, unknown>, c
         if (spec.endAtReferenceInstant !== undefined && typeof spec.endAtReferenceInstant !== "boolean") throw controlsError("endAtReferenceInstant must be boolean", ["endAtReferenceInstant"]);
         if (spec.endAtReferenceInstant === true && spec.endDayOffset !== undefined) throw controlsError("Use either endAtReferenceInstant or endDayOffset, not both", ["endAtReferenceInstant", "endDayOffset"]);
         const endDayOffset = spec.periodShape === "single" ? Number(spec.startDayOffset) + 1 : spec.endDayOffset;
-        validateCalendarOffsetPair(spec);
+        if (!selectedWindow) validateCalendarOffsetPair(spec);
         const reference = Date.parse(`${localDateAt(Date.parse(clock.anchorDateTimeIso), timeZone)}T00:00:00Z`);
         const day = (offset: unknown) => new Date(reference + Number(offset) * 86_400_000).toISOString().slice(0, 10);
         start = startOfLocalDay(day(spec.startDayOffset), timeZone);
@@ -681,6 +682,8 @@ function compileTemporalScope(submittedSpecification: Record<string, unknown>, c
   // Preserve legacy relative specifications only when their computed range agrees.
   if (civil && (start !== civil.start || end !== civil.end)) throw literalConflict();
   if (start >= end) {
+    if (selectedWindow) throw compilationGap("window", submittedSpecification.window,
+      "The selected window is empty at the frozen Run instant. Runtime requires a nonempty interval.");
     const fields = spec.basis === "user_explicit" ? ["startInclusive", "endExclusive"]
       : relativeOffsetFields.filter(key => spec[key] !== undefined);
     throw new ImmediateTemporalScopeFieldError("temporalScope must have startInclusive before endExclusive. Correct the submitted bounds together without changing the quote, unit, clock or other intent decisions.",

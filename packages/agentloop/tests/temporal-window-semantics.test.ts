@@ -11,6 +11,14 @@ const schema = z.fromJSONSchema(TEMPORAL_WINDOW_SCHEMA as any);
 const scope = (window: unknown, reference = clock) => compileResolverTemporalScope({ expression: "selected condition", window }, reference);
 
 for (const [window, start, end] of [
+  [{ kind: "calendar", unit: "month", relation: "past", count: 3 }, "2026-08-31T16:00:00.000Z", "2026-11-30T16:00:00.000Z"],
+  [{ kind: "calendar", unit: "month", relation: "past", count: 5, includeCurrent: true, through: "period_end" }, "2026-07-31T16:00:00.000Z", "2026-12-31T16:00:00.000Z"],
+  [{ kind: "calendar", unit: "month", relation: "current", count: 5, includeCurrent: true, through: "now" }, "2026-07-31T16:00:00.000Z", clock.anchorDateTimeIso],
+  [{ kind: "calendar", unit: "week", count: 2, through: "now" }, "2026-12-13T16:00:00.000Z", clock.anchorDateTimeIso],
+  [{ kind: "calendar", unit: "week", relation: "past", count: 2, through: "now" }, "2026-12-13T16:00:00.000Z", clock.anchorDateTimeIso],
+  [{ kind: "calendar", unit: "quarter", relation: "past", count: 2, includeCurrent: true, through: "now" }, "2026-06-30T16:00:00.000Z", clock.anchorDateTimeIso],
+  [{ kind: "calendar", unit: "year", relation: "past", count: 2, through: "now" }, "2024-12-31T16:00:00.000Z", clock.anchorDateTimeIso],
+  [{ kind: "duration", unit: "hour", direction: "past", count: 72 }, "2026-12-24T06:15:36.847Z", clock.anchorDateTimeIso],
   [{ kind: "calendar", unit: "day", relation: "future", count: 3, includeCurrent: true }, "2026-12-26T16:00:00.000Z", "2026-12-29T16:00:00.000Z"],
   [{ kind: "calendar", unit: "day", relation: "future", count: 3 }, "2026-12-27T16:00:00.000Z", "2026-12-30T16:00:00.000Z"],
   [{ kind: "calendar", unit: "day", relation: "past", count: 3 }, "2026-12-23T16:00:00.000Z", "2026-12-26T16:00:00.000Z"],
@@ -49,12 +57,23 @@ test("model window contract removes computed operands and defaults deterministic
     { kind: "calendar", unit: "day", count: 3, offset: 2, end: "period_end" },
     { kind: "rolling", unit: "day", count: 3, end: "day_end" },
     { kind: "calendar", unit: "day", relation: "future", offset: 2 },
-    { kind: "calendar", unit: "year", relation: "current", through: "now", count: 1 },
+    { kind: "calendar", unit: "year", relation: "current", through: "period_end", count: 2 },
     { kind: "duration", unit: "hour", direction: "future", anchor: "today_end" },
   ]) {
     assert.equal(schema.safeParse(old).success, false);
     assert.throws(() => scope(old), TemporalScopeFieldError);
   }
+});
+
+test("semantic counts do not inherit legacy offset limits and empty civil windows never widen", () => {
+  assert.equal(scope({ kind: "calendar", relation: "future", unit: "quarter", count: 1001 }).endExclusive, "2277-03-31T16:00:00.000Z");
+  const midnight = createRuntimeClock(Date.parse("2026-01-01T00:00:00Z"), "UTC");
+  const result = parseResolverTimeRequirements([{ kind: "interval", expression: "today",
+    window: { kind: "calendar", relation: "current", unit: "day", through: "now" } }], midnight);
+  assert.deepEqual(result.requirements, []);
+  assert.equal(result.diagnostics[0].pointer, "/timeRequirements/0/window");
+  assert.equal(result.diagnostics[0].stage, "compile");
+  assert.deepEqual(result.diagnostics[0].allowedPaths, []);
 });
 
 test("fixed civil choices come from complete source literals rather than the Run clock", () => {

@@ -19,7 +19,8 @@ async function fixture(t: test.TestContext, contributions: AgentContributions, a
     workspaceRoot: join(root, "workspace"), archiveRoot: join(root, "archive"), skillOptions: { skillDirectories: [] },
     runOptions: { modelFactory: () => adapter, modelKeys: ["fixture"], requireExplicitModel: true, assessmentMode: "auto_approve" },
     module: { manifest: { schema: "agentloop.agentManifest/v1", agentId, displayName: "Fixture", description: "Contract fixture", capabilities: [] }, prepare(context) {
-      assert.deepEqual(Object.keys(context).sort(), ["deployment", "moduleConfig", "release", "workspaceRoot"]);
+      assert.deepEqual(Object.keys(context).sort(), ["deployment", "moduleConfig", "preparedSkills", "release", "workspaceRoot"]);
+      assert.equal(context.preparedSkills, undefined);
       return contributions;
     } },
     deployment: { ...binding, endpoint: "http://fixture", serviceTokenEnv: "FIXTURE_TOKEN", modelKeys: ["fixture"], capabilities: [] },

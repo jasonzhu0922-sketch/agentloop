@@ -822,6 +822,11 @@ for (const fixture of [
           if (draft) {
             const { diagnostics } = JSON.parse(draft.content);
             repairPrompts.push(JSON.stringify(diagnostics));
+            if (diagnostics[0]?.code === "UNKNOWN_CONTROL_FIELD") {
+              assert.deepEqual(diagnostics.map(d => d.pointer), Object.keys(fixture.root!).map(key => "/" + key));
+              return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "fix-control", name: request.tools[0].name,
+                arguments: { edits: diagnostics.map(({ pointer }) => ({ pointer, remove: true })) } }] };
+            }
             if (diagnostics[0]?.pointer === "/inputs") {
               assert.equal(request.tools[0].name, "submit_conversation_turn_correction");
               return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "fix-input", name: request.tools[0].name,

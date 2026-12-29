@@ -13,22 +13,23 @@ import { AppDatabase } from "../src/storage/database.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
 import { approvingTestAssessor, singleStepTestPlanner, TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
 
-test("Runtime binds the current candidate and rejects a mixture of replacement and edits", () => {
+test("Runtime binds the current candidate and rejects replacement even on reopen", () => {
   const checkpoint: ResolverCheckpoint = { revision: 4, basis: "current-authority", candidate: { relation: "new_goal" },
     diagnostics: [planDiagnostic("relation", "new_goal", "reconsider the current semantic decision")] };
   const replacement = { replacement: { relation: "correct_prior", targetGoalCandidateId: "candidate-1" } };
-  assert.deepEqual(applyResolverFieldEdits(checkpoint, replacement), replacement.replacement);
+  assert.throws(() => applyResolverFieldEdits(checkpoint, replacement), /only edits/);
   const reopened = resolverCheckpointFromEvents([{ type: "conversation.turn.resolution_rejected", data: {
     privateResolverDraft: checkpoint.candidate, candidateRevision: checkpoint.revision,
     resolverBasis: checkpoint.basis, fieldDiagnostics: checkpoint.diagnostics,
   } }], checkpoint.basis);
   assert.ok(reopened);
-  assert.deepEqual(applyResolverFieldEdits(reopened, replacement), replacement.replacement);
+  assert.throws(() => applyResolverFieldEdits(reopened, replacement), /only edits/);
+  assert.deepEqual(applyResolverFieldEdits(reopened, { edits: [{ pointer: "/relation", value: "correct_prior" }] }), { relation: "correct_prior" });
   assert.throws(() => applyResolverFieldEdits(checkpoint, { ...replacement, expectedRevision: 3 }), /only edits|either edits/);
-  assert.throws(() => applyResolverFieldEdits(checkpoint, { ...replacement, edits: [{ pointer: "/relation", value: "new_goal" }] }), /either edits/);
+  assert.throws(() => applyResolverFieldEdits(checkpoint, { ...replacement, edits: [{ pointer: "/relation", value: "new_goal" }] }), /only edits/);
 });
 
-test("a rejected semantic proposal can replace its uncommitted dependent decisions and is fully rebound", async () => {
+test("an invalid time array retains the prior goal, corrected definition and delivery during full rebinding", async () => {
   const root = await mkdtemp(join(tmpdir(), "resolver-decision-replacement-"));
   const databasePath = join(root, "runtime.db");
   let database = new AppDatabase(databasePath);
@@ -56,7 +57,9 @@ test("a rejected semantic proposal can replace its uncommitted dependent decisio
         assert.ok(candidate, "the Runtime should present the matching prior goal candidate");
         if (resolverCalls === 2) {
           const base = {
-            mode: "reply", relation: "new_goal", inputs: [], effectiveGoal: "Count device A observations for the selected observation period.",
+            mode: "execute", relation: "correct_prior", inputs: [],
+            scopeChanges: [{ dimension: "subject", sourceQuote: correction }],
+            effectiveGoal: "Count device A observations for the selected period using the corrected device_code field.",
             taskIntent: { fileRequests: [], operation: "lookup" },
             evidenceStrategy: "none", userConstraints: [],
             memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
@@ -66,20 +69,10 @@ test("a rejected semantic proposal can replace its uncommitted dependent decisio
         }
         assert.equal(request.tools[0]?.name, "submit_conversation_turn_correction");
         const correctionTool = request.tools[0]!.inputSchema as any;
-        assert.ok(correctionTool.oneOf.some((branch: any) => branch.required.includes("replacement")));
-        assert.deepEqual(correctionTool.properties.replacement.properties.requiredCapabilityReferences.default, []);
-        assert.equal(correctionTool.properties.replacement.properties.targetGoalCandidateId, undefined);
-        const draft = JSON.parse(request.runtimeContext!.promptSections!.sections.find(section => section.key === "resolver.correction")!.content);
-        const replacement = {
-          ...draft.candidate, mode: "execute", timeRequirements: [{ kind: "interval", expression: "2025-01-02", period: "2025-01-02" }],
-          requiredCapabilityReferences: [],
-          relation: "correct_prior",
-          inputs: [],
-          scopeChanges: [{ dimension: "subject", sourceQuote: correction }],
-          effectiveGoal: "Count device A observations for the selected period using the corrected device_code field.",
-        };
-        return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "replacement", name: "submit_conversation_turn_correction",
-          arguments: { replacement } }] };
+        assert.equal(correctionTool.properties.replacement, undefined);
+        assert.deepEqual(correctionTool.properties.edits.items.properties.pointer.enum, ["/timeRequirements"]);
+        return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "local", name: "submit_conversation_turn_correction",
+          arguments: { edits: [{ pointer: "/timeRequirements", value: [{ kind: "interval", expression: "2025-01-02", period: "2025-01-02" }] }] } }] };
       } }),
       compiledPlan: () => ({ plan: async task => {
         plannerCalls++;

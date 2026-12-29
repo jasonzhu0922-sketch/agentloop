@@ -57,7 +57,7 @@ function conversationTurnResolverPrompt(): string {
 
 export function createDefaultResolver(): ResolverModule {
   return {
-    descriptor: { id: "agentloop.resolver", version: "13", kind: "model", contract: "resolver/v4",
+    descriptor: { id: "agentloop.resolver", version: "14", kind: "model", contract: "resolver/v4",
       purposes: ["first_decision", "conversation", "run_input", "input_conflict"] },
     prepare(view) {
       const instructions = view.purpose === "input_conflict"
@@ -65,7 +65,7 @@ export function createDefaultResolver(): ResolverModule {
         : view.purpose === "run_input" ? steeringInstructions
         : view.purpose === "first_decision" ? [
           "Complete as much of the current request as the supplied information supports in this decision. Choose the schema alternative by what remains to be done. The answer alternative submits the complete response itself. The work alternative records remaining work, optional method choices and user constraints together; clarification asks only for a blocking user decision.",
-          "Preserve user-mandated methods regardless of availability; Runtime checks availability and reports blockers. A format alone specifies delivery. Respect source requirements, time conditions and supplied prior preferences. When the turn establishes durable memory, record its proposals in work. Proposals are not persistence receipts. Runtime supplies memoryAction, memory schema and canonicalKey; short requests inherit their goal.",
+          "Preserve user-mandated methods regardless of availability; Runtime checks availability and reports blockers. A format alone specifies delivery. Respect source requirements and supplied prior preferences. Resolve time filtering in timeRequirements even when the goal is inherited. Runtime alone computes relative dates. When the turn establishes durable memory, record its proposals in work. Proposals are not persistence receipts. Runtime supplies memoryAction, memory schema and canonicalKey; short requests inherit their goal.",
           CONVERSATION_MEMORY_INTAKE_INSTRUCTION,
         ].join("\n")
         : [view.historyReviewOnly ? "Resolve only the disputed historical input of the uncommitted proposal. Use the user’s request and the content and provenance of the candidates. A transformation needs its source content. Keep independent decisions unchanged." : conversationTurnResolverPrompt(),

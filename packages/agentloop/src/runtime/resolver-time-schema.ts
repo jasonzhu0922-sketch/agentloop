@@ -3,8 +3,8 @@ import { TEMPORAL_WINDOW_SCHEMA } from "../shared/temporal-window.ts";
 const intervalFields = {
   window: TEMPORAL_WINDOW_SCHEMA,
   period: { type: "string", minLength: 1, maxLength: 40, description: "Select an offered fixed civil period extracted by Runtime from user authority. Runtime derives both boundaries. Relative periods belong in window, without calculated dates." },
-  startInclusive: { type: "string", description: "For a fixed range, inclusive RFC3339 timestamp with UTC offset. Supply with endExclusive." },
-  endExclusive: { type: "string", description: "For a fixed range, exclusive RFC3339 timestamp with UTC offset. Supply with startInclusive." },
+  startInclusive: { type: "string", description: "Only for an explicit fixed range from user authority. Inclusive RFC3339 timestamp with UTC offset, paired with endExclusive." },
+  endExclusive: { type: "string", description: "Exclusive RFC3339 end of that fixed range. Never calculate relative dates." },
   timeZone: { type: "string", description: "IANA zone selected for this condition. Omit to use the frozen Run time zone." },
 } as const;
 const requirementFields = {
@@ -22,17 +22,17 @@ const intervalVariant = (...keys: (Exclude<IntervalKeys, "timeZone">)[]) => ({
 
 /** Model input only. Adopted intervals and pending decisions retain their existing owners. */
 export function resolverTimeSchema(calendarLookup: boolean, fixedPeriods?: readonly string[]) {
-  const { period, ...relativeFields } = intervalFields;
+  const { period, startInclusive, endExclusive, ...relativeFields } = intervalFields;
   const fields = fixedPeriods === undefined ? intervalFields : { ...relativeFields,
-    ...(fixedPeriods.length ? { period: { ...period, enum: [...fixedPeriods] } } : {}) };
+    ...(fixedPeriods.length ? { period: { ...period, enum: [...fixedPeriods] }, startInclusive, endExclusive } : {}) };
   return {
     type: "array", maxItems: 8,
-    description: "Only new or changed time constraints governing the work or data. Omit for an unspecified optional date, no filtering, dates to reproduce as content, or an inherited period. A required user choice belongs in the clarification control.",
+    description: "Record every new or changed time constraint governing the work or data, separately by role. Use window for relative time. Omit for an unspecified optional date, no filtering, dates to reproduce as content, or an inherited period. A required user choice belongs in the clarification control.",
     items: { type: "object", additionalProperties: false, required: ["kind", "expression"],
       properties: { ...requirementFields, ...fields, kind: calendarLookup ? requirementFields.kind : {
         enum: ["interval", "recurring"], description: "interval for a known period, recurring for a repeating condition.",
       } },
-      oneOf: [intervalVariant("window"), ...(fixedPeriods?.length === 0 ? [] : [intervalVariant("period")]), intervalVariant("startInclusive", "endExclusive"),
+      oneOf: [intervalVariant("window"), ...(fixedPeriods?.length === 0 ? [] : [intervalVariant("period"), intervalVariant("startInclusive", "endExclusive")]),
         { type: "object", additionalProperties: false, required: ["kind", "expression"],
           properties: { kind: { const: "recurring" }, expression: {}, role: {}, outputIndexes: {} } },
         ...(calendarLookup ? [{ type: "object", additionalProperties: false, required: ["kind", "expression"],

@@ -1,0 +1,59 @@
+{
+  "synthetic": true,
+  "modelKey": "local:deepseek4.1",
+  "readModelDeliberatelyOffline": true,
+  "runs": [
+    {
+      "status": "completed",
+      "output": "测试读者，你好！我记得一条关于你的偏好：你希望我以后在所有对话中都称呼你为“测试读者”。\n\n除这条称呼偏好外，当前没有其他关于你的已保存信息。",
+      "resolverRequests": 1,
+      "corrections": [],
+      "recall": [
+        {
+          "target": "response",
+          "phase": "intent",
+          "semanticStatus": "disabled",
+          "projectedCount": 1
+        },
+        {
+          "target": "response",
+          "semanticStatus": "disabled",
+          "projectedCount": 1
+        }
+      ],
+      "admitted": true,
+      "published": true
+    },
+    {
+      "status": "completed",
+      "output": "测试读者，抱歉让你觉得我没记住。当前我能读到的已保存偏好是：你希望我在以后所有对话中都称呼你为“测试读者”。我确实记得这一条。  \n\n至于你是否还让我保存过其他偏好，我目前能读到的记录里没有显示；这并不等于你从没要求我记过，可能是未被读取到。若还有遗漏的偏好，请直接告诉我，我会按你的新说明回应。",
+      "resolverRequests": 1,
+      "corrections": [],
+      "recall": [
+        {
+          "target": "response",
+          "phase": "intent",
+          "semanticStatus": "disabled",
+          "projectedCount": 1
+        },
+        {
+          "target": "planner",
+          "semanticStatus": "empty",
+          "projectedCount": 0
+        },
+        {
+          "target": "response",
+          "semanticStatus": "disabled",
+          "projectedCount": 1
+        }
+      ],
+      "admitted": true,
+      "published": true
+    }
+  ],
+  "result": {
+    "offlineModelCalls": 0,
+    "result": "passed"
+  },
+  "deployment": "not restarted or published"
+}

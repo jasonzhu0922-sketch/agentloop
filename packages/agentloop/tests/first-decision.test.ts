@@ -774,7 +774,7 @@ test("an inconsistent memory decision repairs only its two fields and preserves 
   assert.deepEqual(parsed.fieldDiagnostics!.map(d => d.pointer), ["/memoryAction", "/memoryIntents"]);
   const checkpoint = { candidate, basis: "memory-conflict", revision: 1, diagnostics: parsed.fieldDiagnostics! };
   assert.equal(Object.hasOwn((resolverCorrectionTool(checkpoint).inputSchema as any).properties, "replacement"), false);
-  assert.throws(() => applyResolverFieldEdits(checkpoint, { replacement: { ...candidate, memoryAction: "none" } }), /Use edits/);
+  assert.throws(() => applyResolverFieldEdits(checkpoint, { replacement: { ...candidate, memoryAction: "none" } }), /only edits/);
   const corrected = applyResolverFieldEdits(checkpoint, { edits: [{ pointer: "/memoryAction", value: "none" }] }) as Record<string, unknown>;
   assert.deepEqual(corrected, { ...candidate, memoryAction: "none" });
   assert.equal(bindConversationChoice(corrected, context, "你好", true).valid, true);

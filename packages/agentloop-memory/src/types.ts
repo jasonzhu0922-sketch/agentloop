@@ -504,7 +504,8 @@ export interface MemoryPolicyDecision {
 }
 
 export interface MemoryPluginOptions {
-  /** Local-only model, supplied by the embedding host. No remote fallback. */
+  /** Optional method-candidate ranking only. Saved response/human-loop facts
+   * and preferences are read locally without this model. No remote fallback. */
   readonly recallModel?: MemorySettlementModel;
   readonly resolveRunScope: (runId: string) => Promise<MemoryRunScope | undefined>;
   /** A durable local store in production; InMemoryMemoryStore is test-only. */

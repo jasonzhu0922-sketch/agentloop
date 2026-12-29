@@ -1,7 +1,7 @@
 import { selectedUploadIds, directoryBinding, selectedOperations, hasSelectedFile } from "../planning/selected-inputs.ts";
-import { parseResolverTimeRequirements, prepareResolverTimeRequirements } from "./resolver-time-requirements.ts";
+import { mergeTemporalRoles, sameTimeTargets, resolverCapacity, parseResolverTimeRequirements, prepareResolverTimeRequirements } from "./resolver-time-requirements.ts";
 import { validHistoryPath } from "./history-search-index.ts";
-import { planDiagnostic, type PlanDiagnostic } from "../planning/plan-diagnostics.ts";
+import { planDiagnosticAt, planDiagnostic, type PlanDiagnostic } from "../planning/plan-diagnostics.ts";
 import { resolveUploadCoverage } from "./source-evidence.ts";
 import { isMemoryApplicability } from "./memory-plugin.ts";
 import { turnUploadCatalog, uploadChoices } from "./turn-uploads.ts";
@@ -21,9 +21,10 @@ import { type RuntimeResultRef } from "./runtime-result.ts";
 import { acceptedHumanLoopUserTexts, type RuntimeUserAuthorityContext } from "./user-authority.ts";
 import { bindUserConstraints, currentUserClauses, inheritedConstraintClauses } from "./resolver-constraints.ts";
 import { isHistoryDiagnostic } from "./resolver-edits.ts";
-import { historyChoices, bindHistory } from "./resolver-history.ts";
+import { historyChoices, bindHistory, resumableRequest } from "./resolver-history.ts";
 import type { ConversationHistoryDiscovery } from "./conversation-history-discovery.ts";
 import { conversationGoalRunIds } from "./conversation-goals.ts";
+import type { MemoryReadState } from "./memory-read-state.ts";
 import type { InteractionMemoryProjection, MemoryIntentCandidate } from "./memory-plugin.ts";
 import { resolverFixedPeriodChoices, parseDeferredDecisionObligations, parsePendingTemporalRequirements, parseTemporalRoles, parseRecurringTimeCondition, parseResolvedTemporalScope, type RuntimeClock, type ResolvedTemporalScope } from "./runtime-clock.ts";
 import { conversationTaskMutatesArtifact, resolveTaskIntent, parseConversationTaskIntent } from "./conversation-task-intent.ts";
@@ -42,13 +43,17 @@ function inheritedFixedPeriods(resolution: ConversationTurnResolution | undefine
 
 export function conversationTurnTool(context: ConversationIntentExternalContext, input = ""): ModelToolDefinition {
   const choices = historyChoices(context.conversationWorkingSet);
+  const resumeTexts = [...choices.goals].flatMap(([candidate, id]) => {
+    const request = resumableRequest(context.conversationWorkingSet, id, candidate);
+    return request ? [request.input] : [];
+  });
   const visibleDirectoryIds = context.visibleDirectories.map((directory) => directory.id);
   const catalog = resolverSourceCatalog(context);
   const uploads = uploadChoices(catalog);
   return resolverControl({
     conditionalDelivery: context.conditionalDelivery,
     calendarLookup: hasCalendarLookup(context),
-    fixedPeriods: [...new Set([...resolverFixedPeriodChoices([input, ...acceptedHumanLoopUserTexts(context.humanLoopAnswers ?? [])]),
+    fixedPeriods: [...new Set([...resolverFixedPeriodChoices([input, ...resumeTexts, ...acceptedHumanLoopUserTexts(context.humanLoopAnswers ?? [])]),
       ...context.conversationWorkingSet?.resolvedIntents?.flatMap(item => inheritedFixedPeriods(item.resolution)) ?? []])],
     choices: { goals: new Set(choices.goals.keys()), results: new Set(choices.results.keys()),
       files: new Set(choices.files.keys()), workspace: new Set(choices.workspace.keys()) },
@@ -257,13 +262,15 @@ function checkConversationChoice(submitted: Record<string, unknown>, context: Co
   const control = conversationTurnTool(context, input).inputSchema as { properties: Record<string, unknown> };
   const unknown = Object.keys(submitted).filter(key => !Object.hasOwn(control.properties, key)
     && !["targetGoalCandidateId", "temporalScope", "recurringTime", "pendingTemporalRequirements"].includes(key));
-  if (unknown.length) return reject("Unknown control fields: " + unknown.join(", ") + ". Use only choices from the current control.");
+
   const priorRunIds = conversationTurnTargetRunIds(workset);
   const relation = argumentsRecord.relation === undefined && !priorRunIds.size ? "new_goal" : argumentsRecord.relation;
   const requestedEvidence = parseConversationEvidenceStrategy(argumentsRecord.evidenceStrategy);
   // Independent decisions must survive a malformed sibling. Only commit after
   // the whole candidate passes, including edits made after a checkpoint.
-  const groundingDiagnostics: PlanDiagnostic[] = [];
+  const groundingDiagnostics: PlanDiagnostic[] = unknown.map(key => ({
+    ...planDiagnosticAt([key], submitted[key], "Unknown control fields must be removed. Keep only fields of the current control."), code: "UNKNOWN_CONTROL_FIELD", removable: true,
+  }));
   if (!requestedEvidence || requestedEvidence === "bound_visible_sources")
     groundingDiagnostics.push(planDiagnostic("evidenceStrategy", argumentsRecord.evidenceStrategy, "Choose only the additional observation required."));
   const requirements = argumentsRecord.requirements === undefined ? [] : parseStructuredUserRequirements(argumentsRecord.requirements, false, groundingDiagnostics);
@@ -358,8 +365,9 @@ function checkConversationChoice(submitted: Record<string, unknown>, context: Co
       "Use at most four unique dimensions. Subject, definition and refresh changes require a verbatim user quote. Temporal changes use timeRequirements."));
   // Check independent time shapes now. Target membership can only be checked
   // against a successfully bound inventory, including after a local correction.
+  const timeTargets = taskIntent?.deliverables.filter(target => target.surface === "workspace_artifact").map(target => target.targetId);
   const timeDecision = parseResolverTimeRequirements(argumentsRecord.timeRequirements, context.runtimeClock,
-    (Array.isArray(files) && files.length ? taskIntent?.deliverables.map(target => target.targetId) : []), hasCalendarLookup(context), [...new Set([...resolverFixedPeriodChoices(requestTexts), ...inheritedFixedPeriods(priorGoal)])]);
+    timeTargets ?? null, hasCalendarLookup(context), [...new Set([...resolverFixedPeriodChoices(requestTexts), ...inheritedFixedPeriods(priorGoal)])]);
   const timeDiagnostics: PlanDiagnostic[] = [...timeDecision.diagnostics];
   for (const field of ["temporalScope", "recurringTime", "pendingTemporalRequirements"]) {
     if (Object.hasOwn(argumentsRecord, field)) timeDiagnostics.push(planDiagnostic(field, argumentsRecord[field],
@@ -415,9 +423,10 @@ function checkConversationChoice(submitted: Record<string, unknown>, context: Co
   }
   const fresh = !!scopeChanges?.length || requestedEvidence !== "none";
   if (scopeChanges?.length && resultInputs.length && requestedEvidence === "none")
-    return { ...rejectBinding("An old observation cannot establish the changed scope."), fieldDiagnostics: [
-      planDiagnostic("inputs", submitted.inputs, "Keep prior data only for comparison."),
-      planDiagnostic("evidenceStrategy", requestedEvidence, "Choose the additional observation for the changed scope.")] };
+    return { ...reject("An old observation cannot establish the changed scope."), fieldDiagnostics: [
+      planDiagnostic("scopeChanges", argumentsRecord.scopeChanges, "Retain only actual changes to data, definitions or time scope requested by the user. Remove a mistaken change; questioning a prior answer alone does not refresh its data."),
+      planDiagnostic("inputs", submitted.inputs, "Select only materials needed for this request. Prior observations cannot establish genuinely changed data."),
+      planDiagnostic("evidenceStrategy", requestedEvidence, "Choose additional observation only if a genuine scope change remains.")] };
   const lineageRunId = !usesPriorWork && !fresh && normalizedRelation !== "new_goal" ? targetRunId : undefined;
   const inheritedResult = targetResult ?? (lineageRunId ? inheritedResultForRun(lineageRunId, workset) : undefined);
   const producedResults = lineageRunId && !inheritedResult
@@ -432,17 +441,12 @@ function checkConversationChoice(submitted: Record<string, unknown>, context: Co
     const expected = "Only a role of the selected prior goal can be removed by a temporal correction.";
     return { ...reject(expected), fieldDiagnostics: [planDiagnostic("scopeChanges", argumentsRecord.scopeChanges, expected)] };
   }
-  const sameTargets = (left?: readonly string[], right?: readonly string[]) =>
-    (left?.length ?? 0) === (right?.length ?? 0) && (left ?? []).every(id => right?.includes(id));
-  const temporalRoles = [...(previousRoles ?? []).filter(prior =>
-    !removedRoles.some(role => role === prior.role)
-      && !preparedTime.temporalRoles.some(item => item.role === prior.role && sameTargets(item.targetIds, prior.targetIds))),
-    ...preparedTime.temporalRoles];
-  if (temporalRoles.length > 8) timeDiagnostics.push(planDiagnostic("timeRequirements", argumentsRecord.timeRequirements,
+  const temporalRoles = mergeTemporalRoles(previousRoles, preparedTime.temporalRoles, removedRoles);
+  if (temporalRoles.length > 8) timeDiagnostics.push(resolverCapacity("timeRequirements", argumentsRecord.timeRequirements,
     "At most eight active role conditions are supported"));
   const sameScope = (left: ResolvedTemporalScope | undefined, right: ResolvedTemporalScope) =>
     left?.startInclusive === right.startInclusive && left.endExclusive === right.endExclusive
-      && left.timeZone === right.timeZone && sameTargets(left.targetIds, right.targetIds);
+      && left.timeZone === right.timeZone && sameTimeTargets(left.targetIds, right.targetIds);
   const submittedScope = preparedTime.temporalScope;
   const submittedPending = preparedTime.pendingTemporalRequirements;
   const submittedRecurrence = preparedTime.recurringTime;
@@ -451,7 +455,7 @@ function checkConversationChoice(submitted: Record<string, unknown>, context: Co
     submittedScope !== undefined && !sameScope(scope, submittedScope)
       || submittedPending.length > 0 || submittedRecurrence !== undefined
       || preparedTime.temporalRoles.some(item => !roles?.some(prior =>
-        prior.role === item.role && prior.kind === item.kind && sameTargets(prior.targetIds, item.targetIds)
+        prior.role === item.role && prior.kind === item.kind && sameTimeTargets(prior.targetIds, item.targetIds)
         && item.scope !== undefined && sameScope(prior.scope, item.scope)));
   const observationChanged = comparisonResults
     ? comparisonResults.some(ref => {
@@ -467,7 +471,12 @@ function checkConversationChoice(submitted: Record<string, unknown>, context: Co
       if (!scopeChanges?.some(change => change.dimension === "temporal")) scopeChanges = [...scopeChanges ?? [], { dimension: "temporal" }];
       lineage = undefined;
     } else {
-      return rejectBinding("The selected observation's formal coverage does not establish the submitted time conditions. Keep the requested conditions and select fresh observations for the changed scope.");
+      const expected = "The selected observation does not cover the requested time. Keep the time conditions and select applicable inputs or fresh evidence.";
+      return { ...rejectBinding(expected), fieldDiagnostics: [
+        { ...planDiagnostic("inputs", submitted.inputs, expected), code: "HISTORY_SELECTION" },
+        planDiagnostic("evidenceStrategy", requestedEvidence, "Select fresh observation for uncovered conditions."),
+        planDiagnostic("relation", relation, "Changing the observation period requires refinement or correction."),
+      ] };
     }
   }
   // A refresh can retain a directly requested fixed period. It cannot
@@ -483,7 +492,8 @@ function checkConversationChoice(submitted: Record<string, unknown>, context: Co
   const temporalScope = lineage?.temporalScope ?? submittedScope ?? retainedPeriod ?? inheritedTime?.temporalScope;
   const pendingTemporalRequirements = temporalScope ? [] : submittedPending.length ? submittedPending
     : lineage?.pendingTemporalRequirements ?? inheritedTime?.pendingTemporalRequirements;
-  const recurringTime = submittedRecurrence ?? lineage?.recurringTime ?? inheritedTime?.recurringTime;
+  const recurringTime = submittedRecurrence ?? lineage?.recurringTime ?? inheritedTime?.recurringTime
+    ?? (changesRoleOnly && !targetResult && !comparisonResults ? priorGoal?.recurringTime : undefined);
 
   if (timeDiagnostics.length) return { ...reject(timeDiagnostics.map(d => d.expected).join("\n")), fieldDiagnostics: timeDiagnostics };
   const finalMode = uploadCoverage.some(item => item.kind === "aggregate" || item.kind === "grouped_aggregate") ? "execute" : execution;
@@ -778,6 +788,8 @@ export interface ConversationIntentExternalContext {
   readonly runtimeCapabilitySnapshots?: readonly RuntimeCapabilitySnapshot[];
   readonly conversationWorkingSet?: ConversationWorkingSet;
   readonly priorPreferences?: InteractionMemoryProjection["preferences"];
+  readonly priorFacts?: InteractionMemoryProjection["facts"];
+  readonly memoryReadState?: MemoryReadState;
 }
 
 export function resolverSourceCatalog(context: ConversationIntentExternalContext) {

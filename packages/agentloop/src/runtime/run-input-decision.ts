@@ -1,11 +1,13 @@
 import { completeWithRequestTelemetry } from "./model-streaming.ts";
 import { bindUserConstraints, currentUserClauses, inheritedConstraintClauses } from "./resolver-constraints.ts";
-import { planDiagnosticAt } from "../planning/plan-diagnostics.ts";
+import { resolverCorrectionTool, applyResolverFieldEdits } from "./resolver-edits.ts";
+import { planDiagnosticAt, type PlanDiagnostic } from "../planning/plan-diagnostics.ts";
 import { inputUseKeys } from "../planning/selected-inputs.ts";
 import { selectedTurnResults } from "./runtime-result.ts";
 import { isDeepStrictEqual } from "node:util";
 import { bindHistory, historyChoices, resolverInputs, priorGoalView } from "./resolver-history.ts";
-import { parseResolverTimeRequirements, prepareResolverTimeRequirements } from "./resolver-time-requirements.ts";
+import { resolverFixedPeriodChoices } from "./runtime-clock.ts";
+import { mergeTemporalRoles, parseResolverTimeRequirements, prepareResolverTimeRequirements } from "./resolver-time-requirements.ts";
 import type { ConversationWorkingSet, ConversationTurnResolution, RequiredCapabilityReference } from "../planning/contracts.ts";
 import { uploadChoices, type TurnUploadCatalog } from "./turn-uploads.ts";
 import { prepareResolver, type ResolverDecisions } from "./resolver-module.ts";
@@ -51,7 +53,7 @@ export async function decideRunInput(input: {
   discovery?: import("./conversation-history-discovery.ts").ConversationHistoryDiscovery;
   directories?: readonly { id: string; name: string }[];
   signal?: AbortSignal;
-  feedback?: readonly { feedback: string; decision?: unknown }[];
+  feedback?: readonly { feedback: string; decision?: unknown; diagnostics?: readonly PlanDiagnostic[] }[];
 }): Promise<RunInputDecision> {
   const { text: _text, ...messageIdentity } = input.message;
   const state = input.state;
@@ -67,6 +69,7 @@ export async function decideRunInput(input: {
     currentTask: previous && {
       effectiveGoal: previous.effectiveGoal, inheritedConstraintClauses: inheritedClauses,
       deliveryInventory: previous.taskIntent?.deliverables, operation: previous.taskIntent?.operation, requiresExecution: previous.taskIntent?.requiresExecution, inputs: previous.inputs, temporalScope: previous.temporalScope,
+      recurringTime: previous.recurringTime, pendingTemporalRequirements: previous.pendingTemporalRequirements,
       temporalRoles: previous.temporalRoles, requiredCapabilityReferences: previous.requiredCapabilityReferences,
       requiredToolSourceIds: state.intent.requiredToolSourceIds,
     },
@@ -76,9 +79,10 @@ export async function decideRunInput(input: {
   const choices = uploadChoices(uploads);
   const directories = input.directories ?? [];
   const { files, goals, results, workspace } = historyChoices(input.workset);
+  const fixedPeriods = resolverFixedPeriodChoices([input.message.text]);
   const control = runInputControl(choices, { files: new Set(files.keys()), goals: new Set(goals.keys()),
     results: new Set(results.keys()), workspace: new Set(workspace.keys()) }, directories.map(d => d.id), !!previous?.targetRunId,
-    uploadChoices(uploads.filter(s => s.attachedToThisRun)), currentClauses.map(clause => clause.id), input.conditionalDelivery);
+    uploadChoices(uploads.filter(s => s.attachedToThisRun)), currentClauses.map(clause => clause.id), input.conditionalDelivery, fixedPeriods);
   const currentUserMessage: ModelMessage = { role: "user", content: input.message.text };
   const declarations = assembleStageContext({ scope: { runId: input.message.runId, messageId: input.message.id,
     messageSeq: input.message.seq, canonicalRevision: input.state?.revision, phase: "run_input" }, required: [
@@ -98,6 +102,10 @@ export async function decideRunInput(input: {
   const prepared = prepareResolver(input.decisions.resolver, { purpose: "run_input",
     userText: input.message.text, facts: selected, hasHistory: !!state, historyReviewOnly: false, reconstructing: false },
     input.feedback?.at(-1) && { feedback: input.feedback.at(-1)!.feedback, candidate: input.feedback.at(-1)!.decision });
+  const last = input.feedback?.at(-1);
+  const correction = last?.decision && last.diagnostics?.length && last.diagnostics.every(d => d.pointer.startsWith("/timeRequirements/"))
+    ? { candidate: last.decision, diagnostics: last.diagnostics, revision: input.message.seq, basis: input.message.id } : undefined;
+  const tool = correction ? { ...resolverCorrectionTool(correction, control.tool.inputSchema), name: control.tool.name } : control.tool;
   const submit = async () => {
     if (prepared.kind === "proposal") return prepared.proposal.arguments;
     const steeringInstructions = renderPromptBlocks([{ key: "resolver.steer", stability: "stable", content: prepared.prompt.instructions }]);
@@ -114,13 +122,19 @@ export async function decideRunInput(input: {
             ...renderPromptBlocks([{ key: "runtime.base", content: JSON.stringify(encodeSelectedContext(selected, declarations.primaryKeys).view),
               contextNeeds: declarations.needs, contextSources: declarations.sources }]) },
           messages: [currentUserMessage],
-          tools: [control.tool], toolChoice: { name: control.tool.name },
+          tools: [tool], toolChoice: { name: tool.name },
         },
       }));
     const call = response.toolCalls[0];
     if (response.finishReason === "length" || response.finishReason === "error" || response.toolCalls.length !== 1 || call?.name !== control.tool.name)
-      throw new AppError("PLANNING_ERROR", "Input decision must be one complete structured response", 422);
-    return call.arguments;
+      throw new AppError("PLANNING_ERROR", "Input decision must be one complete structured response", 422,
+        correction && { decision: correction.candidate, planDiagnostics: correction.diagnostics });
+    if (!correction) return call.arguments;
+    try { return applyResolverFieldEdits(correction, call.arguments); }
+    catch (error) {
+      throw new AppError("PLANNING_ERROR", error instanceof Error ? error.message : "Invalid field edit", 422,
+        { decision: correction.candidate, planDiagnostics: correction.diagnostics });
+    }
   };
   const candidate = await submit();
   checkDecisionCancellation(input.signal);
@@ -160,11 +174,25 @@ export async function decideRunInput(input: {
     422, { decision: draft, planDiagnostics: diagnostics });
   let time: RunInputDecision["time"];
   if (timeRequirements) {
-    if (!state?.intent.runtimeClock) throw new AppError("PLANNING_ERROR", "A time revision requires the Run clock", 422);
-    const parsed = parseResolverTimeRequirements(timeRequirements, state.intent.runtimeClock, intent.deliverables.map(file => file.targetId));
-    if (parsed.diagnostics.length || parsed.requirements.some(item => !input.message.text.includes(item.expression)))
-      throw new AppError("PLANNING_ERROR", "Use the time condition in the current message", 422, { planDiagnostics: parsed.diagnostics });
+    if (!state?.intent.runtimeClock) throw new AppError("PLANNING_ERROR", "A time revision requires the Run clock", 422,
+      { initialPlanningTechnicalFailure: true, decision: draft });
+    const parsed = parseResolverTimeRequirements(timeRequirements, state.intent.runtimeClock,
+      intent.deliverables.filter(file => file.surface === "workspace_artifact").map(file => file.targetId), false, fixedPeriods);
+    if (parsed.diagnostics.length) throw new AppError("PLANNING_ERROR",
+      parsed.diagnostics.map(d => d.path + ": " + d.expected).join("\n"), 422, {
+        decision: draft, planDiagnostics: parsed.diagnostics,
+        ...(parsed.diagnostics.some(d => !d.allowedPaths.length) && { initialPlanningTechnicalFailure: true }),
+      });
+    const ungrounded = parsed.requirements.findIndex(item => !input.message.text.includes(item.expression));
+    if (ungrounded >= 0) {
+      const issue = planDiagnosticAt(["timeRequirements", ungrounded, "expression"], parsed.requirements[ungrounded]!.expression,
+        "Quote the changed condition from the current user message.");
+      throw new AppError("PLANNING_ERROR", issue.expected, 422, { decision: draft, planDiagnostics: [issue] });
+    }
     time = prepareResolverTimeRequirements(parsed.requirements);
+    if (mergeTemporalRoles(previous?.temporalRoles, time.temporalRoles).length > 8)
+      throw new AppError("PLANNING_ERROR", "Runtime supports at most eight active time roles.", 422,
+        { decision: draft, initialPlanningTechnicalFailure: true });
   }
   let selection: RunInputDecision["selection"];
   if (inputs && inputs !== "keep") {
