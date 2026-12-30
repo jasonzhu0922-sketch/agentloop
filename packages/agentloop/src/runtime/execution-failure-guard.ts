@@ -1,3 +1,4 @@
+import type { ToolReceipt } from "./tool-output-protocol.ts";
 import { createHash } from "node:crypto";
 import { classifyToolOperationOutcome } from "./tool-operation-outcome.ts";
 
@@ -105,7 +106,11 @@ export function reconstructExecutionFailureGuardState(
 ): ExecutionFailureGuardState {
   const guard = new ExecutionFailureGuard();
   const lineageStepIds = new Set(options.stepIds ?? []);
+  const receipts = new Map<string, ToolReceipt>();
   for (const event of events) {
+    if (event.type === "tool.result_committed" && typeof event.data.toolCallId === "string" && event.data.toolReceipt) {
+      receipts.set(event.data.toolCallId, event.data.toolReceipt as ToolReceipt);
+    }
     if (event.data.schema !== "agentloop.executionFailure/v1") continue;
     if (event.type !== "execution.failure_observed" && event.type !== "execution.failure_circuit_recovered") continue;
     const toolCallId = event.data.toolCallId;
@@ -121,7 +126,7 @@ export function reconstructExecutionFailureGuardState(
       : options.gapId !== undefined && eventStepId !== undefined && (lineageStepIds.size === 0 || lineageStepIds.has(eventStepId))
         ? options.gapId : undefined;
     guard.restoreEvidence({
-      toolCallId,
+      toolCallId, toolReceipt: receipts.get(toolCallId),
       toolName: typeof event.data.toolName === "string" ? event.data.toolName : "unknown",
       isError: event.type === "execution.failure_observed",
       failurePhase: event.data.failurePhase === "prepare" ? "prepare" : "operation",
@@ -163,7 +168,17 @@ export interface ExecutionGuardCall {
   readonly strategyChanged?: boolean;
 }
 
+function producerError(input: { toolCallId: string; toolName: string; toolReceipt?: ToolReceipt }) {
+  const receipt = input.toolReceipt;
+  return receipt?.protocolStatus === "valid" && receipt.invocation?.toolCallId === input.toolCallId
+    && receipt.invocation.toolName === input.toolName
+    && receipt.invocation.status === "completed" && receipt.operation?.status === "failed"
+    && receipt.output?.operation?.status === "failed" && !receipt.statusConflicts?.length
+    ? receipt.output.error : undefined;
+}
+
 export interface ExecutionGuardObservation extends ExecutionGuardCall {
+  readonly toolReceipt?: ToolReceipt;
   readonly invocationStatus?: "completed" | "failed" | "rejected";
   readonly failurePhase?: "prepare" | "execute" | "operation" | "runtime";
   readonly operationStatus?: "succeeded" | "failed" | "unknown";
@@ -258,6 +273,7 @@ export class ExecutionFailureGuard {
     readonly toolCallId: string;
     readonly toolName: string;
     readonly isError: boolean;
+    readonly toolReceipt?: ToolReceipt;
     readonly failurePhase?: "prepare" | "execute" | "operation" | "runtime";
     readonly operationStatus?: "succeeded" | "failed" | "unknown";
     readonly exitCode?: number | null;
@@ -292,6 +308,7 @@ export class ExecutionFailureGuard {
       operationFingerprint: identity.operationFingerprint,
       failureFamilyFingerprint: identity.failureFamilyFingerprint,
       failureClass: identity.failureClass,
+      retry: producerError(evidence)?.retry,
       ...(evidence.exitCode === undefined ? {} : { exitCode: evidence.exitCode }),
       ...(evidence.resultRef === undefined ? {} : { resultRef: evidence.resultRef.resultId }),
     }));
@@ -306,8 +323,8 @@ export class ExecutionFailureGuard {
     // operation that already failed repeatedly may not repeat a side effect.
     // Whether the model "changed strategy" is not assessed here, because a
     // fingerprint diff cannot tell a real repair from a rename.
-    if (scope.state !== "closed" && scope.quarantinedOperationFingerprints.includes(fingerprint) && call.toolName !== "read_result") {
-      return this.result(scope, call, "block_repeated_operation", "The operation fingerprint was quarantined after repeated execution failure.", fingerprint, family, "unknown", false);
+    if (scope.quarantinedOperationFingerprints.includes(fingerprint) && call.toolName !== "read_result") {
+      return this.result(scope, call, "block_repeated_operation", "This operation is quarantined by its failure receipt or repeated failures. Change the operation before retrying.", fingerprint, family, "unknown", false);
     }
     if (scope.state === "open") {
       // Any non-quarantined operation may probe the open circuit once. A probe
@@ -350,9 +367,13 @@ export class ExecutionFailureGuard {
             : "The operation did not add material progress; failure budget remains intact.",
         fingerprint, prior.lastFailureFamilyFingerprint ?? failureFamilyFingerprint("unknown", {}), "unknown", materialProgress);
     }
-    const family = observation.toolName === "read_result" ? fingerprint : failureFamilyFingerprint(failureClass, observation);
+    const error = producerError(observation);
+    const family = observation.toolName === "read_result" ? fingerprint
+      : error ? digest({ toolName: observation.toolName, failureClass, code: error.code, retry: error.retry })
+      : failureFamilyFingerprint(failureClass, observation);
     const next = this.advanceFailure(prior, {
       toolCallId: observation.toolCallId,
+      retry: error?.retry,
       operationFingerprint: fingerprint,
       failureFamilyFingerprint: family,
       failureClass,
@@ -365,12 +386,14 @@ export class ExecutionFailureGuard {
         : next.sameFailureFamilyCount >= this.policy.sameFailureFamilyStrategyChangeAfter ? "require_strategy_change" : "continue";
     return this.result(next, observation, decision,
       next.state === "open" ? "The Gap reached the execution failure limit; stop the failed path and enter review or Recovery."
+        : error?.retry === "after_correction" || error?.retry === "never" ? "The producer rejected a direct retry. Use the committed diagnostic to correct the input or choose another operation."
         : next.quarantinedOperationFingerprints.includes(fingerprint) ? "The same operation failed repeatedly and is quarantined before another side effect."
           : next.sameFailureFamilyCount >= this.policy.sameFailureFamilyStrategyChangeAfter ? "The failure family repeated; change the execution approach or submit an honest incomplete candidate." : "The failure is retained for bounded repair.",
       fingerprint, family, failureClass, false);
   }
 
   private advanceFailure(prior: ExecutionFailureScopeState, failure: {
+    readonly retry?: string;
     readonly toolCallId: string;
     readonly operationFingerprint: string;
     readonly failureFamilyFingerprint: string;
@@ -381,12 +404,13 @@ export class ExecutionFailureGuard {
     const sameOperationFailures = prior.lastOperationFingerprint === failure.operationFingerprint ? prior.sameOperationFailures + 1 : 1;
     const sameFailureFamilyCount = prior.lastFailureFamilyFingerprint === failure.failureFamilyFingerprint ? prior.sameFailureFamilyCount + 1 : 1;
     const totalFailures = prior.totalFailures + 1;
+    const quarantine = failure.retry === "after_correction" || failure.retry === "never"
+      || sameOperationFailures >= this.policy.sameOperationQuarantineAfter;
     const state: ExecutionCircuitState = totalFailures >= this.policy.gapOpenAfter
       ? "open"
-      : sameOperationFailures >= this.policy.sameOperationQuarantineAfter || sameFailureFamilyCount >= this.policy.sameFailureFamilyStrategyChangeAfter
+      : quarantine || sameFailureFamilyCount >= this.policy.sameFailureFamilyStrategyChangeAfter
         ? "suspect" : "closed";
-    const quarantined = state === "closed" ? prior.quarantinedOperationFingerprints
-      : sameOperationFailures >= this.policy.sameOperationQuarantineAfter
+    const quarantined = quarantine
         ? [...new Set([...prior.quarantinedOperationFingerprints, failure.operationFingerprint])]
         : prior.quarantinedOperationFingerprints;
     return {

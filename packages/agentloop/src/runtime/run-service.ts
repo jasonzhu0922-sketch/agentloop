@@ -174,7 +174,7 @@ import {
   type RunRecoveryState,
 } from "./recovery-repository.ts";
 import { committedToolHandoffs } from './tool-result-handoff.ts';
-import { rejectedNoProgressBases, reconstructRecoveryTranscript, selectRecoveryExchanges } from "./recovery-transcript.ts";
+import { failureReportEvidence, rejectedNoProgressBases, reconstructRecoveryTranscript, selectRecoveryExchanges } from "./recovery-transcript.ts";
 import { reconstructExecutionFailureGuardState } from "./execution-failure-guard.ts";
 import { inlineChartPresentationWarning, validateInlineCharts } from "./inline-chart-contract.ts";
 import { parseOutputBudgetState } from "./tool-content-budget.ts";
@@ -4949,14 +4949,21 @@ export class RunService {
           ? this.modelToolFilter(input.runId, stepGrant.actorUserId) : this.modelToolFilter } : {}),
         ...(canonicalState.executionProtocol?.domainContext?.mode === "focused-v1" && this.domainContextProvider !== undefined
           ? { domainContextProvider: this.domainContextProvider,
-            verifyDomainResultRead: async ({ resultId, version, toolCallId, selections }) => {
+            verifyDomainResultRead: async ({ resultId, version, toolCallId, actionId, selections }) => {
               const record = await this.results.readAuthorized({ resultId, runId: input.runId, planId: plan.id,
-                stepId: activeStep.id, actorUserId: stepGrant.actorUserId, conversationId: stepGrant.conversationId });
+                stepId: activeStep.id, actorUserId: stepGrant.actorUserId, conversationId: stepGrant.conversationId,
+                successfulProducer: { intentId: canonicalState.intent.id, intentRevision: canonicalState.intent.revision } });
               if (record?.kind !== "tool" || record.producer.toolCallId !== toolCallId
+                || (actionId !== undefined && record.producer.actionId !== actionId)
                 || record.producer.planId !== plan.id || record.producer.stepId !== activeStep.id
-                || record.payload.sha256 !== version || record.payload.contentFormat !== "json") return false;
+                || record.payload.sha256 !== version || createHash("sha256").update(record.payload.content).digest("hex") !== version) return false;
+              if (record.assessment?.kind === "context" && record.assessment.decisionUses?.some(use =>
+                !canonicalState.steps[activeStep.id]?.targetIds.includes(use.targetId))) return false;
+              if (!selections.length) return record.assessment ?? false;
+              if (record.payload.contentFormat !== "json") return false;
               const document: unknown = JSON.parse(record.payload.content);
-              return selections.every(selection => resolveJsonPointer(document, selection) !== undefined);
+              return selections.every(selection => resolveJsonPointer(document, selection) !== undefined)
+                ? record.assessment ?? false : false;
             } } : {}),
         ...(initialDomainContextUpdates.length === 0 ? {} : { initialDomainContextUpdates }),
         stepCandidateControl: canonicalState.executionProtocol?.stepCandidateControl === true && canonicalState.intent.turnResolution?.mode !== "clarify",
@@ -5309,7 +5316,7 @@ export class RunService {
           },
         },
         deferFailureReport: true,
-        failureReportContext: () => this.latestFailureReportContext(input.runId),
+        failureReportContext: allowTransfer => this.latestFailureReportContext(input.runId, stepGrant.actorUserId, allowTransfer),
         evaluateCandidate: async (candidate) => {
           for (const id of activeStep.executionBinding.targetIds) {
             const target = canonicalState.targets[id]!;
@@ -6874,7 +6881,7 @@ export class RunService {
     return true;
   }
 
-  private async latestFailureReportContext(runId: string) {
+  private async latestFailureReportContext(runId: string, actorUserId: string, allowTransfer: boolean) {
     const state = await this.canonicalStates.get(runId);
     const plan = await this.plans.getByRun(runId);
     const events = await this.runtimeEvents(runId);
@@ -6887,9 +6894,14 @@ export class RunService {
     const lastRejection = events.findLast(event => failureTypes.has(event.type));
     const gaps = state.gaps.filter((gap) => gap.status === "open");
     const currentUserMessage: ModelMessage = { role: "user", content: state.intent.userInput };
+    const history = transcripts.flatMap(transcript => transcript.messages.slice(1));
+    const report = allowTransfer
+      ? failureReportEvidence(history, await this.results.listPlanResults({ runId, planId: plan.id, actorUserId }))
+      : { messages: history, observations: [] };
     const stage = assembleStageContext({ scope: { runId, phase: "failure_report", canonicalRevision: state.revision,
       planId: plan.id, planVersion: plan.version, throughSeq: events.at(-1)?.seq ?? 0 }, required: [
       { key: "userText", sourceId: "failure-report:user-input", role: "goal", carrier: "native", value: state.intent.userInput },
+      { key: "observedContext", sourceId: "failure-report:observations", role: "evidence", value: report.observations },
       { key: "canonicalState", sourceId: "failure-report:formal-state", role: "facts", value: state },
       { key: "plan", sourceId: "failure-report:accepted-step-outcomes", role: "evidence", value: { id: plan.id, version: plan.version, steps: plan.steps.map((step) => ({
             id: step.id, objective: step.objective, status: step.status,
@@ -6913,7 +6925,7 @@ export class RunService {
         ...renderPromptBlocks([{ key: "runtime.base", content: JSON.stringify(encodeSelectedContext(stage.view, stage.primaryKeys).view),
           contextNeeds: stage.needs, contextSources: stage.sources }]),
       },
-      messages: [currentUserMessage, ...transcripts.flatMap((transcript) => transcript.messages.slice(1))],
+      messages: [currentUserMessage, ...report.messages],
       feedback: typeof lastRejection?.data.feedback === "string" ? lastRejection.data.feedback : typeof lastRejection?.data.message === "string" ? lastRejection.data.message : "Execution stopped before final delivery.",
       missingEvidenceKinds: [...new Set(gaps.flatMap((gap) => gap.missingEvidenceKinds))],
     };

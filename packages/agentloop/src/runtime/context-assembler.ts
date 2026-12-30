@@ -7,12 +7,14 @@ import { projectDecisionEvidence } from "./decision-evidence-projection.ts";
 import type { ActiveSkillInstructions, SkillReloadRequirement } from "./skill-activation.ts";
 import { projectEvidenceContext, EVIDENCE_CONTEXT_ENCODING_INSTRUCTION } from "./evidence-context-projection.ts";
 import { committedDecisionRecords } from "./committed-decision-records.ts";
-import { deriveDecisionWorkingSet, projectDecisionWorkingSetForPrompt, DECISION_WORKING_SET_INSTRUCTION, ACTION_DECISION_INSTRUCTION, type DecisionWorkingSet } from "./decision-working-set.ts";
+import { deriveDecisionWorkingSet, omitTransferredCalls, projectDecisionWorkingSetForPrompt, DECISION_WORKING_SET_INSTRUCTION, ACTION_DECISION_INSTRUCTION, type DecisionWorkingSet } from "./decision-working-set.ts";
 import { CURRENT_DECISION_VIEW_INSTRUCTION, type CurrentDecisionView } from "./current-decision-view.ts";
 import { createHash } from "node:crypto";
 import { EXECUTION_HISTORY_POLICY, executionHistoryContext, projectExecutionHistory } from "./execution-history-projection.ts";
 import { AppError } from "../shared/errors.ts";
-import { unknownObservation, type RuntimeObservation } from "./observation-identity.ts";
+import { validResultAssessment, type ResultAssessmentDefinition } from "./result-assessment.ts";
+import { inspectToolOutput, type ToolReceipt } from "./tool-output-protocol.ts";
+import { selectObservationText, unknownObservation, type RuntimeObservation } from "./observation-identity.ts";
 import { projectCommandResult } from "./command-result-projection.ts";
 import { ARTIFACT_RECEIPT_SCHEMA, CONTEXT_ARTIFACT_PROJECTION_SCHEMA } from "./artifact-receipt.ts";
 import { CONTENT_REFERENCE_READ_INSTRUCTION, CONTENT_REFERENCE_WINDOW_CHARACTERS } from "./content-reference.ts";
@@ -216,10 +218,23 @@ export class ContextAssembler {
   private workingSet?: DecisionWorkingSet;
   private actionDecisionOffered = false;
   private absorbedToolCallIds = new Set<string>();
+  private protectedNativeReads: ReadonlySet<string> = new Set();
+  // Retained domain selections may exist only in the original structured
+  // payload. A text alias or a generic observation projection cannot prove them.
+  private retainedDomainClaims: ReadonlySet<string> = new Set();
   private reconciledToolCallIds = new Set<string>();
   private unsafeEffectToolCallIds = new Set<string>();
   private historicalToolCallIds = new Set<string>();
   private decisionProjectionMs = 0;
+  private candidateTargets = new Set<string>();
+  private inputScale = 1;
+
+  /** One execution instance and adapter only. Total usage includes cache hits.
+   * Never reduce the adapter estimate or compound a previous correction. */
+  observeInputUsage(estimate: number, actual?: number): void {
+    if (!Number.isSafeInteger(actual) || !actual || actual <= 0 || !Number.isFinite(estimate) || estimate <= 0) return;
+    this.inputScale = Math.max(1, actual * this.inputScale / estimate);
+  }
   private decisionTransportDiagnostics?: ReturnType<typeof deriveDecisionWorkingSet>["transportDiagnostics"];
   private semanticObservationCount = 0;
   private readonly prunedToolResults = new Map<string, PrunedToolResult>();
@@ -299,37 +314,158 @@ export class ContextAssembler {
     return semantic === undefined ? baseDigest : createHash("sha256").update(JSON.stringify({ baseDigest, semantic })).digest("hex");
   }
 
-  private async verifiedDomainResults(events: readonly RuntimeEvent[] | undefined): Promise<ReadonlySet<string>> {
+  private async verifiedDomainResults(events: readonly RuntimeEvent[] | undefined) {
     const projection = this.domainContextProjection;
     const verify = this.verifyDomainResultRead;
     const identity = this.decisionView?.identity;
     const covered = new Set<string>();
-    if (!events || !verify || !projection?.coveredResultSourceIds?.length || this.domainContextStatus !== "current"
-      || identity?.canonicalState === undefined || projection.scope.runId !== this.runId
-      || projection.scope.intentId !== identity.canonicalState.intentId
-      || projection.scope.canonicalRevision !== identity.canonicalState.revision
-      || projection.scope.planId !== identity.planId || projection.scope.planVersion !== identity.planVersion
-      || projection.scope.stepId !== identity.stepId) return covered;
+    const replacements = new Map<string, { calls: string[]; targets: string[] }>();
+    const reasons = new Map<string,string>();
+    const declared = new Set<string>();
+    const result = { covered, replacements, reasons, declared };
+    if (!events || !projection || (!projection.coveredResultSourceIds?.length && !projection.replacedContextSourceIds?.length
+      && !projection.needs.length)) return result;
+    const current = this.domainContextStatus === "current" && identity?.canonicalState !== undefined
+      && projection.scope.runId === this.runId && projection.scope.intentId === identity.canonicalState.intentId
+      && projection.scope.canonicalRevision === identity.canonicalState.revision
+      && projection.scope.planId === identity.planId && projection.scope.planVersion === identity.planVersion
+      && projection.scope.stepId === identity.stepId;
     const { runId, intentId } = projection.scope;
     const selected = new Set(projection.coveredResultSourceIds);
-    const sources = projection.sources.filter(source => selected.has(source.id));
+    const replaced = new Set(projection.replacedContextSourceIds);
     const commits = events.filter(event => event.type === "tool.result_committed");
-    await Promise.all([...new Set(sources.map(source => source.sourceId))].map(async resultId => {
-      const entries = sources.filter(source => source.sourceId === resultId);
-      const version = entries[0]!.version;
-      if (entries.some(source => source.version !== version || source.scope !== JSON.stringify({ runId, intentId }))
-        || projection.needs.some(need => need.sourceId === resultId)) return;
-      const matches = commits.filter(({ data }) => parseRuntimeResultRef(data.resultRef)?.resultId === resultId);
-      const commit = matches.length === 1 ? matches[0]!.data : undefined;
-      if (!commit || commit.operationStatus !== "succeeded" || commit.invocationStatus !== "completed"
-        || commit.resultSha256 !== version || typeof commit.toolCallId !== "string") return;
+    const completed = new Map(events.filter(event => event.type === "tool.completed")
+      .map(event => [event.data.toolCallId, event.data.result]));
+    const counts = new Map<string, number>();
+    const callCounts = new Map<unknown, number>();
+    for (const {data} of commits) {
+      callCounts.set(data.toolCallId, (callCounts.get(data.toolCallId) ?? 0) + 1);
+      const ref = parseRuntimeResultRef(data.resultRef);
+      if (ref) counts.set(ref.resultId, (counts.get(ref.resultId) ?? 0) + 1);
+    }
+    const proofs = new Map<string, ResultAssessmentDefinition>();
+    // A later conflicting binding cannot be hidden by omitting it from a projection.
+    // Inspect other producer declarations only when a context replacement is requested.
+    const records = commits.flatMap(({data}) => {
+      const ref = parseRuntimeResultRef(data.resultRef);
+      return ref && typeof data.toolCallId === "string" && typeof data.resultSha256 === "string"
+        && data.operationStatus === "succeeded" && data.invocationStatus === "completed"
+        ? [{id:data.toolCallId, resultId:ref.resultId, version:data.resultSha256, receipt:data.toolReceipt as ToolReceipt | undefined}] : [];
+    });
+    let incomplete = false;
+    for (const { id, resultId, version, receipt } of records) {
+      const all = projection.sources.filter(source => source.sourceId === resultId);
+      const entries = all.filter(source => selected.has(source.id) || replaced.has(source.id));
+      if (projection.needs.some(need => need.sourceId === resultId)) reasons.set(id,"uncovered_selection");
+      if (!entries.length && !replaced.size) continue;
+      if (!selected.size) {
+        if (entries.length) reasons.set(id, "unbound_use");
+        continue;
+      }
+      if (!current || !verify) {
+        if (entries.length) reasons.set(id, "stale_or_unverifiable");
+        continue;
+      }
+      const process = entries.some(source => replaced.has(source.id));
+      const body = completed.get(id);
+      if (counts.get(resultId) !== 1 || callCounts.get(id) !== 1
+        || typeof body !== "string" || digest(body) !== version) { incomplete = true; reasons.set(id,"ambiguous_commit"); continue; }
       try {
-        if (await verify({ resultId, version, toolCallId: commit.toolCallId, selections: entries.map(source => source.selection!) })) {
-          covered.add(commit.toolCallId);
+        const inspected = inspectToolOutput(body);
+        if (inspected.kind === "invalid" || (inspected.kind === "valid" && (receipt?.protocolStatus !== "valid"
+          || receipt.invocation.toolCallId !== id || receipt.invocation.status !== "completed"
+          || receipt.operation.status !== "succeeded" || receipt.result?.ref.resultId !== resultId
+          || receipt.result.sha256 !== version || JSON.stringify(receipt.output) !== JSON.stringify(inspected.output)))) {
+          incomplete = true; reasons.set(id,"invalid_receipt"); continue;
         }
-      } catch { /* The ordinary transport remains available if readback fails. */ }
-    }));
-    return covered;
+        const selections = entries.map(source => source.selection!);
+        const proof = await verify({ resultId, version, toolCallId: id, selections,
+          ...(receipt?.execution ? { actionId: receipt.execution.actionId } : {}) });
+        if (!proof) { incomplete = true; reasons.set(id,"unreadable_result"); continue; }
+        if (typeof proof === "object" && validResultAssessment(proof)) {
+          proofs.set(id, proof);
+          if (proof.kind === "unavailable") incomplete = true;
+        } else if (proof !== true || replaced.size) incomplete = true;
+        if (typeof proof === "object" && proof.kind === "context" && proof.decisionUses) declared.add(id);
+        if (!entries.length) {
+          if (declared.has(id) || typeof proof === "object" && proof.kind === "result" && proof.replaces) reasons.set(id,"not_projected");
+          continue;
+        }
+        // Check the WHOLE declared need before collapsing selection IDs to a call.
+        if (all.some(source => source.kind !== "result_body" || source.unresolved || source.version !== version
+          || source.scope !== JSON.stringify({runId,intentId}) || source.precision !== "provenance" && !selected.has(source.id))
+          || entries.some(source => !source.selection?.startsWith("/") || source.precision !== (process ? "provenance" : "exact"))
+          || projection.needs.some(need => need.sourceId === resultId)) { reasons.set(id,"uncovered_selection"); continue; }
+        if (process) {
+          reasons.set(id,"unproven_replacement");
+          if (receipt?.protocolStatus === "valid" && receipt.execution && typeof proof === "object"
+            && proof.kind === "context" && proof.decisionUses
+            && selections.every(pointer => selectObservationText(body,{pointer}) !== undefined)) {
+            replacements.set(id,{calls:[],targets:[]});
+          }
+          continue;
+        }
+        if (typeof proof === "object" && (!proofs.has(id) || proof.kind === "unavailable"
+          || proof.kind === "context" && proof.decisionUses
+          || proof.kind === "result" && proof.selections.some(s => s.encoding || !selections.includes(s.pointer)))) {
+          reasons.set(id,"producer_selection_missing"); continue;
+        }
+        const partial = receipt?.output?.content?.completeness === "partial";
+        const exact = entries.every(source => {
+          const mapped = projection.coveredResultPointers?.[source.id];
+          const value = selectObservationText(body,{pointer:source.selection!});
+          return (!partial || !!mapped) && value !== undefined
+            && value === selectObservationText(projection.content,{pointer:mapped ?? source.selection!});
+        });
+        if (exact) covered.add(id);
+        else reasons.set(id,"selection_mismatch");
+      } catch { incomplete = true; reasons.set(id,"unreadable_result"); }
+    }
+    // Index the producer's immutable references independently of the host
+    // projection. A contradiction cannot disappear by hiding a successor.
+    const origins = new Map(records.map(record => [record.resultId, record]));
+    const byCall = new Map(records.map(record => [record.id, record]));
+    const bindings = new Map<string, typeof records>();
+    for (const [id, proof] of proofs) {
+      if (proof.kind !== "result" || !proof.replaces) continue;
+      for (const link of proof.replaces) {
+        const origin = origins.get(link.resultId);
+        const declaration = origin && proofs.get(origin.id);
+        if (!origin || origin.version !== link.version || declaration?.kind !== "context"
+          || !declaration.decisionUses?.some(use => use.id === link.useId)) {
+          incomplete = true;
+          continue;
+        }
+        const key = JSON.stringify([link.resultId, link.useId]);
+        const matches = bindings.get(key) ?? [];
+        matches.push(byCall.get(id)!);
+        bindings.set(key, matches);
+      }
+    }
+    for (const [id, binding] of replacements) {
+      const original = byCall.get(id)!;
+      const declaration = proofs.get(id);
+      if (incomplete || declaration?.kind !== "context" || !declaration.decisionUses) {
+        replacements.delete(id);
+        continue;
+      }
+      for (const use of declaration.decisionUses) {
+        const matches = bindings.get(JSON.stringify([original.resultId, use.id])) ?? [];
+        const successor = matches[0];
+        if (matches.length !== 1 || !covered.has(successor.id)
+          || successor.receipt?.protocolStatus !== "valid" || !successor.receipt.execution
+          || successor.receipt.output?.content?.completeness !== "complete") {
+          reasons.set(id, matches.length > 1 ? "conflicting_replacements"
+            : !matches.length ? "unbound_use" : "successor_not_covered");
+          break;
+        }
+        binding.calls.push(successor.id);
+        binding.targets.push(use.targetId);
+      }
+      if (binding.calls.length !== declaration.decisionUses.length) replacements.delete(id);
+      else reasons.delete(id);
+    }
+    return result;
   }
 
   async refreshDecisionWorkingSet(messages: readonly ModelMessage[], tools: readonly ModelToolDefinition[]): Promise<void> {
@@ -349,8 +485,8 @@ export class ContextAssembler {
     const readable = tools.some(tool => tool.name === "read_result"
       && JSON.stringify(tool.inputSchema).includes("producer_exchange") && JSON.stringify(tool.inputSchema).includes("step_history"));
     const releaseNativeExchanges = records !== undefined && this.model.completedExchangePolicy === "releasable" && readable;
-    const domainCovered = await this.verifiedDomainResults(releaseNativeExchanges ? events : undefined);
-    const derived = deriveDecisionWorkingSet({ runId: this.runId, messages, currentView: this.decisionView, domainCovered,
+    const {covered:domainCovered, replacements, reasons, declared} = await this.verifiedDomainResults(releaseNativeExchanges ? events : undefined);
+    const derived = deriveDecisionWorkingSet({ runId: this.runId, messages, currentView: this.decisionView, domainCovered, domainReplacements:replacements, domainReasons:reasons,
       releaseConsumedReads: this.releaseConsumedEvidence,
       releaseNativeExchanges,
       reasoningHistoryPolicy: this.model.reasoningHistoryPolicy,
@@ -380,6 +516,12 @@ export class ContextAssembler {
       && this.model.completedExchangePolicy === "releasable" && readable && derived.history !== undefined;
     const gaps = [...derived.view.gaps];
     this.absorbedToolCallIds = released ? new Set(derived.archived) : new Set();
+    this.protectedNativeReads = derived.protectedNativeReads;
+    this.retainedDomainClaims = new Set([...derived.domainClaims].filter(id => !this.absorbedToolCallIds.has(id)));
+    for (const id of this.protectedNativeReads) {
+      const reason = this.prunedToolResults.get(id)?.reason;
+      if (this.retainedDomainClaims.has(id) || reason === "budget" || reason === "large_tool_result") this.prunedToolResults.delete(id);
+    }
     if (released && this.currentSkillInstructions !== undefined) {
       const instructions = this.currentSkillInstructions();
       const superseded = new Set((this.decisionEvents?.() ?? []).filter(event => {
@@ -406,7 +548,38 @@ export class ContextAssembler {
       }
     }
     if (derived.archived.size && !released) gaps.push("History remains native: an authorized Result history reader and explicit provider release support are required.");
-    const next: DecisionWorkingSet = { ...derived.view, gaps,
+    const projection = this.domainContextProjection;
+    const selected = new Set(projection?.coveredResultSourceIds);
+    const evidenceInventory = derived.view.evidenceInventory.map(entry => {
+      const replacement = derived.replaced.get(entry.toolCallId);
+      if (replacement && this.absorbedToolCallIds.has(entry.toolCallId)) return { ...entry,
+        replacedBy: [...new Set(replacement.calls)] };
+      if (!projection || !domainCovered.has(entry.toolCallId) || !this.absorbedToolCallIds.has(entry.toolCallId)) return entry;
+      return { ...entry, domainSelections: projection.sources.filter(source => selected.has(source.id)
+        && source.sourceId === entry.resultRef.resultId).map(source => ({
+        version: source.version, selection: source.selection!, contentPointer: projection.coveredResultPointers?.[source.id] ?? source.selection!,
+      })) };
+    });
+    // Positive, per-target evidence for a narrower tool surface only. A missing
+    // use, conflicting replacement, retained dependency or inaccessible result
+    // leaves normal acquisition and repair available.
+    const witnesses = [...derived.replaced.values()];
+    const requested = new Set([...selected, ...(projection?.replacedContextSourceIds ?? [])]);
+    const ready = !reasons.size && declared.size > 0 && declared.size === derived.replaced.size && !projection?.needs.length
+      && projection?.sources.every(source => !source.unresolved && (!requested.has(source.id)
+        || evidenceInventory.some(entry => entry.resultRef.resultId === source.sourceId
+          && (entry.replacedBy?.length || entry.domainSelections?.length))))
+      && [...declared].every(id => evidenceInventory.some(e => e.toolCallId === id && e.replacedBy?.length))
+      && witnesses.every(w => w.calls.every(id => evidenceInventory.some(e => e.toolCallId === id && e.domainSelections?.length)))
+      && !derived.view.items.some(item => item.category === "unknown" || item.category === "conflict")
+      && !derived.view.rejectedUpdates?.length;
+    this.candidateTargets = new Set(ready ? witnesses.flatMap(w => w.targets) : []);
+    const progress = derived.view.progress;
+    const domainRefs = evidenceInventory.filter(entry => entry.domainSelections?.length).map(entry => entry.resultRef.resultId);
+    const next: DecisionWorkingSet = { ...derived.view, gaps, evidenceInventory,
+      ...(progress && domainRefs.length ? { progress: { ...progress, evidence: { ...progress.evidence,
+        projectedResultRefs: [...new Set([...progress.evidence.projectedResultRefs, ...domainRefs])],
+      } } } : {}),
       absorbedExchangeCount: released ? derived.view.absorbedExchangeCount : 0,
       retainedExchangeCount: released ? derived.view.retainedExchangeCount : derived.view.retainedExchangeCount + derived.view.absorbedExchangeCount,
       ...(readable && derived.history ? { history: derived.history } : {}),
@@ -543,6 +716,10 @@ export class ContextAssembler {
     canonicalMessages: readonly ModelMessage[],
     tools: readonly ModelToolDefinition[],
     signal?: AbortSignal,
+    candidate?: {
+      readonly targetIds: readonly string[];
+      readonly narrow?: (estimated: number, usable: number) => Promise<readonly ModelToolDefinition[] | undefined>;
+    },
   ): Promise<ContextAssembly> {
     assertClosedToolProtocol(canonicalMessages);
     // Limits are allowed to change across a host-selected model/window update.
@@ -554,6 +731,17 @@ export class ContextAssembler {
       - this.policy.outputReserveTokens
       - this.policy.safetyMarginTokens;
     let runtimeContext = this.currentRuntimeContext();
+    const candidateSupported = () => candidate?.targetIds.length && candidate.targetIds.every(id => this.candidateTargets.has(id));
+    if (candidate && !candidate.narrow && !candidateSupported()) {
+      throw new AppError("TOOL_POLICY_DENIED", "Candidate evidence changed during assembly", 409);
+    }
+    // The callback rebuilds the ordinary execution catalog at most once. Check
+    // the resulting request from scratch, including authorization and headroom.
+    const reassemble = async (estimate: number) => {
+      if (!candidate?.narrow || !candidateSupported()) return;
+      const reduced = await candidate.narrow(estimate, usableInputTokens);
+      if (reduced) return this.assemble(canonicalMessages, reduced, signal, {targetIds: candidate.targetIds});
+    };
     let fixedTokens = this.estimateInvocationTokens(tools, runtimeContext, []);
     if (fixedTokens >= usableInputTokens && this.policy.budgetStrategy === "headroom-v1") {
       this.releaseConsumedEvidence = true;
@@ -563,6 +751,8 @@ export class ContextAssembler {
       fixedTokens = this.estimateInvocationTokens(tools, runtimeContext, []);
     }
     if (fixedTokens >= usableInputTokens) {
+      const reduced = await reassemble(fixedTokens);
+      if (reduced) return reduced;
       throw contextBudgetError("System prompt, protected Skill instructions and Tool schemas leave no message budget", {
         ...this.capacityDiagnostics(canonicalMessages, tools, runtimeContext),
         fixedTokens,
@@ -590,6 +780,10 @@ export class ContextAssembler {
       }
     }
 
+    if (estimatedInputTokens + (headroom ? this.growthTokens + this.summaryReserveTokens : 0) > usableInputTokens) {
+      const reduced = await reassemble(estimatedInputTokens);
+      if (reduced) return reduced;
+    }
     let compactions = 0;
     const targetInputTokens = Math.min(usableInputTokens - (headroom ? this.growthTokens + this.summaryReserveTokens : 0), this.policy.proactiveCompactionTokens);
     const artifactEvidenceWithinWindow = hasArtifactEvidenceBoundary(canonicalMessages, this.firstKeptMessageIndex);
@@ -650,7 +844,9 @@ export class ContextAssembler {
       // remain protected until their first consumption.
       for (let index = canonicalMessages.length - 1; index >= this.firstKeptMessageIndex; index--) {
         const message = canonicalMessages[index];
-        if (message.role !== "tool" || message.name === "load_skill" || this.isCurrentReferenceWindow(canonicalMessages, index)) continue;
+        if (message.role !== "tool" || message.name === "load_skill" || this.isCurrentReferenceWindow(canonicalMessages, index)
+          || this.protectedNativeReads.has(message.toolCallId) || message.isError
+          || message.executionOutcome?.operationStatus === "failed" || message.executionOutcome?.operationStatus === "unknown") continue;
         const ref = resultRefFromContent(message.content);
         if (!ref) continue;
         const record: PrunedToolResult = { toolCallId: message.toolCallId, toolName: message.name, originalCharacters: message.content.length,
@@ -684,6 +880,9 @@ export class ContextAssembler {
         reason: "no_feasible_retention_boundary", nextAction: "batch_required_input_or_increase_capacity",
       });
     }
+    if (candidate && !candidate.narrow && !candidateSupported()) {
+      throw new AppError("TOOL_POLICY_DENIED", "Candidate evidence changed during projection", 409);
+    }
     this.readCapacityTokens = headroom ? Math.max(0, usableInputTokens - estimatedInputTokens - this.summaryReserveTokens
       - Math.min(this.model.limits.maxOutputTokens, this.policy.outputReserveTokens)) : 0;
     this.readForecastTokens = Math.max(0, this.growthTokens - Math.min(this.model.limits.maxOutputTokens, this.policy.outputReserveTokens));
@@ -701,6 +900,10 @@ export class ContextAssembler {
         canonicalMessageCount: canonicalMessages.length,
         projectedMessageCount: projection.length,
         estimatedInputTokens,
+        uncalibratedInputTokens: Math.floor(estimatedInputTokens / this.inputScale),
+        inputUsageScale: this.inputScale,
+        remainingInputTokens: usableInputTokens - estimatedInputTokens,
+        recoveryHeadroomAtRisk: usableInputTokens - estimatedInputTokens < this.policy.outputReserveTokens,
         usableInputTokens,
         prunedToolResultCount: this.prunedToolResults.size,
         hasSummary: this.summary !== undefined,
@@ -980,7 +1183,7 @@ export class ContextAssembler {
       const message = canonicalMessages[index];
       if (message.role !== "tool" || exact.has(message.toolCallId) || this.absorbedToolCallIds.has(message.toolCallId)) continue;
       const receipt = message.toolReceipt;
-      const controlRequired = receipt?.output?.continuation !== undefined
+      const controlRequired = this.protectedNativeReads.has(message.toolCallId) || receipt?.output?.continuation !== undefined
         || ['partial', 'unknown'].includes(receipt?.output?.content?.completeness ?? '') || receipt?.protocolStatus === 'invalid';
       if (!message.isError && message.executionOutcome?.operationStatus !== "unknown"
         && message.executionOutcome?.operationStatus !== "failed" && !controlRequired
@@ -1018,16 +1221,15 @@ export class ContextAssembler {
         continue;
       }
       const pruned = this.prunedToolResults.get(message.toolCallId);
-      const content = projectMcpTransportAliases(projectToolReceipt(
-        pruned === undefined ? message.content : prunedToolMarker(pruned), message.toolReceipt));
+      const withReceipt = projectToolReceipt(pruned === undefined ? message.content : prunedToolMarker(pruned), message.toolReceipt);
+      const content = this.retainedDomainClaims.has(message.toolCallId) ? withReceipt : projectMcpTransportAliases(withReceipt);
       tail.push(content === message.content ? message : { ...message, content });
     }
     return tail;
   }
 
   private releaseAbsorbedExchanges(messages: readonly ModelMessage[]): ModelMessage[] {
-    return messages.filter(message => message.role === "tool" ? !this.absorbedToolCallIds.has(message.toolCallId)
-      : message.role !== "assistant" || !message.toolCalls?.length || !message.toolCalls.every(call => this.absorbedToolCallIds.has(call.id)));
+    return omitTransferredCalls(messages, this.absorbedToolCallIds);
   }
 
   private historyProjectionTelemetry(messages: readonly ModelMessage[]): Record<string, unknown> {
@@ -1077,7 +1279,7 @@ export class ContextAssembler {
       if (
         message.role !== "tool"
         || message.name === "load_skill"
-        || message.isError
+        || message.isError || this.protectedNativeReads.has(message.toolCallId)
         || this.prunedToolResults.has(message.toolCallId)
       ) continue;
       const record: PrunedToolResult = {
@@ -1120,7 +1322,7 @@ export class ContextAssembler {
         || message.name === "load_skill"
         || message.isError
         || this.isCurrentReferenceWindow(canonicalMessages, index)
-        || this.prunedToolResults.has(message.toolCallId)
+        || this.prunedToolResults.has(message.toolCallId) || this.retainedDomainClaims.has(message.toolCallId)
       ) continue;
       const structuredEvidence = preserveResultRef(
         structuredToolResultProjection(message.name, message.content, message.runtimeObservation ?? unknownObservation()),
@@ -1140,7 +1342,7 @@ export class ContextAssembler {
         newlyProjected.push(record);
         continue;
       }
-      if (message.content.length > baseThreshold) candidates.push(message);
+      if (message.content.length > baseThreshold && !this.protectedNativeReads.has(message.toolCallId)) candidates.push(message);
     }
     if (candidates.length === 0) return newlyProjected;
 
@@ -1211,7 +1413,7 @@ export class ContextAssembler {
         || message.name === "load_skill"
         || message.isError
         || this.isCurrentReferenceWindow(canonicalMessages, index)
-        || this.prunedToolResults.has(message.toolCallId)
+        || this.prunedToolResults.has(message.toolCallId) || this.retainedDomainClaims.has(message.toolCallId)
       ) continue;
       const structuredEvidence = preserveResultRef(
         structuredToolResultProjection(message.name, message.content, message.runtimeObservation ?? unknownObservation()),
@@ -1242,7 +1444,7 @@ export class ContextAssembler {
         || message.name === "load_skill"
         || message.isError
         || this.isCurrentReferenceWindow(canonicalMessages, index)
-        || this.prunedToolResults.has(message.toolCallId)
+        || this.prunedToolResults.has(message.toolCallId) || this.retainedDomainClaims.has(message.toolCallId)
       ) continue;
       const structuredEvidence = preserveResultRef(
         structuredToolEvidenceProjection(message.content, message.runtimeObservation ?? unknownObservation()),
@@ -1655,9 +1857,9 @@ export class ContextAssembler {
       if (!Number.isSafeInteger(providerEstimate) || providerEstimate < 1) {
         throw new TypeError("Model adapter returned an invalid input-token estimate");
       }
-      return providerEstimate;
+      return Math.ceil(providerEstimate * this.inputScale);
     }
-    return estimateModelInputTokens({}, invocation);
+    return Math.ceil(estimateModelInputTokens({}, invocation) * this.inputScale);
   }
 
   /** Worst observed exchange growth plus the next model's permitted output.
@@ -1723,7 +1925,7 @@ export class ContextAssembler {
     let start = first < 0 ? messages.length : first;
     while (start > 0 && messages[start]?.role === "tool") start--;
     const retainedTokens = this.estimateInvocationTokens(tools, this.currentRuntimeContext({ summary: "", epoch: this.contextEpoch + 1 }), this.buildProjectionFrom(messages, start));
-    return { strategy: this.policy.budgetStrategy, fixedTokens, necessaryEvidenceTokens: Math.max(0, retainedTokens - fixedTokens),
+    return { strategy: this.policy.budgetStrategy, inputUsageScale: this.inputScale, fixedTokens, necessaryEvidenceTokens: Math.max(0, retainedTokens - fixedTokens),
       fixedBreakdown: { authorityAndBaseRuntimeTokens: baseRuntimeTokens, toolSchemaTokens: fixedTokens - withoutTools,
         protectedSkillsAndDynamicRuntimeTokens: withoutTools - baseRuntimeTokens,
         protectedSkillCharacters: this.skillInstructions.reduce((sum, skill) => sum + skill.body.length, 0),

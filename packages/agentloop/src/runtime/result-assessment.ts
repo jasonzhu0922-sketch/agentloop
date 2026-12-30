@@ -1,3 +1,4 @@
+import { RUNTIME_RESULT_ID_PATTERN } from './result-id.ts';
 import { resultPrefix, resultWindowBudgets } from './result-window-budget.ts';
 import type { ObservationSelection } from './observation-identity.ts';
 import { assertSelections, selectObservationText } from './observation-identity.ts';
@@ -6,15 +7,36 @@ import type { RuntimeResultRepository } from './runtime-result-repository.ts';
 import type { ToolEvidence } from '../planning/contracts.ts';
 import type { ContextProjectionNeed } from './context-projection.ts';
 
+const resultIdPattern = new RegExp(RUNTIME_RESULT_ID_PATTERN, "u");
+
 /** Producer-owned presentation of an existing Result, never a new fact or grant. */
-export type ResultAssessmentDefinition = { readonly kind: 'context' } | { readonly kind: 'unavailable' }
-  | { readonly kind: 'result'; readonly selections: readonly ObservationSelection[] };
+export type ResultAssessmentDefinition =
+  | { readonly kind: 'context';
+      /** Exhaustive, producer-owned purposes of this process Result, fixed at commit. */
+      readonly decisionUses?: readonly { readonly id: string; readonly targetId: string }[] }
+  | { readonly kind: 'unavailable' }
+  | { readonly kind: 'result'; readonly selections: readonly ObservationSelection[];
+      /** Direct bindings only. Never inferred from time, same labels or successful execution. */
+      readonly replaces?: readonly { readonly resultId: string; readonly version: string; readonly useId: string }[] };
 export type ToolResultAssessment = ResultAssessmentDefinition | ((result: unknown) => ResultAssessmentDefinition | undefined);
 export function validResultAssessment(value: unknown): value is ResultAssessmentDefinition {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const v = value as Record<string, unknown>;
-  if (v.kind === 'context' || v.kind === 'unavailable') return Object.keys(v).length === 1;
-  if (v.kind !== 'result' || Object.keys(v).some(key => !['kind', 'selections'].includes(key))) return false;
+  const id = (s: unknown) => typeof s === 'string' && /^[\w.:@/-]{1,200}$/u.test(s);
+  if (v.kind === 'unavailable') return Object.keys(v).length === 1;
+  if (v.kind === 'context') {
+    const uses = v.decisionUses;
+    return Object.keys(v).every(k => ['kind','decisionUses'].includes(k)) && (uses === undefined ||
+      Array.isArray(uses) && uses.length > 0 && uses.length <= 128
+      && uses.every(item => item && Object.keys(item).length === 2 && id(item.id) && id(item.targetId))
+      && new Set(uses.map(item => item.id)).size === uses.length);
+  }
+  if (v.kind !== 'result' || Object.keys(v).some(key => !['kind', 'selections', 'replaces'].includes(key))) return false;
+  const links = v.replaces;
+  if (links !== undefined && (!Array.isArray(links) || !links.length || links.length > 128
+    || !links.every(link => link && Object.keys(link).length === 3 && id(link.resultId) && resultIdPattern.test(link.resultId) && id(link.useId)
+      && typeof link.version === 'string' && /^[a-f0-9]{64}$/u.test(link.version))
+    || new Set(links.map(link => JSON.stringify([link.resultId, link.useId]))).size !== links.length)) return false;
   try { assertSelections(v.selections as ObservationSelection[]); return true; } catch { return false; }
 }
 /** Never discard an observed return value because its view declaration is invalid. */

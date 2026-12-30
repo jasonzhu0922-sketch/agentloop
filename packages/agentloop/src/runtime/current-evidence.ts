@@ -33,6 +33,10 @@ export interface CurrentEvidenceInventoryEntry {
   readonly toolReceipt?: import('./tool-output-protocol.ts').ToolReceipt;
   /** Bodies retired from the input remain exact in the authorized Result. */
   readonly transportResidency?: "durable_history";
+  /** Transport explanation only. Never promotes process records to current output evidence. */
+  readonly replacedBy?: readonly string[];
+  /** Exact mappings within the current request, not persistent reader aliases. */
+  readonly domainSelections?: readonly { version: string; selection: string; contentPointer: string }[];
   readonly identityIntegrity?: "verified" | "unknown";
   readonly runtimeObservation?: RuntimeObservation;
   readonly toolCallId: string;
@@ -67,6 +71,9 @@ export function deriveCurrentEvidence(input: {
   /** Capacity projection only, with an authorized durable history reader. */
   readonly releaseConsumedReads?: boolean;
   readonly domainCovered?: ReadonlySet<string>;
+  /** Preserve each claimed lineage even when observation signatures coincide. */
+  readonly domainClaims?: ReadonlySet<string>;
+  readonly independentReads?: ReadonlySet<string>;
 }) {
   const entries = new Map<string, CurrentEvidence>();
   const owners = new Map<string, CommittedDecisionRecords["checkpoints"][number]>();
@@ -75,6 +82,7 @@ export function deriveCurrentEvidence(input: {
   const historical = new Set<string>();
   const nativeFallback = new Set<string>();
   const retired = new Set<string>();
+  const incompleteView = new Set<string>();
   const observations = new Map(input.records.observations.map(observation => [observation.toolCallId, observation]));
   const lastCheckpointPosition = Math.max(-1, ...input.records.checkpoints.map(checkpoint => checkpoint.position));
   for (const checkpoint of input.records.checkpoints) for (const call of checkpoint.toolCalls) owners.set(call.id, checkpoint);
@@ -91,7 +99,7 @@ export function deriveCurrentEvidence(input: {
       && !observation.toolReceipt?.output?.continuation
       && !['partial', 'unknown'].includes(observation.toolReceipt?.output?.content?.completeness ?? '')) continue;
     const checkpoint = owners.get(observation.toolCallId)!;
-    if (!checkpoint.toolCalls.every(call => {
+    if (!input.independentReads?.has(observation.toolCallId) && !checkpoint.toolCalls.every(call => {
       const result = observations.get(call.id);
       const ref = result?.resultRef ?? (result ? parseRuntimeResultRef(parse(result.content)?.resultRef) : undefined);
       return input.candidates.has(call.id) && ref && identities.get(ref.resultId) === 1;
@@ -116,7 +124,9 @@ export function deriveCurrentEvidence(input: {
     // Retire transport residency, never the source Result, semantic identity,
     // current dependencies or an unconsumed observation. The inventory below
     // still describes the observation; history is the exact reread route.
-    const retireBody = input.releaseConsumedReads && consumed && !input.required.has(observation.toolCallId)
+    const retireBody = input.releaseConsumedReads && consumed
+      && !observation.toolReceipt?.output?.continuation && !input.required.has(observation.toolCallId)
+      && !["partial", "unknown"].includes(observation.toolReceipt?.output?.content?.completeness ?? "")
       && checkpoint.basis?.toolEffects[observation.name] === "read" && observationIdentity !== undefined;
     if (consumed && !input.required.has(observation.toolCallId) && !checkpoint.content
       && source && current?.presence === "present" && current.sha256 && source.selection === undefined && current.sha256 !== source.sha256) {
@@ -127,12 +137,25 @@ export function deriveCurrentEvidence(input: {
     // Only a verified observation identity coalesces. Two successful writes are two
     // effects even when they returned identical text. Every changed selector,
     // scope, error, caveat or version produces a distinct entry.
-    const key = observationIdentity ? `observation:${observationIdentity.signature}` : observation.toolCallId;
+    const scoped = ["partial", "unknown"].includes(observation.toolReceipt?.output?.content?.completeness ?? "");
+    const key = observationIdentity && !scoped && !input.domainClaims?.has(observation.toolCallId) ? `observation:${observationIdentity.signature}` : observation.toolCallId;
     const previous = entries.get(key);
     if (previous) historical.add(previous.toolCallId);
     const lineage: ObservationLineage = { toolCallId: observation.toolCallId, resultRef: ref,
       acquisition: observationIdentity?.acquisition, publication: observationIdentity?.publication };
-    const projected = observationIdentity ? projectObservationResult({ ...value, resultRef: ref }, input.maxEntryCharacters) : undefined;
+    // Selecting every returned field can preserve a partial page exactly
+    // (including zero/null/false). Selecting only a checksum cannot. The
+    // producer control envelope is independently retained in the receipt.
+    const pointers = new Set(observationIdentity?.selections?.filter(s => !s.encoding).map(s => s.pointer));
+    if (scoped && (!value || !observationIdentity || !Object.keys(value).every(field =>
+      field === "runtimeObservation" && JSON.stringify(value.runtimeObservation) === JSON.stringify(observationIdentity)
+      || field === "resultRef" && parseRuntimeResultRef(value.resultRef)?.resultId === ref.resultId
+      || field === "toolOutput" && JSON.stringify(value.toolOutput) === JSON.stringify(observation.toolReceipt?.output)
+      || pointers.has("") || pointers.has("/" + field.replaceAll("~", "~0").replaceAll("/", "~1"))))) {
+      incompleteView.add(observation.toolCallId);
+    }
+    const projected = observationIdentity && !incompleteView.has(observation.toolCallId)
+      ? projectObservationResult({ ...value, resultRef: ref }, input.maxEntryCharacters) : undefined;
     entries.set(key, {
       ...(observation.toolReceipt ? { toolReceipt: observation.toolReceipt } : {}),
       identityIntegrity: observationIdentity ? "verified" : "unknown",
@@ -166,32 +189,46 @@ export function deriveCurrentEvidence(input: {
   }));
   const current = new Set(inventory.filter(entry => entry.disposition === "current").map(entry => entry.toolCallId));
   let remaining = input.materialize === false ? 0 : input.maxCharacters ?? Number.POSITIVE_INFINITY;
-  const selected = [...entries.values()].filter(entry => {
-    if (retired.has(entry.toolCallId)) return false;
-    if (input.nativeToolCallIds?.has(entry.toolCallId)) {
+  // Allocate whole transfer units. A failed atomic batch cannot consume any
+  // allowance, including when one sibling lacks a durable identity.
+  const reasons = new Map<string, string>();
+  const groups = new Map<string | number, CurrentEvidence[]>();
+  for (const entry of entries.values()) {
+    const id = entry.toolCallId;
+    if (retired.has(id)) continue;
+    const key = input.independentReads?.has(id) ? id : owners.get(id)!.position;
+    const group = groups.get(key) ?? [];
+    group.push(entry);
+    groups.set(key, group);
+  }
+  for (const [key, group] of groups) {
+    const size = group.reduce((total, entry) => total + JSON.stringify(entry).length, 0);
+    const reason = group.some(entry => input.nativeToolCallIds?.has(entry.toolCallId)) ? "native_required"
+      : group.some(entry => incompleteView.has(entry.toolCallId))
+        ? "partial_without_coverage"
+      : group.some(entry => entry.result.length > (input.maxEntryCharacters ?? Infinity)) ? "entry_limit"
+      : typeof key === "number" && owners.get(group[0].toolCallId)!.toolCalls.some(call =>
+          !materialized.has(call.id) && !input.carried.has(call.id)) ? "atomic_sibling"
+      : size > remaining ? "allocation_limit" : undefined;
+    if (!reason) { remaining -= size; continue; }
+    for (const entry of group) {
+      reasons.set(entry.toolCallId, reason);
       materialized.delete(entry.toolCallId);
       nativeFallback.add(entry.toolCallId);
-      return false;
-    }
-    const characters = JSON.stringify(entry).length;
-    if (characters <= remaining && entry.result.length <= (input.maxEntryCharacters ?? Number.POSITIVE_INFINITY)) {
-      remaining -= characters; return true;
-    }
-    // This is a transport fallback, never a truncated or apparently complete
-    // entry. Its original exchange remains available to the ordinary assembler.
-    materialized.delete(entry.toolCallId);
-    nativeFallback.add(entry.toolCallId);
-    return false;
-  });
-  // Native protocols release complete batches. A budget failure in one member
-  // must not duplicate its siblings in both native and structured transport.
-  for (const checkpoint of input.records.checkpoints) {
-    if (checkpoint.toolCalls.some(call => materialized.has(call.id))
-      && !checkpoint.toolCalls.every(call => materialized.has(call.id) || input.carried.has(call.id))) {
-      for (const call of checkpoint.toolCalls) { materialized.delete(call.id); nativeFallback.add(call.id); }
     }
   }
-  return { entries: selected.filter(entry => materialized.has(entry.toolCallId)), inventory, current, materialized, historical, nativeFallback };
+  for (const checkpoint of input.records.checkpoints) {
+    if (checkpoint.toolCalls.some(call => input.independentReads?.has(call.id))) continue;
+    if (checkpoint.toolCalls.some(call => materialized.has(call.id))
+      && checkpoint.toolCalls.some(call => !materialized.has(call.id) && !input.carried.has(call.id))) {
+      for (const call of checkpoint.toolCalls) {
+        materialized.delete(call.id);
+        nativeFallback.add(call.id);
+      }
+    }
+  }
+  const selected = [...entries.values()].filter(entry => !retired.has(entry.toolCallId) && materialized.has(entry.toolCallId));
+  return { entries: selected, inventory, current, materialized, historical, nativeFallback, reasons };
 }
 
 function stripContext(value: unknown): unknown {

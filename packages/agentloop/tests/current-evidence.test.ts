@@ -185,16 +185,39 @@ test("an unconsumed effect retains its native call/result once, then releases wi
   assert.match(instance.decisionWorkingSet!.currentEvidence![0].result, /2794/);
 });
 
-test("one oversized batch member retains the entire native batch without duplicating a sibling", async () => {
+test("an oversized read retains its matched native pair while its sibling transfers once", async () => {
   const [first, small] = pair(1, {}, { value: 42 });
   const [second, large] = pair(2, {}, { value: "long exact value ".repeat(1500) });
   const batch = { ...first as any, toolCalls: [...(first as any).toolCalls, ...(second as any).toolCalls] };
   const instance = assembler();
   const current = await instance.assemble([batch, small, large], [definition]);
-  assert.equal(instance.decisionWorkingSet?.currentEvidence?.length, 0);
-  assert.equal(instance.decisionWorkingSet?.pendingToolCallIds.length, 0, "batch transport fallback is not an unresolved observation");
+  assert.deepEqual(instance.decisionWorkingSet?.currentEvidence?.map(e => e.toolCallId), ["source-1"]);
+  assert.equal(instance.decisionWorkingSet?.pendingToolCallIds.length, 0);
   assert.deepEqual(instance.decisionWorkingSet?.evidenceInventory.map(entry => entry.toolCallId), ["source-1", "source-2"]);
-  assert.equal(current.messages.filter(v => v.role === "tool").length, 2);
+  assert.equal(current.messages.length, 2);
+  assert.deepEqual(current.messages[0].role === "assistant" && current.messages[0].toolCalls, (second as any).toolCalls);
+  assert.equal(current.messages[1].role === "tool" && current.messages[1].toolCallId, "source-2");
+  assert.deepEqual(current.messages[1], large, "the untransferred sibling remains exact through large-result projection");
+  assert.equal(batch.toolCalls.length, 2);
+  const protectedBatch = await instance.assemble([{ ...batch, reasoningContent: "continuation" }, small, large], [definition]);
+  assert.equal(protectedBatch.messages.length, 3);
+  assert.equal(instance.decisionWorkingSet?.currentEvidence?.length, 0);
+});
+
+test("an atomic batch that cannot fit leaves the full allowance for another independent exchange", () => {
+  const [a, first] = pair(1, {}, { value: "A".repeat(500) });
+  const [b, second] = pair(2, {}, { value: "B".repeat(500) });
+  if (a.role !== "assistant" || b.role !== "assistant") throw Error("fixture");
+  const messages = [{ ...a, content: "Joint observation", toolCalls: [...a.toolCalls!, ...b.toolCalls!] },
+    first, second, ...pair(3, {}, { value: "C".repeat(500) })];
+  const args = { runId: identity.runId, messages, records: committedDecisionRecords(committedEventsForMessages(messages)),
+    releaseNativeExchanges: true, materializeObservations: true };
+  const all = deriveDecisionWorkingSet(args).view.currentEvidence!;
+  assert.equal(all.length, 3);
+  const one = Math.max(...all.map(entry => JSON.stringify(entry).length));
+  const view = deriveDecisionWorkingSet({ ...args, evidenceBudgetCharacters: one });
+  assert.deepEqual(view.view.currentEvidence?.map(entry => entry.toolCallId), ["source-3"]);
+  assert.deepEqual(view.messages, messages.slice(0, 3));
 });
 
 test("committed frontier distinguishes pre-action pending prose from completed and unknown effects", async () => {

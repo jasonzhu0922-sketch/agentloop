@@ -136,9 +136,12 @@ export interface AgentLoopOptions {
   /** Trusted host integration, required when domainContextMode is focused. */
   readonly modelToolFilter?: ModelToolFilter;
   readonly domainContextProvider?: DomainContextProvider;
-  /** Uses the same current leaf grant and repository as read_result. */
+  /** Uses the same current leaf grant and repository as read_result.
+   * For process replacement return the committed producer assessment, including
+   * for empty selections (competing bindings). A boolean proves readback only. */
   readonly verifyDomainResultRead?: (input: { readonly resultId: string; readonly version: string;
-    readonly toolCallId: string; readonly selections: readonly string[] }) => Promise<boolean>;
+    readonly toolCallId: string; readonly actionId?: string; readonly selections: readonly string[] }) =>
+      Promise<boolean | import("./result-assessment.ts").ResultAssessmentDefinition>;
   /** Restored bounded update references from earlier Run commits. */
   readonly initialDomainContextUpdates?: readonly DomainContextUpdate[];
   readonly runId: string;
@@ -177,7 +180,7 @@ export interface AgentLoopOptions {
   /** The Run owner may still revise a failed leaf; report only if it commits failure. */
   readonly deferFailureReport?: boolean;
   /** Refresh durable Run evidence when a deferred report is finally materialized. */
-  readonly failureReportContext?: () => Promise<{
+  readonly failureReportContext?: (allowTransfer: boolean) => Promise<{
     readonly messages: readonly ModelMessage[];
     readonly runtimeContext: Omit<RuntimeContextSnapshot, "id" | "supersedesId">;
     readonly feedback: string;
@@ -896,7 +899,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     policy: options.contextPolicy,
     currentSkillInstructions: () => skillLifecycle().instructions,
     currentSkillReloads: () => skillLifecycle().reloadRequired,
-    verifyDomainResultRead: options.verifyDomainResultRead,
+    verifyDomainResultRead: options.verifyDomainResultRead
+      ? async input => !safeContextRewriteRequired && options.verifyDomainResultRead!(input) : undefined,
     onCompactionCommitted: () => {
       const scope = executionGuardScope();
       executionFailureGuard.recordCompaction(scope.gapId, scope.stepId);
@@ -1181,7 +1185,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     const reportSignal = AbortSignal.any([...(options.signal === undefined ? [] : [options.signal]), AbortSignal.timeout(30_000)]);
     let modelRequestStarted = false;
     try {
-      const latest = await options.failureReportContext?.();
+      const latest = await options.failureReportContext?.(!safeContextRewriteRequired && options.model.completedExchangePolicy === "releasable");
       const missing = latest?.missingEvidenceKinds ?? evaluation.failedBoundary?.missingEvidenceKinds ?? [];
       await emit({ type: "failure_report.started", data: { step, missingEvidenceKinds: missing } });
       // A previous leaf's compaction offsets and directives cannot project a
@@ -1205,7 +1209,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         "Omit unsupported conclusions. Do not claim completion, successful validation, delivery, or a usable artifact when those facts were not verified. Refer to any observed file only as a stage artifact, never as a delivered artifact.",
         "If no useful result is supported, say what was attempted and why a reliable result cannot yet be provided. Never invent a partial answer merely to fill the report.",
         "Do not expose internal protocol markup or tool calls. Do not claim that another agent will automatically finish the work.",
-        `Assessment feedback: ${latest?.feedback ?? evaluation.feedback}`,
+        `Execution boundary: ${evaluation.feedback}`,
+        ...(latest?.feedback && latest.feedback !== evaluation.feedback ? [`Assessment feedback: ${latest.feedback}`] : []),
         `Unconfirmed criteria: ${missing.join(", ")}`,
         "</runtime_failure_report>",
       ].join("\n"));
@@ -1441,6 +1446,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     const provisionalEvidence = toolEvidenceFromOutcome(outcome, options.progressPolicy, options.tools.operationNameOf(outcome.call.name));
     const guardResult = outcome.executionGuard ?? (options.signal?.aborted === true || outcome.failurePhase === "runtime" ? undefined : executionFailureGuard.observe({
       ...executionGuardCall(outcome.call, outcome.content),
+      toolReceipt: outcome.toolReceipt,
       invocationStatus: outcome.invocationStatus,
       failurePhase: outcome.failurePhase,
       operationStatus: outcome.operationStatus,
@@ -1904,8 +1910,9 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       for (let attempt = 0; attempt < 3; attempt++) {
         const current = materializeForStep();
         const key = JSON.stringify(skillActivations());
-        const basis = filter ? modelBasis() : undefined;
-        if (filter) {
+        const checkBasis = !!filter || domainContextMode === "focused";
+        const basis = checkBasis ? modelBasis() : undefined;
+        if (checkBasis) {
           decisionContext = options.currentDecisionContext?.();
           if (decisionContext?.stepId !== initialStepId || decisionContext?.canonicalState.plan?.id !== initialPlan?.id
             || decisionContext?.canonicalState.plan?.version !== initialPlan?.version) {
@@ -1913,9 +1920,14 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
           }
           currentDecisionView = deriveDecision();
           contextAssembler.setCurrentDecisionView(currentDecisionView);
-          materializedSkillKey = key;
-          grantedMaterialized = current;
-        } else if (key !== materializedSkillKey || JSON.stringify(current.definitions) !== JSON.stringify(grantedMaterialized.definitions)) {
+          if (filter) {
+            materializedSkillKey = key;
+            grantedMaterialized = current;
+          }
+        }
+        if (!filter && (modelTools !== grantedMaterialized || key !== materializedSkillKey
+          || JSON.stringify(current.definitions) !== JSON.stringify(grantedMaterialized.definitions))) {
+          excluded.clear();
           materializedSkillKey = key;
           grantedMaterialized = modelTools = current;
           contextTransport = transport();
@@ -1924,7 +1936,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
           updateContext();
           await applyStepPolicy();
         }
-        const capture = filter && current.definitions.length && domainContextMode === "focused" ? toolFactsReceiver() : undefined;
+        const capture = current.definitions.length && domainContextMode === "focused" ? toolFactsReceiver() : undefined;
         let projectionValid = false;
         if (domainContextMode === "focused") {
           const provider = options.domainContextProvider!;
@@ -1959,19 +1971,24 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
             });
           }
         }
-        let fresh = () => true;
+        // A host may supply a live domain revision guard independently of
+        // tool filtering. Never keep a replacement from an invalid snapshot.
+        const captured = capture?.close(projectionValid) ?? {status: "unavailable" as const};
+        const factsCurrent = () => {
+          try { return captured.status === "unavailable" || captured.status === "current" && captured.isCurrent() === true; }
+          catch { return false; }
+        };
+        const stable = () => basis === modelBasis() && key === JSON.stringify(skillActivations());
+        if (checkBasis && !stable()) continue;
+        const invalid = !factsCurrent();
+        if (invalid && attempt < 2) continue;
+        if (invalid) {
+          projectionValid = false;
+          contextAssembler.setDomainContextProjection(lastDomainContextProjection, {status: "stale"});
+        }
         if (filter) {
-          const captured = capture?.close(projectionValid) ?? {status:"unavailable" as const};
-          const factsCurrent = () => {
-            try { return captured.status !== "current" || captured.isCurrent() === true; }
-            catch { return false; }
-          };
           const candidates = current.definitions;
-          const controls = withCandidateControl([]).map(t=>t.name);
-          const stable = () => basis === modelBasis() && key === JSON.stringify(skillActivations());
-          if (!stable()) continue;
-          const invalid = !factsCurrent();
-          if (invalid && attempt < 2) continue;
+          const controls = withCandidateControl([]).map(t => t.name);
           const result = candidates.length && !invalid && !forceInherit ? projectModelTools({
             filter, context:decisionContext, grant:options.grant, registry:options.tools, materialized:current,
             decision:projectCurrentDecisionView(currentDecisionView), active:skillActivations(), facts:captured, controls,
@@ -1990,16 +2007,66 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
           filterDiagnostic = candidates.length ? { ...result?.diagnostic, assemblyAttempt:attempt+1, transportRestarts,
             ...(!result ? {reason:"stale_facts"} : {}), visible:modelStepDefinitions.length } : undefined;
           await applyStepPolicy();
-          const expectedDefinitions = JSON.stringify(current.definitions);
-          fresh = () => stable() && (!excluded.size || factsCurrent())
-            && JSON.stringify(materializeForStep().definitions) === expectedDefinitions;
-          if (!stable() || (excluded.size && !factsCurrent())) {
+          if (!stable() || (!invalid && !factsCurrent())) {
             if (attempt === 1 && !factsCurrent()) forceInherit = true;
             continue;
           }
         }
-        const assembled = await contextAssembler.assemble(messages, modelStepDefinitions, options.signal);
-        if (filter) {
+        const targets = options.deliveryTargets ?? [];
+        const candidate = projectionValid && !firstCandidate && !convergenceOnly && candidateControlOffered
+          && !Object.values(executionFailureGuard.snapshot.scopes).some(scope =>
+            scope.stepId === currentDecisionView.identity.stepId && scope.totalFailures > 0)
+          && !toolEvidence.some(e => e.operationStatus === "unknown")
+          && !humanLoopRepairPending && !previousVisibilityRejection && !rejectedCandidateAssessments
+          && !stepEvidenceState?.recentActionableDiagnostic && !stepEvidenceState?.requiredWorkflowAction
+          && !currentDecisionView.currentGap.fileWork?.length && !rejectedUnassessableCandidates && !pendingCandidateRepairDirective
+          && currentToolScopeTelemetry.fullCatalogExplicit !== true
+          && !currentDecisionView.workProducts.issues.some(i => i.applicability === "current" && i.claimedStatus !== "resolved")
+          && !toolEvidence.at(-1)?.isError && canRequestConversationCandidate(currentDecisionView, targets);
+        const assembled = await contextAssembler.assemble(messages, modelStepDefinitions, options.signal, candidate ? {
+          targetIds: targets.map(t => t.targetId),
+          narrow: async (estimated, usable) => {
+            // Stay in Execution. Preserve the entire exercised method (including
+            // failed calls), declared producers, readers, clarification and controls.
+            const requested = decisionContext?.canonicalState.intent.turnResolution?.requiredCapabilityReferences ?? [];
+            const keep = new Set([
+              ...toolEvidence.flatMap(e => [e.toolName, e.invokedToolName]),
+              ...requested.filter(ref => ref.kind === "tool").map(ref => ref.reference),
+              ...modelTools.completionPreparationDefinitions.map(t => t.name),
+              ...(stepEvidenceState?.evidenceProducingToolNames ?? []),
+              ...(decisionContext?.step?.executionBinding.evidenceProducers.flatMap(p => p.resolvedToolNames) ?? []),
+              "read_result", "request_human_loop", "resolve_temporal_scope",
+            ]);
+            const definitions = modelTools.definitions.filter(({name}) => {
+              const tool = options.tools.getTool(name);
+              const source = tool?.source ?? tool?.executionDelegate?.source;
+              return keep.has(name) || keep.has(options.tools.operationNameOf(name))
+                || source?.toolName && keep.has(source.toolName)
+                || requested.some(ref => ref.kind === "tool_source" && ref.reference === source?.id)
+                || tool?.skillActionIdentity || tool?.providesTemporalDefinition || tool?.availableDuringCompletionPreparation
+                || tool?.scopeRole === "orchestration" || tool?.scopeRole === "delivery";
+            });
+            if (definitions.length === modelTools.definitions.length) return;
+            const prior = modelStepDefinitions.length;
+            const visible = new Set(definitions.map(t => t.name));
+            for (const {name} of modelTools.definitions) if (!visible.has(name)) excluded.add(name);
+            modelTools = { ...modelTools, definitions,
+              boundedContentTools: new Map([...modelTools.boundedContentTools].filter(([name]) => visible.has(name))) };
+            contextTransport = transport();
+            modelStepDefinitions = withCandidateControl(contextTransport.definitions);
+            modelStepToolNames = new Set(modelStepDefinitions.map(t => t.name));
+            updateContext();
+            await applyStepPolicy();
+            if (filterDiagnostic) filterDiagnostic.visible = modelStepDefinitions.length;
+            await emit({ type: "context.candidate_reassembled", data: { step, estimated, usable,
+              beforeTools: prior, afterTools: modelStepDefinitions.length, targets: targets.length } });
+            return modelStepDefinitions;
+          },
+        } : undefined);
+        if (checkBasis) {
+          const expectedDefinitions = JSON.stringify(current.definitions);
+          const fresh = () => stable() && (invalid || factsCurrent())
+            && JSON.stringify(materializeForStep().definitions) === expectedDefinitions;
           if (fresh()) {
             await options.checkpoint?.();
             if (fresh()) {
@@ -2318,7 +2385,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     let response: ModelResponse | undefined;
     let responseRuntimeContext: import("./contracts.ts").RuntimeContextSnapshot | undefined;
     for (let candidateAttempt = 1; candidateAttempt <= EMPTY_CANDIDATE_REPAIR_ATTEMPTS; candidateAttempt += 1) {
-      if (!filter) {
+      if (!requestIsCurrent) {
         await options.checkpoint?.();
         if (materializedSkillKey !== JSON.stringify(skillActivations()) || JSON.stringify(materializeForStep().definitions) !== JSON.stringify(grantedMaterialized.definitions)) assembly = await assembleForModelStep();
       }
@@ -2381,6 +2448,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         allowEarlyDispatch: !textCandidateOnly && !options.workTransition && !candidateControlOffered && !modelStepToolNames.has("resolve_temporal_scope"),
         beforeExecute: guardBeforeExecute,
       }, earlyOutcomes);
+      if (!safeContextRewriteRequired) contextAssembler.observeInputUsage(assembly.estimatedInputTokens, response.usage?.inputTokens);
       } catch (error) {
         if (!(error instanceof ModelRequestInvalidated) || earlyOutcomes.size || ++transportRestarts >= 3) throw error;
         previousModelToolNames = priorOrder;

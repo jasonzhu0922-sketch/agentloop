@@ -30,6 +30,12 @@ export interface DomainContextProjection {
   /** Exact source selections that cover the current decision's use of a Result.
    * Runtime independently verifies readback and native exchange eligibility. */
   readonly coveredResultSourceIds?: readonly string[];
+  /** JSON Pointers in content keyed by covered source id. Default: the source
+   * selection itself. Explicit locations are required for scoped partial pages. */
+  readonly coveredResultPointers?: Readonly<Record<string, string>>;
+  /** Current provenance source IDs whose entire producer-declared purpose is
+   * served by directly bound, exactly presented later Results. No publication authority. */
+  readonly replacedContextSourceIds?: readonly string[];
 }
 
 /** Input supplied to the host projector at a current Runtime decision boundary. */
@@ -132,6 +138,19 @@ export function validateDomainContextProjection(value: DomainContextProjection, 
       source.id === id && source.kind === "result_body" && source.precision === "exact" && source.selection?.startsWith("/")
       && source.unresolved === undefined)))) {
     throw new TypeError("Invalid domain context Result coverage");
+  }
+  const replaced = value.replacedContextSourceIds;
+  if (replaced !== undefined && (!Array.isArray(replaced) || replaced.length > MAX_DOMAIN_CONTEXT_ITEMS
+    || new Set(replaced).size !== replaced.length || replaced.some(id => !value.sources.some(source =>
+      source.id === id && source.kind === "result_body" && source.precision === "provenance"
+      && source.selection?.startsWith("/") && !source.unresolved)))) {
+    throw new TypeError("Invalid replaced context source");
+  }
+  const pointers = value.coveredResultPointers;
+  if (pointers !== undefined && (!pointers || typeof pointers !== "object" || Array.isArray(pointers)
+    || Object.entries(pointers).some(([id, pointer]) => !covered?.includes(id)
+      || typeof pointer !== "string" || !pointer.startsWith("/") || pointer.length > 2048 || /~(?:[^01]|$)/u.test(pointer)))) {
+    throw new TypeError("Invalid domain context Result pointer");
   }
   return structuredClone(value);
 }
