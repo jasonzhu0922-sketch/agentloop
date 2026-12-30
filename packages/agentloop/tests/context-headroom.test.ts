@@ -18,6 +18,77 @@ const read = (id: string, size = 1500): ModelMessage[] => [
     path: id + '.json', sha256: id, resultRef: { schema: 'agentloop.resultRef/v1', resultId: 'rr_11111111-1111-4111-8111-111111111111' },
     queries: [{ sourcePointer: '/rows', resultPointer: '/queries/0/value', value: [{ id, data: 'x'.repeat(size) }], returned: 1, totalItems: 1, complete: true }] }), isError: false },
 ];
+
+test("a smaller valid summary fits when the normal summary target would reject the protected result", async () => {
+  const events: RuntimeEvent[] = [];
+  let calls = 0;
+  const assembler = new ContextAssembler({
+    runId: "tight", systemPrompt: "rules", runtimeContext: {phase:"execution",content:"authority"},
+    policy: {outputReserveTokens:2000, safetyMarginTokens:1000},
+    model: {limits:{contextWindowTokens:16000,maxOutputTokens:2000},
+      estimateInputTokens: request => 1000 + (request.messages.some(m=>m.role==="tool") ? 11000 : 0)
+        + (request.messages.some(m=>m.content.includes("past notes")) ? 3000 : 0)
+        + (request.runtimeContext?.content.includes("## Goal") ? 200 : 0),
+      complete: async () => { calls++; return {content:summary,toolCalls:[],finishReason:"stop"}; }},
+    emit: event => {events.push(event);},
+  });
+  const messages:ModelMessage[] = [{role:"assistant",content:"past notes ".repeat(400)}, ...read("current")];
+  const assembled = await assembler.assemble(messages, []);
+  assert.equal(assembled.contextEpoch, 1);
+  assert.equal(assembled.estimatedInputTokens, 12200);
+  assert.equal(calls, 1);
+  assert.deepEqual(assembled.messages.slice(-2), messages.slice(-2));
+  assert.equal(events.find(e=>e.type==="context.compacted")?.data.remainingInputTokens, 800);
+});
+
+test("a correction during optional compaction rejects the stale view before assembly", async () => {
+  const events: RuntimeEvent[] = [];
+  const assembler = new ContextAssembler({runId:"changed",systemPrompt:"rules",runtimeContext:{phase:"execution",content:"goal"},
+    policy:{proactiveCompactionTokens:2000,outputReserveTokens:2000},
+    model:{limits:{contextWindowTokens:32000,maxOutputTokens:2000},complete:async () => {
+      assembler.setRuntimeDirective("New scope");
+      return {content:summary,toolCalls:[],finishReason:"stop"};
+    }}, emit:event=>{events.push(event);}});
+  const messages:ModelMessage[] = [{role:"assistant",content:"old history ".repeat(2000)}];
+  await assert.rejects(assembler.assemble(messages, []), {code:"CONFLICT"});
+  assert.equal(assembler.contextSummary, undefined);
+  assert.ok(!events.some(e=>e.type==="context.assembled" || e.type==="context.compacted"));
+  const next = await assembler.assemble(messages, []);
+  assert.match(next.runtimeContext.content,/New scope/);
+  assert.equal(next.contextEpoch,1);
+});
+
+test("cancellation during summary generation leaves the history boundary untouched", async () => {
+  const controller = new AbortController();
+  const {assembler, model, events} = setup();
+  model.complete = async () => {
+    controller.abort();
+    return {content:summary,toolCalls:[],finishReason:"stop"};
+  };
+  await assert.rejects(assembler.assemble([{role:"assistant",content:"old history ".repeat(5200)}], [], controller.signal),
+    {code:"CANCELLED"});
+  assert.equal(assembler.contextSummary, undefined);
+  assert.equal(events.some(e=>e.type==="context.compacted"), false);
+});
+
+test("one pressure event leaves room for two ordinary turns and preserves the retained suffix", async () => {
+  const {assembler, events, calls} = setup();
+  const messages: ModelMessage[] = [{role:"user",content:"Keep every amount."},
+    ...Array.from({length:8}, (_,i) => ({role:"assistant" as const,content:String(i)+" past ".repeat(1600)}))];
+  let previous = await assembler.assemble(messages, []);
+  assert.equal(previous.contextEpoch, 1);
+  const priorCalls = calls();
+  for (const id of ["first","second"]) {
+    messages.push(...read(id, 200));
+    const next = await assembler.assemble(messages, []);
+    assert.deepEqual(next.messages.slice(0,previous.messages.length), previous.messages);
+    assert.equal(next.contextEpoch, 1);
+    previous = next;
+  }
+  assert.equal(calls(), priorCalls);
+  assert.equal(events.filter(e=>e.type==="context.compacted").length, 1);
+});
+
 function setup(window = 24000, runtime = 'authority') {
   const events: RuntimeEvent[] = []; let calls = 0;
   const model: ModelAdapter = { limits: { contextWindowTokens: window, maxOutputTokens: 2000 },
@@ -61,6 +132,9 @@ test('a protected necessary result with no feasible tail fails once before calli
   for (let i=0;i<2;i++) await assert.rejects(assembler.assemble(messages, []), (e:any) => {
     assert.equal(e.details.reason, 'no_feasible_retention_boundary');
     assert.ok(e.details.necessaryEvidenceTokens > 0); assert.ok(e.details.growthReserveTokens > 0);
+    assert.equal(e.details.retainedMessageCount, 2);
+    assert.equal(e.details.retainedTokens,e.details.fixedTokens+e.details.necessaryEvidenceTokens);
+    assert.doesNotMatch(JSON.stringify(e.details), /huge.json|x{40}/);
     return true;
   });
   assert.equal(calls(), 0);
@@ -120,6 +194,10 @@ test('capacity retirement releases consumed Runtime bodies without changing sema
   const common={runId:'capacity-life',messages,records:committedDecisionRecords(committedEventsForMessages(messages)),
     releaseNativeExchanges:true,materializeObservations:true,retainUnconsumedEffects:true,retainUnconsumedReads:true};
   const before=deriveDecisionWorkingSet(common), after=deriveDecisionWorkingSet({...common,releaseConsumedReads:true});
+  const scoped=deriveDecisionWorkingSet({...common,releaseConsumedReads:new Set(["read-1","read-3"])});
+  assert.deepEqual(scoped.view.currentEvidence?.map(entry=>entry.toolCallId),["read-2"]);
+  assert.equal(scoped.view.evidenceInventory.find(entry=>entry.toolCallId==="read-3")?.transportResidency, undefined);
+  assert.equal(scoped.view.semanticBasisDigest,before.view.semanticBasisDigest);
   assert.equal(before.view.currentEvidence!.length,2);
   assert.equal(after.view.currentEvidence!.length,0);
   assert.equal(after.view.semanticBasisDigest,before.view.semanticBasisDigest);

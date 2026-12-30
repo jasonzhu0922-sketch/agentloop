@@ -35,6 +35,7 @@ import { isArtifactAcceptanceKind } from "../acceptance/artifact-acceptance.ts";
 import { OrderedExecutionScheduler } from "../shared/concurrency.ts";
 import { buildSkillReferenceMap } from "../skills/skill-identity.ts";
 import { SKILL_LOADER_TOOL_NAME } from "../tools/skill-loader.ts";
+import { presentedNativeRead } from "./context-presentation.ts";
 import { ContextAssembler, type ContextPolicy } from "./context-assembler.ts";
 import { decisionContextToolDefinitions, toolCallWithoutDecisionContext } from "./decision-context-transport.ts";
 import { isCommandResult } from "./command-result-projection.ts";
@@ -2383,6 +2384,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     let earlyOutcomes = new Map<string, ToolOutcome>();
     let requestTransitionBasis: WorkTransitionBasis | undefined;
     let response: ModelResponse | undefined;
+    let presentedRead: import("./execution-history-projection.ts").ExecutionHistoryBasis["presentedRead"];
     let responseRuntimeContext: import("./contracts.ts").RuntimeContextSnapshot | undefined;
     for (let candidateAttempt = 1; candidateAttempt <= EMPTY_CANDIDATE_REPAIR_ATTEMPTS; candidateAttempt += 1) {
       if (!requestIsCurrent) {
@@ -2448,6 +2450,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         allowEarlyDispatch: !textCandidateOnly && !options.workTransition && !candidateControlOffered && !modelStepToolNames.has("resolve_temporal_scope"),
         beforeExecute: guardBeforeExecute,
       }, earlyOutcomes);
+      presentedRead = safeContextRewriteRequired ? undefined : presentedNativeRead(invocation.messages, response);
       if (!safeContextRewriteRequired) contextAssembler.observeInputUsage(assembly.estimatedInputTokens, response.usage?.inputTokens);
       } catch (error) {
         if (!(error instanceof ModelRequestInvalidated) || earlyOutcomes.size || ++transportRestarts >= 3) throw error;
@@ -2697,6 +2700,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     // New observations may invalidate a binding. A tool request by itself cannot.
     const citedContextReferences = new Set(decisionContextEvidenceReferences(response.toolCalls, [...contextTransport.names]));
     const executionHistoryBasis: import("./execution-history-projection.ts").ExecutionHistoryBasis = {
+      ...(presentedRead ? { presentedRead } : {}),
       contextArgumentTools: [...contextTransport.names],
       contextDecisionRequired: false,
       // Persist only cited identities, not a growing copy of the evidence ledger.

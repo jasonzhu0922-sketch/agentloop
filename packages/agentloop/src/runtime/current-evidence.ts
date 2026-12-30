@@ -69,7 +69,9 @@ export function deriveCurrentEvidence(input: {
   /** Keep the unconsumed call/result exchange in Provider-native order. */
   readonly nativeToolCallIds?: ReadonlySet<string>;
   /** Capacity projection only, with an authorized durable history reader. */
-  readonly releaseConsumedReads?: boolean;
+  readonly releaseConsumedReads?: boolean | ReadonlySet<string>;
+  /** Independent proof for complete, presented reads with no continuation action. */
+  readonly capacityReads?: ReadonlySet<string>;
   readonly domainCovered?: ReadonlySet<string>;
   /** Preserve each claimed lineage even when observation signatures coincide. */
   readonly domainClaims?: ReadonlySet<string>;
@@ -124,11 +126,16 @@ export function deriveCurrentEvidence(input: {
     // Retire transport residency, never the source Result, semantic identity,
     // current dependencies or an unconsumed observation. The inventory below
     // still describes the observation; history is the exact reread route.
-    const retireBody = input.releaseConsumedReads && consumed
-      && !observation.toolReceipt?.output?.continuation && !input.required.has(observation.toolCallId)
+    const continuation = observation.toolReceipt?.output?.continuation;
+    const canRetire = continuation === undefined
+      ? input.releaseConsumedReads === true || (input.releaseConsumedReads && input.releaseConsumedReads.has(observation.toolCallId))
+      : continuation.state === "blocked" && continuation.actions?.length === 0
+        && observation.toolReceipt?.output?.content?.completeness === "complete" && input.capacityReads?.has(observation.toolCallId);
+    const retireBody = canRetire
+      && consumed && !input.required.has(observation.toolCallId)
       && !["partial", "unknown"].includes(observation.toolReceipt?.output?.content?.completeness ?? "")
       && checkpoint.basis?.toolEffects[observation.name] === "read" && observationIdentity !== undefined;
-    if (consumed && !input.required.has(observation.toolCallId) && !checkpoint.content
+    if (consumed && continuation?.state !== "blocked" && !input.required.has(observation.toolCallId) && !checkpoint.content
       && source && current?.presence === "present" && current.sha256 && source.selection === undefined && current.sha256 !== source.sha256) {
       historical.add(observation.toolCallId);
       continue;
@@ -138,7 +145,7 @@ export function deriveCurrentEvidence(input: {
     // effects even when they returned identical text. Every changed selector,
     // scope, error, caveat or version produces a distinct entry.
     const scoped = ["partial", "unknown"].includes(observation.toolReceipt?.output?.content?.completeness ?? "");
-    const key = observationIdentity && !scoped && !input.domainClaims?.has(observation.toolCallId) ? `observation:${observationIdentity.signature}` : observation.toolCallId;
+    const key = observationIdentity && !scoped && continuation?.state !== "blocked" && !input.domainClaims?.has(observation.toolCallId) ? `observation:${observationIdentity.signature}` : observation.toolCallId;
     const previous = entries.get(key);
     if (previous) historical.add(previous.toolCallId);
     const lineage: ObservationLineage = { toolCallId: observation.toolCallId, resultRef: ref,

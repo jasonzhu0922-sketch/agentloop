@@ -1,0 +1,82 @@
+[
+  {
+    "pair": 0,
+    "variant": "before",
+    "elapsedMs": 536.4,
+    "cpuMs": 698.4,
+    "eventBytes": 1619184,
+    "snapshotBytes": 419205
+  },
+  {
+    "pair": 0,
+    "variant": "after",
+    "elapsedMs": 507.5,
+    "cpuMs": 701.3,
+    "eventBytes": 1619184,
+    "snapshotBytes": 419205
+  },
+  {
+    "pair": 1,
+    "variant": "after",
+    "elapsedMs": 489.6,
+    "cpuMs": 700.4,
+    "eventBytes": 1619184,
+    "snapshotBytes": 419205
+  },
+  {
+    "pair": 1,
+    "variant": "before",
+    "elapsedMs": 475.0,
+    "cpuMs": 681.1,
+    "eventBytes": 1619184,
+    "snapshotBytes": 419205
+  },
+  {
+    "pair": 2,
+    "variant": "before",
+    "elapsedMs": 485.7,
+    "cpuMs": 690.2,
+    "eventBytes": 1619184,
+    "snapshotBytes": 419205
+  },
+  {
+    "pair": 2,
+    "variant": "after",
+    "elapsedMs": 487.9,
+    "cpuMs": 685.7,
+    "eventBytes": 1619184,
+    "snapshotBytes": 419205
+  },
+  {
+    "pair": 3,
+    "variant": "after",
+    "elapsedMs": 493.6,
+    "cpuMs": 702.4,
+    "eventBytes": 1619184,
+    "snapshotBytes": 419205
+  },
+  {
+    "pair": 3,
+    "variant": "before",
+    "elapsedMs": 502.6,
+    "cpuMs": 708.0,
+    "eventBytes": 1619184,
+    "snapshotBytes": 419205
+  },
+  {
+    "pair": 4,
+    "variant": "before",
+    "elapsedMs": 480.6,
+    "cpuMs": 675.9,
+    "eventBytes": 1619184,
+    "snapshotBytes": 419205
+  },
+  {
+    "pair": 4,
+    "variant": "after",
+    "elapsedMs": 496.1,
+    "cpuMs": 702.2,
+    "eventBytes": 1619184,
+    "snapshotBytes": 419205
+  }
+]

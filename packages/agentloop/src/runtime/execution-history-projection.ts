@@ -11,7 +11,8 @@ export interface ExecutionHistoryBasis {
   readonly contextArgumentTools?: readonly string[];
   /** Historical request requirement; current ordinary actions need no progress declaration. */
   readonly contextDecisionRequired?: boolean;
-  /** Optimistic update versions actually presented in this model request. */
+  /** Last native read matched on the completed request. No assertion of business use. */
+  readonly presentedRead?: { readonly toolCallId: string; readonly outputDigest: string };
   /** Cited evidence actually available before this request (not early results from its own stream). */
   readonly contextEvidenceToolCallIds?: readonly string[];
   /** Only cited short references from the frozen request, never a global alias registry. */

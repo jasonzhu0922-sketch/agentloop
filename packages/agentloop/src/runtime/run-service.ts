@@ -4948,23 +4948,24 @@ export class RunService {
         ...(this.modelToolFilter ? { modelToolFilter: typeof this.modelToolFilter === "function"
           ? this.modelToolFilter(input.runId, stepGrant.actorUserId) : this.modelToolFilter } : {}),
         ...(canonicalState.executionProtocol?.domainContext?.mode === "focused-v1" && this.domainContextProvider !== undefined
-          ? { domainContextProvider: this.domainContextProvider,
-            verifyDomainResultRead: async ({ resultId, version, toolCallId, actionId, selections }) => {
-              const record = await this.results.readAuthorized({ resultId, runId: input.runId, planId: plan.id,
-                stepId: activeStep.id, actorUserId: stepGrant.actorUserId, conversationId: stepGrant.conversationId,
-                successfulProducer: { intentId: canonicalState.intent.id, intentRevision: canonicalState.intent.revision } });
-              if (record?.kind !== "tool" || record.producer.toolCallId !== toolCallId
-                || (actionId !== undefined && record.producer.actionId !== actionId)
-                || record.producer.planId !== plan.id || record.producer.stepId !== activeStep.id
-                || record.payload.sha256 !== version || createHash("sha256").update(record.payload.content).digest("hex") !== version) return false;
-              if (record.assessment?.kind === "context" && record.assessment.decisionUses?.some(use =>
-                !canonicalState.steps[activeStep.id]?.targetIds.includes(use.targetId))) return false;
-              if (!selections.length) return record.assessment ?? false;
-              if (record.payload.contentFormat !== "json") return false;
-              const document: unknown = JSON.parse(record.payload.content);
-              return selections.every(selection => resolveJsonPointer(document, selection) !== undefined)
-                ? record.assessment ?? false : false;
-            } } : {}),
+          ? { domainContextProvider: this.domainContextProvider } : {}),
+        // Authorized Result readback is also needed without a domain projection.
+        verifyDomainResultRead: async ({ resultId, version, toolCallId, actionId, selections }) => {
+          const record = await this.results.readAuthorized({ resultId, runId: input.runId, planId: plan.id,
+            stepId: activeStep.id, actorUserId: stepGrant.actorUserId, conversationId: stepGrant.conversationId,
+            successfulProducer: { intentId: canonicalState.intent.id, intentRevision: canonicalState.intent.revision } });
+          if (record?.kind !== "tool" || record.producer.toolCallId !== toolCallId
+            || (actionId !== undefined && record.producer.actionId !== actionId)
+            || record.producer.planId !== plan.id || record.producer.stepId !== activeStep.id
+            || record.payload.sha256 !== version || createHash("sha256").update(record.payload.content).digest("hex") !== version) return false;
+          if (record.assessment?.kind === "context" && record.assessment.decisionUses?.some(use =>
+            !canonicalState.steps[activeStep.id]?.targetIds.includes(use.targetId))) return false;
+          if (!selections.length) return record.assessment ?? false;
+          if (record.payload.contentFormat !== "json") return false;
+          const document: unknown = JSON.parse(record.payload.content);
+          return selections.every(selection => resolveJsonPointer(document, selection) !== undefined)
+            ? record.assessment ?? false : false;
+        },
         ...(initialDomainContextUpdates.length === 0 ? {} : { initialDomainContextUpdates }),
         stepCandidateControl: canonicalState.executionProtocol?.stepCandidateControl === true && canonicalState.intent.turnResolution?.mode !== "clarify",
         candidateDeliveryProtocol: canonicalState.executionProtocol?.candidateDeliveries,

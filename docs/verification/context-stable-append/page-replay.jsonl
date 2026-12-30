@@ -1,0 +1,7 @@
+{"seq":67,"domainChars":6864,"declared":0,"rows":8,"issues":0,"reads":0,"transferred":[],"nativeChars":34532,"nativeBytes":39202,"variableBytes":61328}
+{"seq":131,"domainChars":7358,"declared":0,"rows":11,"issues":0,"reads":0,"transferred":[],"nativeChars":97805,"nativeBytes":106227,"variableBytes":140976}
+{"seq":182,"domainChars":7716,"declared":0,"rows":11,"issues":0,"reads":0,"transferred":[],"nativeChars":143576,"nativeBytes":153694,"variableBytes":197285}
+{"seq":246,"domainChars":7610,"declared":1,"rows":11,"issues":0,"reads":2,"transferred":[167],"nativeChars":176550,"nativeBytes":188492,"variableBytes":239974}
+{"seq":310,"domainChars":7589,"declared":2,"rows":8,"issues":0,"reads":4,"transferred":[167,212],"nativeChars":203257,"nativeBytes":216789,"variableBytes":275549}
+{"seq":338,"domainChars":7958,"declared":2,"rows":8,"issues":1,"reads":4,"transferred":[167,212],"nativeChars":203257,"nativeBytes":216789,"variableBytes":284936}
+{"seq":365,"domainChars":7805,"declared":2,"rows":8,"issues":2,"reads":4,"transferred":[167,212],"nativeChars":203257,"nativeBytes":216789,"variableBytes":290705}

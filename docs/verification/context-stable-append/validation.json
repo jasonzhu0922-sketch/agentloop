@@ -1,0 +1,64 @@
+{
+  "suites": {
+    "unit.log": {
+      "tests": 719,
+      "pass": 719,
+      "fail": 0,
+      "skipped": 0
+    },
+    "kernel.log": {
+      "tests": 1950,
+      "pass": 1948,
+      "fail": 0,
+      "skipped": 2
+    },
+    "final-suite.log": {
+      "tests": 316,
+      "pass": 316,
+      "fail": 0,
+      "skipped": 0
+    },
+    "local.test": {
+      "tests": 31,
+      "pass": 31,
+      "fail": 0,
+      "skipped": 0
+    },
+    "multi.test": {
+      "tests": 19,
+      "pass": 19,
+      "fail": 0,
+      "skipped": 0
+    },
+    "desktop.test": {
+      "tests": 41,
+      "pass": 41,
+      "fail": 0,
+      "skipped": 0
+    },
+    "data.test": {
+      "tests": 135,
+      "pass": 135,
+      "fail": 0,
+      "skipped": 0
+    }
+  },
+  "compiledSha256": {
+    "before": {
+      "decision-working-set": "f3b638e5b634134e6a977bcb6826d05d064b5248601e1bd56f1efe63f6f17fcd",
+      "current-evidence": "daf540669027ba916a7f37d3695d17c53133e5094a4ebca7c698a52bf89dc717",
+      "context-assembler": "b70f4e8159103f03546a3bda57df4a6616dc75981f695e48a4cb111b04da9552"
+    },
+    "live-build": {
+      "decision-working-set": "b42876260aa99c8a6dfb4948fb296c4e74d28c2343dd3f78798b9ee0dfcd89a4",
+      "current-evidence": "e26ed8ff4fe880fdf6c3a038c5912d817fb243cec46c9f673c3f0886d19ed1fa",
+      "context-assembler": "afef14820c64f80cbc33d8ebc086b9b3ac385725a7c4359a115f6fd48a79bcf4"
+    },
+    "after": {
+      "decision-working-set": "b42876260aa99c8a6dfb4948fb296c4e74d28c2343dd3f78798b9ee0dfcd89a4",
+      "current-evidence": "e26ed8ff4fe880fdf6c3a038c5912d817fb243cec46c9f673c3f0886d19ed1fa",
+      "context-assembler": "1717e90ddbf1cecd714ba8fcbf0a1dbb5de6e721c20c93a71521b0d7cadd663c"
+    }
+  },
+  "offlineStepsAndRequestsIdenticalAfterRaceGuard": true
+}

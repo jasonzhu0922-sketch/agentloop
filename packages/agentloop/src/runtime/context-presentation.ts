@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { ModelInvocation, ModelMessage, RuntimePromptSections } from "./contracts.ts";
+import type { ModelInvocation, ModelMessage, ModelResponse, RuntimePromptSections } from "./contracts.ts";
 import { decideContextProjection, type ContextProjectionNeed, type ContextProjectionProvision } from "./context-projection.ts";
 import { measureContextValue, stageInputMeasurements } from "./context-input-metrics.ts";
 
@@ -83,6 +83,31 @@ function messageAtoms(message: Message, protocol: Protocol): Atom[] {
   return atoms;
 }
 
+// A recovered transcript can end with unowned, reconstructed pairs. Only
+// a model checkpoint can own a frontier read, never a synthetic assistant.
+function frontierRead(messages: readonly ModelMessage[]) {
+  const owner = messages.findLast(message => message.role === "assistant" && message.executionHistoryBasis);
+  if (owner?.role !== "assistant" || owner.toolCalls?.length !== 1 || owner.reasoningContent !== undefined) return;
+  const call = owner.toolCalls[0];
+  if (owner.content.trim() || owner.executionHistoryBasis?.toolEffects?.[call.name] !== "read") return;
+  const result = messages.findLast(message => message.role === "tool" && message.toolCallId === call.id);
+  if (result?.role !== "tool" || result.name !== call.name) return;
+  const continuation = result.toolReceipt?.output?.continuation;
+  return continuation?.state === "blocked" && continuation.actions?.length === 0 ? result : undefined;
+}
+
+/** The final attempt binds the complete native result to a protocol atom.
+ * No receipt of business use, successful adoption or permission to release. */
+export function presentedNativeRead(messages: readonly ModelMessage[], response: ModelResponse) {
+  const attempt = response.promptDiagnostics?.attempts.at(-1)?.contextPresentation as
+    { wireVerified?: boolean; phase?: string; nativeResultDigest?: string } | undefined;
+  if (attempt?.wireVerified !== true || attempt.phase !== "execution" || !attempt.nativeResultDigest) return;
+  const message = frontierRead(messages);
+  if (message && attempt.nativeResultDigest === hash(JSON.stringify([message.toolCallId, message.content]))) {
+    return { toolCallId: message.toolCallId, outputDigest: attempt.nativeResultDigest };
+  }
+}
+
 /** One invocation's complete temporary mapping. Persistent diagnostics are
  * bounded and cannot be used as a durable release receipt. */
 export function prepareContextPresentation(invocation: ModelInvocation, encoded: { messages: readonly Message[]; promptLayout: string }, protocol: Protocol = "chat-completions") {
@@ -120,6 +145,12 @@ export function prepareContextPresentation(invocation: ModelInvocation, encoded:
       || !encodedAtoms.some(atom => atom[0] === "text" && atom[1] === registration.role && atom[2] === registration.content)) continue;
     for (const source of registration.sources) { declaredSources.push(source); add(source, `native-source:${index}`, "native"); }
   }
+  // Bind one native frontier result to the actual protocol atom. Never infer
+  // provision from successful completion or the bounded diagnostic samples.
+  const frontier = invocation.phase === "execution" ? frontierRead(invocation.messages) : undefined;
+  const nativeResultDigest = frontier
+    && encodedAtoms.some(atom => atom[0] === "result" && atom[1] === frontier.toolCallId && atom[2] === frontier.content)
+    ? hash(JSON.stringify([frontier.toolCallId, frontier.content])) : undefined;
   const declaredIdentities = new Set(declaredSources.map(contextSourceKey));
   const versionsByScope = new Map<string, Set<string>>();
   for (const source of declaredSources) {
@@ -179,6 +210,7 @@ export function prepareContextPresentation(invocation: ModelInvocation, encoded:
         encodedAtomBytes, repeatedAtomBytes,
         usage: "not_provider_tokens_or_billing", semanticDuplicateCoverage: "unknown",
       },
+      ...(verified && nativeResultDigest ? { nativeResultDigest } : {}),
       wireVerified: verified, counts, recovery: "unknown", releaseAuthorized: false, durableReleaseReceipt: false,
       preparationMs, verificationMs: performance.now() - verificationStarted,
       samples: decisions.slice(0, 32).map((decision, index) => ({

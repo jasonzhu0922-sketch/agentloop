@@ -121,6 +121,7 @@ const suites = Object.freeze({
     "tests/tool-call-scheduling.test.ts",
     "tests/context-assembler.test.ts",
     "tests/context-headroom.test.ts",
+    "tests/context-blocked-continuation.test.ts",
     "tests/context-budget-strategy.test.ts",
     "tests/context-observation-identity.test.ts",
     "tests/execution-history-projection.test.ts",

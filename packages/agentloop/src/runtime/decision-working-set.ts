@@ -165,7 +165,11 @@ export function deriveDecisionWorkingSet(input: {
   /** Effectful first consumption uses the actual native action/result continuation. */
   readonly retainUnconsumedEffects?: boolean;
   readonly retainUnconsumedReads?: boolean;
-  readonly releaseConsumedReads?: boolean;
+  /** True evaluates all eligible reads under pressure. A set limits
+   * reevaluation to prior exits. Neither bypasses current evidence checks. */
+  readonly releaseConsumedReads?: boolean | ReadonlySet<string>;
+  /** Last verified presentation checkpoint for a currently readable Result. */
+  readonly rereadableFrontier?: ReadonlyMap<string, number>;
   readonly domainCovered?: ReadonlySet<string>;
   readonly domainReplacements?: ReadonlyMap<string, { calls: string[]; targets: string[] }>;
   readonly domainReasons?: ReadonlyMap<string,string>;
@@ -474,10 +478,21 @@ export function deriveDecisionWorkingSet(input: {
   const domainCovered = new Set<string>();
   const replaced = new Map<string, { calls: string[]; targets: string[] }>();
   const eligible = new Set<string>();
+  const capacityReads = new Set<string>();
+  const gap = input.currentView?.currentGap;
+  const evidence = input.currentView?.evidence;
+  const pinnedCalls = new Set([
+    ...(input.currentView?.workProducts.deliveryTargets ?? []).map(target => target.observedByToolCallId),
+    ...(evidence?.sourceEvidence ?? []).flatMap(source => source.evidenceToolCallIds),
+    ...(evidence?.evidenceDecision?.assessmentBlockers ?? []).flatMap(blocker => blocker.sourceToolCallIds),
+    evidence?.pendingComputation?.toolCallId,
+  ]);
+  const pinnedResults = new Set([...(gap?.unreadResultRefs ?? []).map(ref => ref.resultId),
+    ...(gap?.verifiedNoMatches ?? []).flatMap(match => match.resultIds)]);
   const knownResults = new Set(records.observations.flatMap(entry => entry.resultRef ? [entry.resultRef.resultId] : []));
   const duplicateResults = new Set<string>();
   const observed = new Set<string>();
-  if (input.domainCovered?.size || input.domainReplacements?.size) for (const entry of records.observations) {
+  if (input.domainCovered?.size || input.domainReplacements?.size || input.rereadableFrontier?.size) for (const entry of records.observations) {
     const ref = entry.resultRef ?? parseRuntimeResultRef(json(entry.content)?.resultRef);
     if (!ref) continue;
     if (observed.has(ref.resultId)) duplicateResults.add(ref.resultId);
@@ -512,7 +527,19 @@ export function deriveDecisionWorkingSet(input: {
       const identity = owner.checkpoint.basis?.identity;
       const current = input.currentView?.identity;
       const receipt = owner.result.toolReceipt;
-      if ((input.domainCovered?.has(id) || input.domainReplacements?.has(id)) && !nativeRequired.has(id) && !required.has(id)
+      const presentedAt = input.rereadableFrontier?.get(id);
+      const capacityCandidate = presentedAt !== undefined && presentedAt > checkpoint.position
+        && batch.results.length === 1 && assistant.reasoningContent === undefined
+        && identity?.planVersion !== undefined && identity.canonicalState?.revision === current?.canonicalState?.revision
+        && owner.result.resultRef && !pinnedResults.has(owner.result.resultRef.resultId)
+        && !pinnedCalls.has(id) && assistant.executionHistoryBasis?.toolEffects[result.name] === "read"
+        && !input.domainCovered?.has(id) && !input.domainReplacements?.has(id)
+        && !input.currentView?.currentGap?.assessmentGaps.some(gap => gap.status === "open" && !gap.reusableEvidenceRefs?.length
+          && !gap.evidenceConcerns?.length)
+        && !unresolvedRejections.size && !input.domainReasons?.has(id)
+        && !gap?.receipts.failedEvidenceKinds.length && !evidence?.recentActionableDiagnostic
+        && JSON.stringify(result.toolReceipt) === JSON.stringify(receipt);
+      if ((capacityCandidate || input.domainCovered?.has(id) || input.domainReplacements?.has(id)) && !nativeRequired.has(id) && !required.has(id)
         && identity?.canonicalState !== undefined && identity.canonicalState.intentId === current?.canonicalState?.intentId
         && identity.canonicalState.stateId === current?.canonicalState?.stateId
         && identity.planVersion === current?.planVersion && identity.planId === current?.planId && identity.stepId === current?.stepId
@@ -522,7 +549,8 @@ export function deriveDecisionWorkingSet(input: {
         && receipt?.protocolStatus !== "invalid" && !receipt?.statusConflicts?.length
         && result.name === owner.result.name && owner.result.resultRef && !duplicateResults.has(owner.result.resultRef.resultId)
         && (!receipt?.result || receipt.result.ref.resultId === owner.result.resultRef.resultId)) {
-        eligible.add(id);
+        if (capacityCandidate) capacityReads.add(id);
+        if (input.domainCovered?.has(id) || input.domainReplacements?.has(id)) eligible.add(id);
         if (input.domainCovered?.has(id) && receipt?.output?.content?.completeness !== "unknown") domainCovered.add(id);
       }
     }
@@ -542,18 +570,23 @@ export function deriveDecisionWorkingSet(input: {
   // model carry, or budget pruning. Re-evaluate on every assembly.
   const domainClaims = new Set([...(input.domainReasons?.keys() ?? []), ...(input.domainCovered ?? []),
     ...(input.domainReplacements?.keys() ?? [])]);
-  for (const id of domainClaims) {
+  // A control receipt must survive a model carry or coalescing. Neither
+  // substitutes for the independently verified transport decision.
+  const blockedReads = new Set(records.observations.filter(entry =>
+    entry.toolReceipt?.output?.continuation?.state === "blocked").map(entry => entry.toolCallId));
+  for (const id of new Set([...domainClaims, ...blockedReads])) {
     absorbed.delete(id);
     carriedDetail.delete(id);
     resolvedEvidence.delete(id);
-    if (!domainCovered.has(id) && !replaced.has(id)) {
+    if (domainClaims.has(id) && !domainCovered.has(id) && !replaced.has(id)) {
+      capacityReads.delete(id);
       nativeRequired.add(id);
       required.add(id);
     }
   }
   const exact = deriveCurrentEvidence({ records, currentView: input.currentView, candidates, carried: carriedDetail, resolved: resolvedEvidence, required,
-    domainCovered: new Set([...domainCovered, ...replaced.keys()]), domainClaims, independentReads,
-    releaseConsumedReads: input.releaseConsumedReads && input.releaseNativeExchanges,
+    domainCovered: new Set([...domainCovered, ...replaced.keys()]), domainClaims, independentReads, capacityReads,
+    releaseConsumedReads: input.releaseNativeExchanges ? input.releaseConsumedReads : false,
     nativeToolCallIds: nativeRequired,
     materialize: input.materializeObservations === true,
     maxCharacters: input.evidenceBudgetCharacters, maxEntryCharacters: input.evidenceEntryCharacters });
@@ -597,11 +630,12 @@ export function deriveDecisionWorkingSet(input: {
     const split = batch.results.some(result => archived.has(result.toolCallId));
     for (const result of batch.results) {
       const id = result.toolCallId;
-      if (!archived.has(id) && (split || domainClaims.has(id) || exact.reasons.get(id) === "partial_without_coverage")) protectedNativeReads.add(id);
+      if (!archived.has(id) && (split || domainClaims.has(id) || blockedReads.has(id) || exact.reasons.get(id) === "partial_without_coverage")) protectedNativeReads.add(id);
     }
   }
   const transportDiagnostics = {
     retainedMembers,
+    capacityReleasedReads: [...capacityReads].filter(id => archived.has(id)).length,
     ...(domainClaims.size ? {
       domainDecisions: [...domainClaims].slice(0, 32).map(id => ({
         callHash: createHash("sha256").update(id).digest("hex"),
@@ -802,7 +836,7 @@ export function deriveDecisionWorkingSet(input: {
     pendingToolCallIds, synthesisRequested, exact.entries);
   return {
     history: anchor,
-    transportDiagnostics, protectedNativeReads, replaced, domainClaims,
+    transportDiagnostics, protectedNativeReads, replaced, domainClaims, capacityReads,
     reconciledToolCallIds: absorbed,
     materializedToolCallIds: exact.materialized,
     historicalToolCallIds: exact.historical,
