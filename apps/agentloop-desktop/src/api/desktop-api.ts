@@ -130,7 +130,9 @@ export class DesktopApi {
         this.#loginAttempts.push(Date.now()); this.#loginInFlight++;
         try {
           const cloud = await this.#cloud.authenticate(registering ? "register" : "login", email, password, displayName);
-          await this.accounts.forOwner(localAccountId(this.#cloud.issuer, cloud.principal));
+          const owner = localAccountId(this.#cloud.issuer, cloud.principal);
+          await this.accounts.forOwner(owner);
+          await this.accounts.browser(owner).resumeAccount();
           const session = this.#sessions.issue(response, this.#cloud.issuer, cloud);
           json(response, 200, this.sessionView(session)); return;
         } finally { this.#loginInFlight--; }
@@ -256,6 +258,9 @@ export class DesktopApi {
       }
       if (request.method === "GET" && url.pathname === "/api/web-search-configuration") {
         json(response, 200, { webSearch: await manager.webSearchConfiguration() }); return;
+      }
+      if (request.method === "POST" && url.pathname === "/api/web-search-configuration/test") {
+        json(response, 200, await manager.testWebSearch(webSearchInput(await readJson(request)))); return;
       }
       if (request.method === "POST" && url.pathname === "/api/web-search-configuration") {
         json(response, 200, { webSearch: await manager.configureWebSearch(webSearchInput(await readJson(request))) }); return;

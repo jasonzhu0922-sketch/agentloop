@@ -1,4 +1,10 @@
 import { BrowserError } from './contracts.ts';
+export function permittedDocument(value:string, origins:readonly string[]):boolean {
+  try {
+    const url = new URL(value);
+    return ['http:', 'https:'].includes(url.protocol) && (!origins.length || origins.includes(url.origin));
+  } catch { return false; }
+}
 /** Execution policy only: exact-origin Document navigation, never business automation. */
 export class OriginGuard {
   private sequence = 0;
@@ -13,7 +19,7 @@ export class OriginGuard {
   constructor(origins: readonly string[], fatal: () => void) { this.origins=origins;this.fatal=fatal; }
   permitted(value: string): boolean {
     if (value === 'about:blank' || value === '') return true;
-    try { const url = new URL(value); return ['http:', 'https:'].includes(url.protocol) && (!this.origins.length || this.origins.includes(url.origin)); } catch { return false; }
+    return permittedDocument(value, this.origins);
   }
   get alive() { return !this.closed && this.ws?.readyState === WebSocket.OPEN; }
   async connect(endpoint: string): Promise<Record<string, unknown>> {

@@ -384,7 +384,7 @@ function webSearchReceipt(query: string, results: readonly SearchResult[], backe
 
 function webFetchReceipt(result: Omit<WebFetchResult, "evidenceReceipt">): WebToolEvidenceReceipt {
   const contentSha256 = result.sha256 ?? createHash("sha256").update(result.content).digest("hex");
-  const readable = result.binary !== true && result.decoding?.lossy !== true;
+  const readable = result.binary !== true && result.decoding?.lossy !== true && !!result.content.trim();
   return buildWebToolEvidenceReceipt({
     sourceType: "web_page",
     sourceRefs: [webSourceRef(result.url, {

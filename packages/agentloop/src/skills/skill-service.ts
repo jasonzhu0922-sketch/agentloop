@@ -83,6 +83,8 @@ export interface SkillServiceOptions {
    * packages are discovered; sibling packages are not enumerated.
    */
   readonly skillPackageRoots?: readonly string[];
+  /** Trusted host resources may become available or be revoked after startup. */
+  readonly liveSkillPackageRoots?: () => Promise<readonly string[]>;
   /** Active Host-owned declarations, bound to exact immutable package bytes.
    * These replace the package's declaration in the Runtime catalog only. */
   readonly skillPackageDeclarations?: readonly {
@@ -146,6 +148,8 @@ export class SkillService {
   private readonly allowedImportRoots: readonly string[];
   private readonly configuredSkillDirectories: readonly string[];
   private readonly configuredSkillPackageRoots: readonly string[];
+  private readonly liveSkillPackageRoots: SkillServiceOptions["liveSkillPackageRoots"];
+  get hasLiveSkillPackages(): boolean { return this.liveSkillPackageRoots !== undefined; }
   private readonly selectVisibleSkills: SkillServiceOptions["selectVisibleSkills"];
   private directoryEntries: readonly ResolvedSkillDirectoryEntry[] = [];
   private readonly packageDeclarations: ReadonlyMap<string, NonNullable<SkillServiceOptions["skillPackageDeclarations"]>[number]>;
@@ -162,6 +166,7 @@ export class SkillService {
       throw new TypeError("SkillService requires either a database connection or a skillStore");
     }
     this.selectVisibleSkills = options.selectVisibleSkills;
+    this.liveSkillPackageRoots = options.liveSkillPackageRoots;
     this.packageDeclarations = new Map((options.skillPackageDeclarations ?? [])
       .map(binding => [discoveryPath(binding.packageRoot), binding]));
     if (options.packageStoreRoot !== undefined) {
@@ -217,7 +222,9 @@ export class SkillService {
       entries.push(...result.entries);
       diagnostics.push(...result.diagnostics);
     }
-    for (const packageRoot of this.configuredSkillPackageRoots) {
+    const roots = new Set(this.configuredSkillPackageRoots);
+    for (const root of await this.liveSkillPackageRoots?.() ?? []) roots.add(discoveryPath(root));
+    for (const packageRoot of roots) {
       try { entries.push(await discoverSkillPackageRoot(packageRoot)); }
       catch (error) { diagnostics.push(skillLoadDiagnostic(packageRoot, "discovery", error, basename(packageRoot))); }
     }

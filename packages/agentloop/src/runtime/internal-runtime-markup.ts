@@ -1,5 +1,6 @@
 import type { RuntimeContextSnapshot } from "./contracts.ts";
 import { promptContentDigest } from "./prompt-sections.ts";
+import { hasProviderProtocolText, withoutPartialProviderMarker } from "./provider-protocol-text.ts";
 
 // Reserved execution/provider framing is not a user deliverable. Keep the
 // completion and public-event boundaries in agreement; raw events remain
@@ -9,7 +10,8 @@ const INTERNAL_ENVELOPES = ["runtime_evidence_record", "current_turn_state", "pl
 const INTERNAL_TAG = new RegExp(`<\\/?(?:${[...INTERNAL_ENVELOPES, "work_product_progress"].join("|")})\\b`, "i");
 
 export function isInternalEvidenceMarkupCandidate(value: string): boolean {
-  return INTERNAL_TAG.test(value)
+  return hasProviderProtocolText(value)
+    || INTERNAL_TAG.test(value)
     || INTERNAL_SCHEMA.test(value)
     || /\bSERVER-PROVIDED EVIDENCE\b/i.test(value)
     || /<\/?think\b[^>]*>/i.test(value)
@@ -40,9 +42,8 @@ export function publicAssistantContent(content: string): string {
   // Untagged Runtime JSON and provider framing are also inadmissible. Do not
   // publish their payload while waiting for the candidate repair turn.
   if (isInternalEvidenceMarkupCandidate(result)) return "";
-  const controls = ["<|begin_of_sentence|>", "<｜begin▁of▁sentence｜>"];
-  for (const control of controls) result = result.split(control).join("");
-  for (const marker of [...openings, ...controls, "<work_product_progress", "<think", "</think", '"schema"']) {
+  result = withoutPartialProviderMarker(result);
+  for (const marker of [...openings, "<work_product_progress", "<think", "</think", '"schema"']) {
     for (let length = Math.min(marker.length - 1, result.length); length > 0; length--) {
       if (result.slice(-length).toLowerCase() === marker.slice(0, length).toLowerCase()) {
         result = result.slice(0, -length);

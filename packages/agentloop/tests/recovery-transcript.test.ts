@@ -12,6 +12,24 @@ function events(...items: Array<[string, Record<string, unknown>]>): RecoveryEve
   return items.map(([type, data], index) => ({ seq: index + 1, type, data }));
 }
 
+test("recovered evidence requires a matching commit, content and result reference", async () => {
+  const {createHash} = await import("node:crypto");
+  const resultRef = { schema:"agentloop.resultRef/v1", resultId:"rr_11111111-1111-4111-8111-111111111111" };
+  const result = JSON.stringify({value:0});
+  const resultSha256 = createHash("sha256").update(result).digest("hex");
+  for (const variant of ["matching","missing","other","changed"]) {
+    const common = {toolCallId:"read",toolName:"query",resultRef,resultSha256};
+    const history = events(["plan.step.started",{stepId:"work"}],
+      ["assistant.committed",{content:"",toolCalls:[{id:"read",name:"query",arguments:{}}]}],
+      ["tool.result_committed",common],
+      ["tool.completed",{...common,result:variant==="changed"?"{}":result}],
+      ["runtime.evidence_facts_committed",{...common,schema:"agentloop.runtimeEvidenceFacts/v1",
+        evidenceKinds:["source_summary"],resultSha256:variant==="other"?"x":resultSha256}]);
+    const transcript = reconstructRecoveryTranscript({userInput:"Observe",stepId:"work",events:variant==="missing"?history.slice(0,-1):history});
+    assert.deepEqual(transcript.toolEvidence[0]!.admittedEvidenceKinds,variant==="matching"?["source_summary"]:undefined);
+  }
+});
+
 test("a replacement leaf receives only selected native exchanges from a mixed prior batch", () => {
   const transcript = reconstructRecoveryTranscript({ userInput: "Compare totals", stepId: "original", events: events(
     ["plan.step.started", { stepId: "original" }],

@@ -37,7 +37,8 @@ for (const repair of [false, true]) test(`conversation result reaches assessment
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith('conversation-turn:')) return call(conversationDecisionToolName(request), conversationDecisionArguments(request, {
           mode: 'execute', relation: 'new_goal', inputs: [], effectiveGoal: goal, evidenceStrategy: 'none',
-          userConstraints: [], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: ['computer_write_file', 'register_artifacts'].map(reference => ({ kind: 'tool', reference })),
+          userConstraints: [], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: ['computer_write_file', 'register_artifacts'].map(reference => ({
+            kind: 'tool', reference, instructionQuote: 'Use computer_write_file and register_artifacts' })),
           taskIntent: { fileRequests: [], operation: 'answer' },
         }));
         if (++turns === 1) return call('computer_write_file', { path: 'result.json', content: JSON.stringify(result) });

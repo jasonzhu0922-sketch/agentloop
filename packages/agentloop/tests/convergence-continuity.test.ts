@@ -83,7 +83,7 @@ test('repair checkpoint gives current committed version one validation turn with
     workProducts: { objects: [], deliveryTargets: [] } };
   const observe = (id: string, changed = false) => {
     view.workProducts.objects = changed ? [{ path: 'part.json', presence: 'present', currentVersionId: id, observedBy: id, checks: [] }] : [];
-    return monitor.observe({ policy: { artifactDeliveryRequired: true } as any, view, toolEffect: () => 'write', latestEvidence: [{
+    return monitor.observe({ productionTargets: () => ["report"], policy: { artifactTargets: [{ id: "report", terminalRequired: true }] } as any, view, toolEffect: () => 'write', latestEvidence: [{
       toolCallId: id, toolName: changed ? 'computer_patch_file' : 'computer_run_command', isError: !changed, result: changed ? '{}' : 'failed', operationStatus: changed ? 'succeeded' : 'failed',
     }] });
   };

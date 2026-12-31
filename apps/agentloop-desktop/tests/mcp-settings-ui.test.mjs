@@ -31,22 +31,22 @@ const saved = { id: 'server-1', displayName: '高德地图', key: 'amap-maps', t
 
 test('Connector settings preserve catalog and account actions when a credential key is missing', async () => {
   const ui = await fixture([], undefined, [{ id: 'mail', connectorKey: '126-mail', displayName: '我的邮箱', enabled: true, moduleAvailable: true, credentialConfigured: false, unavailableReason: 'connector_credential_key_missing' }]);
-  const card = ui.body.children.find(child => child.className === 'connector-existing-card');
+  const card = findClass(ui, 'connector-existing-card');
   assert.ok(card);
   assert.equal(card.children[0].children[0].textContent, '我的邮箱');
   assert.deepEqual(card.children[0].children[1].children.map(c => c.textContent), ['编辑', '删除']);
   assert.match(card.children[1].textContent, /加密主密钥缺失.*恢复原密钥/);
-  assert.equal(ui.body.children[1].children[0].children[0].children[0].textContent, '126 邮箱');
+  assert.equal(findClass(ui, 'connector-card-head').children[0].textContent, '126 邮箱');
   assert.doesNotMatch(ui.element('capability-status').textContent, /读取失败/);
 });
 
 test('MCP catalog shows rows and row actions, and probes saved credentials without runtime selection', async () => {
   const ui = await fixture([saved, { ...saved, id: 'server-2', displayName: '第二个服务', key: 'second' }]);
-  const [heading, list] = ui.body.children;
+  const heading = findClass(ui, 'settings-section-title'), list = findClass(ui, 'mcp-server-list');
   assert.equal(heading.children[1].textContent, '＋ 新增 MCP');
   assert.equal(list.children.length, 2);
   assert.deepEqual(list.children[0].children[1].children.map(c => c.textContent), ['探测', '编辑', '删除']);
-  assert.equal(ui.body.children.length, 2, 'no editor until requested');
+  assert.equal(findClass(ui, 'mcp-editor'), undefined, 'no editor until requested');
   assert.deepEqual(ui.calls.map(c => c.path), ['/api/mcp']);
   await ui.click(list.children[0].children[1].children[0]);
   assert.equal(ui.calls[1].path, '/api/mcp/test'); assert.equal(ui.calls[1].body.server.id, saved.id);
@@ -56,6 +56,7 @@ test('MCP catalog shows rows and row actions, and probes saved credentials witho
 });
 
 function descendants(node) { return [node, ...node.children.flatMap(descendants)]; }
+function findClass(ui, name) { return descendants(ui.body).find(node => node.className.split(' ').includes(name)); }
 function findField(ui, key) { return descendants(ui.body).find(node => node.dataset.mcpField === key); }
 function findButton(ui, text) { return descendants(ui.body).find(node => node.textContent === text && node.onclick); }
 const posted = ui => { const value = ui.calls.find(call => call.path === '/api/mcp' && call.body)?.body.server; return value === undefined ? value : JSON.parse(JSON.stringify(value)); };
@@ -82,7 +83,7 @@ test('OntoFlow fields round trip without losing tool policy, capability evidence
   await ui.click(findButton(ui, '保存 MCP'));
   const expected = { ...ontology, displayName: '数智域数据资产', auth: { kind: 'custom_headers', headerNames: ['X-API-Key'] } };
   assert.deepEqual(posted(ui), expected);
-  assert.equal(ui.body.children.length, 2);
+  assert.equal(findClass(ui, 'mcp-editor'), undefined);
 });
 
 test('Amap query credentials and aliases survive form/JSON switching and draft testing never saves', async () => {
@@ -146,14 +147,14 @@ test('partial header replacement cannot silently erase another saved credential'
 
 test('new entry cancellation and confirmed deletion operate on the intended service', async () => {
   const ui = await fixture([saved]); await ui.click(findButton(ui, '＋ 新增 MCP'));
-  await ui.click(findButton(ui, '取消')); assert.equal(ui.body.children.length, 2);
+  await ui.click(findButton(ui, '取消')); assert.equal(findClass(ui, 'mcp-editor'), undefined);
   await ui.click(findButton(ui, '删除')); assert.ok(ui.calls.some(c => c.path === '/api/mcp/server-1/remove'));
 });
 
 test('probe shows immediate progress, reports failures in the right row, and clears stale results', async () => {
   let finish; const responses = [];
   const ui = await fixture([saved, { ...saved, id: 'server-2', displayName: '第二个服务', key: 'second' }], () => new Promise((resolve, reject) => { finish = { resolve, reject }; responses.push(finish); }));
-  const rows = ui.body.children[1].children; const status = rows[0].children[0].children[3]; const button = rows[0].children[1].children[0];
+  const rows = findClass(ui, 'mcp-server-list').children; const status = rows[0].children[0].children[3]; const button = rows[0].children[1].children[0];
   button.onclick();
   assert.equal(status.hidden, false); assert.equal(status.textContent, '正在探测连接…'); assert.equal(button.textContent, '探测中…');
   finish.resolve({ ok: true, toolCount: 15 }); await ui.settle();
@@ -168,7 +169,7 @@ test('probe shows immediate progress, reports failures in the right row, and cle
 test('probe results expire after ten seconds, and a new probe cancels the old timer', async () => {
   let finish;
   const ui = await fixture([saved], () => new Promise(resolve => { finish = resolve; }));
-  const row = ui.body.children[1].children[0], status = row.children[0].children[3], probe = row.children[1].children[0];
+  const row = findClass(ui, 'mcp-server-list').children[0], status = row.children[0].children[3], probe = row.children[1].children[0];
   probe.onclick(); finish({ ok: true, toolCount: 1 }); await ui.settle();
   assert.equal(status.hidden, false); assert.equal([...ui.timers.values()][0].delay, 10000);
   const previous = [...ui.timers.values()][0];

@@ -431,6 +431,8 @@ function structuredMcpSourceSummary(
     (server.operationCapabilities?.find(operation => operation.toolName === tool.name)?.capabilities ?? []).flatMap((capability) => capability.producesEvidenceKinds ?? [])
       .filter((kind): kind is string => typeof kind === "string" && kind.trim().length > 0),
   );
+  if (!declaredEvidenceKinds.has("source_summary") && !declaredEvidenceKinds.has("schema_summary")
+    && !declaredEvidenceKinds.has("record_counts")) return undefined;
   const semanticFacts = tabularFacts === undefined
     ? []
     : structuredTabularEvidenceFacts(tabularFacts, declaredEvidenceKinds);
@@ -441,12 +443,12 @@ function structuredMcpSourceSummary(
     receiptId,
     sourceRefs: [{ serverKey: server.key, toolName: tool.name, transport: server.transport, url: server.url }],
     facts: [
-      {
+      ...(declaredEvidenceKinds.has("source_summary") ? [{
         kind: "source_summary",
         toolName: tool.name,
         textPreview: summarizeStructuredMcpTextPreview(fields),
         fields,
-      },
+      }] : []),
       ...(tabularFacts === undefined ? [] : [
         {
           kind: "structured_result_shape",
@@ -462,7 +464,7 @@ function structuredMcpSourceSummary(
     evidenceKinds: {
       satisfied: [
         "mcp_tool_call",
-        "source_summary",
+        ...(declaredEvidenceKinds.has("source_summary") ? ["source_summary"] : []),
         ...semanticFacts.map((fact) => fact.kind),
       ],
       caveated: [],
@@ -520,6 +522,7 @@ function tabularMcpFacts(payload: Record<string, unknown>): { fieldNames: string
 }
 
 function parseStructuredMcpPayload(result: Record<string, unknown>): Record<string, unknown> | undefined {
+  if (isRecord(result.structuredContent)) return result.structuredContent;
   const candidates: unknown[] = [];
   if (typeof result.text === "string") candidates.push(result.text);
   if (Array.isArray(result.content)) candidates.push(...result.content);

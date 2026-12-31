@@ -6,6 +6,11 @@ import test from "node:test";
 import { AppDatabase } from "../src/storage/database.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
 import { RunService } from "../src/runtime/run-service.ts";
+import { runAgentLoop } from "../src/runtime/agent-loop.ts";
+import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
+import { OpenAICompatibleModel, ResponsesModel } from "../src/runtime/models.ts";
+import { ToolRegistry } from "../src/tools/tool-registry.ts";
+import type { RuntimeEvent } from "../src/runtime/contracts.ts";
 import { PlanRepository } from "../src/planning/plan-repository.ts";
 import { RunRepository } from "../src/storage/repositories/run-repository.ts";
 import { CanonicalRunStateRepository } from "../src/runtime/canonical-run-state-repository.ts";
@@ -126,8 +131,13 @@ test("automatic publication never contacts the reviewer", async () => {
   } finally { await database.close(); }
 });
 
-for (const scenario of ["retain", "revise", "malformed", "unavailable"] as const) {
+for (const scenario of ["retain", "revise", "malformed", "unavailable", "protocol-then-retain", "protocol-then-revise",
+  "fragment-then-retain", "fragment-then-revise"] as const) {
   test("review cannot reject a candidate or trigger recovery: " + scenario, async () => {
+    const repair = scenario.includes("-then-");
+    const revise = scenario.endsWith("revise");
+    const residue = scenario.startsWith("fragment-") ? "线稿效果。" : "<｜begin▁of▁sentence｜>using 工具 is not necessary here; 直接作答即可。";
+    const expected = scenario === "fragment-then-revise" ? "97" : "September 97";
     const database = new AppDatabase(":memory:");
     let reviews = 0, executions = 0;
     const adapter = model(() => {});
@@ -146,13 +156,25 @@ for (const scenario of ["retain", "revise", "malformed", "unavailable"] as const
           }
           if (request.phase === "execution") {
             executions++;
-            if (executions === 2) {
+            if (executions > 1) assert.equal(request.toolChoice, "required");
+            if (executions === 2 && repair) {
+              if (scenario === "protocol-then-revise") return { content: "", finishReason: "tool_calls", toolCalls: [
+                { id: "submit", name: "submit_step_candidate", arguments: { output: residue } }] };
+              return { content: residue, finishReason: "stop", toolCalls: [] };
+            }
+            if (executions === (repair ? 3 : 2)) {
               assert.ok(request.tools.some(t => t.name === "keep_reviewed_candidate"));
               assert.match(request.runtimeContext!.content, /Check month alignment/);
-              if (scenario === "retain") return { content: "", finishReason: "tool_calls", toolCalls: [
+              if (repair) {
+                assert.ok(request.messages.some(m => m.role === "assistant" && m.content.startsWith("September")));
+                assert.doesNotMatch(JSON.stringify(request.messages), /using 工具|线稿效果/);
+              }
+              if (!revise) return { content: "", finishReason: "tool_calls", toolCalls: [
                 { id: "keep", name: "keep_reviewed_candidate", arguments: {} }] };
+              return { content: "", finishReason: "tool_calls", toolCalls: [
+                { id: "revision", name: "submit_step_candidate", arguments: { output: expected } }] };
             }
-            return { content: executions === 1 && scenario === "revise" ? "September 96.4" : "September 97",
+            return { content: executions === 1 && revise ? "September 96.4" : "September 97",
               finishReason: "stop", toolCalls: [] };
           }
           return adapter.complete(request);
@@ -160,14 +182,68 @@ for (const scenario of ["retain", "revise", "malformed", "unavailable"] as const
       const run = await runs.executeConversation("owner", goal);
       const events = await runs.events("owner", run.id);
       assert.equal(run.status, "completed", JSON.stringify(events.slice(-2)).slice(0,800));
-      assert.match(run.output!, /September 97/);
+      assert.equal(run.output, expected);
       assert.equal(reviews, 1);
-      assert.equal(executions, ["retain", "revise"].includes(scenario) ? 2 : 1);
-      assert.equal(events.some(e => ["candidate.rejected","run.repairing","assessment.incomplete"].includes(e.type)), false);
+      assert.equal(executions, repair ? 3 : ["retain", "revise"].includes(scenario) ? 2 : 1);
+      assert.equal(events.some(e => ["run.repairing","assessment.incomplete"].includes(e.type)), false);
+      assert.deepEqual(events.filter(e => ["candidate.rejected", "candidate.control_rejected"].includes(e.type)).map(e => e.type),
+        repair ? ["candidate.control_rejected"] : []);
+      if (repair) {
+        assert.deepEqual(events.filter(e => e.type === "review.considered").map(e => e.data.disposition),
+          [revise ? "revised" : "retained"]);
+        assert.doesNotMatch(JSON.stringify(events.map(e => [e.data.output, e.data.content])), /begin▁of|using 工具|线稿效果/);
+        assert.deepEqual(events.filter(e => e.type === "terminal.delivery_committed").map(e => e.data.output), [expected]);
+      }
       assert.equal(events.filter(e => e.type === "delivery.checked").length, 1);
       assert.equal((await new CanonicalRunStateRepository(database).get(run.id)).gaps.some(g => g.status === "open"), false);
     } finally { await database.close(); }
   });
+}
+
+for (const Model of [OpenAICompatibleModel, ResponsesModel]) {
+  for (const toolChoiceMode of ["native", "constrained-as-auto"] as const) {
+    test(`${Model.name} / ${toolChoiceMode}: unselected streaming text cannot replace a reviewed draft`, async t => {
+      const draft = "First complete answer.";
+      const fragment = "线稿效果。";
+      const events: RuntimeEvent[] = [];
+      let requests = 0;
+      t.mock.method(globalThis, "fetch", async (_url: unknown, init?: RequestInit) => {
+        requests++;
+        const wire = JSON.parse(String(init?.body));
+        assert.equal(wire.tool_choice, toolChoiceMode === "native" ? "required" : "auto");
+        assert.deepEqual(wire.tools.map((tool: any) => tool.function?.name ?? tool.name).sort(),
+          ["keep_reviewed_candidate", "submit_step_candidate"]);
+        const prompt = JSON.stringify(wire);
+        assert.ok(prompt.includes(draft) && prompt.includes("Check the draft") && !prompt.includes(fragment));
+        const deltas = Model === ResponsesModel
+          ? [{ type: "response.output_text.delta", delta: fragment },
+            { type: "response.completed", response: { id: "resp", status: "completed",
+              output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: fragment }] }] } }]
+          : [{ choices: [{ index: 0, delta: { content: fragment }, finish_reason: "stop" }] }];
+        return new Response(deltas.map(data => `data: ${JSON.stringify(data)}\n\n`).join("") + "data: [DONE]\n\n",
+          { headers: { "content-type": "text/event-stream" } });
+      });
+      const runId = "review-decision";
+      const pending = runAgentLoop({
+        runId, input: goal, systemPrompt: "Answer the request.", maxSteps: 6, deferFailureReport: true,
+        firstCandidate: { content: draft, finishReason: "stop", toolCalls: [] },
+        grant: createCapabilityGrant({ actorUserId: "owner", runId, depth: 0, allowedSkillIds: [], allowedToolNames: [] }),
+        tools: new ToolRegistry([]), emit: event => { events.push(event); },
+        model: new Model({ baseUrl: "https://provider.example.test/v1", apiKey: "fixture", model: "fixture",
+          ...TEST_MODEL_LIMITS, toolChoiceMode, maxAttempts: 1 }),
+        evaluateCandidate: async context => {
+          assert.equal(context.output, draft);
+          return { approved: false, feedback: "", advice: { attempt: 1, findings: [
+            { location: "draft", observation: "Check the draft", evidence: "source", suggestion: "verify" }] } };
+        },
+      });
+      await assert.rejects(pending, { code: "STEP_NOT_COMPLETED" });
+      assert.equal(requests, 2);
+      assert.equal(events.filter(e => e.type === "candidate.control_rejected").length, 2);
+      assert.ok(!events.some(e => ["assistant.streaming", "review.considered", "candidate.approved"].includes(e.type)));
+      assert.ok(!JSON.stringify(events).includes(fragment));
+    });
+  }
 }
 
 test("a persisted legacy Run cannot acquire automatic approval during an upgrade", async () => {

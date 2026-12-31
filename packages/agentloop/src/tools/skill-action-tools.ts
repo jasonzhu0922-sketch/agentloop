@@ -183,6 +183,7 @@ export function createSkillActionTools(input: {
         requiresSkillActivation: { skillId: skill.id, contentHash: skill.contentHash, packageHash },
         isAvailableInGrant: isBound,
         executionDelegate: commandTool,
+        productionTargets: commandTool.productionTargets,
         skillActionIdentity: identity,
         schemaVersion: executor.schemaVersion,
         description: `${skill.name}/${executor.id}/${action.id}: ${action.description} Result: ${action.result}`,

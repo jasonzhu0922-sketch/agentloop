@@ -214,7 +214,7 @@ test("artifact repair stagnation creates one canonical Gap and Recovery complete
   const capabilities = ["workspace_artifact_write", "artifact_acceptance", "construction_probe"];
   let turns = 0, recoveries = 0, repaired = false, failureReports = 0;
   const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, assessmentMode: "advisory", database, workspaceRoot: root, skills: new SkillService(database), maxSteps: 64,
-    tools: [{ name: "construction_probe", effect: "write", description: "Probe artifact construction", inputSchema: { type: "object" },
+    tools: [{ name: "construction_probe", productionTargets: () => ["training"], effect: "write", description: "Probe artifact construction", inputSchema: { type: "object" },
       capabilities: [{ id: "construction_probe", category: "artifact_build" }], source: { id: "construction",  },
       executionMode: "exclusive", replaySafe: false, parse: value => value,
       // Model a completed, observed construction failure. A thrown post-effect transport
@@ -230,7 +230,8 @@ test("artifact repair stagnation creates one canonical Gap and Recovery complete
       recoveries += 1;
       assert.ok(input.canonicalGap);
       assert.equal(input.action.metadata?.localRepairExhausted, true);
-      assert.ok(input.events.some(event => event.type === "loop.artifact_repair_checkpoint"));
+      assert.ok(input.events.some(event => event.type === "execution.failure_observed"
+        && event.data.decision === "review_stalled_work"), "the ordinary failure budget still protects a repeatedly failing production route");
       assert.ok(input.events.some(event => event.type === "tool.completed" && event.data.toolName === "computer_write_file" && event.data.resultRef));
       return replan(input, [delivery(input, "direct-construction", ["workspace_artifact_write"], [], goal)]);
     } }),
@@ -255,17 +256,17 @@ test("artifact repair stagnation creates one canonical Gap and Recovery complete
       turns += 1;
       return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `repair-${turns}`,
         name: turns % 3 === 1 ? "construction_probe" : "computer_write_file",
-        arguments: turns % 3 === 1 ? {} : { path: "source.json", mode: turns === 2 ? "create" : "overwrite", content: JSON.stringify({ variant: turns }) } }] };
+        arguments: turns % 3 === 1 ? { revision: turns } : { path: "source.json", mode: turns === 2 ? "create" : "overwrite", content: JSON.stringify({ variant: turns }) } }] };
     } }),
   });
   const run = await runs.executeConversation("owner", goal, { allowDangerousTools: true });
   const events = await runs.events("owner", run.id);
   assert.equal(run.status, "completed", JSON.stringify(events.filter(event => /failed|rejected/.test(event.type)).slice(-3)));
   assert.equal(recoveries, 1);
-  assert.equal(turns, 10);
+  assert.equal(turns, 16, "The sixth actual production failure stops the route, support files cannot reset it");
   assert.equal(failureReports, 0, "Successful Recovery must not generate a premature failure report");
   const runWorkspace = events.find(event => event.type === "run.started")!.data.workspaceRoot as string;
-  assert.ok((await readFile(join(runWorkspace, "source.json"), "utf8")).includes('"variant":9'));
+  assert.ok((await readFile(join(runWorkspace, "source.json"), "utf8")).includes('"variant":15'));
   const state = await new CanonicalRunStateRepository(database).get(run.id);
   assert.equal(state.gaps.filter(gap => gap.stepId !== undefined).length, 1);
   assert.ok(state.gaps.every(gap => gap.status === "resolved"));

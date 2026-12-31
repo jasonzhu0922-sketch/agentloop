@@ -7,6 +7,23 @@ import { ContextAssembler, estimateTextTokens } from "../src/runtime/context-ass
 import type { ModelAdapter, ModelInvocation, ModelMessage, ModelResponse, RuntimeEvent } from "../src/runtime/contracts.ts";
 import { ToolRegistry, type RuntimeTool } from "../src/tools/tool-registry.ts";
 
+test("a verified value remains visible alongside its receipt for any producer", async () => {
+  const { createRuntimeObservation } = await import("../src/runtime/observation-identity.ts");
+  const result = { values: [0, false, null, "exact-value"], evidenceReceipt: { schema: "agentloop.toolEvidenceReceipt/v1",
+    sourceRefs: [{url: "https://example.test", observedAt: "2026-12-30T00:00:00Z"}], facts: [{contentPointer: "/values"}] } };
+  const runtimeObservation = createRuntimeObservation({capability:"example",recipeVersion:"1",implementationVersion:"1",
+    arguments:{}, dependencies:[],sourceScope:"fixture"},result,[{role:"value",pointer:"/values"}]);
+  const assembler = new ContextAssembler({runId:"exact",systemPrompt:"system",runtimeContext:{phase:"execution",content:"state"},
+    model:{limits:{contextWindowTokens:32000,maxOutputTokens:4096}, complete:async()=>assert.fail("unused")},emit:async()=>{}});
+  const assembled = await assembler.assemble([
+    {role:"assistant",content:"",toolCalls:[{id:"sample",name:"instrument",arguments:{}}]},
+    {role:"tool",toolCallId:"sample",name:"instrument",isError:false,runtimeObservation,content:JSON.stringify(result)}
+  ],[]);
+  const projected = assembled.messages.find(message=>message.role==="tool")!.content;
+  assert.match(projected, /\[0,false,null,"exact-value"\]/);
+  assert.match(projected, /2026-12-30T00:00:00Z/);
+});
+
 test("ContextAssembler rejects an unclosed ToolCall instead of cutting an invalid provider transcript", async () => {
   const model: ModelAdapter = {
     limits: { contextWindowTokens: 32_000, maxOutputTokens: 2_048 },

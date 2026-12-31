@@ -159,7 +159,7 @@ import { HumanLoopRepository, validateHumanLoopResponse, type HumanLoopRequest, 
 import {
   ModelRecoveryPlanner,
   recoveryContinuationStepIds,
-  canResumeWork, blockedRecoveryOperation, sameRecoveryRoute, recoveryRevisionCorrection, recoveryRejectionProgressKey,
+  canResumeWork, blockedRecoveryOperation, repeatedRecoveryLeaf, recoveryRevisionCorrection, recoveryRejectionProgressKey,
   type RecoveryDecisionProposal,
   type RecoveryPlanner,
   type RecoveryPlannerInput,
@@ -175,7 +175,7 @@ import {
 } from "./recovery-repository.ts";
 import { committedToolHandoffs } from './tool-result-handoff.ts';
 import { failureReportEvidence, rejectedNoProgressBases, reconstructRecoveryTranscript, selectRecoveryExchanges } from "./recovery-transcript.ts";
-import { reconstructExecutionFailureGuardState } from "./execution-failure-guard.ts";
+import { executionFailureGap, reconstructExecutionFailureGuardState } from "./execution-failure-guard.ts";
 import { inlineChartPresentationWarning, validateInlineCharts } from "./inline-chart-contract.ts";
 import { parseOutputBudgetState } from "./tool-content-budget.ts";
 import { assessDecisionBindings, decisionCommitsFromEvents, type RuntimeDecisionCommit } from "./decision-ledger.ts";
@@ -204,7 +204,7 @@ import { RuntimeConversationWorkingSetQueryService, type ConversationWorkingSetR
 import { ConversationHistoryDiscovery, CONVERSATION_HISTORY_READ_LIMIT } from "./conversation-history-discovery.ts";
 import { RuntimeOutcomeQueryService, type RuntimeOutcomeProjection } from "./runtime-outcome-query-service.ts";
 import { RuntimePlanQueryService } from "./runtime-plan-query-service.ts";
-import { RuntimeEventQueryService, publicRunEvent, type StoredRunEvent } from "./runtime-event-query-service.ts";
+import { RuntimeEventQueryService, publicEventsFromRows, publicRunEvent, type StoredRunEvent } from "./runtime-event-query-service.ts";
 import { RuntimeActionQueryService } from "./runtime-action-query-service.ts";
 import { RuntimeHostRunProjectionQueryService, type RuntimeHostRunProjection } from "./runtime-host-run-projection-query-service.ts";
 import { ToolArgumentsReferenceStore, type ToolArgumentsContent } from "./tool-arguments-reference-store.ts";
@@ -520,7 +520,11 @@ export class RunService {
   private readonly sourceStorageRoot: string;
   private readonly ownerScopedWorkspace: boolean;
   private readonly workspace: RuntimeWorkspaceService;
-  private readonly coreTools: readonly RuntimeTool<unknown>[];
+  private readonly fixedTools: readonly RuntimeTool<unknown>[];
+  private readonly liveTools?: () => readonly RuntimeTool<unknown>[];
+  private get coreTools(): readonly RuntimeTool<unknown>[] {
+    return this.liveTools ? composeRunTools({ coreTools: this.fixedTools, additionalTools: this.liveTools() }) : this.fixedTools;
+  }
   /** Resolves Run-scoped Connector tools without exposing Connector persistence to the kernel. */
   private readonly skillActionContinuation?: import("../tools/skill-action-tools.ts").SkillActionContinuation;
   private readonly runToolProvider?: RunToolProvider;
@@ -620,6 +624,8 @@ export class RunService {
     computerCommandRunner?: import("../computer/computer-executor.ts").HostCommandRunner;
     computerCommandSandbox?: import("../computer/command-sandbox.ts").CommandSandboxPolicy;
     tools?: readonly RuntimeTool<unknown>[];
+    /** Capture current host bindings at admission. Existing tool objects remain version-fenced. */
+    liveTools?: () => readonly RuntimeTool<unknown>[];
     /** Optional Run-scoped Connector tool resolver supplied by the host application. */
     skillActionContinuation?: import("../tools/skill-action-tools.ts").SkillActionContinuation;
     runToolProvider?: RunToolProvider;
@@ -728,7 +734,8 @@ export class RunService {
       providers: options.acceptanceProviders,
     });
     this.runs = new RunRepository(options.database);
-    this.eventSubscriptions = new DurableRunEventSubscriptions((runId, after) => this.runs.eventsByRunAfter(runId, after));
+    this.eventSubscriptions = new DurableRunEventSubscriptions(async (runId, after) =>
+      publicEventsFromRows(await this.runs.eventsByRunAfter(runId, after)));
     this.rounds = new RunRoundRepository(options.database);
     this.planningBudgets = new PlanningBudgetRepository(options.database);
     this.planningRecovery = new PlanningRecoveryRepository(options.database);
@@ -760,7 +767,8 @@ export class RunService {
     this.outcomeQueries = new RuntimeOutcomeQueryService(options.database, this.results);
     this.artifactRegistrations = new ArtifactRegistrationService(options.database,
       options.artifactArchiveStore ?? new FileRuntimeArchiveStore(resolve(this.workspaceRoot, ".agentloop", "artifact-archive")), this.clock);
-    this.coreTools = createCoreTools({
+    this.liveTools = options.liveTools;
+    this.fixedTools = createCoreTools({
       executor: computerExecutor,
       driver: options.computerDriver,
       acceptanceService,
@@ -1959,7 +1967,7 @@ export class RunService {
   subscribeRunEvents(runId: string, listener: (event: LiveRunEvent) => void, afterSeq = 0): () => void {
     return this.eventSubscriptions.subscribe(runId, afterSeq,
       row => {
-        const deliver = () => listener(publicRunEvent({ seq: row.seq, type: row.type, data: JSON.parse(row.payload_json), createdAt: row.created_at }));
+        const deliver = () => listener(row);
         if (this.performanceDiagnostics) this.performanceDiagnostics.runWithContext({ runId }, () => this.performanceDiagnostics!.spanSync("event.deliver", { category: "event_callback", eventType: row.type, seq: row.seq }, deliver));
         else deliver();
       },
@@ -2741,7 +2749,7 @@ export class RunService {
           } }).catch(() => {});
         }
       });
-      if (this.skills.skillDirectories.length > 0) {
+      if (this.skills.skillDirectories.length > 0 || this.skills.hasLiveSkillPackages) {
         await this.skills.refreshSkillDirectory();
       }
       const currentSkills = await this.skills.resolveForConversation(actorUserId);
@@ -2814,8 +2822,9 @@ export class RunService {
         conversationId,
         connectionIds: executeOptions.connectorConnectionIds,
       });
+      const coreTools = this.coreTools;
       const intentTools = composeRunTools({
-        coreTools: this.coreTools,
+        coreTools,
         sourceRepository: this.sources,
         privateSkills,
         visibleDirectories,
@@ -2826,6 +2835,11 @@ export class RunService {
       const intentToolNames = new Set(intentTools.filter((tool) =>
         executeOptions.allowDangerousTools || !DANGEROUS_COMPUTER_TOOL_NAMES.has(tool.name)
       ).map((tool) => tool.name).filter((name) => resumePlanning?.context.allowedToolNames === undefined || resumePlanning.context.allowedToolNames.includes(name)));
+      const intentGrant = createCapabilityGrant({ actorUserId, runId, conversationId, depth: 0,
+        workspaceRoot: runWorkspaceRoot, visibleDirectories, uploadedSources: availableSources,
+        allowedToolNames: [...intentToolNames], allowedSkillIds: privateSkills.map(skill => skill.id) });
+      for (const tool of intentTools) if (intentToolNames.has(tool.name) && tool.isAvailableInGrant?.(intentGrant) === false)
+        intentToolNames.delete(tool.name);
       if (resumePlanning === undefined) {
         planningRecoveryContext = { ...planningRecoveryContext, allowedToolNames: [...intentToolNames], allowedSkillIds: privateSkills.map((skill) => skill.id),
           skillVersions: privateSkills.map((skill) => ({ id: skill.id, contentHash: skill.contentHash,
@@ -3044,7 +3058,7 @@ export class RunService {
       }
 
       const allTools = composeRunTools({
-        coreTools: this.coreTools,
+        coreTools,
         sourceRepository: this.sources,
         privateSkills,
         visibleDirectories,
@@ -4890,9 +4904,7 @@ export class RunService {
       await input.emit({ type: "runtime.bound_results.prepared", data: { ...boundResultInputs, entries: boundResultInputs.entries.map(({ windows, ...entry }) => ({ ...entry, windows: windows.map(({ content, ...window }) => window) })) } });
       let lastBoundAssessment: SkillComplianceAssessment["boundResultAssessment"];
       let lastReviewSnapshot: import("./step-lifecycle.ts").StepReviewSnapshot | undefined;
-      const failureScopeGap = canonicalState.gaps.find(gap => gap.status === "open"
-        && (gap.stepId === activeStep.id || gap.repairStepIds?.includes(activeStep.id) === true
-          || gap.repairScopeStepIds?.includes(activeStep.id) === true));
+      const failureScopeGap = executionFailureGap(canonicalState.gaps, activeStep.id);
       // Repair leaves inherit the same failure budget even when the failed
       // Tool evidence itself is not part of the new Step's input selection.
       const executionFailureGuardState = failureScopeGap === undefined ? undefined : reconstructExecutionFailureGuardState(
@@ -5236,6 +5248,8 @@ export class RunService {
         } : {}),
         candidateRepairGraceSteps: CANDIDATE_REPAIR_GRACE_STEPS,
         ...(stepProgressPolicy === undefined ? {} : { progressPolicy: { ...stepProgressPolicy,
+          requiredSourceProducers: activeStep.executionBinding.requiredToolSourceIds?.map(id =>
+            stepAllowedToolNames.filter(name => input.registry.getTool(name)?.source?.id === id)),
           ...(this.skillActionContinuation ? { continuationToolNames: activeStep.executionBinding.resolvedToolNames
             .filter(name => stepAllowedToolNames.includes(name) && input.registry.getTool(name)?.source?.transport === "mcp") } : {}),
         } }),
@@ -5923,7 +5937,10 @@ export class RunService {
       userAuthority: await this.userAuthority(input.run.id, catalog.canonicalState),
       availableTools: offeredTools,
       availableCapabilities: capabilities,
-      availableSkills: selectableSkills.map(({ id, name, description, agentLoop }) => ({ id, name, description, requires: agentLoop?.requiredToolCapabilities })),
+      availableSkills: selectableSkills.map(({ id, name, description, agentLoop, contentHash, package: pkg }) => ({
+        id, name, description, requires: agentLoop?.requiredToolCapabilities, contentHash,
+        ...(pkg && { package: { packageHash: pkg.packageHash } }),
+      })),
       availableResults: recoveryResultCards(results, evidence),
       sources: catalog.sources, visibleDirectories: catalog.visibleDirectories,
       actions,
@@ -6392,13 +6409,13 @@ export class RunService {
       availableVisibleDirectoryIds: visibleDirectories.map((directory) => directory.id),
       canonicalState,
     });
+    const continuationIds = repairGap === undefined ? [] : recoveryContinuationStepIds(input.currentPlan, admitted, repairGap);
     if (input.blockedOperation && !temporalRevision) {
-      const previous = input.currentPlan.steps.find(step => step.id === input.action.stepId);
-      const replacements = admitted.steps.filter(step => !input.currentPlan!.steps.some(existing => existing.id === step.id));
-      if (previous && replacements.length === 1 && sameRecoveryRoute(previous, replacements[0]!)) {
+      const repeated = repeatedRecoveryLeaf(input.currentPlan, admitted, input.action.stepId, repairGap ? continuationIds : undefined);
+      if (repeated) {
         const expected = "This route exhausted its local corrections. Select different authorized operations, inputs or dependencies, or report what is unavailable.";
         throw new AppError("PLAN_NOT_ADMITTED", expected, 422, { planDiagnostics: [
-          planDiagnostic("leaves[0].execution", replacements[0]!.executionBinding.resolvedToolNames, expected),
+          planDiagnostic("leaves[" + planRevision.steps.findIndex(step => step.id === repeated.id) + "].execution", repeated.executionBinding.resolvedToolNames, expected),
         ] });
       }
     }
@@ -6415,7 +6432,6 @@ export class RunService {
       reason: input.decision.rationale,
       actionId: input.action.id,
     });
-    const continuationIds = repairGap === undefined ? [] : recoveryContinuationStepIds(input.currentPlan, admitted, repairGap);
     if (repairGap !== undefined && (!retiredStepIds.includes(repairGap.stepId!) || continuationIds.length === 0)) {
       throw new AppError("PLAN_NOT_ADMITTED", "A GoalGap revision must replace its failed Step and bind an admitted continuation", 422);
     }
@@ -9237,6 +9253,10 @@ function toolSummaries(
       ...(tool.capabilities === undefined ? {} : { capabilities: tool.capabilities }),
       ...(tool.createsArtifactsFromContent === undefined ? {} : { createsArtifactsFromContent: tool.createsArtifactsFromContent }),
       ...(tool.artifactVerification === undefined ? {} : { artifactVerification: tool.artifactVerification }),
+      ...(tool.requiresSkillActivation && { requiresSkillActivation: {
+        skillId: tool.requiresSkillActivation.skillId, contentHash: tool.requiresSkillActivation.contentHash,
+        ...(tool.requiresSkillActivation.packageHash !== undefined && { packageHash: tool.requiresSkillActivation.packageHash }),
+      } }),
       ...(tool.providesTemporalDefinition && { providesTemporalDefinition: tool.providesTemporalDefinition }),
     }))
     .sort((left, right) => left.name.localeCompare(right.name, "en"));

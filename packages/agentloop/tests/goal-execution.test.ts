@@ -117,7 +117,7 @@ test("current work admits a required generic MCP without preselecting a capabili
   assert.deepEqual(step.successCriteria.filter(c => c.id.startsWith("analysis_")), []);
   assert.deepEqual(step.executionBinding.requiredToolSourceIds, ["finance"]);
   assert.deepEqual(step.executionBinding.resolvedToolNames, ["finance_query"]);
-  assert.deepEqual(step.executionBinding.evidenceProducers.find(item => item.evidenceKind === "source_summary")?.resolvedToolNames, ["finance_query"]);
+  assert.deepEqual(step.executionBinding.evidenceProducers.find(item => item.evidenceKind === "source_summary")?.resolvedToolNames, undefined);
   assert.ok(!step.requiredCapabilities.includes("authorized_tool_use"));
   assert.ok(step.evidenceContract?.requiredKinds.includes("source_summary"));
   assert.equal(step.executionBinding.sideEffect, "unknown");
@@ -163,7 +163,7 @@ test("versioned bindings and Run authority round-trip; unsupported hosts refuse 
 });
 
 function queryTool(read: () => void): RuntimeTool<unknown> {
-  return { ...tools[0]!, inputSchema: { type: "object", additionalProperties: false }, effect: "read", executionMode: "parallel", replaySafe: true,
+  return { ...tools[0]!, capabilities: [{ id: "finance.read", category: "query", producesEvidenceKinds: ["source_summary"] }], inputSchema: { type: "object", additionalProperties: false }, effect: "read", executionMode: "parallel", replaySafe: true,
     parse: input => input, execute: async () => { read(); return { amount: 42,
       evidenceReceipt: { schema: "agentloop.toolEvidenceReceipt/v1", evidenceKinds: { satisfied: ["source_summary"], caveated: [], failed: [] } } }; } };
 }
@@ -180,7 +180,7 @@ test("RunService goes from resolver directly to MCP, persists the selected actio
           mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal,
           taskIntent: { fileRequests: [], operation: "analysis" },
           evidenceStrategy: "source_grounded", userConstraints: [],
-          memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [{ kind: "tool_source", reference: "finance" }],
+          memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [{ kind: "tool_source", reference: "finance", instructionQuote: "Use finance" }],
         }) }] };
         executionTurns++;
         if (reads === 0) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "read", name: "finance_query", arguments: {} }] };

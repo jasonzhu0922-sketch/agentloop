@@ -87,7 +87,8 @@ export function createStepExecutionBinding(input: {
         input.availableToolNames,
         input.availableTools,
         requiredToolSourceIds,
-      ),
+      ).filter(name => scriptProvider !== undefined || (input.availableTools ?? []).some(tool => tool.name === name
+        && operationProduces(tool, capabilityId, evidenceKind))),
     }];
   }));
   const artifactTargets = normalizeArtifactTargets(input.artifactTargets ?? []);
@@ -180,6 +181,13 @@ export function uploadInputFacts(sources: readonly UploadedSourceSummary[], tool
 }
 
 /** Current candidates derive exclusively from registered, allowed operations. */
+function operationProduces(tool: PlanningToolSummary, capabilityId: string, kind: EvidenceKind): boolean {
+  if (capabilityId === "artifact_acceptance" && tool.artifactVerification?.some(check =>
+    check.readiness === "ready" && check.checks.some(id => ARTIFACT_CHECK_EVIDENCE[id as keyof typeof ARTIFACT_CHECK_EVIDENCE] === kind))) return true;
+  return tool.capabilities?.some(item => (capabilityId === "authorized_tool_use" || item.id === capabilityId)
+    && item.producesEvidenceKinds?.includes(kind)) === true;
+}
+
 export function planningCapabilitiesFromTools(
   tools: readonly PlanningToolSummary[],
   sources?: readonly UploadedSourceSummary[],
@@ -188,7 +196,7 @@ export function planningCapabilitiesFromTools(
   const available = new Map<string, PlanningCapability>();
   for (const tool of tools) for (const declaration of tool.capabilities ?? []) {
     if (!capabilityIsAvailableForSources(declaration.id, sources)) continue;
-    const definition = catalog.get(declaration.id);
+    const definition = tool.source ? undefined : catalog.get(declaration.id);
     const current = available.get(declaration.id);
     const capability: PlanningCapability = current ?? definition ?? {
       id: declaration.id, category: declaration.category,
@@ -199,6 +207,8 @@ export function planningCapabilitiesFromTools(
       sideEffect: authorizedToolSideEffect([tool]), risk: tool.effect === "read" ? "medium" : "high",
     };
     available.set(declaration.id, { ...capability,
+      produces: uniqueEvidenceKinds([...(current?.produces ?? []), ...operationCapabilityEvidenceKinds(declaration.producesEvidenceKinds)]),
+      sourceKinds: uniqueStrings([...(current?.sourceKinds ?? []), ...operationCapabilitySourceKinds(declaration.sourceKinds)]) as SourceKind[],
       ...(tool.source === undefined ? {} : { sideEffect: strongestSideEffect([capability.sideEffect, authorizedToolSideEffect([tool])]) }),
       sourceIds: uniqueStrings([...(capability.sourceIds ?? []), ...(tool.source ? [tool.source.id] : [])]) });
   }
@@ -208,7 +218,8 @@ export function planningCapabilitiesFromTools(
   if (tools.length > 0) available.set("authorized_tool_use", {
     id: "authorized_tool_use", category: "tool_use", label: "Use Run-authorized Tools",
     description: "Explicitly select the entire current Run-authorized catalog.",
-    produces: ["source_summary", "explicit_caveats"], sourceKinds: [],
+    produces: uniqueEvidenceKinds(tools.flatMap(tool => (tool.capabilities ?? [])
+      .flatMap(item => operationCapabilityEvidenceKinds(item.producesEvidenceKinds)))), sourceKinds: [],
     sourceIds: uniqueStrings(tools.flatMap(tool => tool.source ? [tool.source.id] : [])),
     sideEffect: authorizedToolSideEffect(tools), risk: "high",
   });
@@ -236,7 +247,7 @@ function operationCapabilityEvidenceKinds(values: readonly string[] | undefined)
     "artifact_acceptance", "artifact_openable", "format_matches_request", "basic_navigation",
     "delivery_receipt", "explicit_caveats",
   ]);
-  const declared = values ?? ["source_summary", "explicit_caveats"];
+  const declared = values ?? [];
   return uniqueEvidenceKinds(declared.filter((value): value is EvidenceKind => supported.has(value as EvidenceKind)));
 }
 
@@ -410,6 +421,15 @@ export function skillToolRequirements(skill: PrivateSkill): string[] {
   return [...capabilities];
 }
 
+/** A catalog declaration can establish eligibility, never actual activation. */
+export function activationPrerequisiteMet(tool: PlanningToolSummary, skills: readonly {
+  id: string; contentHash?: string; package?: { packageHash: string };
+}[]): boolean {
+  const required = tool.requiresSkillActivation;
+  return !required || skills.some(skill => skill.id === required.skillId && !!skill.contentHash && skill.contentHash === required.contentHash
+    && skill.package?.packageHash === required.packageHash);
+}
+
 export function unsatisfiedToolCapabilities(
   capabilities: readonly string[],
   availableToolNames: ReadonlySet<string>,
@@ -515,10 +535,9 @@ export function createGoalStepExecutionBinding(input: Parameters<typeof createSt
   const evidenceProducers = [...binding.evidenceProducers];
   for (const evidenceKind of binding.evidenceKinds) {
     for (const capability of input.availableCapabilities) {
-      if (!capability.produces.includes(evidenceKind) || binding.requiredCapabilities.includes(capability.id)) continue;
-      const resolvedToolNames = tools.filter(tool => scope.has(tool.name) && (capability.id === "authorized_tool_use"
-        ? !tool.capabilities?.length && binding.resolvedToolNames.includes(tool.name)
-        : tool.capabilities?.some(item => item.id === capability.id))).map(tool => tool.name);
+      if (capability.id === "authorized_tool_use" || !capability.produces.includes(evidenceKind) || binding.requiredCapabilities.includes(capability.id)) continue;
+      const resolvedToolNames = tools.filter(tool => scope.has(tool.name)
+        && operationProduces(tool, capability.id, evidenceKind)).map(tool => tool.name);
       if (resolvedToolNames.length) evidenceProducers.push({ evidenceKind, capabilityId: capability.id, resolvedToolNames });
     }
   }

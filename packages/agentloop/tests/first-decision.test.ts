@@ -300,7 +300,7 @@ test("first methods perform required retrieval once before delivering the observ
 test("first constraints retain strict source and time requirements instead of supplying an answer", async () => {
   const result = await decideConversationWork(testDecisions, { completeWithRequestTelemetry: async () =>
     call("submit_first_decision", { taskIntent: { fileRequests: [] }, capabilityIds: ["books.amount"], evidenceStrategy: "strict_user_source",
-      requiredCapabilityReferences: [{ kind: "tool_source", reference: "books" }],
+      requiredCapabilityReferences: [{ kind: "tool_source", reference: "books", instructionQuote: "只从 books 查询" }],
       timeRequirements: [{ kind: "interval", expression: "2026年", period: "2026" }] }) }, async () => {},
   "只从 books 查询2026年的账目，并核实来源。", [], {
     submissionRunIds: {}, sources: [], visibleDirectories: [], openingPolicy: OPEN_WORK_POLICY, availableTools: [amount],
@@ -311,6 +311,80 @@ test("first constraints retain strict source and time requirements instead of su
   assert.equal(result.resolution.requiredCapabilityReferences[0].reference, "books");
   assert.equal(result.resolution.temporalScope?.startInclusive, "2026-01-01T00:00:00.000Z");
   assert.equal(result.resolution.temporalScope?.endExclusive, "2027-01-01T00:00:00.000Z");
+});
+
+test("a functional requirement misclassified as a provider reopens only the name and keeps the selected capability", async () => {
+  const result = await exercise("请使用查账工具。按实际记录回答金额。", [amount], (request, index) => {
+    if (index === 1) return call("submit_first_decision", {
+      taskIntent: { operation: "lookup", fileRequests: [] }, evidenceStrategy: "source_grounded",
+      userConstraints: [{ op: "add", id: "u1" }], capabilityIds: ["books.amount"],
+      requiredCapabilityReferences: [{ kind: "tool_source", reference: "查账工具" }],
+    });
+    if (index === 2) {
+      assert.equal(request.tools[0].name, "submit_conversation_turn_correction");
+      const schema = request.tools[0].inputSchema as any;
+      assert.deepEqual(schema.properties.edits.items.anyOf.map((s: any) => s.properties.pointer.enum),
+        [["/requiredCapabilityReferences/0"], ["/requiredCapabilityReferences/0"]]);
+      assert.doesNotMatch(request.runtimeContext!.content, /"availableTools"|"availableSkills"/);
+      return call(request.tools[0].name, { edits: [{ pointer: "/requiredCapabilityReferences/0", remove: true }] });
+    }
+    if (index === 3) return call("read_amount", {});
+    return { content: "账目金额为 42。", finishReason: "stop", toolCalls: [] };
+  });
+  assert.equal(result.finished.status, "completed");
+  const resolved = result.events.find(e => e.type === "conversation.turn.resolved")!.data;
+  assert.deepEqual(resolved.requiredCapabilityReferences, []);
+  assert.deepEqual(resolved.userConstraints, ["请使用查账工具"]);
+  assert.ok(!Object.hasOwn(resolved, "privatePlanDraft"));
+  assert.ok(result.plans[0].steps[0].executionBinding.requiredCapabilities.includes("books.amount"));
+  assert.equal(result.events.filter(e => e.type === "tool.completed" && e.data.toolName === "read_amount").length, 1);
+  assert.equal(result.requests.length, 4);
+});
+
+test("reopening identity repair keeps the named provider, operating restriction and independent selection", async () => {
+  const input = "只用 books 的查账工具查询。";
+  const events: any[] = [];
+  const context = { sources: [], visibleDirectories: [], submissionRunIds: {}, availableTools: [amount],
+    openingPolicy: OPEN_WORK_POLICY, runtimeClock: createRuntimeClock(Date.UTC(2026, 11, 22), "UTC") };
+  const run = (interrupt: boolean) => decideConversationWork(testDecisions, { completeWithRequestTelemetry: async request => {
+    if (interrupt) return call("submit_first_decision", {
+      taskIntent: { fileRequests: [] }, capabilityIds: ["books.amount"], userConstraints: [{ op: "add", id: "u1" }],
+      requiredCapabilityReferences: [
+        { kind: "tool_source", reference: "books", instructionQuote: "只用 books" },
+        { kind: "tool", reference: "查账工具", instructionQuote: "查账工具" },
+      ],
+    });
+    assert.equal(request.tools[0].name, "submit_conversation_turn_correction");
+    const options = (request.tools[0].inputSchema as any).properties.edits.items.anyOf;
+    for (const option of options) assert.deepEqual(option.properties.pointer.enum, ["/requiredCapabilityReferences/1"]);
+    return call(request.tools[0].name, { edits: [{ pointer: "/requiredCapabilityReferences/1", remove: true }] });
+  } }, async event => {
+    events.push(structuredClone(event));
+    if (interrupt && event.type === "conversation.turn.resolution_rejected") throw Error("interrupted");
+  }, input, [], context, undefined, [...events]);
+  await assert.rejects(run(true), /interrupted/);
+  const result = await run(false);
+  assert.deepEqual(result.resolution.requiredCapabilityReferences, [{ kind: "tool_source", reference: "books" }]);
+  assert.deepEqual(result.resolution.userConstraints, ["只用 books 的查账工具查询"]);
+  assert.deepEqual(result.opening?.methods?.capabilityIds, ["books.amount"]);
+});
+
+test("choosing a capable service cannot discharge an explicit unavailable provider", async () => {
+  const reference = { kind: "tool_source", reference: "Northwind" };
+  const confirmed = { ...reference, instructionQuote: "Use only Northwind" };
+  for (const preconfirmed of [false, true]) {
+    const result = await exercise("Use only Northwind to check the amount.", [amount], (request, index) => {
+      if (index === 1) return call("submit_first_decision", {
+        taskIntent: { fileRequests: [] }, evidenceStrategy: "strict_user_source", capabilityIds: ["books.amount"],
+        requiredCapabilityReferences: [preconfirmed ? confirmed : reference],
+      });
+      assert.equal(request.tools[0].name, "submit_conversation_turn_correction");
+      return call(request.tools[0].name, { edits: [{ pointer: "/requiredCapabilityReferences/0", value: confirmed }] });
+    });
+    assert.equal(result.requests.length, preconfirmed ? 1 : 2);
+    assert.deepEqual(result.events.find(e => e.type === "planning.capability.unavailable")?.data.missingCapabilities, [reference]);
+    assert.ok(!result.events.some(e => e.type === "tool.planned"));
+  }
 });
 
 test("a first answer observes supplied memory preferences and retains the candidate", async () => {
@@ -458,7 +532,7 @@ test("an unavailable mandatory method preserves the file obligation before repor
       assert.ok(schema.properties.mode);
       assert.match(schema.properties.taskIntent.description, /mandatory method are unavailable/);
       return call("submit_first_decision", { evidenceStrategy: "none",
-        requiredCapabilityReferences: [{ kind: "tool_source", reference: "required-service" }],
+        requiredCapabilityReferences: [{ kind: "tool_source", reference: "required-service", instructionQuote: "Use required-service" }],
         taskIntent: { fileRequests: [{ purpose: "Report", requestQuote: "create a DOCX report", format: "docx" }] } });
     } }) });
   try {
@@ -596,6 +670,8 @@ test((textFirst ? "text-only response is corrected once" : "first response is th
     assert.ok(alternatives.every(b => b.type === "object" && b.additionalProperties === false));
     const [fields, answer, clarification] = alternatives;
     const properties = fields.properties;
+    assert.deepEqual(properties.requiredCapabilityReferences.items.required, ["kind", "reference", "instructionQuote"]);
+    assert.ok(!fields.required.includes("requiredCapabilityReferences"));
     assert.equal(fields.oneOf, undefined);
     assert.deepEqual(Object.keys(answer.properties), ["output"]);
     assert.deepEqual(answer.required, ["output"]);
@@ -790,7 +866,8 @@ test("first control defines work fields once and removes Runtime-owned declarati
     assert.equal(JSON.stringify(root).match(new RegExp('"' + key + '":', "g"))?.length, 1);
   for (const key of ["effectiveGoal", "memoryAction"]) assert.ok(!Object.hasOwn(schema.properties, key));
   for (const key of ["schema", "canonicalKey"]) assert.ok(!Object.hasOwn(schema.properties.memoryIntents.items.properties, key));
-  assert.ok(schema.properties.requiredCapabilityReferences);
+  assert.deepEqual(schema.properties.requiredCapabilityReferences.items.required, ["kind", "reference", "instructionQuote"]);
+  assert.ok(Object.keys(schema.properties).indexOf("requiredCapabilityReferences") < Object.keys(schema.properties).indexOf("capabilityIds"));
   const context = { id: "test", phase: "planning" as const, content: "" };
   for (const args of [{ memoryAction: "none", taskIntent: { fileRequests: [] } },
     { output: "answer", timeRequirements: [] }, { subject: "which?", taskIntent: { fileRequests: [] } }])
@@ -805,7 +882,7 @@ test("reopened method correction inherits mandatory source and time choices", as
   let requests = 0;
   const invoke = (interrupt: boolean) => decideConversationWork(testDecisions, { completeWithRequestTelemetry: async request => {
     if (++requests === 1) return call("submit_first_decision", { taskIntent: { fileRequests: [] }, capabilityIds: ["invalid"],
-      requiredCapabilityReferences: [{ kind: "tool_source", reference: "books" }], evidenceStrategy: "strict_user_source",
+      requiredCapabilityReferences: [{ kind: "tool_source", reference: "books", instructionQuote: "Only use books" }], evidenceStrategy: "strict_user_source",
       timeRequirements: [{ kind: "interval", expression: "2026", period: "2026" }] });
     assert.deepEqual(Object.keys((request.tools[0].inputSchema as any).properties), ["capabilityIds"]);
     return call("submit_first_decision", { capabilityIds: ["books.amount"] });

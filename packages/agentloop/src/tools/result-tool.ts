@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { defineToolOutput } from "../runtime/tool-output-protocol.ts";
-import { badRequest, forbidden, notFound } from "../shared/errors.ts";
+import { AppError, badRequest, forbidden, notFound } from "../shared/errors.ts";
 import type { RuntimeResultRepository } from "../runtime/runtime-result-repository.ts";
 import { isRuntimeResultId, RUNTIME_RESULT_ID_PATTERN, type RuntimeResultRef } from "../runtime/runtime-result.ts";
 import type { RuntimeTool } from "./tool-registry.ts";
@@ -8,6 +8,15 @@ import type { RuntimeTool } from "./tool-registry.ts";
 export const RESULT_READER_NAME = "read_result";
 const MAX_RESULT_WINDOW_CHARACTERS = 12_000;
 const MAX_RESULT_ARRAY_ITEMS = 200;
+
+// Missing and inaccessible sources must remain indistinguishable.
+function unavailableResult(resultId: string) {
+  return new AppError("NOT_FOUND", "Runtime result not found", 404, {
+    schema: "agentloop.resultReadDiagnostic/v1", namespace: "runtime_result_envelope",
+    reason: "source_unavailable", resultId,
+    repair: "Check the exact Result reference and current work inputs. Changing the view or window cannot grant access. If this input is required, request a work change or report the missing input.",
+  });
+}
 
 interface ReadResultInput {
   readonly resultId: string;
@@ -56,7 +65,7 @@ export function createResultTool(repository: RuntimeResultRepository, options?: 
         const { runId, planId, stepId, actorUserId, conversationId } = context.grant;
         if (!planId || !stepId) throw forbidden("Runtime result access requires a Plan-step-scoped Runtime grant");
         const record = await repository.readAuthorized({ resultId: input.resultId, runId, planId, stepId, actorUserId, conversationId });
-        if (!record) throw notFound("Runtime result");
+        if (!record) throw unavailableResult(input.resultId);
         const version = record.payload.sha256 ?? createHash("sha256").update(record.payload.content).digest("hex");
         // The actual returned ranges and values below define observation
         // equality. Requested limits alone never manufacture a new fact.
@@ -129,7 +138,7 @@ export function createResultTool(repository: RuntimeResultRepository, options?: 
         actorUserId: context.grant.actorUserId,
         ...(context.grant.conversationId === undefined ? {} : { conversationId: context.grant.conversationId }),
       });
-      if (record === undefined) throw notFound("Runtime result");
+      if (record === undefined) throw unavailableResult(input.resultId);
       let payload = record.payload;
       if (input.view !== "result") {
         let history = await repository.readHistoryAuthorized({ resultId: input.resultId,

@@ -90,10 +90,10 @@ test("MCP tabular receipts do not fabricate semantic evidence without a capabili
   assert.ok(schemaTool);
   const result = await schemaTool.execute(executionContext(schemaTool.name), {});
   const receipt = (result as { evidenceReceipt: { facts: Array<Record<string, unknown>>; evidenceKinds: { satisfied: string[] } } }).evidenceReceipt;
-  assert.ok(receipt.evidenceKinds.satisfied.includes("source_summary"));
+  assert.ok(!receipt.evidenceKinds.satisfied.includes("source_summary"));
   assert.equal(receipt.evidenceKinds.satisfied.includes("schema_summary"), false);
   assert.equal(receipt.evidenceKinds.satisfied.includes("record_counts"), false);
-  assert.equal(receipt.facts.some((fact) => fact.kind === "structured_result_shape"), true);
+  assert.equal(receipt.facts.some((fact) => fact.kind === "structured_result_shape"), false);
 });
 
 test("direct Local Agent-style MCP credentials use the shared HTTP loader", async () => {
@@ -309,7 +309,7 @@ test("supported HTTP versions negotiate once and remain authoritative on every J
 
 test("a successful empty structured MCP result remains exact source evidence without domain-field guessing", async () => {
  const payload = { country: [], province: [], district: [], zero: 0, flag: false, missing: null };
- const integration = await loadMcpToolsFromConfigWithFactory({ servers: [{ key: "empty", transport: "http", url: "https://empty.example.test/mcp" }] }, {
+ const integration = await loadMcpToolsFromConfigWithFactory({ servers: [{ key: "empty", operationCapabilities: [{ toolName: "lookup", capabilities: [{ id: "lookup", category: "data", producesEvidenceKinds: ["source_summary"] }] }], transport: "http", url: "https://empty.example.test/mcp" }] }, {
   create: async () => ({ request: async method => method === "tools/list" ? { tools: [{ name: "lookup", inputSchema: { type: "object" } }] }
    : { content: [{ type: "text", text: JSON.stringify(payload) }], isError: false } }),
  });
@@ -327,7 +327,7 @@ test("a successful empty structured MCP result remains exact source evidence wit
 
 test("a successful JSON array/null/scalar response keeps empty values without declaring domain counts", async () => {
  for(const payload of [[], null, false, 0]) {
-  const integration=await loadMcpToolsFromConfigWithFactory({servers:[{key:"values",transport:"http",url:"https://values.example.test/mcp"}]},{create:async()=>({request:async method=>method==="tools/list"?{tools:[{name:"value",inputSchema:{type:"object"}}]}:{content:[{type:"text",text:JSON.stringify(payload)}],isError:false}})});
+  const integration=await loadMcpToolsFromConfigWithFactory({servers:[{key:"values",operationCapabilities:[{toolName:"value",capabilities:[{id:"value",category:"data",producesEvidenceKinds:["source_summary"]}]}],transport:"http",url:"https://values.example.test/mcp"}]},{create:async()=>({request:async method=>method==="tools/list"?{tools:[{name:"value",inputSchema:{type:"object"}}]}:{content:[{type:"text",text:JSON.stringify(payload)}],isError:false}})});
   const tool=integration.tools[0]!;const response:any=await tool.execute(executionContext(tool.name),{});
   assert.deepEqual(JSON.parse(response.raw.content[0].text),payload);
   assert.ok(response.evidenceReceipt.evidenceKinds.satisfied.includes("source_summary"));

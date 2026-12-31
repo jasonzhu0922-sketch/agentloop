@@ -1,5 +1,6 @@
 import { bindSingleConsumerInputs, directoryBinding, selectedFiles, selectedUploadIds } from "./selected-inputs.ts";
-import { uploadReader } from "./step-execution-binding.ts";
+import { resolveCapabilityRequirements } from "./capability-requirements.ts";
+import { activationPrerequisiteMet, resolveToolNamesForCapabilities, uploadReader } from "./step-execution-binding.ts";
 import { dependsOnStep, withoutLegacyRequiredFacts } from "./plan-utils.ts";
 import { builtinArtifactVerificationCapabilities, checksForEvidenceKind } from "../acceptance/verification-capabilities.ts";
 import { temporalReassessmentStepIds } from "../runtime/canonical-run-state.ts";
@@ -178,9 +179,7 @@ export function admitPlan(input: {
     ...step,
     targetIds: step.executionBinding.targetIds,
   }));
-  let proposal = bindRequiredSkillCompanions({
-    ...input.proposal, steps: [...retainedProposals, ...input.proposal.steps],
-  }, input.availableSkills);
+  let proposal = bindActivationPrerequisites(input, [...retainedProposals, ...input.proposal.steps]);
   // Recovery changes the schedule, not the authority of its accepted inputs.
   // These bindings come from persisted/server-validated state, never from the
   // model's replacement Plan (whose schema intentionally cannot grant inputs).
@@ -281,14 +280,18 @@ export function admitPlan(input: {
   for (const step of proposal.steps) {
     if (step.kind === "milestone") continue;
     const selected = input.reusableResultEvidence?.filter(item => step.inputResultRefs?.some(ref => ref.resultId === item.result.resultId)) ?? [];
-    const sourceIds = new Set(selected.flatMap(item => item.toolSourceIds));
-    for (const id of sourceIds) consumedToolSources.add(id);
     const requiredSources = [...canonicalRequiredToolSourceIds, ...(step.sourceConstraint?.requiredToolSourceIds ?? [])];
-    const coversMethods = (selectedSourceMethods.get(step.id) ?? []).filter(method => method.capabilityId !== "authorized_tool_use")
-      .every(method => method.sourceIds.length === 0 || method.sourceIds.some(id => sourceIds.has(id)));
-    if (selected.some(item => item.evidenceKinds.some(kind => SOURCE_GROUNDING_EVIDENCE_KINDS.has(kind)))
-      && coversMethods && requiredSources.every(id => sourceIds.has(id)))
-      scopedReusableKinds.set(step.id, [...new Set(selected.flatMap(item => item.evidenceKinds))]);
+    const methods = (selectedSourceMethods.get(step.id) ?? []).filter(method => method.capabilityId !== "authorized_tool_use");
+    const reusable = [...new Set(selected.flatMap(item => item.evidenceKinds))].filter(kind => {
+      const sources = new Set(selected.filter(item => item.evidenceKinds.includes(kind)).flatMap(item => item.toolSourceIds));
+      return requiredSources.every(id => sources.has(id))
+        && methods.every(method => !method.sourceIds.length || method.sourceIds.some(id => sources.has(id)));
+    });
+    if (reusable.includes("source_summary")) {
+      scopedReusableKinds.set(step.id, reusable);
+      for (const item of selected) if (item.evidenceKinds.includes("source_summary"))
+        for (const id of item.toolSourceIds) consumedToolSources.add(id);
+    }
   }
   const reusesSourceEvidence = (step: PlanProposal["steps"][number]) => scopedReusableKinds.has(step.id);
 
@@ -367,7 +370,7 @@ export function admitPlan(input: {
     const needsSourceEvidence = (localMethods || selectedSourceEvidence.has(step.id)) && taskIntent.sourceNeed !== undefined
       && taskIntent.sourceNeed !== "none" && !reusesSourceEvidence(step) && !hasDependencySource(step);
     if (kind === "leaf" && (constrainedUploadedSourceIds.length > 0 || needsSourceEvidence)
-      && !evidenceContract?.requiredKinds.some(value => SOURCE_GROUNDING_EVIDENCE_KINDS.has(value))) {
+      && !evidenceContract?.requiredKinds.includes("source_summary")) {
       evidenceContract = { requiredKinds: [...new Set([...(evidenceContract?.requiredKinds ?? []),
         "source_summary" as const])],
         caveatPolicy: evidenceContract?.caveatPolicy ?? "mark_unverified_facts" };
@@ -508,6 +511,8 @@ export function admitPlan(input: {
         { ...planDiagnostic("leaves[" + index + "].inputs", step.fileInputIds, "Omit this unavailable selection"), removable: true },
       ] });
     }
+    const boundSkills = stepSkillIds.map(id => availableSkills.get(id)!);
+    const eligibleTools = input.availableTools?.filter(tool => activationPrerequisiteMet(tool, boundSkills));
     const executionBinding = (localMethods ? createGoalStepExecutionBinding : createStepExecutionBinding)({
       state: input.canonicalState,
       availableSkills: input.availableSkills,
@@ -519,7 +524,7 @@ export function admitPlan(input: {
       ] },
       artifactTargets,
       availableToolNames: input.availableToolNames,
-      ...(input.availableTools === undefined ? {} : { availableTools: input.availableTools }),
+      ...(eligibleTools === undefined ? {} : { availableTools: eligibleTools }),
       availableCapabilities,
       evidenceContract: completionEvidenceContract,
     });
@@ -555,11 +560,16 @@ export function admitPlan(input: {
     const unsatisfiedCapabilities = unsatisfiedToolCapabilities(
       executionBinding.requiredCapabilities,
       input.availableToolNames,
-      input.availableTools,
+      eligibleTools,
       executionBinding.requiredToolSourceIds,
     );
     if (unsatisfiedCapabilities.length > 0) {
-      reject(`Step ${step.id} requires capabilities that cannot be satisfied by this Run: ${unsatisfiedCapabilities.join(", ")}`);
+      const message = `Step ${step.id} requires capabilities that cannot be satisfied by this Run: ${unsatisfiedCapabilities.join(", ")}`;
+      if (!stepSkillIds.length) reject(message);
+      reject(message, {
+        planDiagnostics: [planDiagnostic("leaves[" + input.proposal.steps.findIndex(item => item.id === step.id) + "].execution",
+          unsatisfiedCapabilities, "Select an authorized provider with matching Skill version and available prerequisites.")],
+      });
     }
     const unresolvedSourceIds = unresolvedToolSourceIds(
       executionBinding.requiredToolSourceIds ?? [],
@@ -859,6 +869,66 @@ function assertRequiredSourceGrounding(
             ...(capability.sourceIds === undefined ? {} : { sourceIds: capability.sourceIds }) })),
       },
     });
+  }
+}
+
+/** Close only prerequisites shared by every viable provider. Resolve all
+ * forced bindings before asking the method owner about ambiguous providers. */
+function bindActivationPrerequisites(input: Parameters<typeof admitPlan>[0], steps: PlanProposal["steps"]): PlanProposal {
+  let proposal = bindRequiredSkillCompanions({ ...input.proposal, steps }, input.availableSkills);
+  const tools = input.availableTools?.filter(tool => input.availableToolNames.has(tool.name)) ?? [];
+  if (!tools.some(tool => tool.requiresSkillActivation)) return proposal;
+  const skills = buildSkillReferenceMap(input.availableSkills);
+  const sources = input.canonicalState.intent.requiredToolSourceIds;
+  const named = resolveCapabilityRequirements(input.canonicalState.intent.turnResolution?.requiredCapabilityReferences ?? [], [], tools);
+  // Each pass adds at least one authorized Skill to a new leaf or terminates.
+  for (;;) {
+    const selected = new Set(proposal.selectedSkillIds);
+    let changed = false;
+    let conflict: { index: number; requirement: string; choices: string[] } | undefined;
+    const next = proposal.steps.map(step => {
+      const index = input.proposal.steps.findIndex(item => item.id === step.id);
+      if (index < 0 || (step.kind ?? "leaf") !== "leaf") return step;
+      const bound = new Set(step.skillIds.map(id => skills.get(id)?.id ?? id));
+      const extra = new Set<string>();
+      const requireProvider = (requirement: string, providers: PlanningToolSummary[]) => {
+        if (!providers.length || providers.some(tool => !tool.requiresSkillActivation)) return;
+        const choices = [...new Set(providers.filter(tool => activationPrerequisiteMet(tool, input.availableSkills))
+          .map(tool => tool.requiresSkillActivation!.skillId))];
+        if (choices.some(id => bound.has(id))) return;
+        if (choices.length === 1) extra.add(choices[0]!);
+        else conflict ??= { index, requirement, choices };
+      };
+      const capabilities = new Set([...step.requiredCapabilities,
+        ...input.availableSkills.filter(skill => bound.has(skill.id)).flatMap(skillToolRequirements)]);
+      for (const id of capabilities) {
+        if (id === "authorized_tool_use" || id === "skill_instruction_load") continue;
+        const names = new Set(resolveToolNamesForCapabilities([id], input.availableToolNames, tools, sources));
+        const providers = tools.filter(tool => names.has(tool.name));
+        requireProvider(id, providers);
+      }
+      // A source-free provider cannot satisfy an explicit source binding.
+      for (const source of sources) requireProvider(source, tools.filter(tool => tool.source?.id === source
+        && tool.capabilities?.some(capability => capabilities.has(capability.id))));
+      if (step.targetIds?.length && Object.values(input.canonicalState.targets)
+        .every(target => target.status === "accepted" || step.targetIds!.includes(target.targetId))) {
+        for (const name of named.toolNames) requireProvider(name, tools.filter(tool => tool.name === name));
+      }
+      if (!extra.size) return step;
+      changed = true;
+      for (const id of extra) if (![...selected].some(ref => skills.get(ref)?.id === id)) selected.add(id);
+      return { ...step, skillIds: [...step.skillIds, ...extra] };
+    });
+    if (!changed) {
+      if (conflict) {
+        const expected = conflict.choices.length
+          ? "Select the providing Skill for " + conflict.requirement + " from " + conflict.choices.join(", ")
+          : "Select another authorized method. No matching Skill version for " + conflict.requirement;
+        reject(expected, { planDiagnostics: [planDiagnostic("leaves[" + conflict.index + "].execution", conflict.requirement, expected)] });
+      }
+      return proposal;
+    }
+    proposal = bindRequiredSkillCompanions({ ...proposal, selectedSkillIds: [...selected], steps: next }, input.availableSkills);
   }
 }
 

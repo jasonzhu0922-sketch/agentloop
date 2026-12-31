@@ -343,7 +343,7 @@ function checkConversationChoice(submitted: Record<string, unknown>, context: Co
   // A malformed array needs its own shape repair before its member indices are authoritative.
   if (requiredCapabilityReferences && !groundingDiagnostics.some(issue => issue.pointer === "/requiredCapabilityReferences"))
     groundingDiagnostics.push(...methodGroundingDiagnostics(requiredCapabilityReferences, taskIntent, requestTexts,
-      history.retained, argumentsRecord.requiredCapabilityReferences as Record<string, unknown>[], argumentsRecord.taskIntent, history));
+      history.retained, argumentsRecord.requiredCapabilityReferences as Record<string, unknown>[], argumentsRecord.taskIntent, history, purpose));
   const { constraints: userConstraints, diagnostics: constraintDiagnostics } = bindUserConstraints(
     argumentsRecord.userConstraints, [...currentUserClauses(userTexts), ...(resumedRequest?.clauses ?? [])],
     priorGoal && goalCandidate ? inheritedConstraintClauses(goalCandidate, priorGoal.userConstraints) : []);

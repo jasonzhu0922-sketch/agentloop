@@ -2,7 +2,7 @@ import { AppError } from '@zhujun/agentloop';
 interface CommandSpec { usage: string; minimum: number; flags?: Readonly<Record<string, boolean>> }
 // One source for accepted CLI arguments, repair diagnostics and the host guide.
 const SPECS = {
-  skills:{usage:'get core',minimum:2}, open:{usage:'<http(s)-url> [--wait-until <state>]',minimum:1,flags:{'--wait-until':true}},
+  skills:{usage:'get core',minimum:2}, open:{usage:'<http(s)-url>',minimum:1},
   snapshot:{usage:'[-i] [-c] [-d <depth>] [--selector <css>]',minimum:0,flags:{'-i':false,'--interactive':false,'-c':false,'--compact':false,'-d':true,'--depth':true,'--selector':true,'--cursor':false,'--diff':false,'--max-output':true}},
   click:{usage:'<selector-or-ref> [--force] [--button <button>]',minimum:1,flags:{'--force':false,'--button':true}},
   dblclick:{usage:'<selector-or-ref> [--force]',minimum:1,flags:{'--force':false}},
@@ -16,7 +16,7 @@ const SPECS = {
   back:{usage:'',minimum:0},forward:{usage:'',minimum:0},reload:{usage:'',minimum:0},
   get:{usage:'url | title | <text|html|value|count|box|styles> <selector-or-ref> | attr <selector-or-ref> <name>',minimum:1},
   is:{usage:'<visible|enabled|checked> <selector-or-ref>',minimum:2},
-  find:{usage:'<role|text|label|placeholder|alt|title|testid|first|last> <value> <action> [action-value] [--name <name>] [--exact] [--nth <index>]; nth <index> <selector> <action>',minimum:3,flags:{'--name':true,'--exact':false,'--nth':true}},
+  find:{usage:'<role|text|label|placeholder|alt|title|testid|first|last> <value> <click|dblclick|hover|focus|check|uncheck|text|html|count|fill|type|select> [value for fill/type/select] [--name <name>] [--exact] [--nth <index>]; nth <index> <selector> <action>',minimum:3,flags:{'--name':true,'--exact':false,'--nth':true}},
   wait:{usage:'<selector-or-ms> | --text <text> | --url <pattern> | --fn <page-js-condition> | --load <state>',minimum:0,flags:{'--text':true,'--url':true,'--fn':true,'--load':true}},
   tab:{usage:'[list|<index>|new [http(s)-url]|close [index]]',minimum:0},frame:{usage:'<selector-or-ref|main>',minimum:1},
   console:{usage:'',minimum:0},errors:{usage:'',minimum:0},

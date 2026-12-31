@@ -5,17 +5,19 @@ import { checkMethods, selectionTool, methodDraft, methodKeys, type MethodDraft,
 import { isRuntimeContextEcho } from "./internal-runtime-markup.ts";
 import { INTENT_INPUT_TOOL, requirePlanningInput } from "../planning/planning-input.ts";
 import { AppError } from "../shared/errors.ts";
+import { METHOD_CONFIRMATION_SCHEMA, RESOLVER_METHODS_SCHEMA } from "./method-references.ts";
 
 export const FIRST_DECISION_TOOL_NAME = "submit_first_decision";
 
 const direct = z.strictObject({ output: z.string().trim().min(1).describe("The complete user-visible answer to deliver, not a classification or instructions for another model.") });
 type ObjectSchema = { required?: string[]; properties: Record<string, unknown> };
 
-/** Project the existing memory contract for an opening; formal records retain
- * their established shape. These fields are supplied only by Runtime. */
+/** At opening, a user-named obligation needs evidence separate from the
+ * agent's own selection. Only the bound identity enters the formal record. */
 export function firstSemanticTool(tool: ModelToolDefinition): ModelToolDefinition {
   const schema = tool.inputSchema as ObjectSchema;
   const { memoryAction, ...properties } = schema.properties;
+  properties.requiredCapabilityReferences = { ...RESOLVER_METHODS_SCHEMA, items: METHOD_CONFIRMATION_SCHEMA };
   const memory = properties.memoryIntents as { items?: ObjectSchema } | undefined;
   if (memory?.items) {
     const { schema: version, canonicalKey, ...fields } = memory.items.properties;
@@ -64,9 +66,10 @@ export function firstDecisionOptions({ skillIds, capabilityIds, skillOperations 
   const answerFields = (z.toJSONSchema(answerShape, { target: "draft-7" }) as ObjectSchema).properties;
   const selection = selectionTool(policy.allowFirstMethods ? { skillIds, capabilityIds } : { skillIds: [], capabilityIds: [] }, draft);
   const methodSchema = selection.inputSchema as ObjectSchema;
-  const { scopeChanges, inputs, relation, targetGoalCandidateId, effectiveGoal, mode, taskIntent, timeRequirements, ...workFields } = semantic.properties;
-  const workProperties: Record<string, unknown> = { timeRequirements, taskIntent, ...workFields,
-    ...(mode ? { mode } : {}), ...(needsGoalSummary ? { effectiveGoal } : {}), ...methodSchema.properties };
+  const { scopeChanges, inputs, relation, targetGoalCandidateId, effectiveGoal, mode, taskIntent, timeRequirements,
+    requiredCapabilityReferences, userConstraints, ...workFields } = semantic.properties;
+  const workProperties: Record<string, unknown> = { requiredCapabilityReferences, userConstraints, ...methodSchema.properties,
+    timeRequirements, taskIntent, ...workFields, ...(mode ? { mode } : {}), ...(needsGoalSummary ? { effectiveGoal } : {}) };
   const clarification = INTENT_INPUT_TOOL.inputSchema as ObjectSchema;
   // Keep the three mutually exclusive shapes local to their branches. The
   // long-goal field is shared by answer and work and defined once at the root.
@@ -81,9 +84,9 @@ export function firstDecisionOptions({ skillIds, capabilityIds, skillOperations 
     inputSchema: { type: "object",
       ...(needsGoalSummary ? { properties: { effectiveGoal } } : {}),
       oneOf: [
-        branch("work", "Preserve user-mandated methods, conditions and outputs, and select optional methods together. [] selects none; an unavailable mandatory method remains an obligation.",
+        branch("work", "Use for any action or required method, including unavailable ones. Bind the user's requirements before choosing authorized capabilities.",
           workProperties, ["taskIntent", ...(methodSchema.required ?? []), ...(needsGoalSummary ? ["effectiveGoal"] : [])]),
-        ...(policy.allowFirstAnswer ? [branch("answer", "Deliver the complete answer now. Use work when actions or semantic binding remain.", answerFields, Object.keys(answerFields))] : []),
+        ...(policy.allowFirstAnswer ? [branch("answer", "The supplied information fully satisfies the request. Deliver the complete answer now.", answerFields, Object.keys(answerFields))] : []),
         branch("clarification", INTENT_INPUT_TOOL.description, clarification.properties, clarification.required ?? []),
       ],
     },

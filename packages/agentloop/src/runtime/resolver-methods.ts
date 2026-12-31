@@ -47,6 +47,7 @@ export function methodGroundingDiagnostics(
   claims: readonly Readonly<Record<string, unknown>>[] = [],
   proposal?: unknown,
   history?: ReturnType<typeof priorMethodAuthority>,
+  purpose: "first_decision" | "conversation" = "conversation",
 ): PlanDiagnostic[] {
   const confirmations = claims.filter(item => typeof item?.instructionQuote === "string");
   const formats = deliveryFormats(task);
@@ -59,6 +60,9 @@ export function methodGroundingDiagnostics(
     const evidence = disputed && history?.input ? [...userTexts, history.input] : userTexts;
     const formatConflict = disputed || slots.length > 0 || formats.has(canonicalArtifactFormatFamily(reference));
     const overlap = formatConflict || entries.some(other => other.reference === reference && other.kind !== kind);
+    // An opening combines user mandates and autonomous selections. Only the
+    // former need independent user evidence, regardless of catalog membership.
+    const needsQuote = overlap || purpose === "first_decision";
     let expected: string | undefined;
     const named = evidence.some(text => text.includes(reference));
     if (!named) {
@@ -69,16 +73,19 @@ export function methodGroundingDiagnostics(
       });
       continue;
     }
-    if (!overlap && confirmations.some(item => item.kind === kind && item.reference === reference
+    if (!needsQuote && confirmations.some(item => item.kind === kind && item.reference === reference
         && !evidence.some(text => typeof item.instructionQuote === "string" && item.instructionQuote.includes(reference) && text.includes(item.instructionQuote)))) {
       expected = "Quote the exact user instruction that names this method.";
-    } else if (overlap) {
-      const quote = confirmations.find(item => item.kind === kind && item.reference === reference)?.instructionQuote;
+    } else if (needsQuote) {
+      const quote = purpose === "first_decision" ? claims[index]?.instructionQuote
+        : confirmations.find(item => item.kind === kind && item.reference === reference)?.instructionQuote;
       const quoted = typeof quote === "string" && quote.length <= instructionQuote.maxLength && quote.includes(reference)
         && /[\p{L}\p{N}]/u.test(quote.replaceAll(reference, "")) && evidence.some(text => text.includes(quote));
-      const shared = task && quoted ? overlappingFormats(task, evidence, quote, reference, proposal) : [];
+      const shared = formatConflict && task && quoted ? overlappingFormats(task, evidence, quote, reference, proposal) : [];
       if (!quoted || shared.length) {
-        expected = "The name has competing roles. Remove any method the user did not independently require, retaining the deliverable. For each mandated method quote the exact instruction selecting it in instructionQuote.";
+        expected = !overlap
+          ? "Remove this entry for a capability or category. Keep a specifically required identity with the exact instructionQuote, even if unavailable. Other decisions remain binding."
+          : "The name has competing roles. Remove any method the user did not independently require, retaining the deliverable. For each mandated method quote the exact instruction selecting it in instructionQuote.";
         // Only reopen an already specified format when its sole evidence was claimed by the method.
         if (task) for (const slot of [...slots, ...shared]) {
           const issue = planDiagnosticAt(["taskIntent", "fileRequests", slot], task.deliverables[slot],
@@ -89,7 +96,7 @@ export function methodGroundingDiagnostics(
     }
     if (expected) diagnostics.push({
       ...planDiagnosticAt(["requiredCapabilityReferences", index], entry, expected),
-      ...(overlap ? { code: METHOD_ROLE_CONFLICT } : {}), removable: true,
+      ...(needsQuote ? { code: METHOD_ROLE_CONFLICT } : {}), removable: true,
     });
   }
   return diagnostics;

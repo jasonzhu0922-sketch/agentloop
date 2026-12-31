@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { AppError } from "@zhujun/agentloop";
-import type { LocalModelProviderPort } from "@zhujun/agentloop-local-runtime";
+import type { LocalModelProviderPort, LocalRuntimeManagerOptions } from "@zhujun/agentloop-local-runtime";
 import { DesktopAccountManagers } from "./accounts/account-managers.ts";
 import { DesktopApi, DEFAULT_RUNTIME_ID, type StaticAsset } from "./api/desktop-api.ts";
 import { claimInstance } from "./platform/instance-lock.ts";
@@ -19,7 +19,7 @@ export interface DesktopOptions {
   readonly webDirectory?: string;
   readonly dataDirectory: string;
   readonly runtimeEnvironmentDirectory?: string;
-  readonly runtimeTurnDefaults?: { readonly planningMaxTurns?: number; readonly stepMaxTurns?: number; readonly webSearch?: { readonly searchProvider?: "baidu" | "bing" | "bocha"; readonly searchEndpoint?: string; readonly searchApiKey?: string } };
+  readonly runtimeTurnDefaults?: Pick<LocalRuntimeManagerOptions, "planningMaxTurns" | "stepMaxTurns" | "webSearch">;
   readonly models?: LocalModelProviderPort;
   readonly cloudAuth?: CloudAuthPort;
   readonly port?: number;
@@ -54,6 +54,7 @@ async function assets(webDirectory?: string): Promise<ReadonlyMap<string, Static
     ["/runtime-picker.js", "runtime-picker.js", "text/javascript; charset=utf-8"],
     ["/model-settings.js", "model-settings.js", "text/javascript; charset=utf-8"],
     ["/capability-settings.js", "capability-settings.js", "text/javascript; charset=utf-8"],
+    ["/web-search-settings.js", "web-search-settings.js", "text/javascript; charset=utf-8"],
     ["/browser-settings.js", "browser-settings.js", "text/javascript; charset=utf-8"],
     ["/mcp-settings-form.js", "mcp-settings-form.js", "text/javascript; charset=utf-8"],
     ["/connector-status.js", "connector-status.js", "text/javascript; charset=utf-8"],

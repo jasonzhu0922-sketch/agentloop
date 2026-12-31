@@ -105,7 +105,7 @@ export class DesktopAccountManagers {
     return promise;
   }
   browser(owner: string): DesktopBrowserHost { const browser = this.browsers.get(owner); if (!browser) throw new AppError("CONFLICT", "browser_host_not_ready", 409); return browser; }
-  async revokeBrowser(owner: string): Promise<void> { await this.browsers.get(owner)?.disconnect(); }
+  async revokeBrowser(owner: string): Promise<void> { await this.browsers.get(owner)?.signOut(); }
   migration(owner: string): AccountMigration | undefined { return this.migrations.get(owner); }
   memoryQuery(owner: string): MemoryQuery { return new MemoryQuery(accountDataDirectory(this.options.dataDirectory, owner), owner); }
 
@@ -205,7 +205,7 @@ export class DesktopAccountManagers {
       webSearchSecrets: new EncryptedLocalRuntimeSecretStore(join(root, "private", "web-search-secrets")),
       computerCommandSandbox: { mode: "required", readOnlyRoots },
       sharedMcpCatalog: true,
-      createToolContribution: async definition => browser.contribution(definition.id),
+      createToolContribution: async (definition, results) => browser.contribution(definition.id, results),
     }); } catch (error) { await browser.close(); this.browsers.delete(owner); throw error; }
     try { await authorizeStorage(await manager.deviceStorageConfiguration()); }
     catch (error) { await manager.close(); await browser.close(); this.browsers.delete(owner); throw error; }

@@ -90,7 +90,8 @@ test("real package assembly binds source pointers and intermediate progress; rep
   const view: any = { evidence: { workProduct: { status: "process_artifact_available" }, requiredEvidenceKinds: [], satisfiedEvidenceKinds: [] },
     workProducts: { objects: result.repairProgress.sourceRefs.map((source: any) => ({ ...source, presence: "present", checks: [] })), deliveryTargets: [] } };
   const monitor = new ArtifactRepairProgress();
-  const observe = (n: number, body: any) => monitor.observe({ view, policy: { artifactDeliveryRequired: true } as any,
+  const observe = (n: number, body: any) => monitor.observe({ view, policy: { artifactTargets: [{ id: "deck", terminalRequired: true }] } as any,
+    productionTargets: () => ["deck"], skillIdentity: () => action.skillActionIdentity,
     latestEvidence: [{ toolCallId: `failed-${n}`, toolName: name, result: JSON.stringify(body), isError: true, operationStatus: "failed" }], toolEffect: () => "write" });
   for (let n = 1; n <= 9; n++) assert.equal(observe(n, { error: "still failed" })?.turnsWithoutDeliveryProgress, n);
   assert.equal(observe(10, result)?.turnsWithoutDeliveryProgress, 1, "proven structured inputs advance the episode; geometry still fails");

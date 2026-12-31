@@ -1,4 +1,4 @@
-import type { StoredRunEvent } from "../storage/run-event-store.ts";
+import type { StoredRunEvent } from "./runtime-event-query-service.ts";
 
 /** Local notifications are wake-up hints. The committed cursor is the delivery authority. */
 export class DurableRunEventSubscriptions {

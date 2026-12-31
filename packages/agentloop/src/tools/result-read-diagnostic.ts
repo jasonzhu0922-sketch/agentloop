@@ -43,7 +43,7 @@ export function boundedResultReadDiagnostic(value: unknown): ResultReadDiagnosti
   if (typeof input.version === "string" && /^[a-f0-9]{64}$/u.test(input.version)) out.version = input.version;
   if (["result", "step_history", "producer_exchange"].includes(input.view)) out.view = input.view;
   for (const key of ["pointer", "blockingPointer", "sourcePointer", "resultPointer"]) if (pointer(input[key])) out[key] = input[key];
-  if (["array_item_too_large", "array_window_too_large", "object_too_large", "pointer_missing"].includes(input.reason)) out.reason = input.reason;
+  if (["array_item_too_large", "array_window_too_large", "object_too_large", "pointer_missing", "source_unavailable"].includes(input.reason)) out.reason = input.reason;
   if (types.includes(input.selectedType)) out.selectedType = input.selectedType;
   for (const key of ["selectedCharacters", "maximumCharacters", "offset", "selectedItems", "omittedChildPointers", "assistantEventSeq"])
     if (integer(input[key])) out[key] = input[key];

@@ -53,6 +53,7 @@ const suites = Object.freeze({
     "tests/memory-recall-tool.test.ts",
     "tests/repair-loop.test.ts",
     "tests/execution-failure-guard.test.ts",
+    "tests/recovery-method-boundary.test.ts",
     "tests/calculation-recovery.test.ts",
     "tests/practice-profiles.test.ts",
     "tests/process-artifacts.test.ts",

@@ -1,9 +1,10 @@
-import type { AgentLoopToolEvidence, ModelToolCall } from "./contracts.ts";
+import type { AgentLoopToolEvidence } from "./contracts.ts";
 import type { CurrentDecisionView } from "./current-decision-view.ts";
 import type { RuntimeToolProgressPolicy } from "./tool-progress-policy.ts";
 import { parseJsonRecord } from "./tool-result-evidence.ts";
 
 export interface ArtifactRepairCheckpoint {
+  readonly targetId?: string;
   readonly turnsWithoutDeliveryProgress: number;
   readonly failedToolCallIds: readonly string[];
   readonly observedToolCallIds: readonly string[];
@@ -22,29 +23,26 @@ export interface ArtifactRepairCheckpoint {
  * not repaired delivery. Semantic acceptance still belongs to Assessment.
  */
 export class ArtifactRepairProgress {
-  private readonly milestones = new Set<string>();
-  private readonly failed = new Set<string>();
-  private readonly observed = new Set<string>();
-  private readonly failedExecutions = new Set<string>();
-  private turns = 0;
+  private readonly windows = new Map<string, { milestones: Set<string>; failed: Set<string>; observed: Set<string>; turns: number; verified: boolean }>();
   private evidenceGapTurns = 0;
   private evidenceGapKey?: string;
   private selectionTurns = 0;
   private selectionKey?: string;
-  private verificationOpportunityUsed = false;
+
 
   observe(input: {
     readonly policy?: RuntimeToolProgressPolicy;
     readonly view: CurrentDecisionView;
     readonly latestEvidence: readonly AgentLoopToolEvidence[];
     readonly toolEffect: (name: string) => "read" | "write" | undefined;
-    readonly toolCall?: (id: string) => ModelToolCall | undefined;
+    readonly productionTargets?: (item: AgentLoopToolEvidence) => readonly string[];
+    readonly skillIdentity?: (item: AgentLoopToolEvidence) => import("../tools/tool-registry.ts").RuntimeTool["skillActionIdentity"];
   }): ArtifactRepairCheckpoint | undefined {
     const { policy, view, latestEvidence } = input;
     const ownsDelivery = policy?.artifactDeliveryRequired === true || (policy?.artifactTargets?.length ?? 0) > 0;
     if (!ownsDelivery || view.evidence === undefined || latestEvidence.length === 0) return undefined;
     if (view.evidence.workProduct.status === "accepted" && view.evidence.pendingComputation === undefined) {
-      this.turns = 0; this.failed.clear(); this.observed.clear();
+      this.windows.clear();
       const missing = view.evidence.missingToolEvidenceKinds;
       const key = JSON.stringify({ missing: [...missing].sort(), satisfied: view.evidence.satisfiedEvidenceKinds,
         objects: view.workProducts.objects.map(object => [object.path, object.presence, object.sha256,
@@ -66,81 +64,81 @@ export class ArtifactRepairProgress {
       }
       this.selectionTurns = 0; this.selectionKey = undefined;
       if (key !== this.evidenceGapKey) { this.evidenceGapKey = key; this.evidenceGapTurns = 0; }
+      const repeats = latestEvidence.filter(item => ["agentloop.deliverySelection/v1", "agentloop.artifactAcceptance/v1"]
+        .includes(String(parseJsonRecord(item.result)?.schema)));
+      if (!repeats.length) return undefined;
       this.evidenceGapTurns += 1;
       return { turnsWithoutDeliveryProgress: this.evidenceGapTurns, failedToolCallIds: [],
-        observedToolCallIds: latestEvidence.map(item => item.toolCallId), missingEvidenceKinds: missing,
+        observedToolCallIds: repeats.map(item => item.toolCallId), missingEvidenceKinds: missing,
         warning: this.evidenceGapTurns >= 3, assessmentRequired: this.evidenceGapTurns >= 5 };
     }
     this.evidenceGapTurns = 0; this.evidenceGapKey = undefined;
     this.selectionTurns = 0; this.selectionKey = undefined;
-    const required = new Set(view.evidence.requiredEvidenceKinds);
-    const current = view.evidence.satisfiedEvidenceKinds.filter(kind => required.has(kind)).map(kind => `receipt:${kind}`);
+    const targets = policy?.artifactTargets ?? [];
+    const attempts = new Map<string, AgentLoopToolEvidence[]>();
     for (const item of latestEvidence) {
-      const receipt = parseJsonRecord(item.result)?.repairProgress as {
-        schema?: string; skill?: { skillId?: string; packageHash?: string; executorId?: string; actionId?: string };
-        sourceRefs?: { path: string; sha256: string }[]; checks?: { id: string; passed: boolean }[];
-      } | undefined;
-      if (receipt?.schema !== "agentloop.skillRepairProgress/v1" || !receipt.sourceRefs?.length || !receipt.checks?.length
-        || !receipt.skill?.skillId || !receipt.skill.packageHash
-        || receipt.sourceRefs.some(source => !view.workProducts.objects.some(object => object.path === source.path && object.presence === "present" && object.sha256 === source.sha256))) continue;
-      const scope = JSON.stringify(receipt.skill);
-      // Check IDs and meanings are package-owned. Count each proven stage once
-      // per installed action in this Step; changing paths/hashes or repeating the same report cannot
-      // refresh the window indefinitely. This never closes an acceptance gap.
-      for (const check of receipt.checks) if (check.passed) current.push(`repair_check:${scope}:${check.id}`);
-    }
-    for (const item of latestEvidence) {
-      const call = input.toolCall?.(item.toolCallId);
-      // This is an operation transition, not an assertion about stdout or
-      // artifact correctness. Unrelated exit-0 commands and successful file
-      // patches cannot discharge an earlier failed executable invocation.
-      if (item.toolName !== "computer_run_command" || !call || item.failurePhase === "prepare" || operationNotStarted(item)
-        || item.invocationStatus === "rejected") continue;
-      const args = call.arguments as Record<string, unknown> | null;
-      if (!args || typeof args.command !== "string" || !Array.isArray(args.args)) continue;
-      const key = JSON.stringify([args.command, args.cwd ?? ".", args.args]);
-      if (item.isError || item.operationStatus === "failed") this.failedExecutions.add(key);
-      else {
-        const result = parseJsonRecord(item.result);
-        const receipt = result?.executionReceipt as Record<string, unknown> | undefined;
-        if (this.failedExecutions.has(key) && result?.exitCode === 0 && receipt?.schema === "agentloop.commandExecutionReceipt/v1"
-          && receipt.startState === "started" && receipt.completionState === "exited") current.push(`recovered_execution:${key}`);
+      if (item.operationStatus === "unknown" || item.failurePhase === "prepare" || item.invocationStatus === "rejected" || operationNotStarted(item)) continue;
+      for (const id of new Set(input.productionTargets?.(item))) {
+        const matches = targets.filter(target => target.id === id || target.deliveryTargetId === id);
+        if (matches.length !== 1) continue;
+        const key = matches[0]!.id;
+        const batch = attempts.get(key) ?? [];
+        if (!batch.includes(item)) batch.push(item);
+        attempts.set(key, batch);
       }
     }
-    if (["deliverable_available", "accepted"].includes(view.evidence.workProduct.status)) current.push("delivery:produced");
-    if (view.evidence.workProduct.status === "accepted") current.push("delivery:accepted");
-    for (const target of view.workProducts.deliveryTargets) current.push(`target:${target.targetId}`);
-    // Only Runtime-observed, current-version checks count. Model declarations
-    // and successful mutations cannot assert that an issue was resolved.
-    for (const object of view.workProducts.objects) {
-      for (const check of object.checks) {
-        if (check.binding === "current" && check.status === "passed") current.push(`check:${object.path}:${check.id}`);
+    let checkpoint: ArtifactRepairCheckpoint | undefined;
+    for (const [targetId, batch] of attempts) {
+      const window = this.windows.get(targetId) ?? { milestones: new Set<string>(), failed: new Set<string>(),
+        observed: new Set<string>(), turns: 0, verified: false };
+      this.windows.set(targetId, window);
+      const before = window.milestones.size;
+      const bindings = view.workProducts.deliveryTargets.filter(binding => binding.targetId === targetId);
+      const objects = view.workProducts.objects.filter(object => object.presence === "present" && bindings.some(binding =>
+        binding.path === object.path && binding.versionId === object.currentVersionId));
+      if (view.evidence.workProduct.deliverableArtifacts?.some(file =>
+        batch.some(item => item.toolCallId === file.toolCallId && !item.isError))) window.milestones.add("produced");
+      for (const object of objects) {
+        window.milestones.add("produced");
+        for (const check of object.checks) if (check.binding === "current" && check.status === "passed")
+          window.milestones.add("check:" + check.id);
       }
+      for (const item of batch) {
+        const identity = input.skillIdentity?.(item);
+        if (!identity) continue;
+        const progress = parseJsonRecord(item.result)?.repairProgress as {
+          schema?: string; skill?: typeof identity; sourceRefs?: { path: string; sha256: string }[];
+          checks?: { id: string; passed: boolean }[];
+        } | undefined;
+        if (progress?.schema !== "agentloop.skillRepairProgress/v1" || !progress.skill
+          || progress.skill.skillId !== identity.skillId || progress.skill.packageHash !== identity.packageHash
+          || progress.skill.executorId !== identity.executorId || progress.skill.actionId !== identity.actionId
+          || !Array.isArray(progress.sourceRefs) || !progress.sourceRefs.length || !Array.isArray(progress.checks)
+          || !progress.sourceRefs.every(ref => view.workProducts.objects.some(object => object.path === ref.path
+            && object.presence === "present" && object.sha256 === ref.sha256))) continue;
+        for (const check of progress.checks) if (check.passed === true)
+          window.milestones.add(JSON.stringify([identity, check.id]));
+      }
+      if (before !== window.milestones.size) {
+        window.turns = 0; window.failed.clear(); window.observed.clear(); window.verified = false;
+      }
+      const fresh = batch.filter(item => !window.observed.has(item.toolCallId));
+      if (!fresh.length) continue;
+      for (const item of fresh) if (item.isError || item.operationStatus === "failed") window.failed.add(item.toolCallId);
+      if (!window.failed.size) continue;
+      for (const item of fresh) window.observed.add(item.toolCallId);
+      window.turns++;
+      const verificationPending = window.turns >= 10 && !window.verified && view.workProducts.objects.some(object =>
+        object.presence === "present" && object.currentVersionId !== undefined &&
+        fresh.some(item => !item.isError && item.toolCallId === object.observedBy));
+      if (verificationPending) window.verified = true;
+      const next = { targetId, turnsWithoutDeliveryProgress: window.turns, failedToolCallIds: [...window.failed],
+        observedToolCallIds: [...window.observed], warning: window.turns >= 6,
+        assessmentRequired: window.turns >= 10 && !verificationPending, ...(verificationPending ? { verificationPending } : {}) };
+      if (!checkpoint || Number(next.assessmentRequired) > Number(checkpoint.assessmentRequired)
+        || next.assessmentRequired === checkpoint.assessmentRequired && window.turns > checkpoint.turnsWithoutDeliveryProgress) checkpoint = next;
     }
-    const progressed = current.some(key => !this.milestones.has(key));
-    for (const key of current) this.milestones.add(key);
-    if (progressed) { this.turns = 0; this.failed.clear(); this.observed.clear(); this.verificationOpportunityUsed = false; }
-    for (const item of latestEvidence) {
-      // Rejected arguments never executed the artifact operation. They belong
-      // to the tool contract loop, not evidence of a defective work product.
-      if (item.failurePhase !== "prepare" && item.invocationStatus !== "rejected" && !operationNotStarted(item)
-        && input.toolEffect(item.toolName) === "write" && (item.isError || item.operationStatus === "failed")) this.failed.add(item.toolCallId);
-    }
-    if (this.failed.size === 0) return undefined;
-    for (const item of latestEvidence) this.observed.add(item.toolCallId);
-    this.turns += 1;
-    // One pending execution/validation opportunity per progress episode. This
-    // does not certify a repair or reset the counter: a subsequent unchanged
-    // turn still enters review. Only physically observed current mutations
-    // qualify, never new names or model assertions alone.
-    const changed = latestEvidence.some(item => !item.isError && input.toolEffect(item.toolName) === "write"
-      && view.workProducts.objects.some(object => object.presence === "present" && object.observedBy === item.toolCallId
-        && object.currentVersionId !== undefined));
-    const verificationPending = this.turns >= 10 && changed && !this.verificationOpportunityUsed;
-    if (verificationPending) this.verificationOpportunityUsed = true;
-    return { turnsWithoutDeliveryProgress: this.turns, failedToolCallIds: [...this.failed], observedToolCallIds: [...this.observed],
-      warning: this.turns >= 6, assessmentRequired: this.turns >= 10 && !verificationPending,
-      ...(verificationPending ? { verificationPending: true } : {}) };
+    return checkpoint;
   }
 }
 
@@ -161,7 +159,7 @@ export function artifactRepairCheckpointAdvice(checkpoint: ArtifactRepairCheckpo
     "Historical failures remain audit facts. Physical checks do not establish semantic completion or formal delivery.",
   ].join(" ");
   return [
-    `A failed artifact operation has been followed by ${checkpoint.turnsWithoutDeliveryProgress} local repair turns without new delivery evidence, a current-version passing check, or recovery of a failed executable invocation.`,
+    `A failed artifact operation for ${checkpoint.targetId} has been followed by ${checkpoint.turnsWithoutDeliveryProgress} local repair turns without new delivery evidence, a current-version passing check, or a verified production stage.`,
     `Reuse committed Results, including failed calls ${checkpoint.failedToolCallIds.join(", ")}.`,
     "A changed file, new script name, successful patch or successful command exit does not establish that the artifact defect was repaired.",
     "Use a bounded repair and execute/validate the affected result. If this approach cannot advance the current delivery, submit a truthful incomplete candidate so Assessment and Recovery can choose a different plan or request missing input.",

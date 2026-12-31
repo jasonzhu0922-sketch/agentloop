@@ -25,6 +25,7 @@
     "@zhujun/agentloop": "*"
   },
   "dependencies": {
-    "agent-browser": "0.45.1"
+    "agent-browser": "0.45.1",
+    "htmlparser2": "10.1.0"
   }
 }

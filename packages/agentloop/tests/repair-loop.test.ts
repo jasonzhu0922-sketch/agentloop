@@ -29,13 +29,31 @@ test("artifact hints alone do not start repair checkpoints for source work", () 
       evidence.push(item);
       const checkpoint = monitor.observe({ policy, latestEvidence: [item], toolEffect: () => "write",
         view: deriveCurrentDecisionView({ runId: "source", evidence: deriveRuntimeStepEvidenceState({ policy, evidence }), toolEvidence: evidence }) });
-      if (ownership === undefined) assert.equal(checkpoint, undefined);
-      else {
-        assert.equal(checkpoint?.turnsWithoutDeliveryProgress, turn);
-        assert.equal(checkpoint?.warning, turn >= 6);
-        assert.equal(checkpoint?.assessmentRequired, turn >= 10);
-      }
+      assert.equal(checkpoint, undefined);
     }
+  }
+});
+
+test("only attempts on the same admitted production target spend its repair window", () => {
+  const policy = { ...runtimeStepToolProgressPolicy(["artifact_path"]), artifactTargets: ["a", "b"].map(id =>
+    ({ id, kind: "document" as const, format: "markdown", terminalRequired: true })) };
+  const monitor = new ArtifactRepairProgress();
+  const evidence: AgentLoopToolEvidence[] = [];
+  const attempt = (target?: string, success = false) => {
+    const item = { toolName: "mixed_operation", toolCallId: String(evidence.length), isError: !success, result: "{}" };
+    evidence.push(item);
+    return monitor.observe({ policy, latestEvidence: [item], toolEffect: () => "write",
+      productionTargets: () => target ? [target] : [],
+      view: deriveCurrentDecisionView({ runId: "mixed", evidence: deriveRuntimeStepEvidenceState({ policy, evidence }), toolEvidence: evidence }) });
+  };
+  for (let n = 1; n <= 10; n++) {
+    const checkpoint = attempt("a");
+    assert.equal(checkpoint?.turnsWithoutDeliveryProgress, n);
+    assert.equal(checkpoint?.assessmentRequired, n >= 10);
+    assert.equal(attempt(), undefined);
+    assert.equal(attempt("foreign"), undefined);
+    assert.equal(attempt(undefined, true), undefined);
+    if (n === 5) assert.equal(attempt("b")?.turnsWithoutDeliveryProgress, 1);
   }
 });
 
@@ -48,14 +66,14 @@ test("argument preparation failures never start an artifact repair episode", () 
       failurePhase: "prepare", invocationStatus: "rejected", operationStatus: "not_started", result: "Arguments rejected before execution" };
     evidence.push(item);
     assert.equal(monitor.observe({ policy, latestEvidence: [item], toolEffect: () => "write",
-      toolCall: () => ({ id: item.toolCallId, name: item.toolName, arguments: { command: "node", args: ["build.cjs"] } }),
+      productionTargets: () => ["deck"],
       view: deriveCurrentDecisionView({ runId: "prepare", evidence: deriveRuntimeStepEvidenceState({ policy, evidence }), toolEvidence: evidence }) }), undefined);
   }
   const failed: AgentLoopToolEvidence = { toolCallId: "executed", toolName: "computer_run_command", isError: true,
     failurePhase: "operation", operationStatus: "failed", result: "Build actually failed" };
   evidence.push(failed);
   assert.equal(monitor.observe({ policy, latestEvidence: [failed], toolEffect: () => "write",
-    view: deriveCurrentDecisionView({ runId: "prepare", evidence: deriveRuntimeStepEvidenceState({ policy, evidence }), toolEvidence: evidence }) })?.turnsWithoutDeliveryProgress, 1);
+    view: deriveCurrentDecisionView({ runId: "prepare", evidence: deriveRuntimeStepEvidenceState({ policy, evidence }), toolEvidence: evidence }) }), undefined);
 });
 
 test("accepted current artifacts checkpoint repeated non-progress while another receipt remains missing", () => {
@@ -87,12 +105,12 @@ test("accepted current artifacts checkpoint repeated non-progress while another 
 
 test("artifact repair tracks delivery milestones rather than changing file hashes, tool IDs, or error text", () => {
   const policy = { ...runtimeStepToolProgressPolicy(["artifact_path", "artifact_non_empty", "artifact_acceptance"]),
-    artifactDeliveryRequired: true, expectedArtifactKind: "presentation", expectedArtifactFormat: "pptx" };
+    artifactTargets: [{ id: "deck", kind: "presentation", format: "pptx", terminalRequired: true }], artifactDeliveryRequired: true, expectedArtifactKind: "presentation", expectedArtifactFormat: "pptx" };
   const monitor = new ArtifactRepairProgress();
   const evidence: AgentLoopToolEvidence[] = [];
   const observe = (item: AgentLoopToolEvidence) => {
     evidence.push(item);
-    return monitor.observe({ policy, toolEffect: name => name === "observe" ? "read" : "write", latestEvidence: [item],
+    return monitor.observe({ policy, productionTargets: () => item.toolName === "observe" ? [] : ["deck"], toolEffect: name => name === "observe" ? "read" : "write", latestEvidence: [item],
       view: deriveCurrentDecisionView({ runId: "repair", evidence: deriveRuntimeStepEvidenceState({ policy, evidence }), toolEvidence: evidence }) });
   };
   for (let n = 0; n < 23; n += 1) {
@@ -111,10 +129,9 @@ test("artifact repair tracks delivery milestones rather than changing file hashe
   }
   const produced = observe({ toolCallId: "produced", toolName: "computer_write_file", isError: false,
     result: JSON.stringify({ path: "deck.pptx", bytes: 1000, sha256: "a".repeat(64), artifactKind: "presentation" }) });
-  assert.equal(produced, undefined, "A real deliverable advances the episode, unlike process files");
-  // A failed write followed by reads still consumes the local repair window.
+  assert.equal(produced, undefined, "The bound production call produced the deliverable");
   assert.equal(observe({ toolCallId: "failed-verification", toolName: "verify", isError: true, result: "invalid" })?.turnsWithoutDeliveryProgress, 1);
-  assert.equal(observe({ toolCallId: "read", toolName: "observe", isError: false, result: "read existing source" })?.turnsWithoutDeliveryProgress, 2);
+  assert.equal(observe({ toolCallId: "read", toolName: "observe", isError: false, result: "read existing source" }), undefined);
   assert.equal(observe({ toolCallId: "accepted", toolName: "verify_artifact_acceptance", isError: false,
     result: JSON.stringify({ schema: "agentloop.artifactAcceptance/v1", verdict: "accepted",
       artifact: { path: "deck.pptx", bytes: 1000, sha256: "a".repeat(64), kind: "presentation" },
@@ -128,15 +145,15 @@ test("changing repair operations exhausts the local window through Assessment wi
   const events: any[] = [];
   let modelTurns = 0, assessed = 0;
   const policy = { ...runtimeStepToolProgressPolicy(["artifact_path", "artifact_non_empty", "artifact_acceptance"]),
-    artifactDeliveryRequired: true, expectedArtifactKind: "presentation", expectedArtifactFormat: "pptx" };
+    artifactTargets: [{ id: "deck", terminalRequired: true }], artifactDeliveryRequired: true, expectedArtifactKind: "presentation", expectedArtifactFormat: "pptx" };
   await assert.rejects(() => runAgentLoop({ runId: "repair", input: "Produce the deck.", systemPrompt: "Build a deck.", maxSteps: 64,
     deferFailureReport: true, progressPolicy: policy,
     grant: { actorUserId: "user", runId: "repair", depth: 0, allowedToolNames: new Set(["build", "patch"]),
       allowedSkillIds: new Set(), visibleDirectories: [], uploadedSources: [], skillExecutionRoots: [] },
     tools: new ToolRegistry([
-      { name: "build", effect: "write", description: "Build", inputSchema: { type: "object" }, executionMode: "exclusive", replaySafe: false,
-        parse: value => value, execute: async () => { throw new AppError("BAD_REQUEST", `syntax error ${modelTurns}`, 400); } },
-      { name: "patch", effect: "write", description: "Patch", inputSchema: { type: "object" }, executionMode: "exclusive", replaySafe: false,
+      { name: "build", productionTargets: () => ["deck"], effect: "write", description: "Build", inputSchema: { type: "object" }, executionMode: "exclusive", replaySafe: false,
+        parse: value => value, execute: async () => ({ exitCode: 1, stderr: `syntax error ${modelTurns}` }) },
+      { name: "patch", productionTargets: () => ["deck"], effect: "write", description: "Patch", inputSchema: { type: "object" }, executionMode: "exclusive", replaySafe: false,
         parse: value => value, execute: async () => ({ path: "source.json", before: { sha256: "a".repeat(64) }, after: { bytes: 200 + modelTurns, sha256: modelTurns.toString(16).padStart(64, "0") } }) },
     ]),
     model: { limits: TEST_MODEL_LIMITS, complete: async request => {
@@ -168,7 +185,7 @@ test("changing repair operations exhausts the local window through Assessment wi
   assert.equal(events.filter(event => event.type === "loop.artifact_repair_checkpoint").length, 5);
 });
 
-test("a successful retry of the failed executable advances repair once; unrelated success and repeated toggles do not", () => {
+test("unbound executable failures and successes belong to the ordinary guard", () => {
   const policy = { ...runtimeStepToolProgressPolicy(["artifact_path", "artifact_acceptance"]), artifactDeliveryRequired: true,
     expectedArtifactKind: "presentation", expectedArtifactFormat: "pptx" };
   const monitor = new ArtifactRepairProgress();
@@ -178,15 +195,12 @@ test("a successful retry of the failed executable advances repair once; unrelate
       result: JSON.stringify({ exitCode: ok ? 0 : 1, executionReceipt: { schema: "agentloop.commandExecutionReceipt/v1", startState: "started", completionState: "exited" } }) };
     evidence.push(item);
     return monitor.observe({ policy, latestEvidence: [item], toolEffect: () => "write",
-      toolCall: () => ({ id, name: item.toolName, arguments: { command: "node", args: [script], cwd: "." } }),
+      productionTargets: () => [],
       view: deriveCurrentDecisionView({ runId: "retry", evidence: deriveRuntimeStepEvidenceState({ policy, evidence }), toolEvidence: evidence }) });
   };
-  assert.equal(run("failed", "assemble.cjs", false)?.turnsWithoutDeliveryProgress, 1);
-  assert.equal(run("unrelated", "print-diagnostics.cjs", true)?.turnsWithoutDeliveryProgress, 2);
+  assert.equal(run("failed", "assemble.cjs", false), undefined);
+  assert.equal(run("unrelated", "print-diagnostics.cjs", true), undefined);
   assert.equal(run("recovered", "assemble.cjs", true), undefined);
-  assert.equal(run("failed-again", "assemble.cjs", false)?.turnsWithoutDeliveryProgress, 1);
-  assert.equal(run("same-transition", "assemble.cjs", true)?.turnsWithoutDeliveryProgress, 2,
-    "Alternating a known failure and success cannot manufacture unlimited repair progress");
 });
 
 test("stale patch recovery binds current content, supports a reviewed repair, and stays stale after another edit", async t => {

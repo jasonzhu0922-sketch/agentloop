@@ -74,7 +74,7 @@
       <button id="model-settings-close" class="settings-back" type="button">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg>返回对话
       </button>
-      <h1 id="model-settings-title">设置</h1>
+      <h1 id="model-settings-title"><img src="/assets/xuanwu-mascot-icon.png" width="36" height="36" alt="">设置</h1>
       <nav class="desktop-settings-nav" aria-label="设置分类">
           <button type="button" data-settings-tab="general" class="active"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6m4 0h8M3 18h10m4 0h4M3 12h2m4 0h12M9 4h4v4H9zM5 10h4v4H5zm8 6h4v4h-4z"/></svg>常规</button>
           <button type="button" data-settings-tab="models"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM9 9h6v6H9zM9 3v2m6-2v2M9 19v2m6-2v2M2 9h2m-2 6h2m16-6h2m-2 6h2"/></svg>模型配置</button>
@@ -89,26 +89,32 @@
     </aside>
     <footer id="settings-account" class="sidebar-foot"><p id="settings-logout-error" role="alert"></p></footer>
     <section id="settings-models" class="desktop-settings-content agent-settings-content" data-settings-page="models" hidden>
-      <div class="settings-page-heading"><div><h2>模型配置</h2><p>配置模型服务、添加模型并调整调用参数。新任务使用保存后的配置。</p></div><span class="settings-local-badge">仅本机保存</span></div>
-      <details class="model-connection"><summary>凭据与连接说明</summary><p class="desktop-security-note">API Key 单独填写并加密保存，不写入配置 JSON。当前使用本机文件密钥，不是 OS Keychain；无法防护同用户恶意程序或拿到完整数据目录的攻击者。远程推理会向你指定的模型服务发送内容。支持 HTTP/HTTPS；HTTP 不加密传输 API Key 和推理内容，请优先使用 HTTPS，HTTP 仅用于可信网络。</p></details>
-      <div class="settings-section-title"><strong>模型服务</strong><button id="provider-add" type="button">＋ 添加服务</button></div>
-      <div id="provider-list" class="desktop-provider-list" aria-label="Providers"></div>
-      <p id="provider-empty" class="desktop-settings-empty">尚无模型服务。添加服务后配置连接与模型。</p>
-      <div id="provider-editors" hidden>
-        <details id="provider-connection" class="model-connection" open>
-          <summary id="provider-connection-title">服务连接与凭据</summary><div class="model-connection-body">
-        <div class="settings-section-title"><strong>服务信息</strong><button id="provider-delete" class="danger" type="button">删除服务</button></div>
-        <div id="provider-form"></div>
-        <label class="desktop-secret-label" for="provider-api-key">API Key <small id="provider-key-hint"></small></label><input id="provider-api-key" type="password" autocomplete="new-password" spellcheck="false" maxlength="4096" placeholder="新增或更新凭据；已保存时留空保留">
-          </div>
-        </details>
-        <div class="settings-section-title"><strong>模型</strong><div class="model-actions"><button id="model-add" type="button">＋ 添加模型</button><button id="model-delete" class="danger" type="button">删除模型</button></div></div>
-        <div id="model-list" class="model-choice-list" aria-label="模型列表"></div>
-        <p id="model-empty" class="desktop-settings-empty">此服务尚无模型。添加模型后可配置参数并测试调用。</p>
-        <div id="model-editor">
-          <div id="model-form"></div>
-          <div class="model-probe"><button id="model-test" type="button">测试调用</button><span>测试当前模型 · 最长 15 秒 · 产生 Token 用量，不保存配置</span></div>
-          <p id="model-test-status" role="status" aria-live="polite"></p>
+      <div id="model-settings-fields">
+        <div class="settings-page-heading"><div><h2>模型配置</h2><p>配置模型服务、添加模型并调整调用参数。新任务使用保存后的配置。</p></div><span class="settings-local-badge">仅本机保存</span></div>
+        <details class="model-connection"><summary>凭据与连接说明</summary><p class="desktop-security-note">API Key 单独填写并加密保存，不写入配置 JSON。当前使用本机文件密钥，不是 OS Keychain；无法防护同用户恶意程序或拿到完整数据目录的攻击者。远程推理会向你指定的模型服务发送内容。支持 HTTP/HTTPS；HTTP 不加密传输 API Key 和推理内容，请优先使用 HTTPS，HTTP 仅用于可信网络。</p></details>
+        <section class="settings-panel model-services">
+          <div class="settings-section-title"><strong>模型服务</strong><button id="provider-add" class="primary" type="button">＋ 添加服务</button></div>
+          <div id="provider-list" class="desktop-provider-list" aria-label="Providers"></div>
+          <div id="provider-empty" class="settings-empty"><strong>尚无模型服务</strong><p>添加服务后，即可配置连接与模型。</p></div>
+        </section>
+        <div id="provider-editors" hidden>
+          <details id="provider-connection" class="model-connection" open>
+            <summary id="provider-connection-title">服务连接与凭据</summary><div class="model-connection-body">
+              <div class="settings-section-title"><strong>服务信息</strong><button id="provider-delete" class="danger" type="button">删除服务</button></div>
+              <div id="provider-form"></div>
+              <label class="desktop-secret-label" for="provider-api-key">API Key <small id="provider-key-hint"></small></label><input id="provider-api-key" type="password" autocomplete="new-password" spellcheck="false" maxlength="4096" placeholder="新增或更新凭据；已保存时留空保留">
+            </div>
+          </details>
+          <section class="settings-panel">
+            <div class="settings-section-title"><strong>模型</strong><div class="model-actions"><button id="model-add" type="button">＋ 添加模型</button><button id="model-delete" class="danger" type="button">删除模型</button></div></div>
+            <div id="model-list" class="model-choice-list" aria-label="模型列表"></div>
+            <p id="model-empty" class="settings-empty">此服务尚无模型。添加模型后可配置参数并测试调用。</p>
+            <div id="model-editor">
+              <div id="model-form"></div>
+              <div class="model-probe"><button id="model-test" type="button">测试调用</button><span>测试当前模型 · 最长 15 秒 · 产生 Token 用量，不保存配置</span></div>
+              <p id="model-test-status" role="status" aria-live="polite"></p>
+            </div>
+          </section>
         </div>
       </div>
       <div class="desktop-settings-save"><p id="model-settings-status" role="status" aria-live="polite"></p><div><button id="model-settings-discard" type="button">放弃更改并重新读取</button><button id="model-settings-save" class="primary" type="button" disabled>保存配置</button></div></div>

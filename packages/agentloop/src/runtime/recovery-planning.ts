@@ -1,5 +1,5 @@
 import { selectedUploadIds, selectedFiles } from "../planning/selected-inputs.ts";
-import { unsatisfiedToolCapabilities, unresolvedToolSourceIds } from "../planning/step-execution-binding.ts";
+import { activationPrerequisiteMet, unsatisfiedToolCapabilities, unresolvedToolSourceIds } from "../planning/step-execution-binding.ts";
 import { uploadInputFacts } from "../planning/step-execution-binding.ts";
 import { resolveCapabilityRequirements } from "../planning/capability-requirements.ts";
 import type { PlanDiagnostic } from "../planning/plan-diagnostics.ts";
@@ -62,7 +62,8 @@ export interface RecoveryPlannerInput {
   readonly sources?: TaskSpec["sources"];
   readonly visibleDirectories?: TaskSpec["visibleDirectories"];
   readonly availableTools?: readonly PlanningToolSummary[];
-  readonly availableSkills?: readonly { readonly requires?: readonly string[]; readonly id: string; readonly name: string; readonly description: string }[];
+  readonly availableSkills?: readonly { readonly contentHash?: string; readonly package?: { readonly packageHash: string };
+    readonly requires?: readonly string[]; readonly id: string; readonly name: string; readonly description: string }[];
   readonly availableCapabilities?: readonly PlanningCapability[];
   /** Rejected candidates remain in audit. Only their diagnostics enter the model view. */
   readonly revisionFeedback?: readonly RecoveryRevisionFeedback[];
@@ -205,10 +206,23 @@ export function sameRecoveryRoute(previous: ExecutionPlan["steps"][number], next
   const route = (step: ExecutionPlan["steps"][number]) => {
     const binding = step.executionBinding;
     return [sorted(binding.targetIds), sorted(binding.resolvedToolNames), sorted(step.skillIds),
+      sorted(binding.fileInputIds), sorted(binding.executionContexts?.filter(item => item.kind === "execution_constraint")
+        .map(item => observationHash([item.namespace, item.key, item.revision, sorted(item.targetIds)]))),
       sorted(binding.requiredUploadedSourceIds), sorted(binding.requiredVisibleDirectoryIds),
       sorted(binding.requiredToolSourceIds), sorted(binding.inputResultRefs?.map(ref => ref.resultId)), sorted(step.dependencies)];
   };
   return observationHash(route(previous)) === observationHash(route(next));
+}
+
+/** Consider only new leaves in the affected continuation. Retained progress
+ * and unrelated parallel work do not establish a repeated route. */
+export function repeatedRecoveryLeaf(current: ExecutionPlan, admitted: ExecutionPlan, stepId: string | undefined,
+  continuationIds?: readonly string[]) {
+  const previous = current.steps.find(step => step.id === stepId);
+  if (!previous) return undefined;
+  const existing = new Set(current.steps.map(step => step.id));
+  return admitted.steps.find(step => step.kind === "leaf" && !existing.has(step.id)
+    && (!continuationIds || continuationIds.includes(step.id)) && sameRecoveryRoute(previous, step));
 }
 
 /** A failed assessment or a parameter error alone does not invalidate a method. */
@@ -218,12 +232,15 @@ export function blockedRecoveryOperation({ action, events }: Pick<RecoveryPlanne
     && event.data.stepId === action.stepId);
   if (!last || typeof last.data.operationFingerprint !== "string") return false;
   return events.some(event => {
-    if (event.seq <= last.seq || event.type !== "tool.rejected") return false;
-    const failure = event.data.executionFailure;
+    if (event.seq <= last.seq) return false;
+    const opened = event.type === "execution.failure_circuit_opened";
+    const failure = opened ? event.data : event.type === "tool.rejected" ? event.data.executionFailure : undefined;
+    if (opened && event.data.stepId !== action.stepId) return false;
     return !!failure && typeof failure === "object" && "decision" in failure && "operationFingerprint" in failure
       && failure.decision === "block_repeated_operation" && failure.operationFingerprint === last.data.operationFingerprint
-      && (!last.data.gapId || ("gapId" in failure && last.data.gapId === failure.gapId))
-      && !events.some(later => later.seq > event.seq && later.type === "execution.failure_circuit_recovered"
+      && ("stepId" in failure ? failure.stepId === action.stepId : typeof last.data.gapId === "string")
+      && last.data.gapId === ("gapId" in failure ? failure.gapId : undefined)
+      && !events.some(later => later.seq > last.seq && later.type === "execution.failure_circuit_recovered"
         && later.data.stepId === action.stepId);
   });
 }
@@ -232,7 +249,8 @@ export function canResumeWork(input: RecoveryPlannerInput): boolean {
   const step = input.plan?.steps.find(item => item.id === input.action.stepId && item.retiredAt === undefined);
   if (!step || input.action.planId !== input.plan?.id) return false;
   const binding = step.executionBinding;
-  const tools = input.availableTools ?? [];
+  const selected = (input.availableSkills ?? []).filter(skill => step.skillIds.includes(skill.id));
+  const tools = (input.availableTools ?? []).filter(tool => activationPrerequisiteMet(tool, selected));
   const live = new Set(tools.map(tool => tool.name));
   const bound = binding.resolvedToolNames.filter(name => live.has(name));
   if (step.skillIds.some(id => !input.availableSkills?.some(skill => skill.id === id))
@@ -427,7 +445,7 @@ function recoveryRuntimeContext(input: RecoveryPlannerInput): RecoveryContext {
     visibleDirectories: input.visibleDirectories?.map(({ id, name }) => ({ id, name })),
     availableCapabilities: planningCapabilityView(input.availableCapabilities ?? [], input.availableTools ?? [],
       state.intent.turnResolution?.mode === "reply"),
-    availableSkills: input.availableSkills,
+    availableSkills: input.availableSkills?.map(({ id, name, description, requires }) => ({ id, name, description, requires })),
   });
 }
 

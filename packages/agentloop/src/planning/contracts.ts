@@ -562,6 +562,8 @@ export interface PlanningVisibleDirectory {
 }
 
 export interface PlanningToolSummary {
+  /** Registered prerequisite only. Activation and grant are checked again at use. */
+  readonly requiresSkillActivation?: RuntimeTool["requiresSkillActivation"];
   readonly providesTemporalDefinition?: RuntimeTool["providesTemporalDefinition"];
   readonly scopeRole?: RuntimeTool["scopeRole"];
   readonly requiredInputs?: readonly string[];

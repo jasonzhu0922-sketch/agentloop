@@ -1,7 +1,7 @@
 import { mkdir, rm } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
-import { createHash } from "node:crypto";
-import { AppDatabase, AppError, loadMcpToolsFromConfig, type WebToolsOptions } from "@zhujun/agentloop";
+import { createHash, randomUUID } from "node:crypto";
+import { AppDatabase, AppError, createWebTools, loadMcpToolsFromConfig, type ToolExecutionContext, type WebToolsOptions } from "@zhujun/agentloop";
 import { importSkillFiles, readSkillZip, type SkillImportFile, LocalManagementError } from "../configuration/skill-import.ts";
 import { ConnectorSettings, type ConnectorSettingInput } from "../configuration/connector-settings.ts";
 import type { ConnectorModuleRegistration } from "../connectors/connector-module-loader.ts";
@@ -89,6 +89,7 @@ export interface LocalRuntimeManager {
   deviceStorageConfiguration(): Promise<ResolvedLocalRuntimeDeviceStorage>;
   configureDeviceStorage(input: LocalRuntimeDeviceStorageInput): Promise<ResolvedLocalRuntimeDeviceStorage>;
   webSearchConfiguration(): Promise<ResolvedLocalWebSearchConfiguration>;
+  testWebSearch(input: LocalWebSearchConfigurationInput): Promise<{ returned: number }>;
   configureWebSearch(input: LocalWebSearchConfigurationInput): Promise<ResolvedLocalWebSearchConfiguration>;
   runtimes(): Promise<readonly LocalRuntimeSummary[]>;
   createRuntime(displayName: string, configuration?: LocalRuntimeConfigurationInput): Promise<LocalRuntimeSummary>;
@@ -305,6 +306,25 @@ class RuntimeManager implements LocalRuntimeManager {
     }));
   }
   webSearchConfiguration() { return this.guard(() => this.#configurations.deviceWebSearchConfiguration()); }
+  testWebSearch(input: LocalWebSearchConfigurationInput) {
+    return this.guard(async () => {
+      if (!input.enabled) throw new LocalManagementError(400, "web_search_disabled");
+      const { options } = await this.#configurations.prepareDeviceWebSearch(input);
+      const tool = createWebTools(options).find(tool => tool.name === "websearch")!;
+      try {
+        const context = { grant: { runId: `search-probe-${randomUUID()}` } } as ToolExecutionContext;
+        const { returned } = await tool.execute(context, tool.parse({ query: "OpenAI official website", numResults: 1 })) as { returned: number };
+        return { returned };
+      } catch (error) {
+        // Provider messages and result contents can contain credentials.
+        const detail = error instanceof Error ? error.message : "";
+        const code = /^Search endpoint returned HTTP (401|403)\b/.test(detail) ? "web_search_auth_failed"
+          : /^Search endpoint returned HTTP (402|429)\b/.test(detail) ? "web_search_quota_exceeded"
+          : /^Search (response|result)/.test(detail) ? "web_search_response_invalid" : "web_search_test_failed";
+        throw new LocalManagementError(400, code);
+      }
+    });
+  }
   configureWebSearch(input: LocalWebSearchConfigurationInput) {
     return this.guard(() => this.#supervisor.withDeviceReconfiguration(async () => {
       const result = await this.#configurations.applyDeviceWebSearch(input);

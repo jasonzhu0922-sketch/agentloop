@@ -369,7 +369,8 @@ test("three formal outputs, preparation repair and candidate under pressure: "+m
     modelFactory:()=>({limits,completedExchangePolicy:"releasable",estimateInputTokens:estimate,complete:async request=>{
       if(request.runId.startsWith("conversation-turn:")) return turn([conversationDecisionToolName(request),conversationDecisionArguments(request,{
         mode:"execute",relation:"new_goal",inputs:[],effectiveGoal:goal,evidenceStrategy:"none",userConstraints:[],
-        memoryAction:"none",memoryIntents:[],requiredCapabilityReferences:operations.slice(0,3).map(({name})=>({kind:"tool",reference:name})),
+        memoryAction:"none",memoryIntents:[],requiredCapabilityReferences:operations.slice(0,3).map(({name})=>({
+          kind:"tool",reference:name,instructionQuote:"Use search, prepare_edition and measure_edition"})),
         taskIntent:{fileRequests:[],operation:"answer"},
       })]);
       const names=request.tools.map(t=>t.name);

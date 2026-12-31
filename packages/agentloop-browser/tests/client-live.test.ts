@@ -36,6 +36,12 @@ test('production Vercel session: official guide, real form, JS predicate, PNG an
  await command('fill',[ref('Name'),'AGENTLOOP-TEST-001']);await command('fill',[ref('Note'),'浏览器验收']);await command('click',[ref('Submit')]);
  await command('wait',['--fn',"/Received/.test(document.body.innerText)"]);
  const after=await command('snapshot',[]);assert.match(after.data.snapshot,new RegExp(f.receipt));assert.deepEqual(f.submitted,{name:'AGENTLOOP-TEST-001',note:'浏览器验收'});
+ assert.deepEqual(after.evidenceReceipt.evidenceKinds.satisfied,['source_summary','source_urls']);
+ assert.equal(snapshot.evidenceReceipt.evidenceKinds.satisfied.includes('source_summary'),false);
+ const text=await command('get',['text','body']);
+ assert.equal(text.evidenceReceipt.sourceRefs[0].url.startsWith(f.origin),true);
+ assert.equal(text.evidenceReceipt.sourceRefs[0].characters,text.data.text.length);
+ assert.equal(text.untrustedPageContent,true);
  const png=await invoke('browser_screenshot',{path:'form.png'});assert.equal(png.nativeImageProvided,false);assert.equal(png.source.captureScope,'viewport');assert.match(png.revisionId,/^rev_/);assert.deepEqual((await readFile(join(root,'form.png'))).subarray(0,8),Buffer.from('89504e470d0a1a0a','hex'));
  await command('open',[f.other]);assert.match((await command('snapshot',[])).data.snapshot,/Second origin/);
  await plugin.disable();assert.equal(registry.materialize(grant).definitions.length,0);

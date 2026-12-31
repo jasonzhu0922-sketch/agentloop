@@ -206,7 +206,7 @@ test("v2 source-grounding repair targets the execution method alone and uses an 
   const capabilityId = "learning.query";
   const initial = { schema: "agentloop.planDraft/v2", shape: "single_leaf", leaves: [{ key: "answer", objective: "Answer the requested learning-hours question.",
     role: "deliver", targetIds: ["answer"], dependsOn: [], inputs: [], execution: { kind: "conversation" },
-    receipts: ["source_summary"], caveatPolicy: "mark_unverified_facts" }] };
+    receipts: ["source_summary"] }] };
   const invocations: ModelInvocation[] = [];
   const model: ModelAdapter = { limits: { contextWindowTokens: 40_000, maxOutputTokens: 4_096 }, complete: async invocation => {
     invocations.push(invocation);
@@ -242,7 +242,7 @@ test("v2 source repair compiles minimum provenance when an explicitly required M
   const sourceId = "baowu-ask";
   const canonicalState = createCanonicalRunState({ runId, userInput: goal,
     understanding: understandTask({ objective: goal, evidenceDemand: "lookup_lite", resolvedTaskIntent: intent }), requiredToolSourceIds: [sourceId] });
-  const sourceTool: PlanningToolSummary = { name: "mcp_baowu_ask_nl2sql_ask", description: "Ask the authorized Baowu question service.", capabilities: [], source: {
+  const sourceTool: PlanningToolSummary = { name: "mcp_baowu_ask_nl2sql_ask", description: "Ask the authorized Baowu question service.", capabilities: [{ id: "accounts.lookup", category: "query", producesEvidenceKinds: ["source_summary"] }], source: {
     id: sourceId, displayName: "宝武问数", transport: "mcp",
   } };
   const availableTools = [sourceTool];

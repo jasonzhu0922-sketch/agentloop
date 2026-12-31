@@ -64,11 +64,8 @@ export function storageInput(value: unknown): LocalRuntimeDeviceStorageInput {
   return { workspaceRoot: storage.workspaceRoot as string, uploadStorageRoot: storage.uploadStorageRoot as string };
 }
 export function webSearchInput(value: unknown): LocalWebSearchConfigurationInput {
-  const search = record(value, ["enabled", "searchProvider", "searchEndpoint", "searchApiKey"]);
+  const search = record(value, ["enabled", "searchProvider", "searchEngine", "searchEndpoint", "searchApiKey", "searchSecretKey", "searchAuth", "searchRequest", "searchResponse"]);
   if (typeof search.enabled !== "boolean") throw new HttpError(400, "web_search_configuration_invalid");
-  if (search.searchProvider !== undefined && !["bocha", "baidu", "bing"].includes(search.searchProvider as string)) throw new HttpError(400, "web_search_provider_invalid");
-  if (search.searchEndpoint !== undefined && search.searchEndpoint !== "") string(search.searchEndpoint, 4096);
-  if (search.searchApiKey !== undefined && search.searchApiKey !== "") string(search.searchApiKey, 4096);
   return search as LocalWebSearchConfigurationInput;
 }
 function base64(value: unknown, max: number): Buffer {

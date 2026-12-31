@@ -365,7 +365,7 @@ test("opening work derives execution from retained mandates or an independent me
     const result = await decideConversationWork(testDecisions, { completeWithRequestTelemetry: async request => {
       assert.equal(request.tools[0].name, "submit_first_decision");
       return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "work", name: request.tools[0].name, arguments: {
-        taskIntent: { operation: "answer", fileRequests: [] }, requiredCapabilityReferences: [claim],
+        taskIntent: { operation: "answer", fileRequests: [] }, requiredCapabilityReferences: [{ ...claim, instructionQuote: "Use archive" }],
         skillIds: [], capabilityIds: selected,
       } }] };
     } }, async () => {}, choice === "required" ? "Use archive" : "Explain the results", [], context);

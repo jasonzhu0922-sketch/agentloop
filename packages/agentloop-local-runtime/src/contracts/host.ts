@@ -100,6 +100,8 @@ export interface LocalRuntimeExecutionPolicy {
 
 /** Optional host tools; schemas and capability metadata remain RuntimeTool-owned. */
 export interface LocalRuntimeToolContribution {
+  /** When present, refresh before discovery and read current tools and package roots from the contribution. */
+  readonly prepare?: () => Promise<void>;
   readonly tools: readonly import("@zhujun/agentloop").RuntimeTool<unknown>[];
   /** Trusted installed Skill packages contributed by the same host resource. */
   readonly skillPackageRoots?: readonly string[];
@@ -129,7 +131,8 @@ export interface LocalRuntimeHostOptions {
   readonly cloudModelFactory?: ModelFactory;
   readonly databases?: LocalRuntimeDatabaseRegistry;
   readonly webToolsOptions?: WebToolsOptions;
-  readonly createToolContribution?: (runtime: LocalRuntimeDefinition) => Promise<LocalRuntimeToolContribution>;
+  readonly createToolContribution?: (runtime: LocalRuntimeDefinition,
+    results: Pick<import("@zhujun/agentloop").RuntimeResultRepository, "readAuthorized">) => Promise<LocalRuntimeToolContribution>;
 }
 
 export class LocalRuntimeSupervisorError extends Error {

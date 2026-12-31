@@ -1,5 +1,7 @@
 # Third-party component
 
+The saved HTML locator uses [htmlparser2 10.1.0](https://www.npmjs.com/package/htmlparser2/v/10.1.0) under the MIT license. The installed package contains the copyright and license text in `LICENSE`.
+
 This package uses Vercel Labs **agent-browser 0.45.1**, published at https://www.npmjs.com/package/agent-browser and https://github.com/vercel-labs/agent-browser, under Apache-2.0. Its original LICENSE, official Skill files, reference material and platform binary package are retained in the installed dependency and copied by Desktop's existing recursive dependency packaging path.
 
 The browser executable is a separate trusted host installation of Chrome/Chromium, subject to its vendor's license. This development integration does not redistribute the user's Chrome installation. Installing a browser, distributing an offline browser payload, platform signing and target-platform verification require their own release evidence.

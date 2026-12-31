@@ -2,7 +2,7 @@ import { planDiagnosticAt, type PlanDiagnostic } from "../planning/plan-diagnost
 
 export const RESOLVER_CONSTRAINTS_SCHEMA = {
   type: "array", maxItems: 16, uniqueItems: true,
-  description: "Change only explicitly affected constraints. Omit to inherit. Add an issued user clause by ID. Remove a superseded clause by its ID from the bound prior goal. The Runtime copies the exact text.",
+  description: "Preserve explicit operating restrictions and other conditions by user clause ID. Omit to inherit. Add an issued clause or remove a superseded one from the bound goal. Runtime copies the exact text.",
   items: { type: "object", additionalProperties: false, required: ["op", "id"], properties: {
     op: { type: "string", enum: ["add", "remove"] },
     id: { type: "string", pattern: "^(u[1-9][0-9]*|(?:p-current|[pr]-goal_candidate_[1-9][0-9]*)-[1-9][0-9]*)$" },

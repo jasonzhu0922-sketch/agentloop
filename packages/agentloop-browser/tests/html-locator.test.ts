@@ -1,0 +1,82 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createCapabilityGrant, createRuntimeResult, ToolRegistry } from '@zhujun/agentloop';
+import { locateHtml } from '../src/html-locator.ts';
+import { pageObservation } from '../src/client.ts';
+import { BrowserPlugin } from '../src/plugin.ts';
+
+test('literal search maps decoded text to original UTF-16 container offsets, with bounded continuation', () => {
+  const ignored = '<head><title>A &amp; B</title></head><script>A & B</script><style>A & B</style><template>A & B</template>';
+  const html = ignored + '😀' + '<!-- A & B -->' + '<section class="group"><h2>A <i>&amp;</i> B</h2></section>'.repeat(6);
+  const first = locateHtml(html, 'a&B', 0);
+  assert.equal(first.count,6);
+  assert.equal(first.matches.length,4);
+  assert.equal(first.nextOffset,4);
+  const [ancestor,heading] = first.matches[0]!.path;
+  assert.equal(ancestor!.classes,'group');
+  assert.equal(ancestor!.characterOffset,html.indexOf('<section'));
+  assert.equal(heading!.characterOffset,html.indexOf('<h2>'));
+  assert.equal(first.matches[0]!.characterOffset,html.indexOf('A <i>'));
+  const long = '<pre>😀'+'word '.repeat(24000)+'&amp; total</pre>';
+  assert.equal(locateHtml(long,'& total',0).matches[0]!.characterOffset,long.indexOf('&amp;'));
+  assert.equal(locateHtml(long,'TOTAL',0).matches[0]!.characterOffset,long.indexOf('total'));
+  assert.equal(locateHtml(long,'word',23999).matches[0]!.characterOffset,long.lastIndexOf('word'));
+  const last = locateHtml(html, 'A & B', first.nextOffset!);
+  assert.equal(last.matches.length,2);
+  assert.equal(last.matches[1]!.path[0]!.characterOffset,html.lastIndexOf('<section'));
+  assert.equal(last.nextOffset,undefined);
+  assert.equal(locateHtml(html,'.*',0).count,0);
+  assert.throws(()=>locateHtml('<b>'.repeat(513),'x',0),/nesting/);
+});
+
+test('lookup uses the selected authorized Result only, verifies origin, version and revocation during read',async t=>{
+  const origin='https://example.com';
+  let calls=0;
+  const plugin=new BrowserPlugin('owner',()=>({ async request(op){ calls++;assert.equal(op,'connect');return {}; },async close(){} }));
+  plugin.enable();
+  await plugin.connect({endpoint:'ws://127.0.0.1:5555/devtools/browser/locate',origins:[origin],mode:'dedicated'});
+  t.after(()=>plugin.disable());
+  const make=(url=origin, toolName='browser_command',changed=false)=>{
+    const data={html:'<main><h1>Costs</h1>12</main>',truncated:true};
+    const evidenceReceipt=pageObservation({command:'get',args:['html','main']},data,url,new Date().toISOString());
+    if(changed)data.html+='altered';
+    return createRuntimeResult({kind:'tool',producer:{runId:'run',toolName},publication:{status:'committed'},value:{data,evidenceReceipt}});
+  };
+  let record=make(), revoke=false, missing=false;
+  const name='browser_find_html';
+  const scope={runId:'run',actorUserId:'owner',planId:'plan',stepId:'step',conversationId:'chat'};
+  const grant=createCapabilityGrant({...scope,depth:0,allowedToolNames:[name],allowedSkillIds:[]});
+  assert.ok(!plugin.tools().some(tool=>tool.name===name));
+  const tools=plugin.tools({async readAuthorized(input){
+    assert.deepEqual(input,{...scope,resultId:record.ref.resultId});
+    if(revoke)await plugin.disable();
+    return missing?undefined:record;
+  }});
+  const tool=tools.find(tool=>tool.name===name)!;
+  assert.deepEqual(tool.assessmentResult,{kind:'context'});
+  const args=()=>({resultId:record.ref.resultId,text:'Costs'});
+  for(const invalid of [{text:' '},{resultId:'bad'},{offset:-1},{url:origin},{path:'/tmp/file'}])
+    assert.throws(()=>tool.parse({...args(),...invalid}));
+  const registry=new ToolRegistry(tools);
+  const read=()=>registry.materialize(grant).prepare({id:'lookup',name,arguments:args()}).execute({grant});
+  const found=await read() as any;
+  assert.equal(found.count,1);
+  assert.equal(found.limited,true);
+  assert.equal(found.untrustedPageContent,true);
+  assert.equal(found.evidenceReceipt,undefined);
+  assert.deepEqual(found.sourceResultRef,record.ref);
+  missing=true;
+  await assert.rejects(read(),/unavailable/);
+  missing=false;
+  record=make('https://outside.example');
+  await assert.rejects(read(),/unavailable/);
+  record=make(origin,'another_tool');
+  await assert.rejects(read(),/original Result/);
+  record=make(origin,'browser_command',true);
+  await assert.rejects(read(),/unavailable/);
+  record=make();
+  revoke=true;
+  await assert.rejects(read(),/unavailable|revoked|bound/);
+  assert.equal(registry.materialize(grant).definitions.length,0);
+  assert.equal(calls,1);
+});

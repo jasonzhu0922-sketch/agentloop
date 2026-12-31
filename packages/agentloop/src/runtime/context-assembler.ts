@@ -30,7 +30,7 @@ import type {
   RuntimeEventSink,
   RuntimePromptAugmentation,
 } from "./contracts.ts";
-import type { PromptProjectionDecision } from "./step-execution-strategy.ts";
+import { executionToolChoice, type PromptProjectionDecision } from "./step-execution-strategy.ts";
 import { completeWithRequestTelemetry } from "./model-streaming.ts";
 import { isRuntimeResultId, parseRuntimeResultRef, type RuntimeResultContextEntry, type RuntimeResultRef } from "./runtime-result.ts";
 import { decideContextProjection, type ContextProjectionNeed, type ContextProjectionProvision } from "./context-projection.ts";
@@ -2000,6 +2000,7 @@ export class ContextAssembler {
       runtimeContext,
       messages,
       tools,
+      ...(tools.length ? { toolChoice: executionToolChoice(tools) } : {}),
     };
     const providerEstimate = this.model.estimateInputTokens?.(invocation);
     if (providerEstimate !== undefined) {
@@ -2673,6 +2674,13 @@ function structuredToolEvidenceProjection(content: string, identity: RuntimeObse
   if (receipt === undefined) return undefined;
   const sourceRefs = Array.isArray(receipt.sourceRefs) ? receipt.sourceRefs : [];
   const facts = Array.isArray(receipt.facts) ? receipt.facts : [];
+  // A receipt naming a verified value outside itself is provenance, not a
+  // substitute for the exact observation. Keep the native Result once.
+  if (identity.integrity === "verified" && identity.selections?.some(selection =>
+    selection.role === "value" && facts.some(fact => recordValue(fact)?.contentPointer === selection.pointer))) {
+    const { runtimeObservation, toolReceipt, ...observation } = value;
+    return JSON.stringify(observation);
+  }
   const sourceType = stringValue(receipt.sourceType);
   const sourceSchema = stringValue(value.sourceSchema) ?? stringValue(value.schema);
   const sourceRefLimit = sourceRefProjectionLimit(sourceType, sourceSchema);

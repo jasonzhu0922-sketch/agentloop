@@ -91,6 +91,8 @@ export interface RuntimeTool<TInput = unknown> extends Pick<ModelToolDefinition,
   /** Explicit registration provenance. Never inferred from an operation name. */
   readonly builtin?: true;
   readonly capabilities?: readonly ToolCapability[];
+  /** Admitted output slots from parsed operation input, including fixed Skill bindings. */
+  readonly productionTargets?: (input: TInput) => readonly string[];
   readonly workspaceOutput?: WorkspaceOutput;
   /** Trusted host implementation of an already selected input preparation.
    * All returned reads are required, in order. Runtime alone may create an

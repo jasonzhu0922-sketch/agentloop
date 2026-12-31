@@ -35,7 +35,7 @@ function resolver(controlName: string) { return call('resolve', controlName, {
   mode: 'execute', relation: 'new_goal', inputs: [], effectiveGoal: goal,
   taskIntent: { fileRequests: [], operation: 'analysis' },
   evidenceStrategy: 'source_grounded', userConstraints: [],
-  memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [{ kind: 'tool_source', reference: 'finance' }],
+  memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [{ kind: 'tool_source', reference: 'finance', instructionQuote: 'Use finance' }],
 }); }
 function finance(read: () => void): RuntimeTool {
   return { name: 'finance_query', description: 'Read approved amount', inputSchema: { type: 'object' }, effect: 'read', replaySafe: true,
@@ -220,9 +220,9 @@ for (const mode of ['skill', 'skill_twice', 'skill_pair', 'graph', 'graph_siblin
         if ((mode === 'no_progress' || crossEntry) && transitioned && !repeated) { repeated = true; return call('repeat-plan', WORK_TRANSITION_TOOL.name, { kind: 'replan', reason: 'Same graph without new observations' }); }
         if (mode === 'cross_entry_detail' && repeated && !detailReads) return call('detail', 'finance_query', { detail: true });
         if (['skill_pair', 'skill_twice'].includes(mode) && transitioned && loads === 0) {
-          assert.ok(!request.runtimeContext?.content.includes(skill.instructions), 'no implicit activation across a new multi-Skill scope');
-          assert.ok(!request.runtimeContext?.content.includes(otherSkill.instructions));
-          loads++; return call('fresh-load', 'load_skill', { name: skill.id });
+          assert.ok(request.runtimeContext?.content.includes(skill.instructions));
+          assert.ok(request.runtimeContext?.content.includes(otherSkill.instructions));
+          loads++;
         }
         if (transitioned) sawExact ||= request.messages.some(message => message.role === 'tool' && message.name === 'finance_query' && message.content.includes('42'))
           || JSON.stringify(request.runtimeContext).includes('42');
@@ -285,7 +285,7 @@ for (const mode of ['skill', 'skill_twice', 'skill_pair', 'graph', 'graph_siblin
       }
     }
     const autoLoads = events.filter(e => e.type === 'tool.planned' && e.data.toolName === 'load_skill' && e.data.runtimeOwned);
-    assert.equal(autoLoads.length, ['skill', 'skill_twice', 'prior_failure'].includes(mode) ? 1 : 0);
+    assert.equal(autoLoads.length, mode === 'skill_pair' ? 2 : mode === 'skill_twice' ? 3 : ['skill', 'prior_failure'].includes(mode) ? 1 : 0);
     if (autoLoads.length) {
       const load = autoLoads[0]!;
       assert.equal(load.data.skillId, skill.id);

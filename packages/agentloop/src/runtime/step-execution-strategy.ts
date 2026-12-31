@@ -4,6 +4,18 @@ import type { CurrentDecisionViewProjection } from "./current-decision-view.ts";
 import type { StepSemanticFrame } from "./step-semantic-frame.ts";
 import { requiresArtifactCheck, type RuntimeStepArtifactRef, type RuntimeStepEvidenceState } from "./tool-progress-policy.ts";
 
+export const KEEP_REVIEWED_CANDIDATE: ModelToolDefinition = {
+  name: "keep_reviewed_candidate",
+  description: "Finalize the unchanged reviewed answer and selections after checking the advice. Use alone.",
+  inputSchema: { type: "object", properties: {}, additionalProperties: false },
+};
+
+// Only the Runtime's own review control changes the decision boundary.
+// A registered operation with the same name cannot force structured output.
+export function executionToolChoice(tools: readonly ModelToolDefinition[]) {
+  return tools.includes(KEEP_REVIEWED_CANDIDATE) ? "required" : "auto";
+}
+
 export interface StepExecutionInput {
   readonly modelStep: number;
   readonly maxSteps: number;

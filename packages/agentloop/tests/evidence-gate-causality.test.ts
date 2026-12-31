@@ -21,6 +21,27 @@ function producerBindings(
   return kinds.map((evidenceKind) => ({ evidenceKind, capabilityId, resolvedToolNames: [toolName] }));
 }
 
+test("each required source needs its own admitted content receipt, including after a partial batch", () => {
+  const policy = { ...runtimeStepToolProgressPolicy(["source_summary"], {
+    evidenceProducers: ["a", "b"].flatMap(name => producerBindings(name, ["source_summary"])),
+  }), requiredSourceProducers: [["a"], ["b"]] };
+  const read = (toolName: string, kind: string) => ({ toolName, toolCallId: toolName + kind, isError: false,
+    result: JSON.stringify({ evidenceReceipt: { schema: "agentloop.toolEvidenceReceipt/v1",
+      evidenceKinds: { satisfied: [kind], failed: [], caveated: [] } } }) });
+  const a = read("a", "source_summary"), b = read("b", "source_summary");
+  const missing = (items: typeof a[]) => deriveRuntimeStepEvidenceState({policy, evidence: items})!.missingToolEvidenceKinds;
+  assert.deepEqual(admittedEvidenceKindsForCommittedResult({policy, evidence:a}), ["source_summary"]);
+  assert.deepEqual(missing([a, read("b", "source_urls")]), ["source_summary"]);
+  assert.deepEqual(missing([a, { ...b, isError:true }]), ["source_summary"]);
+  assert.deepEqual(missing([a, {...b, result: JSON.stringify({stdout: JSON.stringify(JSON.parse(b.result).evidenceReceipt)})}]), ["source_summary"]);
+  assert.deepEqual(missing([a,b]), []);
+  const optional = runtimeStepToolProgressPolicy(["artifact_path"], { evidenceProducers: [] });
+  assert.deepEqual(admittedEvidenceKindsForCommittedResult({policy: optional, evidence:a}), []);
+  assert.deepEqual(admittedEvidenceKindsForCommittedResult({policy: optional, evidence:a,
+    capabilities: [{id:"query", category:"source", producesEvidenceKinds:["source_summary"]}]}), ["source_summary"]);
+  assert.deepEqual(optional.requiredEvidenceKinds, ["artifact_path"]);
+});
+
 test("a semantic requirement without an admitted receipt producer cannot demand repeated acquisition", () => {
   const required = ["source_summary", "record_counts", "explicit_caveats"];
   const producers = producerBindings("computer_run_command", ["explicit_caveats"]);

@@ -275,7 +275,7 @@ test("current execution tools still obey operation policies before any side effe
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) return conversationDecisionResponse(request, resolve("Explain the resource using Resource service", { mode: "execute",
           capabilityIds: ["resource.observe", "resource.mutate"],
-          requiredCapabilityReferences: [{ kind: "tool_source", reference: "Resource service" }], taskIntent: { fileRequests: [], operation: "lookup" } }, conversationDecisionToolName(request)));
+          requiredCapabilityReferences: [{ kind: "tool_source", reference: "Resource service", instructionQuote: "using Resource service" }], taskIntent: { fileRequests: [], operation: "lookup" } }, conversationDecisionToolName(request)));
         if (request.tools.some(tool => tool.name === "select_methods"))
           return call("select_methods", { capabilityIds: ["resource.observe", "resource.mutate"] });
         assert.ok(request.tools.some(item => item.name === "mutate_resource"));
@@ -332,7 +332,7 @@ for (const recovery of [false, true]) {
         modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
           if (request.runId.startsWith("conversation-turn:")) return conversationDecisionResponse(request, resolve("整理我今天收到的邮件", {
             capabilityIds: ["email.count", "email.search", "email.read"],
-            evidenceStrategy: "source_grounded", requiredCapabilityReferences: [{ kind: "tool_source", reference: "126 邮箱" }],
+            evidenceStrategy: "source_grounded", requiredCapabilityReferences: [{ kind: "tool_source", reference: "126 邮箱", instructionQuote: "用126 邮箱" }],
           }, conversationDecisionToolName(request)));
           if (request.tools.some(tool => tool.name === "select_methods"))
             return call("select_methods", { capabilityIds: ["email.count", "email.search", "email.read"] });

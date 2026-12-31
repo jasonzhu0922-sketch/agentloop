@@ -1,5 +1,6 @@
 import type { RunEventRow, RunRepository } from "../storage/repositories/run-repository.ts";
 import { publicAssistantContent, publicDeliveryText } from "./internal-runtime-markup.ts";
+import { PROVIDER_PROTOCOL_TEXT } from "./provider-protocol-text.ts";
 
 export interface StoredRunEvent {
   readonly seq: number;
@@ -26,7 +27,7 @@ export class RuntimeEventQueryService {
 
   async list(actorUserId: string, runId: string): Promise<StoredRunEvent[]> {
     await this.authorizeRun(actorUserId, runId);
-    return (await this.storedForRun(runId)).map(publicRunEvent);
+    return publicEventsFromRows(await this.runs.eventsByRun(runId));
   }
 
   async listAfter(actorUserId: string, runId: string, afterSeq: number): Promise<StoredRunEvent[]> {
@@ -35,7 +36,7 @@ export class RuntimeEventQueryService {
     const rows = this.runs.eventsByRunAfter === undefined
       ? (await this.runs.eventsByRun(runId)).filter((row) => row.seq > afterSeq)
       : await this.runs.eventsByRunAfter(runId, afterSeq);
-    return eventsFromRows(rows).map(publicRunEvent);
+    return publicEventsFromRows(rows);
   }
 
   async latest(actorUserId: string, runId: string): Promise<StoredRunEvent | undefined> {
@@ -53,6 +54,27 @@ export class RuntimeEventQueryService {
   async storedForRun(runId: string): Promise<StoredRunEvent[]> {
     return eventsFromRows(await this.runs.eventsByRun(runId));
   }
+}
+
+/** Older streams saved snapshots with framing stripped. The same request's
+ * receipt still identifies contaminated content, including on cursor replay. */
+export function publicEventsFromRows(rows: readonly RunEventRow[]): StoredRunEvent[] {
+  const events = rows.map(row => publicRunEvent(eventFromRow(row)));
+  for (let i = 0; i < events.length; i++) {
+    const { type, data } = events[i]!;
+    if (type !== "model.request.completed") continue;
+    const receipt = data.streamReceipt as { anomalyReasons?: unknown } | undefined;
+    if (!Array.isArray(receipt?.anomalyReasons) || !receipt.anomalyReasons.includes(PROVIDER_PROTOCOL_TEXT)) continue;
+    for (let j = i - 1; j >= 0; j--) {
+      const prior = events[j]!;
+      if (prior.type.startsWith("model.request.") || prior.type === "assistant.committed") break;
+      if (prior.type === "assistant.streaming" && prior.data.phase === data.phase && prior.data.step === data.step
+        && prior.data.contextRevision === data.contextRevision) {
+        events[j] = { ...prior, data: { ...prior.data, content: "" } };
+      }
+    }
+  }
+  return events;
 }
 
 export function publicRunEvent(event: StoredRunEvent): StoredRunEvent {

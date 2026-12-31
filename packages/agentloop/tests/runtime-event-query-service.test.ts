@@ -42,13 +42,43 @@ test("public snapshots omit echoed runtime evidence and provider delimiters whil
   for (const type of ["assistant.streaming", "assistant.committed"]) {
     const content = `进展<｜begin▁of▁sentence｜>继续${record}完成`;
     const event = { seq: 1, type, data: { content }, createdAt: 1 };
-    assert.equal(publicRunEvent(event).data.content, "进展继续完成");
+    assert.equal(publicRunEvent(event).data.content, "");
+    assert.equal(publicRunEvent({ ...event, data: { content: `进展继续${record}完成` } }).data.content, "进展继续完成");
     assert.equal(event.data.content, content);
     assert.equal(publicRunEvent({ ...event, data: { content: `进展${record.slice(0, -15)}` } }).data.content, "进展");
     assert.equal(publicRunEvent({ ...event, data: { content: "进展<runtime_evid" } }).data.content, "进展");
     assert.equal(publicRunEvent({ ...event, data: { content: "进展<｜begin▁of" } }).data.content, "进展");
     assert.equal(publicRunEvent({ ...event, data: { content: "普通 <b>HTML</b>" } }).data.content, "普通 <b>HTML</b>");
   }
+});
+
+test("provider framing withholds the entire completion, including split markers and terminal output", () => {
+  for (const marker of ["<｜begin▁of▁sentence｜>", "<|begin_of_sentence|>", "<|begin▁of▁sentence|>", "<ds_safety>"]) {
+    const content = marker + "internal note";
+    for (let i = 1; i <= content.length; i++) {
+      assert.equal(publicRunEvent({ seq: i, type: "assistant.streaming", createdAt: 1,
+        data: { content: content.slice(0, i) } }).data.content, "");
+    }
+    assert.equal(publicRunEvent({ seq: 1, type: "run.completed", createdAt: 1,
+      data: { output: content } }).data.output, INTERNAL_OUTPUT_WITHHELD);
+  }
+});
+
+test("old stripped snapshots are withheld only for the anomalous request on full and incremental reads", async () => {
+  const snapshot = { phase: "execution", step: 2, contextRevision: 11 };
+  const rows = [
+    ["assistant.streaming", { ...snapshot, content: "draft" }],
+    ["model.request.started", snapshot],
+    ["assistant.streaming", { ...snapshot, content: "internal note" }],
+    ["model.request.completed", { ...snapshot, streamReceipt: { anomalyReasons: ["provider_protocol_text_in_content"] } }],
+    ["assistant.committed", { content: "<｜begin▁of▁sentence｜>internal note" }],
+    ["assistant.streaming", { ...snapshot, content: "revision" }],
+  ].map(([type, data], i) => ({ seq: i + 1, type: type as string, payload_json: JSON.stringify(data), created_at: 1 }));
+  const query = new RuntimeEventQueryService({ runs: { eventsByRun: async () => rows }, authorizeRun: async () => {} });
+  const events = await query.list("owner", "run");
+  assert.deepEqual(events.filter(e => e.type.startsWith("assistant.")).map(e => e.data.content), ["draft", "", "", "revision"]);
+  assert.deepEqual(await query.listAfter("owner", "run", 2), events.slice(2));
+  assert.equal((await query.storedForRun("run"))[2]!.data.content, "internal note");
 });
 
 test("latest event reads one durable row without requesting the full ledger", async () => {

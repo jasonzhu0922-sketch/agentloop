@@ -557,7 +557,7 @@ test("Desktop v2 exposes the write mode and carries the committed file into a fu
     if (tool === "submit_first_decision") return callTool(tool, conversationDecisionArguments(request, {
       mode: "execute", effectiveGoal: goal,
       taskIntent: { operation: "analysis", fileRequests: [] },
-      evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [{ kind: "tool", reference: "computer_write_file" }],
+      evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [{ kind: "tool", reference: "computer_write_file", instructionQuote: "用 computer_write_file" }],
     }));
     if (tool === "submit_outcome_plan") return callTool(tool, {
       schema: "agentloop.planDraft/v2", leaves: [{ key: "revise", objective: goal, targetIds: ["answer"], role: "deliver",

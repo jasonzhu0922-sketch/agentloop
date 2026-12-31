@@ -8,6 +8,104 @@ import { setTimeout } from "node:timers/promises";
 import { createLocalRuntimeManager, EncryptedLocalRuntimeSecretStore } from "@zhujun/agentloop-local-runtime";
 import { LocalRuntimeFactory } from "@zhujun/agentloop-local-runtime/host";
 import { modelPort } from "./fixtures/models.ts";
+import { conversationDecisionArguments } from "../../agentloop/tests/fixtures/conversation-decision.ts";
+
+test("a reopened Runtime executes websearch against the configured model and consumes its citations", async t => {
+  const root = await mkdtemp(join(tmpdir(), "search-model-"));
+  const skills = join(root, "skills"); await mkdir(skills);
+  const goal = "Search for the official example website and return its URL.";
+  const url = "https://example.org/search-fixture-187/";
+  const calls: string[] = [];
+  const models = modelPort({
+    limits: { contextWindowTokens: 128_000, maxOutputTokens: 8192 },
+    async complete(input) {
+      const call = (name: string, args: unknown) => ({ content: "", finishReason: "tool_calls" as const, toolCalls: [{ id: name, name, arguments: args }] });
+      const control = input.tools.find(tool => ["submit_first_decision", "resolve_conversation_turn"].includes(tool.name));
+      if (control) return call(control.name, conversationDecisionArguments(input, {
+        mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal, evidenceStrategy: "none",
+        taskIntent: { operation: "answer", fileRequests: [] }, memoryAction: "none", memoryIntents: [],
+        userConstraints: [], requiredCapabilityReferences: [], capabilityIds: ["web_research"],
+      }));
+      if (input.tools.some(tool => tool.name === "submit_review")) return call("submit_review", { findings: [] });
+      if (!calls.length) return call("websearch", { query: "official example website", numResults: 3 });
+      assert.ok(JSON.stringify(input.messages).includes(url));
+      return { content: url, finishReason: "stop", toolCalls: [] };
+    },
+  });
+  const options = { dataDirectory: root, defaultRuntimeId: "default", models, bundledSkillDirectories: [skills],
+    webSearch: { searchProvider: "bocha" as const, searchEndpoint: "https://bocha.example/v1", searchApiKey: "expired-key" } };
+  let manager = await createLocalRuntimeManager(options);
+  t.after(async () => { await manager.close(); await rm(root, { recursive: true, force: true }); });
+  const config = { enabled: true, searchEndpoint: "https://custom.example/v1/chat/completions",
+    searchAuth: { kind: "bearer" }, searchRequest: { body: { model: "custom-search", messages: [{ role: "user", content: { binding: "query" } }] } },
+    searchResponse: { itemsPointer: "/choices/0/message/annotations", titlePointer: "/url_citation/title", urlPointer: "/url_citation/url" } } as const;
+  await assert.rejects(manager.configureWebSearch(config), /web_search_api_key_required/);
+  const saved = await manager.configureWebSearch({ ...config, searchApiKey: "fixture-key" });
+  assert.ok(!JSON.stringify(saved).includes("fixture-key"));
+  await manager.close();
+  manager = await createLocalRuntimeManager(options);
+  assert.deepEqual(await manager.webSearchConfiguration(), saved);
+  t.mock.method(globalThis, "fetch", async (endpoint: string, init: RequestInit) => {
+    calls.push(endpoint);
+    assert.equal(new Headers(init.headers).get("authorization"), "Bearer fixture-key");
+    assert.deepEqual(JSON.parse(String(init.body)), { model: "custom-search", messages: [{ role: "user", content: "official example website" }] });
+    return Response.json({ choices: [{ message: { annotations: [{ url_citation: { title: "Example", url } }] } }] });
+  });
+  const runtime = manager.runtime("default"), owner = { ownerUserId: "owner" };
+  let run = await runtime.startRun(owner, { input: goal, modelKey: "local:test" });
+  for (let count = 0; count < 300 && run.status === "running"; count++) {
+    await setTimeout(10); run = await runtime.getRun(owner, run.id);
+  }
+  assert.equal(run.status, "completed", run.errorCode ?? run.output);
+  assert.deepEqual(calls, [config.searchEndpoint]);
+  const events = await runtime.events(owner, run.id);
+  assert.ok(events.some(event => event.type === "tool.completed" && event.data.toolName === "websearch"));
+  assert.ok(!JSON.stringify(events).includes("fixture-key"));
+});
+
+test("draft probes bind GET parameters and distinguish no results, missing sources and billing failures", async t => {
+  const root = await mkdtemp(join(tmpdir(), "search-probe-"));
+  const skills = join(root, "skills"); await mkdir(skills);
+  const manager = await createLocalRuntimeManager({ dataDirectory: root, defaultRuntimeId: "default", models: modelPort(), bundledSkillDirectories: [skills] });
+  t.after(async () => { await manager.close(); await rm(root, { recursive: true, force: true }); });
+  const draft = { enabled: true, searchEndpoint: "https://search.example/v1", searchAuth: { kind: "api_key_header", name: "X-Key" },
+    searchRequest: { method: "GET", query: { q: { binding: "query" }, limit: { binding: "numResults" } } } } as const;
+  await manager.configureWebSearch({ ...draft, searchApiKey: "fixture-key" });
+  const replies = [Response.json({ results: [] }), Response.json({ answer: "no sources" }), Response.json({ message: "fixture-key" }, { status: 402 })];
+  t.mock.method(globalThis, "fetch", async (endpoint: string, init: RequestInit) => {
+    assert.equal(init.method, "GET");
+    assert.equal(init.body, undefined);
+    assert.equal(new URL(endpoint).searchParams.get("limit"), "1");
+    assert.ok(new URL(endpoint).searchParams.get("q"));
+    assert.equal(new Headers(init.headers).get("X-Key"), "fixture-key");
+    return replies.shift();
+  });
+  await assert.rejects(manager.testWebSearch({ ...draft, searchAuth: { kind: "api_key_header", name: "X-Other" } }), /web_search_api_key_required/);
+  assert.deepEqual(await manager.testWebSearch(draft), { returned: 0 });
+  await assert.rejects(manager.testWebSearch(draft), { message: "web_search_response_invalid" });
+  await assert.rejects(manager.testWebSearch(draft), { message: "web_search_quota_exceeded" });
+  assert.equal(replies.length, 0);
+});
+
+test("custom search checks both signed credentials and never reuses them for a different target", async t => {
+  const root = await mkdtemp(join(tmpdir(), "search-auth-"));
+  const skills = join(root, "skills"); await mkdir(skills);
+  const manager = await createLocalRuntimeManager({ dataDirectory: root, defaultRuntimeId: "default", models: modelPort(), bundledSkillDirectories: [skills] });
+  t.after(async () => { await manager.close(); await rm(root, { recursive: true, force: true }); });
+  const draft = { enabled: true, searchEndpoint: "https://search.example/v1", searchAuth: { kind: "bws-hmac-sha256" } } as const;
+  await assert.rejects(manager.configureWebSearch({ ...draft, searchApiKey: "fixture-ak" }), /web_search_secret_key_required/);
+  const saved = await manager.configureWebSearch({ ...draft, searchApiKey: "fixture-ak", searchSecretKey: "fixture-sk" });
+  assert.equal(saved.secretKeyConfigured, true);
+  assert.ok(!JSON.stringify(saved).includes("fixture-"));
+  assert.deepEqual(await manager.configureWebSearch(draft), saved);
+  await assert.rejects(manager.testWebSearch({ ...draft, searchEndpoint: "https://search.example/v2" }), /web_search_api_key_required/);
+  await assert.rejects(manager.testWebSearch({ ...draft, searchAuth: { kind: "bearer" } }), /web_search_api_key_required/);
+  await assert.rejects(manager.configureWebSearch({ ...draft, searchRequest: { body: { q: "fixed" } } }), /web_search_request_invalid/);
+  const vault = new EncryptedLocalRuntimeSecretStore(join(root, "private", "web-search-secrets"));
+  const [key] = await vault.listKeys(); assert.ok(key);
+  await vault.replace(key, { WEB_SEARCH_API_KEY: "fixture-ak" });
+  assert.equal((await manager.webSearchConfiguration()).unavailableReason, "web_search_credentials_missing");
+});
 
 for (const missing of ["file", "reference", "api-key"] as const) {
   test(`missing search credential ${missing} only disables search across Runtime reopen and repair`, async t => {

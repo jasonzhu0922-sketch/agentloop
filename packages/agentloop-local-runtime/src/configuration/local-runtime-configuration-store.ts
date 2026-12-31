@@ -5,6 +5,12 @@ import { rm } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import type { LocalModelConfigurationStore } from "./local-model-configuration-store.ts";
 import {
+  parseWebSearchConfiguration,
+  assertSearchCredentials,
+  effectiveSearchAuth,
+  DEFAULT_SEARCH_REQUEST,
+  DEFAULT_SEARCH_RESPONSE,
+  type WebSearchConfiguration,
   scanSkillDirectory,
   detectSkillDeclaration,
   inspectSkillPackage,
@@ -166,19 +172,16 @@ export interface LocalRuntimeMemoryConfigurationInput {
   readonly settlementModelKey?: string;
 }
 
-export interface LocalWebSearchConfigurationInput {
+export interface LocalWebSearchConfigurationInput extends WebSearchConfiguration {
   readonly enabled?: boolean;
   readonly searchProvider?: WebToolsOptions["searchProvider"];
-  readonly searchEndpoint?: string;
-  /** Supplied only when creating or replacing the credential. */
-  readonly searchApiKey?: string;
 }
 
-export interface ResolvedLocalWebSearchConfiguration {
-  readonly enabled: boolean;
-  readonly searchProvider?: WebToolsOptions["searchProvider"];
-  readonly searchEndpoint?: string;
+type StoredWebSearch = Omit<LocalWebSearchConfigurationInput, "enabled" | "searchApiKey" | "searchSecretKey"> & { readonly enabled: boolean };
+
+export interface ResolvedLocalWebSearchConfiguration extends StoredWebSearch {
   readonly credentialConfigured: boolean;
+  readonly secretKeyConfigured?: boolean;
   /** Search alone is unavailable; the saved opt-in and Runtime remain intact. */
   readonly unavailableReason?: "web_search_credentials_missing";
 }
@@ -276,22 +279,33 @@ function normalizeDeviceStorage(input: LocalRuntimeDeviceStorageInput): Resolved
   return { workspaceRoot: workspace, uploadStorageRoot: uploads };
 }
 
-function normalizeWebSearchConfiguration(input: LocalWebSearchConfigurationInput): LocalWebSearchConfigurationInput & { enabled: boolean } {
-  if (!input || typeof input !== "object") throw new LocalRuntimeConfigurationStoreError(400, "web_search_configuration_invalid");
-  const enabled = input.enabled !== false;
-  const provider = input.searchProvider;
+function normalizeWebSearchConfiguration(input: LocalWebSearchConfigurationInput) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw new LocalRuntimeConfigurationStoreError(400, "web_search_configuration_invalid");
+  const { enabled = true, searchProvider: provider, ...connection } = input;
+  if (typeof enabled !== "boolean") throw new LocalRuntimeConfigurationStoreError(400, "web_search_configuration_invalid");
   if (provider !== undefined && provider !== "bocha" && provider !== "baidu" && provider !== "bing") throw new LocalRuntimeConfigurationStoreError(400, "web_search_provider_invalid");
-  let endpoint = input.searchEndpoint?.trim();
-  if (endpoint !== undefined && endpoint !== "") {
-    try {
-      const parsed = new URL(endpoint);
-      if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password || parsed.search || parsed.hash) throw new Error();
-      endpoint = parsed.href;
-    } catch { throw new LocalRuntimeConfigurationStoreError(400, "web_search_endpoint_invalid"); }
-  } else endpoint = undefined;
-  const key = input.searchApiKey?.trim();
-  if (key !== undefined && key.length > 4096) throw new LocalRuntimeConfigurationStoreError(400, "web_search_api_key_invalid");
-  return { enabled, ...(provider === undefined ? {} : { searchProvider: provider }), ...(endpoint === undefined ? {} : { searchEndpoint: endpoint }), ...(key === undefined ? {} : { searchApiKey: key }) };
+  let parsed: WebSearchConfiguration;
+  try { parsed = parseWebSearchConfiguration(connection); }
+  catch (error) {
+    const detail = error instanceof Error ? error.message : "";
+    const code = detail.includes(": searchEndpoint") ? "web_search_endpoint_invalid"
+      : detail.includes(": searchRequest") ? "web_search_request_invalid"
+      : detail.includes(": searchResponse") ? "web_search_response_invalid"
+      : detail.includes(": searchAuth") ? "web_search_auth_invalid" : "web_search_configuration_invalid";
+    throw new LocalRuntimeConfigurationStoreError(400, code);
+  }
+  const { searchApiKey, searchSecretKey, ...target } = parsed;
+  if (provider && (target.searchEngine || target.searchAuth || target.searchRequest || target.searchResponse)) {
+    throw new LocalRuntimeConfigurationStoreError(400, "web_search_configuration_invalid");
+  }
+  // Embedded endpoint-only presets rely on the WebTools response detector.
+  // Explicit HTTP connections use the same request and mapping defaults as Multi Runtime.
+  const http = target.searchEndpoint && (target.searchAuth || target.searchRequest || target.searchResponse);
+  const stored: StoredWebSearch = { enabled, ...target, ...(provider ? { searchProvider: provider } : {}),
+    ...(http ? { searchAuth: effectiveSearchAuth(parsed),
+      searchRequest: parsed.searchRequest?.method === "GET" ? parsed.searchRequest : { ...DEFAULT_SEARCH_REQUEST, ...parsed.searchRequest },
+      searchResponse: parsed.searchResponse ?? DEFAULT_SEARCH_RESPONSE } : {}) };
+  return { stored, searchApiKey: searchApiKey?.trim(), searchSecretKey: searchSecretKey?.trim() };
 }
 
 /** Supervisor-owned authority for per-Runtime Skills and device-catalog MCP bindings. */
@@ -1360,23 +1374,43 @@ export class LocalRuntimeConfigurationStore {
     const row = await this.database.prepare(`SELECT configuration_json, secret_storage_key FROM local_web_search_configuration WHERE singleton = 1`).get() as { configuration_json: string; secret_storage_key: string | null } | undefined;
     if (row === undefined) {
       if (defaults === undefined) return { enabled: false, credentialConfigured: false };
-      await this.applyDeviceWebSearch({ enabled: true, searchProvider: defaults.searchProvider, searchEndpoint: defaults.searchEndpoint, searchApiKey: defaults.searchApiKey });
+      const { searchProvider, searchEngine, searchEndpoint, searchApiKey, searchSecretKey, searchAuth, searchRequest, searchResponse } = defaults;
+      return this.applyDeviceWebSearch({ enabled: true, searchProvider, searchEngine, searchEndpoint, searchApiKey, searchSecretKey, searchAuth, searchRequest, searchResponse });
     }
     return await this.publicWebSearch();
   }
 
-  async applyDeviceWebSearch(input: LocalWebSearchConfigurationInput): Promise<ResolvedLocalWebSearchConfiguration> {
-    const normalized = normalizeWebSearchConfiguration(input);
+  async prepareDeviceWebSearch(input: LocalWebSearchConfigurationInput) {
+    const { stored, searchApiKey, searchSecretKey } = normalizeWebSearchConfiguration(input);
     const previous = await this.database.prepare(`SELECT configuration_json, secret_storage_key FROM local_web_search_configuration WHERE singleton = 1`).get() as { configuration_json: string; secret_storage_key: string | null } | undefined;
-    const prior = previous === undefined ? undefined : JSON.parse(previous.configuration_json) as { enabled: boolean; searchProvider?: WebToolsOptions["searchProvider"]; searchEndpoint?: string };
-    const priorSecrets = previous?.secret_storage_key === null || previous?.secret_storage_key === undefined ? undefined : await this.webSearchSecrets.read(previous.secret_storage_key);
-    const sameTarget = prior?.searchProvider === normalized.searchProvider && prior?.searchEndpoint === normalized.searchEndpoint;
-    const key = normalized.enabled ? (normalized.searchApiKey?.trim() || (sameTarget ? priorSecrets?.WEB_SEARCH_API_KEY : undefined)) : undefined;
-    if (normalized.enabled && normalized.searchProvider === "bocha" && !normalized.searchEndpoint) throw new LocalRuntimeConfigurationStoreError(400, "web_search_endpoint_required");
-    if (normalized.enabled && normalized.searchProvider === "bocha" && !key) throw new LocalRuntimeConfigurationStoreError(400, "web_search_api_key_required");
-    const values: Record<string, string> = key === undefined ? {} : { WEB_SEARCH_API_KEY: key };
+    const prior = previous && JSON.parse(previous.configuration_json) as StoredWebSearch;
+    // Existing presets with a saved key use Bearer when auth is implicit.
+    const auth = stored.searchAuth, oldAuth = prior?.searchAuth;
+    const sameTarget = prior && prior.searchProvider === stored.searchProvider && prior.searchEndpoint === stored.searchEndpoint
+      && (oldAuth?.kind ?? "bearer") === (auth?.kind ?? "bearer")
+      && (!auth || !("name" in auth) || (oldAuth && "name" in oldAuth && oldAuth.name === auth.name));
+    const priorSecrets = stored.enabled && sameTarget && previous?.secret_storage_key ? await this.webSearchSecrets.read(previous.secret_storage_key) : undefined;
+    const key = stored.enabled && auth?.kind !== "none" ? searchApiKey || priorSecrets?.WEB_SEARCH_API_KEY : undefined;
+    const secret = stored.enabled && auth?.kind === "bws-hmac-sha256" ? searchSecretKey || priorSecrets?.WEB_SEARCH_SECRET_KEY : undefined;
+    const { enabled, ...target } = stored;
+    const options: WebToolsOptions = { ...target, ...(key ? { searchApiKey: key } : {}), ...(secret ? { searchSecretKey: secret } : {}) };
+    if (enabled) {
+      if (!target.searchEndpoint && (target.searchProvider === "bocha" || target.searchRequest || target.searchResponse || (auth && auth.kind !== "none") || (!target.searchProvider && key))) {
+        throw new LocalRuntimeConfigurationStoreError(400, "web_search_endpoint_required");
+      }
+      if (target.searchProvider === "bocha" && !key) throw new LocalRuntimeConfigurationStoreError(400, "web_search_api_key_required");
+      try { if (target.searchEndpoint) assertSearchCredentials(options); }
+      catch { throw new LocalRuntimeConfigurationStoreError(400, !key ? "web_search_api_key_required" : "web_search_secret_key_required"); }
+    }
+    return { stored, options, previous };
+  }
+
+  async applyDeviceWebSearch(input: LocalWebSearchConfigurationInput): Promise<ResolvedLocalWebSearchConfiguration> {
+    const { stored, options, previous } = await this.prepareDeviceWebSearch(input);
+    const values: Record<string, string> = {};
+    if (options.searchApiKey) values.WEB_SEARCH_API_KEY = options.searchApiKey;
+    if (options.searchSecretKey) values.WEB_SEARCH_SECRET_KEY = options.searchSecretKey;
     const secretStorageKey = Object.keys(values).length ? await this.webSearchSecrets.write(values) : null;
-    const stored = { enabled: normalized.enabled, ...(normalized.searchProvider === undefined ? {} : { searchProvider: normalized.searchProvider }), ...(normalized.searchEndpoint === undefined ? {} : { searchEndpoint: normalized.searchEndpoint }) };
     try {
       await this.database.prepare(`INSERT INTO local_web_search_configuration(singleton, configuration_json, secret_storage_key, updated_at)
         VALUES (1, ?, ?, ?) ON CONFLICT(singleton) DO UPDATE SET configuration_json = excluded.configuration_json,
@@ -1436,17 +1470,20 @@ export class LocalRuntimeConfigurationStore {
   private async webSearchResolution(): Promise<{ configuration: ResolvedLocalWebSearchConfiguration; options?: WebToolsOptions }> {
     const row = await this.database.prepare(`SELECT configuration_json, secret_storage_key FROM local_web_search_configuration WHERE singleton = 1`).get() as { configuration_json: string; secret_storage_key: string | null } | undefined;
     if (row === undefined) return { configuration: { enabled: false, credentialConfigured: false } };
-    const config = JSON.parse(row.configuration_json) as { enabled: boolean; searchProvider?: WebToolsOptions["searchProvider"]; searchEndpoint?: string };
+    const { enabled, ...target } = JSON.parse(row.configuration_json) as StoredWebSearch;
     const values = row.secret_storage_key === null ? undefined : await this.webSearchSecrets.read(row.secret_storage_key);
     const key = values?.WEB_SEARCH_API_KEY?.trim();
-    const target = { ...(config.searchProvider === undefined ? {} : { searchProvider: config.searchProvider }), ...(config.searchEndpoint === undefined ? {} : { searchEndpoint: config.searchEndpoint }) };
+    const signed = target.searchAuth?.kind === "bws-hmac-sha256";
+    const secret = signed ? values?.WEB_SEARCH_SECRET_KEY?.trim() : undefined;
     // A saved credential reference is not proof that its secret still exists.
     // Do not load unauthenticated tools or switch providers when a key is lost;
     // preserve the user's configuration and isolate the loss to search.
-    const credentialsMissing = config.enabled && !key && (row.secret_storage_key !== null || config.searchProvider === "bocha");
-    const configuration: ResolvedLocalWebSearchConfiguration = { enabled: config.enabled, ...target, credentialConfigured: Boolean(key),
+    const needsKey = row.secret_storage_key !== null || target.searchProvider === "bocha" || effectiveSearchAuth(target).kind !== "none";
+    const credentialsMissing = enabled && ((needsKey && !key) || (signed && !secret));
+    const configuration: ResolvedLocalWebSearchConfiguration = { enabled, ...target, credentialConfigured: Boolean(key),
+      ...(signed ? { secretKeyConfigured: Boolean(secret) } : {}),
       ...(credentialsMissing ? { unavailableReason: "web_search_credentials_missing" } : {}) };
-    return { configuration, ...(!config.enabled || credentialsMissing ? {} : { options: { ...target, ...(key ? { searchApiKey: key } : {}) } }) };
+    return { configuration, ...(!enabled || credentialsMissing ? {} : { options: { ...target, ...(key ? { searchApiKey: key } : {}), ...(secret ? { searchSecretKey: secret } : {}) } }) };
   }
 
   private async assertValidMemoryConfiguration(memory: ResolvedLocalMemoryConfiguration): Promise<void> {

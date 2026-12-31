@@ -35,8 +35,9 @@ export function runtimeEvidenceRecordsFromToolResult(result: string): readonly R
   const stdout = stringValue(parsed.stdout);
   if (stdout !== undefined) {
     const stdoutRecord = parseJsonRecord(stdout);
-    if (stdoutRecord !== undefined && ((hasRuntimeEvidenceSchema(stdoutRecord) && stdoutRecord.schema !== "agentloop.skillWorkflowEvidenceReceipt/v1") || recordValue(stdoutRecord.decisionClaim) !== undefined)) {
-      records.push(stdoutRecord);
+    // Process text may carry a claim for review, never an executor receipt.
+    if (stdoutRecord !== undefined && recordValue(stdoutRecord.decisionClaim) !== undefined) {
+      records.push({ decisionClaim: stdoutRecord.decisionClaim });
     }
   }
   return records;

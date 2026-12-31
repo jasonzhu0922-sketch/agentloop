@@ -176,6 +176,12 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   assert.equal(await page.locator('#settings-models').evaluate(element => element.scrollWidth <= element.clientWidth + 1), true);
+  const fields = page.locator('#model-settings-fields');
+  assert.ok(await fields.evaluate(element => element.scrollWidth <= element.clientWidth + 1), 'model form must fit the viewport');
+  await page.locator('#model-test').scrollIntoViewIfNeeded();
+  const probeBounds = await page.locator('#model-test').boundingBox();
+  const saveBounds = await page.locator('.desktop-settings-save').boundingBox();
+  assert.ok(probeBounds && saveBounds && probeBounds.y + probeBounds.height <= saveBounds.y, 'save bar must not cover the test button');
   await model('enableThinking').scrollIntoViewIfNeeded();
   await page.screenshot({ path: join(screenshotRoot, 'model-configuration-mobile.png'), fullPage: true });
   assert.deepEqual(errors, []);

@@ -1,0 +1,100 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { chromium } from 'playwright-core';
+import { defaultDesktopBrowserBinding } from '@zhujun/agentloop-browser';
+import { startDesktop } from '../../src/application.ts';
+import { fixtureAuth } from './auth.ts';
+
+const binding = await defaultDesktopBrowserBinding();
+assert.ok(binding, 'A local Chrome and agent-browser installation are required');
+const root = await mkdtemp(join(tmpdir(), 'desktop-browser-ui-'));
+const output = process.env.BROWSER_SETTINGS_QA_OUTPUT;
+if (output) await mkdir(output, { recursive: true });
+await mkdir(join(root, 'skills'));
+const app = await startDesktop({ mode: 'development', port: 0, dataDirectory: join(root, 'data'),
+  cloudAuth: fixtureAuth(), bundledSkillDirectories: [join(root, 'skills')], openBrowser: false,
+  browser: { ...binding, headless: true } });
+const browser = await chromium.launch({ executablePath: binding.chrome, headless: true });
+try {
+  const context = await browser.newContext({ viewport: { width: 1400, height: 820 } });
+  const login = await context.request.post(app.origin + '/api/auth/login', {
+    headers: { Origin: app.origin }, data: { email: 'test@example.test', password: 'fixture-only' },
+  });
+  assert.equal(login.status(), 200);
+  const page = await context.newPage();
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.setDefaultTimeout(10000);
+  await page.goto(app.origin);
+  await page.locator('#message:not([disabled])').waitFor();
+  await page.locator('#model-settings-open').click();
+  await page.locator('[data-settings-tab="browser"]').click();
+  const panel = page.locator('[data-browser-settings]');
+  const toggle = panel.getByRole('switch');
+  const sites = panel.getByLabel('允许操作的网站');
+  const button = (name: string) => panel.getByRole('button', { name, exact: true });
+  const save = button('保存设置');
+  const connect = button('启动并连接');
+  const snapshot = async (name: string) => {
+    assert.ok(await page.locator('#settings-capabilities').evaluate(e => e.scrollWidth <= e.clientWidth + 1));
+    assert.ok(await sites.evaluate(e => e.clientWidth >= e.parentElement!.clientWidth - 4));
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    if (output) await page.screenshot({ path: join(output, name + '.png') });
+  };
+  assert.equal(await toggle.isChecked(), false);
+  assert.equal(await connect.isDisabled(), true);
+  assert.equal(await save.isDisabled(), true);
+  await toggle.check();
+  await sites.fill('https://example.com/path');
+  await save.click();
+  await page.locator('#capability-status.error').filter({ hasText: /去掉路径/ }).waitFor();
+  assert.equal(await sites.inputValue(), 'https://example.com/path');
+  await sites.fill('https://example.com\nhttps://docs.example.com:8443');
+  await snapshot('edit');
+  await save.click();
+  await page.getByText('浏览器设置已保存。').waitFor();
+  await page.reload();
+  await button('断开连接').waitFor();
+  await panel.getByText(/已应用到/).waitFor();
+  await button('断开连接').click();
+  await connect.waitFor();
+  assert.equal(await connect.isEnabled(), true);
+  assert.equal(await save.isDisabled(), true);
+  await snapshot('desktop');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await snapshot('mobile');
+  await sites.fill('https://' + 'long'.repeat(20) + '.example.com');
+  await snapshot('long');
+  assert.equal(await connect.isDisabled(), true);
+  await sites.fill(Array(31).fill('https://example.com').join('\n'));
+  assert.equal(await save.isDisabled(), true);
+  await button('放弃更改').click();
+  await connect.waitFor({ state: 'visible' });
+  await panel.locator('.browser-session-action:enabled').waitFor();
+  assert.equal(await sites.inputValue(), 'https://example.com\nhttps://docs.example.com:8443');
+  await page.setViewportSize({ width: 1400, height: 820 });
+  await connect.click();
+  await button('断开连接').waitFor();
+  await snapshot('connected');
+  await page.locator('#settings-account #theme-toggle').click();
+  await snapshot('green');
+  await page.locator('#settings-account #theme-toggle').click();
+  await snapshot('dark');
+  await sites.fill('');
+  await panel.getByText(/保存后将关闭/).waitFor();
+  await button('放弃更改').click();
+  await button('断开连接').click();
+  await connect.waitFor();
+  await toggle.uncheck();
+  await save.click();
+  await page.getByText(/浏览器控制已关闭/).waitFor();
+  assert.equal(await toggle.isChecked(), false);
+  assert.deepEqual(errors, []);
+  console.log('Desktop browser settings passed: layout, input, persistence, discard, connection and disable.');
+} finally {
+  await browser.close();
+  if (!app.existing) await app.close();
+  await rm(root, { recursive: true, force: true });
+}

@@ -9,7 +9,7 @@ import { ComputerExecutor,prepareRuntimeExecutor,runtimeExecutorOptions,verifyRu
 import { agentBrowserInstallation,AGENT_BROWSER_VERSION } from './installation.ts';
 import { OriginGuard } from './origin-guard.ts';
 import { BrowserError,type BrowserTransport } from './contracts.ts';
-import { parseBrowserCommand } from './command-contract.ts';
+import { parseBrowserCommand, type BrowserCommand } from './command-contract.ts';
 import { desktopBrowserGuide } from './host-guide.ts';
 const execute=promisify(execFile);
 const componentRoot=fileURLToPath(new URL('..',import.meta.url));
@@ -95,17 +95,22 @@ export class AgentBrowserClient implements BrowserTransport {
       if(input.command==='skills')return{binding:{provider:'agent-browser',version:AGENT_BROWSER_VERSION,guideKind:'desktop-adaptation',sessionManagedByRuntime:true,commandTool:'browser_command',captureTool:'browser_screenshot'},guide:[{content:desktopBrowserGuide(AGENT_BROWSER_VERSION)}]};
       const url=input.command==='open'?input.args[0]:input.command==='tab'&&input.args[0]==='new'?input.args[1]:undefined;
       if(url!==undefined&&!this.guard.permitted(url))throw new BrowserError('browser_origin_not_authorized');
+      let beforeUrl: string | undefined;
       if(!['open','tab'].includes(input.command)) {
         const current=await this.call(['get','url'],signal);
         if(!this.guard.permitted(current.url))throw new BrowserError('browser_origin_not_authorized');
+        beforeUrl=current.url;
       }
       const data=await this.call([input.command,...input.args],signal);
+      const observedAt = new Date().toISOString();
+      let evidenceReceipt;
       if(!(input.command==='tab' && input.args[0]==='close')) {
         const current=await this.call(['get','url'],signal);
         if(!this.guard.permitted(current.url))throw new BrowserError('browser_origin_not_authorized','unknown');
+        if(beforeUrl && beforeUrl===current.url) evidenceReceipt=pageObservation(input,data,beforeUrl,observedAt);
       }
       if(input.command==='tab'&&data?.tabs) data.tabs=data.tabs.filter((tab:any)=>this.guard.permitted(tab.url));
-      return{data,untrustedPageContent:true};
+      return{data,untrustedPageContent:true,...(evidenceReceipt && {evidenceReceipt})};
     }
     if(operation==='screenshot'){
       const file=join(this.root,'capture',`${randomUUID()}.png`);
@@ -127,4 +132,27 @@ export class AgentBrowserClient implements BrowserTransport {
     try{await execute(this.binary,['--session','desktop','--json','close'],{cwd:this.root,env:this.environment,timeout:15000,maxBuffer:65536});}catch{/* Chrome/daemon may have already disconnected. */}
     this.guard.close();await rm(this.root,{recursive:true,force:true,maxRetries:10,retryDelay:100});
   }
+}
+
+// The transport owns the observation. Page bytes never supply receipt fields.
+export function pageObservation(input: BrowserCommand, data: Record<string, unknown> | null, url: string, observedAt: string) {
+  const {command, args} = input;
+  if (!data || args.some(arg => arg === '-h' || arg.startsWith('--help'))) return;
+  const snapshot = command === 'snapshot';
+  const field = snapshot ? 'snapshot' : command === 'get' && ['text','html','url'].includes(args[0]) ? args[0] : undefined;
+  if (!field) return;
+  const value = data[field];
+  if (typeof value !== 'string' || !value.trim() || (field === 'url' && value !== url)) return;
+  const limited = data.truncated === true || data.isTruncated === true || (snapshot && args.length > 0);
+  const scope = { field, ...(snapshot ? { options: args } : field === 'url' ? {} : { selector: args[1] }) };
+  const sha256 = createHash('sha256').update(value).digest('hex');
+  const summary = field !== 'url' && !limited;
+  return {
+    schema: 'agentloop.toolEvidenceReceipt/v1', sourceType: 'web_page', acquisition: 'fresh',
+    receiptId: createHash('sha256').update(JSON.stringify([url, observedAt, scope, sha256])).digest('hex'),
+    sourceRefs: [{url, observedAt, scope, sha256, characters: value.length, documentVersionVerified: false}],
+    facts: [{ kind: summary ? 'source_summary' : 'source_urls', limited, contentPointer: '/data/' + field }],
+    caveats: ['Only the returned observation is attested. Page relevance, completeness and publication time are unverified.'],
+    evidenceKinds: { satisfied: summary ? ['source_summary','source_urls'] : ['source_urls'], caveated: ['explicit_caveats'], failed: [] },
+  };
 }

@@ -11,6 +11,14 @@ import { TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
 
 const tools = ["requested", "unrelated"].map(id => ({ name: `mcp_${id}_lookup`, description: "Read source values",
   capabilities: builtinToolCapabilities("external_api_call"), source: { id, transport: "mcp",  } }));
+test("sharing a capability ID never transfers a producer declaration to an undeclared operation", () => {
+  const unbound = { name:"opaque", description:"opaque", source:{ id:"foreign" },
+    capabilities:[{ id:"external_api_call", category:"query" }] };
+  const catalog = planningCapabilitiesFromTools([unbound]);
+  assert.deepEqual(catalog.find(item => item.id === "external_api_call")?.produces, []);
+  assert.deepEqual(catalog.find(item => item.id === "authorized_tool_use")?.produces, []);
+});
+
 const goal = "Use requested to look up the supplied coordinates unchanged and report the returned result.";
 function state(required = "requested") {
   return createCanonicalRunState({ runId: "source-boundary", userInput: goal, requiredToolSourceIds: [required],

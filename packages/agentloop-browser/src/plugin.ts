@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
-import type { CapabilityGrant, RuntimeTool, ToolExecutionContext } from '@zhujun/agentloop';
+import type { CapabilityGrant, RuntimeTool, ToolExecutionContext, RuntimeResultRepository } from '@zhujun/agentloop';
 import { BrowserError, type BrowserTransport } from './contracts.ts';
 import { createBrowserTools } from './tools.ts';
+import { permittedDocument } from './origin-guard.ts';
 export interface BrowserResource {
   readonly endpoint: string;
   readonly mode: 'attached' | 'dedicated';
@@ -65,8 +66,15 @@ export class BrowserPlugin {
     await transport?.close();
     await this.connectingTransport?.close();
   }
-  declaredTools(): RuntimeTool<unknown>[] { return createBrowserTools(this, this.revision, Boolean(this.writeArtifact)); }
-  tools(): RuntimeTool<unknown>[] { return this.enabled && this.transport && this.transport.alive !== false ? this.declaredTools() : []; }
+  declaredTools(results?: Pick<RuntimeResultRepository,'readAuthorized'>): RuntimeTool<unknown>[] {
+    return createBrowserTools(this, this.revision, Boolean(this.writeArtifact), results);
+  }
+  permitsDocument(url: string): boolean {
+    return !!this.resource && permittedDocument(url, this.resource.origins);
+  }
+  tools(results?: Pick<RuntimeResultRepository,'readAuthorized'>): RuntimeTool<unknown>[] {
+    return this.enabled && this.transport && this.transport.alive !== false ? this.declaredTools(results) : [];
+  }
   available(grant: CapabilityGrant, revision: number): boolean {
     return this.enabled && Boolean(this.transport) && this.transport?.alive !== false && this.revision === revision && grant.actorUserId === this.ownerUserId;
   }
@@ -92,7 +100,7 @@ export class BrowserPlugin {
       }
       return result;
     } catch (error) {
-      if (error instanceof BrowserError && error.code === 'browser_worker_disconnected') await this.disconnect();
+      if (error instanceof BrowserError && error.code === 'browser_worker_disconnected' && revision === this.revision) await this.disconnect();
       throw error;
     } finally { this.busy = false; }
   }

@@ -51,7 +51,8 @@ for(const method of ['open','fixed'] as const)test(`explicit user methods are Ru
           return call(conversationDecisionToolName(request),conversationDecisionArguments(request, {
           mode:'execute',relation:priorResult?'continue_prior':'new_goal',inputs:resultCandidateId?[{id:resultCandidateId}]:[],effectiveGoal:priorResult?followupInput:goal,
           evidenceStrategy:'none',userConstraints:[],memoryAction:'none',memoryIntents:[],
-          requiredCapabilityReferences:priorResult?[]:[{kind:'tool',reference:'lookup_value'},{kind:'tool',reference:'total_numbers'}],
+          requiredCapabilityReferences:priorResult?[]:[{kind:'tool',reference:'lookup_value',instructionQuote:'Use lookup_value'},
+            {kind:'tool',reference:'total_numbers',instructionQuote:'then total_numbers'}],
           taskIntent:{ fileRequests: [], operation:'analysis' },
         }));
         }

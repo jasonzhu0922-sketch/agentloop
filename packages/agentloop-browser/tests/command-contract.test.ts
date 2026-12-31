@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {parseBrowserCommand} from '../src/command-contract.ts';
 import {OriginGuard} from '../src/origin-guard.ts';
 test('model command contract excludes host binding, credentials, local file operations and provider changes',()=>{
+ assert.throws(()=>parseBrowserCommand({command:'open',args:['https://example.test','--wait-until','load']}),/browser_flag_not_available/);
  for(const command of ['connect','auth','cookies','storage','network','chat','eval','download','upload','screenshot'])assert.throws(()=>parseBrowserCommand({command,args:[]}));
  for(const args of [['--session','other'],['--cdp','9222'],['--profile','Default'],['--executable-path','/bin/sh'],['--allowed-domains','*'],['--filename','/tmp/out']])assert.throws(()=>parseBrowserCommand({command:'snapshot',args}));
  assert.throws(()=>parseBrowserCommand({command:'get',args:['cdp-url']}));assert.throws(()=>parseBrowserCommand({command:'skills',args:['get','core','--ref','../../x']}));

@@ -20,6 +20,8 @@ export interface RuntimeToolProgressPolicy {
   readonly evidenceProducers?: readonly StepEvidenceProducerBinding[];
   /** Current authorized uploads; matched by identity/version, not Tool family. */
   readonly uploadedSources?: readonly UploadedSourceSummary[];
+  /** Per-source producer names projected from the actual admitted registry. */
+  readonly requiredSourceProducers?: readonly (readonly string[])[];
   readonly requiredUploadedSourceIds?: readonly string[];
   /** Semantic delivery family such as document, presentation, or audio. */
   readonly expectedArtifactKind?: string;
@@ -173,11 +175,19 @@ export interface RuntimeComputationDiagnostic {
 export function admittedEvidenceKindsForCommittedResult(input: {
   readonly evidence: AgentLoopToolEvidence;
   readonly policy?: RuntimeToolProgressPolicy;
+  readonly capabilities?: import("../tools/tool-registry.ts").RuntimeTool["capabilities"];
 }): readonly string[] {
   if (input.evidence.isError || input.policy === undefined) return [];
+  // Producer eligibility is independent of whether this step requires a
+  // particular receipt. Never add these optional facts to completion duties.
+  const policy = input.policy;
+  const declared = input.capabilities?.flatMap(capability => (capability.producesEvidenceKinds ?? [])
+    .filter((kind): kind is StepEvidenceProducerBinding["evidenceKind"] => SOURCE_FACTS.has(kind))
+    .map(evidenceKind => ({ evidenceKind, capabilityId: capability.id, resolvedToolNames: [input.evidence.toolName] }))) ?? [];
   return [...collectPolicyEvidenceKinds(
     [input.evidence],
-    policyScopedToCommittedArtifact(input.evidence, input.policy),
+    policyScopedToCommittedArtifact(input.evidence, { ...policy, requiredSourceProducers: undefined,
+      evidenceProducers: policy.evidenceProducers && [...policy.evidenceProducers, ...declared] }),
   ).satisfied].sort();
 }
 
@@ -574,6 +584,16 @@ function collectPolicyEvidenceKinds(
     }
   }
   applyAdmittedEvidenceProducerBindings(evidence, policy, evidenceKinds);
+  // A URL from B cannot complete a content requirement using A's receipt.
+  // Reduce each source independently before combining the step obligations.
+  if (policy.requiredSourceProducers?.length && policy.requiredEvidenceKinds.includes("source_summary")) {
+    for (const names of policy.requiredSourceProducers) {
+      const scoped = evidence.filter(item => names.includes(item.invokedToolName ?? item.toolName));
+      const facts = { satisfied: new Set<string>(), caveated: new Set<string>(), failed: new Set<string>() };
+      applyAdmittedEvidenceProducerBindings(scoped, policy, facts);
+      if (!facts.satisfied.has("source_summary")) evidenceKinds.satisfied.delete("source_summary");
+    }
+  }
   if (policy.requiredUploadedSourceIds?.length && policy.requiredEvidenceKinds.includes("source_summary")
     && policy.evidenceProducers?.some(producer => producer.evidenceKind === "source_summary" && producer.skillId === undefined)) {
     const observed = new Set(evidence.filter(item => !item.isError
@@ -598,13 +618,16 @@ function collectPolicyEvidenceKinds(
   return evidenceKinds;
 }
 
+const SOURCE_FACTS = new Set(["source_summary", "source_urls", "schema_summary",
+  "record_counts", "table_coverage", "structured_extraction_artifact"]);
+
 function applyAdmittedEvidenceProducerBindings(
   evidence: readonly AgentLoopToolEvidence[],
   policy: RuntimeToolProgressPolicy,
   evidenceKinds: { readonly satisfied: Set<string>; readonly caveated: Set<string>; readonly failed: Set<string> },
 ): void {
   if (policy.evidenceProducers === undefined) return;
-  for (const kind of policy.requiredEvidenceKinds) {
+  for (const kind of new Set([...policy.requiredEvidenceKinds, ...SOURCE_FACTS])) {
     if (CANDIDATE_CONTAINED_EVIDENCE_KINDS.has(kind) || ARTIFACT_WORK_PRODUCT_EVIDENCE_KINDS.has(kind)) continue;
     evidenceKinds.satisfied.delete(kind);
     evidenceKinds.caveated.delete(kind);

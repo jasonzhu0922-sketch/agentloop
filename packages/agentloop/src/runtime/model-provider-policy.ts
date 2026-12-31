@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { AppError } from "../shared/errors.ts";
 import type { ModelInvocation, ModelProviderIdentity, ModelRequestLogContext, ModelResponse, ModelRetryReporter, ModelStreamRawCaptureWriter, ModelStreamReceipt } from "./contracts.ts";
 import type { RuntimeContextPlacement } from "./prompt-protocol.ts";
+import { hasProviderProtocolText, PROVIDER_PROTOCOL_TEXT } from "./provider-protocol-text.ts";
 
 // Shared Runtime policies. Provider wire encoding/decoding belongs to the AI SDK.
 export interface StreamFailureDiagnostics {
@@ -509,9 +510,8 @@ export function streamAnomalyReasons(
   // evidence even when SSE and its terminal event are well formed. Preserve
   // the exact response and capture the wire bytes; never decode these strings
   // into executable calls or silently remove them from the model transcript.
-  const normalizedContent = response.content.replaceAll("｜", "|");
-  if (/<\|begin▁of▁sentence\|>|(?:<)?\|+DSML\|+\s*(?:calls|invoke|parameter)\b|<\/?ds_safety\b/iu.test(normalizedContent)) {
-    reasons.push("provider_protocol_text_in_content");
+  if (hasProviderProtocolText(response.content)) {
+    reasons.push(PROVIDER_PROTOCOL_TEXT);
   }
   if (response.finishReason === "stop" && response.content.trim().length === 0 && response.toolCalls.length === 0) {
     reasons.push("empty_stop_completion");

@@ -14,19 +14,15 @@ export function materialProgressFromToolEvidence(evidence: AgentLoopToolEvidence
   return hasNewProductIdentity(evidence, previous);
 }
 
-/** A new support file advances authoring, but does not settle a pending
- * command failure on a delivery task. A target-bound write still can. */
+/** Progress on an unrelated source or output cannot settle an outstanding failure. */
 export function failureRepairProgress(evidence: AgentLoopToolEvidence, previous: readonly AgentLoopToolEvidence[],
-  targetIds?: readonly string[]): boolean {
-  if (targetIds?.length && (evidence.toolName === "computer_write_file" || evidence.toolName === "computer_patch_file")) {
-    const target = parseJsonRecord(evidence.result)?.deliveryTargetId;
-    if (typeof target !== "string" || !targetIds.includes(target)) {
-      const last = previous.findLast(item => item.executionFailure?.materialProgress
-        || (item.toolName === "computer_run_command" && item.isError));
-      if (last?.isError) return false;
-    }
-  }
-  return materialProgressFromToolEvidence(evidence, previous);
+  targets?: readonly string[], bound?: (item: AgentLoopToolEvidence) => readonly string[] | undefined): boolean {
+  if (!materialProgressFromToolEvidence(evidence, previous)) return false;
+  const last = previous.findLast(item => item.executionFailure?.materialProgress || item.isError);
+  if (!last?.isError) return true;
+  const pending = bound?.(last);
+  if (pending?.length) return pending.some(id => targets?.includes(id));
+  return (last.invokedToolName ?? last.toolName) === (evidence.invokedToolName ?? evidence.toolName);
 }
 
 /** An observation may advance acquisition without creating a work product. */

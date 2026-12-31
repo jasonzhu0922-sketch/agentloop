@@ -42,7 +42,7 @@ for (const repair of [false, "resume", "replace", "redirect"]) test(`single defa
           mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: "Read the finance amount and answer.",
           taskIntent: { fileRequests: [], operation: "lookup" },
           evidenceStrategy: "lookup_lite", userConstraints: [],
-          memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [{ kind: "tool_source", reference: "finance" }],
+          memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [{ kind: "tool_source", reference: "finance", instructionQuote: "读取 finance MCP" }],
         }));
         assert.ok(!request.tools.some(tool => tool.name === "submit_plan_revision_assessment"), "Admission must not schedule model plan QA");
         if (request.tools.some(tool => tool.name === "submit_outcome_plan")) { initialPlannerCalls++; throw Error("Unnecessary initial model Planner"); }

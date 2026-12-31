@@ -1,6 +1,6 @@
 import { createDefaultPlanner } from "@zhujun/agentloop-planner-default";
 import { createDefaultResolver } from "@zhujun/agentloop-resolver-default";
-import { OPEN_WORK_POLICY, openRuntimeState, RuntimeRecordMaintenance, FileRuntimeArchiveStore, prepareRuntimeExecutor, verifyRuntimeExecutor, type RuntimeStateConfig } from "@zhujun/agentloop";
+import { OPEN_WORK_POLICY, openRuntimeState, RuntimeRecordMaintenance, RuntimeResultRepository, FileRuntimeArchiveStore, prepareRuntimeExecutor, verifyRuntimeExecutor, type RuntimeStateConfig } from "@zhujun/agentloop";
 import { mkdir } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { AppDatabase, AppError, LlmProviderRegistry, RunService, SkillService, createRuntimeCapabilitySnapshotFromSources, createWebTools, loadMcpToolsFromConfig, type LoadedMcpIntegration, type RuntimeCapabilitySnapshot, type WebToolsOptions } from "@zhujun/agentloop";
@@ -287,12 +287,22 @@ export class LocalRuntimeFactory {
           ...(settlementModel === undefined ? {} : { settlementModel }),
         });
       }
-      hostContribution = await this.input.createToolContribution?.(definition);
+      if (this.input.createToolContribution) {
+        const results = new RuntimeResultRepository(runtimeState);
+        hostContribution = await this.input.createToolContribution(definition, {
+          readAuthorized: scope => results.readAuthorized(scope),
+        });
+      }
+      const live = hostContribution?.prepare ? hostContribution : undefined;
       const packaged = environment.AGENTLOOP_BUNDLED_SKILL_DIRECTORIES?.split(",").map((path) => path.trim()).filter(Boolean);
       const skills = new SkillService(database, {
         packageStoreRoot: this.input.skillPackageStoreRoot,
         skillDirectories: packaged?.length ? packaged : bundledSkillDirectories(),
-        skillPackageRoots: [...configuration.customSkillDirectories, ...(hostContribution?.skillPackageRoots ?? [])],
+        skillPackageRoots: [...configuration.customSkillDirectories, ...(live ? [] : hostContribution?.skillPackageRoots ?? [])],
+        ...(live ? { liveSkillPackageRoots: async () => {
+          await live.prepare!();
+          return live.skillPackageRoots ?? [];
+        } } : {}),
         skillPackageDeclarations: configuration.skillPackageDeclarations,
       });
       const skillSync = await skills.syncSkillDirectories();
@@ -360,8 +370,9 @@ export class LocalRuntimeFactory {
         tools: [
           ...webTools,
           ...mcpIntegration.tools,
-          ...(hostContribution?.tools ?? []),
+          ...(live ? [] : hostContribution?.tools ?? []),
         ],
+        ...(live ? { liveTools: () => live.tools } : {}),
         ...(this.input.runEventLogSink === undefined ? {} : { runEventLogSink: (line) => this.input.runEventLogSink!(definition, line) }),
       });
       const secretValues = Object.values(configuration.integrationEnvironment).filter((value): value is string => typeof value === "string" && value.length > 0);

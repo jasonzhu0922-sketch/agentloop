@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { requestDecision } from "../runtime/decision-request.ts";
 import { compileCurrentWork } from "./current-work.ts";
 import { instantiateWorkGraph } from "../runtime/work-graph-identity.ts";
@@ -388,11 +389,11 @@ export function reusableResultEvidence(records: readonly import('../runtime/runt
   evidence: readonly import('../runtime/contracts.ts').AgentLoopToolEvidence[],
   actions: readonly import('../runtime/runtime-action-repository.ts').RuntimeActionRecord[], tools: readonly PlanningToolSummary[],
   uploads: readonly import("../runtime/contracts.ts").UploadedSourceSummary[] = []) {
-  const byId = new Map(records.map(record => [record.ref.resultId, record]));
   const direct = new Map<string, { evidenceKinds: EvidenceKind[]; toolSourceIds: string[]; uploadedSourceId?: string }>();
   for (const record of records) {
-    if (record.kind !== 'tool' || !record.producer.toolName) continue;
-    const action = actions.find(item => item.id === record.producer.actionId && item.resultRef === record.ref.resultId
+    if (record.kind !== 'tool' || !record.producer.toolName
+      || createHash("sha256").update(record.payload.content).digest("hex") !== record.payload.sha256) continue;
+    const action = actions.find(item => item.id === record.producer.actionId && item.runId === record.producer.runId && item.resultRef === record.ref.resultId
       && (item.metadata.runtimeResult as import('../runtime/runtime-result.ts').RuntimeResultRecord | undefined)?.payload.sha256 === record.payload.sha256);
     if (!action || missingRequiredToolInvocations([record.producer.toolName],[action]).length) continue;
     const kinds = [...new Set(evidence.filter(item => !item.isError && item.toolName === record.producer.toolName
@@ -400,21 +401,18 @@ export function reusableResultEvidence(records: readonly import('../runtime/runt
       .flatMap(item => item.admittedEvidenceKinds ?? []).filter((kind): kind is EvidenceKind => (EVIDENCE_KINDS as readonly string[]).includes(kind)))];
     const source = (action.metadata.methodBinding as {schema?:string;toolSourceId?:string}|undefined);
     const sourceId = source?.schema === 'agentloop.actionMethodBinding/v1' ? source.toolSourceId : undefined;
-    if (sourceId && tools.find(tool => tool.name === record.producer.toolName)?.source?.id !== sourceId) continue;
+    const current = tools.find(tool => tool.name === record.producer.toolName);
+    if (!current || current.source?.id !== sourceId) continue;
+    const declared = new Set(current.capabilities?.flatMap(capability => capability.producesEvidenceKinds ?? []));
+    const applicable = kinds.filter(kind => !sourceId || declared.has(kind));
     const uploadedSourceId = currentUploadedSourceId(record.producer.toolName, record.payload.content, uploads);
-    if (kinds.length) direct.set(record.ref.resultId, { evidenceKinds: kinds, toolSourceIds: sourceId ? [sourceId] : [],
+    if (applicable.length) direct.set(record.ref.resultId, { evidenceKinds: applicable, toolSourceIds: sourceId ? [sourceId] : [],
       ...(uploadedSourceId ? { uploadedSourceId } : {}) });
   }
   return records.flatMap(record => {
-    const visited = new Set<string>(), kinds = new Set<EvidenceKind>(), sources = new Set<string>();
-    const visit = (id:string):void => {
-      if (visited.has(id)) return;visited.add(id);
-      const proof=direct.get(id);for(const kind of proof?.evidenceKinds??[])kinds.add(kind);for(const source of proof?.toolSourceIds??[])sources.add(source);
-      for(const ref of byId.get(id)?.inputs??[])visit(ref.resultId);
-    };
-    visit(record.ref.resultId);
-    const uploadedSourceId = direct.get(record.ref.resultId)?.uploadedSourceId;
-    return kinds.size ? [{ result: record.ref, evidenceKinds: [...kinds], toolSourceIds: [...sources],
-      ...(uploadedSourceId ? { uploadedSourceId } : {}) }] : [];
+    // Lineage alone never attests which bytes a derivative used. Select the
+    // original receipt as an input, or use the derivative's own attestation.
+    const proof = direct.get(record.ref.resultId);
+    return proof ? [{ result: record.ref, ...proof }] : [];
   });
 }

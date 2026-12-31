@@ -12,10 +12,9 @@ export class DesktopBrowserHost {
   private generation = 0;
   private dedicated?: AgentBrowserClient;
   private operation = false;
-  private connecting = false;
   private closed = false;
   private preparationError?: string;
-  private readonly applied = new Map<string, number>();
+  private readonly applied = new Map<string, symbol>();
   private readonly root: string;
   private readonly binding?: DesktopBrowserBinding;
   constructor(root: string, owner: string, binding?: DesktopBrowserBinding) {
@@ -44,80 +43,169 @@ export class DesktopBrowserHost {
     const row = this.db.prepare('SELECT enabled,origins_json,revision FROM desktop_browser_settings WHERE singleton=1').get()!;
     return { enabled: row.enabled === 1, origins: JSON.parse(row.origins_json as string), revision: row.revision as number };
   }
-  /** Prepare an enabled account-owned dedicated resource before Runtime creation. */
+  /** Only an enabled, signed-in account may recover its dedicated browser. */
+  private paused = false;
+  private signedOut = false;
+  private pending?: Promise<void>;
+  private timer?: ReturnType<typeof setTimeout>;
+  private retryMs = 1000;
+
+  private cancelTimer(): void {
+    clearTimeout(this.timer);
+    this.timer = undefined;
+  }
+  private schedule(delay: number): void {
+    this.cancelTimer();
+    if (this.closed || this.paused || this.signedOut || !this.binding) return;
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      // Local transport state only. Never send a page command as a health check.
+      if (this.dedicated?.alive && this.plugin?.status().connected) this.schedule(2000);
+      else void this.prepare();
+    }, delay);
+    this.timer.unref();
+  }
+  async resumeAccount(): Promise<void> {
+    if (!this.signedOut) return;
+    this.signedOut = false;
+    await this.prepare();
+  }
   async prepare(): Promise<void> {
-    if (!this.settings().enabled) return;
-    try {
-      await this.initializePlugin();
-      if (!this.binding) throw new BrowserError('browser_component_unavailable');
-      if (!this.dedicated) await this.connect();
+    if (this.closed || this.operation || this.paused || this.signedOut || !this.settings().enabled) return;
+    if (this.plugin?.status().connected || (this.preparationError && (this.timer || !this.binding))) return;
+    try { await this.ensureConnected(); } catch { /* view and capability snapshot expose the bounded failure. */ }
+  }
+  private ensureConnected(): Promise<void> {
+    if (this.pending) return this.pending;
+    this.cancelTimer();
+    const generation = ++this.generation;
+    this.pending = this.launch(generation).then(() => {
+      if (generation !== this.generation) return;
       this.preparationError = undefined;
+      this.retryMs = 1000;
+      this.schedule(2000);
+    }, error => {
+      if (generation === this.generation) {
+        this.preparationError = error instanceof Error && 'code' in error && typeof error.code === 'string' && /^browser_[a-z_]+$/.test(error.code)
+          ? error.code : 'browser_preparation_failed';
+        this.schedule(this.retryMs);
+        this.retryMs = Math.min(60000, this.retryMs * 2);
+      }
+      throw error;
+    }).finally(() => { this.pending = undefined; });
+    return this.pending;
+  }
+  private async launch(generation: number): Promise<void> {
+    const check = () => {
+      if (generation !== this.generation || this.closed || this.paused || this.signedOut || !this.settings().enabled)
+        throw new BrowserError('browser_resource_revoked');
+    };
+    await this.initializePlugin();
+    check();
+    if (!this.binding) throw new BrowserError('browser_component_unavailable');
+    if (this.dedicated) await this.release();
+    check();
+    const { AgentBrowserClient } = await import('@zhujun/agentloop-browser');
+    await mkdir(join(this.root, 'browser'), { mode: 0o700, recursive: true });
+    if (!isAbsolute(this.binding.chrome) || !(await realpath(this.binding.chrome))) throw new BrowserError('browser_trusted_paths_required');
+    check();
+    const { origins } = this.settings();
+    const client = await AgentBrowserClient.launch(this.binding, origins);
+    try {
+      check();
+      this.dedicated = client;
+      await this.plugin!.connect({ endpoint: client.endpoint, mode: 'dedicated', origins });
+      check();
+      if (!client.alive) throw new BrowserError('browser_worker_disconnected');
     } catch (error) {
-      this.preparationError = error instanceof Error && 'code' in error && typeof error.code === 'string' && /^browser_[a-z_]+$/.test(error.code)
-        ? error.code : 'browser_preparation_failed';
-      // Other account capabilities remain available; this is not a successful binding.
+      if (this.dedicated === client) await this.release();
+      else await client.close();
+      throw error;
     }
   }
-  view() { return { ...this.settings(), ...(this.plugin?.status() ?? { connected: false, revision: 0, visualInput: false, screenshotAvailable: true }), componentAvailable: Boolean(this.binding),
-    configuredRevision: this.settings().revision, dedicatedBrowserRunning: Boolean(this.dedicated), appliedRuntimes: [...this.applied].map(([runtimeId, revision]) => ({ runtimeId, effective: Boolean(this.plugin?.status().connected && revision === this.plugin?.status().revision) })),
-    ...(this.preparationError ? { preparationError: this.preparationError } : {}), provider: 'agent-browser', supportedMode: 'dedicated', dailyChromeAttachmentVerified: false }; }
+  private async release(disable = false): Promise<void> {
+    const client = this.dedicated;
+    this.dedicated = undefined;
+    try { await (disable ? this.plugin?.disable() : this.plugin?.disconnect()); }
+    finally { await client?.close(); }
+  }
+  private async revoke(disable = false): Promise<void> {
+    this.generation++;
+    this.cancelTimer();
+    this.retryMs = 1000;
+    this.preparationError = undefined;
+    const pending = this.pending;
+    try { await this.release(disable); }
+    finally { await pending?.catch(() => {}); }
+  }
+  view() {
+    const settings = this.settings();
+    const status = this.plugin?.status() ?? { connected: false, revision: 0, visualInput: false, screenshotAvailable: true };
+    return { ...status, ...settings, revision: status.revision, componentAvailable: Boolean(this.binding),
+      configuredRevision: settings.revision, dedicatedBrowserRunning: Boolean(this.dedicated?.alive),
+      paused: this.paused, connecting: Boolean(this.pending),
+      appliedRuntimes: [...this.applied.keys()].map(runtimeId => ({ runtimeId, effective: status.connected })),
+      ...(this.preparationError ? { preparationError: this.preparationError } : {}), provider: 'agent-browser', supportedMode: 'dedicated', dailyChromeAttachmentVerified: false };
+  }
   async save(input: Record<string, unknown>): Promise<ReturnType<DesktopBrowserHost['view']>> {
-    if (this.closed || ((this.operation || this.connecting) && input.enabled !== false)) throw new BrowserError('browser_resource_busy');
+    if (this.closed || this.operation || this.signedOut) throw new BrowserError('browser_resource_busy');
     if (Object.keys(input).some(key => !['enabled', 'origins', 'revision'].includes(key)) || typeof input.enabled !== 'boolean' || !Array.isArray(input.origins) || input.origins.length > 30 || input.origins.some(origin => {
       try { const url = new URL(String(origin)); return typeof origin !== 'string' || !['http:', 'https:'].includes(url.protocol) || url.origin !== origin || Boolean(url.username || url.password); } catch { return true; }
     })) throw new BrowserError('browser_settings_invalid');
     const current = this.settings();
     if (input.revision !== current.revision) throw new BrowserError('browser_settings_stale');
-    this.operation = true; this.generation++;
+    this.operation = true;
     try {
-      // Revocation must fence before persistence or asynchronous teardown.
-      const teardown = this.plugin?.disable();
+      const teardown = this.revoke(true);
       this.db.prepare('UPDATE desktop_browser_settings SET enabled=?,origins_json=?,revision=revision+1 WHERE singleton=1').run(input.enabled ? 1 : 0, JSON.stringify(input.origins));
-      await teardown; await this.dedicated?.close(); this.dedicated = undefined;
+      await teardown;
       if (input.enabled) this.plugin?.enable();
-      this.preparationError = undefined;
-      return this.view();
+      if (!current.enabled || !input.enabled) this.paused = false;
     } finally { this.operation = false; }
+    if (input.enabled) await this.prepare();
+    return this.view();
   }
   async connect(): Promise<ReturnType<DesktopBrowserHost['view']>> {
-    if (this.closed || this.operation || this.connecting) throw new BrowserError('browser_resource_busy');
-    if (!this.binding) throw new BrowserError('browser_component_unavailable');
+    if (this.closed || this.operation || this.signedOut) throw new BrowserError('browser_resource_busy');
     if (!this.settings().enabled) throw new BrowserError('browser_disabled');
-    if (this.dedicated) throw new BrowserError('browser_already_connected');
-    this.connecting = true; const generation = ++this.generation;
-    try {
-      await this.initializePlugin();
-      const { AgentBrowserClient } = await import('@zhujun/agentloop-browser');
-      await mkdir(join(this.root, 'browser'), { mode: 0o700, recursive: true });
-      for (const path of [this.binding.chrome]) if (!isAbsolute(path) || !(await realpath(path))) throw new BrowserError('browser_trusted_paths_required');
-      if (generation !== this.generation || !this.settings().enabled || this.closed) throw new BrowserError('browser_resource_revoked');
-      this.dedicated = await AgentBrowserClient.launch(this.binding, this.settings().origins);
-      if (generation !== this.generation || !this.settings().enabled || this.closed) throw new BrowserError('browser_resource_revoked');
-      await this.plugin!.connect({ endpoint: this.dedicated.endpoint, mode: 'dedicated', origins: this.settings().origins });
-      this.preparationError = undefined;
-      return this.view();
-    } catch (error) { await this.plugin?.disconnect(); await this.dedicated?.close(); this.dedicated = undefined; throw error; }
-    finally { this.connecting = false; }
+    this.paused = false;
+    if (!this.plugin?.status().connected) await this.ensureConnected();
+    return this.view();
   }
   async disconnect(): Promise<void> {
-    this.generation++;
-    await this.plugin?.disconnect();
-    await this.dedicated?.close(); this.dedicated = undefined;
+    this.paused = true;
+    await this.revoke();
   }
-  contribution(runtimeId: string): LocalRuntimeToolContribution {
-    const tools = this.plugin?.tools() ?? [], revision = this.plugin?.status().revision ?? 0;
-    if (tools.length) this.applied.set(runtimeId, revision);
-    return { tools, ...(tools.length && this.dedicated ? { skillPackageRoots: [this.dedicated.skillDirectory] } : {}), capabilitySnapshots: () => {
-      const loaded = Boolean(tools.length && this.plugin?.status().connected && revision === this.plugin?.status().revision);
-      const declared = this.settings().enabled ? this.plugin?.declaredTools() ?? [] : [];
-      return [createRuntimeCapabilitySnapshotFromSources({ scope: 'runtime_configured', capturedAt: Date.now(), sources: [{ label: 'Browser control · Vercel agent-browser', transport: 'local',
-        state: loaded ? 'loaded_for_runtime' : this.preparationError ? 'load_failed' : 'configured_for_runtime',
-        ...(!loaded ? { unavailableReason: this.preparationError ?? 'browser_disconnected_or_revoked' } : {}),
-        operations: (loaded ? tools : declared).map(tool => ({ label: tool.name, description: tool.description, capabilities: tool.capabilities })),
-      }] })];
-    }, close: async () => { this.applied.delete(runtimeId); } };
+  async signOut(): Promise<void> {
+    this.signedOut = true;
+    await this.revoke();
   }
-  async close(): Promise<void> { this.closed = true; try { await this.disconnect(); } finally { this.db.close(); } }
+  contribution(runtimeId: string, results?: Pick<import('@zhujun/agentloop').RuntimeResultRepository,'readAuthorized'>): LocalRuntimeToolContribution {
+    const host = this;
+    const token = Symbol(runtimeId);
+    this.applied.set(runtimeId, token);
+    const active = () => this.applied.get(runtimeId) === token;
+    return {
+      prepare: async () => { if (active()) await this.prepare(); },
+      get tools() { return active() ? host.plugin?.tools(results) ?? [] : []; },
+      get skillPackageRoots() { return active() && host.dedicated?.alive && host.plugin?.status().connected ? [host.dedicated.skillDirectory] : []; },
+      capabilitySnapshots: () => {
+        const tools = active() ? this.plugin?.tools(results) ?? [] : [];
+        const declared = this.settings().enabled ? this.plugin?.declaredTools(results) ?? [] : [];
+        return [createRuntimeCapabilitySnapshotFromSources({ scope: 'runtime_configured', capturedAt: Date.now(), sources: [{ label: 'Browser control · Vercel agent-browser', transport: 'local',
+          state: tools.length ? 'loaded_for_runtime' : this.preparationError ? 'load_failed' : 'configured_for_runtime',
+          ...(!tools.length ? { unavailableReason: this.preparationError ?? 'browser_disconnected_or_revoked' } : {}),
+          operations: (tools.length ? tools : declared).map(tool => ({ label: tool.name, description: tool.description, capabilities: tool.capabilities })),
+        }] })];
+      },
+      close: async () => { if (active()) this.applied.delete(runtimeId); },
+    };
+  }
+  async close(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    try { await this.revoke(); } finally { this.db.close(); }
+  }
 }
 /** Convert only bounded, known codes at the HTTP boundary. */
 export function browserHostError(error: unknown): never {

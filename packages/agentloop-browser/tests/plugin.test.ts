@@ -35,6 +35,24 @@ test('disable revokes old materializations at invocation and subsequent projecti
   assert.equal(registry.materialize(g).definitions.length, 0);
   assert.ok(new ToolRegistry(plugin.tools()).materialize(g).definitions.length);
 });
+test('a late disconnect from an old invocation cannot close the replacement session', async t => {
+  const pending = Promise.withResolvers<Record<string, unknown>>();
+  const first: BrowserTransport = { request: async op => op === 'connect' ? {} : pending.promise, async close() {} };
+  const replacement = fake();
+  let transport = first;
+  const plugin = new BrowserPlugin('owner', () => transport);
+  t.after(() => plugin.disable());
+  plugin.enable(); await plugin.connect(resource);
+  const tool = plugin.tools()[0]!;
+  const result = assert.rejects(tool.execute({ grant: grant([tool.name]) }, {}), /browser_worker_disconnected/);
+  await plugin.disconnect();
+  transport = replacement.transport;
+  await plugin.connect(resource);
+  pending.reject(new BrowserError('browser_worker_disconnected'));
+  await result;
+  assert.equal(plugin.status().connected, true);
+  assert.deepEqual(replacement.calls, ['connect']);
+});
 test('one connection is claimed by one account; schemas reject endpoint and identity injection', async t => {
   const a = new BrowserPlugin('owner', () => fake().transport), b = new BrowserPlugin('other', () => fake().transport);
   t.after(async () => { await a.disable(); await b.disable(); });

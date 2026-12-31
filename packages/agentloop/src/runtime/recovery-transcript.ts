@@ -14,7 +14,7 @@ import {
   type ToolInvocationStatus,
   type ToolOperationStatus,
 } from "./tool-operation-outcome.ts";
-import type { ExecutionCircuitState, ExecutionFailureClass, ExecutionGuardDecision } from "./execution-failure-guard.ts";
+import { isFailureClass, type ExecutionCircuitState, type ExecutionGuardDecision } from "./execution-failure-guard.ts";
 import { parseRuntimeObservation, selectObservationText, verifiedObservation } from "./observation-identity.ts";
 import { createHash } from "node:crypto";
 import type { RuntimeResultRecord } from "./runtime-result.ts";
@@ -183,6 +183,7 @@ export function reconstructRecoveryTranscript(input: {
   const toolCallCommitted = new Map<string, { name: string; arguments: unknown; seq: number }>();
   const coveredToolCallIds = new Set<string>();
   const committedResultRefs = new Map<string, RuntimeResultRef>();
+  const committedHashes = new Map<string, string>();
   const admittedFacts = new Map<string, readonly string[]>();
   const executionFailures = new Map<string, NonNullable<AgentLoopToolEvidence["executionFailure"]>>();
   for (const event of scope) {
@@ -190,14 +191,14 @@ export function reconstructRecoveryTranscript(input: {
       && typeof event.data.toolCallId === "string"
       && typeof event.data.operationFingerprint === "string"
       && typeof event.data.failureFamilyFingerprint === "string"
-      && (event.data.failureClass === "input_rejected" || event.data.failureClass === "nonzero_exit" || event.data.failureClass === "timeout" || event.data.failureClass === "terminated" || event.data.failureClass === "spawn_error" || event.data.failureClass === "execution_error" || event.data.failureClass === "unknown")
+      && isFailureClass(event.data.failureClass)
       && (event.data.state === "closed" || event.data.state === "suspect" || event.data.state === "open" || event.data.state === "half_open")
       && (event.data.decision === "continue" || event.data.decision === "require_strategy_change" || event.data.decision === "block_repeated_operation" || event.data.decision === "review_stalled_work" || event.data.decision === "recover" || event.data.decision === "stop")) {
       executionFailures.set(event.data.toolCallId, {
         schema: "agentloop.executionFailure/v1",
         operationFingerprint: event.data.operationFingerprint,
         failureFamilyFingerprint: event.data.failureFamilyFingerprint,
-        failureClass: event.data.failureClass as ExecutionFailureClass,
+        failureClass: event.data.failureClass,
         ...(typeof event.data.gapId === "string" ? { gapId: event.data.gapId } : {}),
         state: event.data.state as ExecutionCircuitState,
         decision: event.data.decision as ExecutionGuardDecision,
@@ -206,6 +207,9 @@ export function reconstructRecoveryTranscript(input: {
     }
     if (event.type === "runtime.evidence_facts_committed" && event.data.schema === "agentloop.runtimeEvidenceFacts/v1"
       && typeof event.data.toolCallId === "string" && Array.isArray(event.data.evidenceKinds)) {
+      const id = event.data.toolCallId;
+      if (!committedResultRefs.has(id) || parseRuntimeResultRef(event.data.resultRef)?.resultId !== committedResultRefs.get(id)?.resultId
+        || !committedHashes.has(id) || event.data.resultSha256 !== committedHashes.get(id)) continue;
       admittedFacts.set(event.data.toolCallId, event.data.evidenceKinds.filter((kind): kind is string => typeof kind === "string"));
     }
     if (event.type === "loop.output_budget.updated" && event.data.schema === "agentloop.outputBudgetState/v1") {
@@ -213,6 +217,7 @@ export function reconstructRecoveryTranscript(input: {
     }
     if (event.type !== "tool.result_committed" || typeof event.data.toolCallId !== "string") continue;
     const ref = parseRuntimeResultRef(event.data.resultRef);
+    if (typeof event.data.resultSha256 === "string") committedHashes.set(event.data.toolCallId, event.data.resultSha256);
     if (ref !== undefined) committedResultRefs.set(event.data.toolCallId, ref);
   }
   for (const event of scope) {
@@ -286,6 +291,8 @@ export function reconstructRecoveryTranscript(input: {
     if (toolCallId === undefined) continue;
     if (event.type === "tool.completed" && typeof event.data.result === "string") {
       const resultRef = committedResultRefs.get(toolCallId) ?? parseRuntimeResultRef(event.data.resultRef);
+      if (admittedFacts.has(toolCallId) && (parseRuntimeResultRef(event.data.resultRef)?.resultId !== resultRef?.resultId
+        || createHash("sha256").update(event.data.result).digest("hex") !== committedHashes.get(toolCallId))) admittedFacts.delete(toolCallId);
       const facts = toolEventOutcome(event.type, event.data);
       const classifiedOperation = facts.operation;
       const operationStatus = facts.operation.status;

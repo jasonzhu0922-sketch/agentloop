@@ -30,7 +30,12 @@ npm run start:desktop
 
 - macOS：`~/Library/Application Support/AgentLoop Desktop Development`
 
-Desktop 设置中的“联网搜索”页是账户级配置入口：搜索端点和 API Key 保存在当前账号的本机加密 Secret Store，API Key 不回显，也不再要求写入 `.env`。旧版 `.env` 中的 `WEB_SEARCH_*` 仍可作为首次启动迁移来源；打包时不再要求携带搜索 API Key。保存设置后本机 Runtime 会自动重载，新的任务使用新配置。
+在“设置 → 联网搜索”中为当前账号选择搜索服务。原有 Bocha、Baidu、Bing 配置可继续使用，旧版 `.env` 的 `WEB_SEARCH_*` 仅用于首次初始化。已保存的配置优先于启动默认值。
+
+- **自定义联网模型**。填写完整的 Chat Completions 端点（含 `/chat/completions`）、模型 ID 和认证信息。默认请求发送 `messages` 和 `web_search_options: {}`，从 `/choices/0/message/annotations` 读取引用。也可以选择 `search_results`、`results` 或自定义 JSON Pointer。按服务商文档在高级设置调整联网参数。接口须返回结构化来源链接，只有回答正文的模型无法直接用作搜索服务。
+- **自定义搜索 API**。配置 GET 或 POST、固定请求头、查询参数、JSON 请求体和超时。用 `{"binding":"query"}` 和 `{"binding":"numResults"}` 分别绑定搜索词和条数。支持免认证、Bearer、请求头或查询参数 API Key 及 BWS AK/SK 签名。
+
+请把密钥放在认证区域，优先使用 HTTPS。密钥由当前账号的本机加密密钥库保存，页面不会回显。端点和 JSON 参数属于普通配置。切换服务、端点、认证方式或参数名后需重新填写凭据，关闭并保存会清除凭据。“测试搜索”向当前端点发送一次查询，可能产生费用，不会保存草稿。保存后本机 Runtime 自动重载，后续任务使用新配置。
 
 同一文件可设置 `PLANNING_MAX_TURNS`（1–64，规划模型轮次）和 `STEP_MAX_TURNS`（1–256，每个执行步骤的模型轮次）。配置在重启 Desktop 后生效。
 打包时会从 `apps/agentloop-desktop/.env` 读取这两个轮次设置作为安装版默认值；缺失时使用内核默认值。安装版数据目录的 `.env` 可分别覆盖这两项。修改源码目录配置后需重新打包。

@@ -1,3 +1,4 @@
+import { createSearchForm, searchErrors } from './web-search-settings.js';
 import { renderBrowserSettings } from "./browser-settings.js";
 import { installModelSettings } from './model-settings.js';
 import { createMcpServerForm } from './mcp-settings-form.js';
@@ -17,8 +18,8 @@ export function installCapabilitySettings({ api, element, refreshModels, status,
   let tab = 'general', target, runtimeDetail, runtimeDetailMode = 'view', dirty = false, working = false, snapshot, runtimeList = [], packages = [], mcpCatalog = [];
   const setupSkillIds = new Set();
   let metadataDrawer;
-  const labels = { browser: ['浏览器控制', '管理当前账号的专用 Chrome 与授权网站。'], general: ['常规', '管理当前账号的本机存储与 Memory 配置。'], 'web-search': ['联网搜索', '配置 websearch 工具使用的端点和凭据；配置按当前账号加密保存在本机。'], skills: ['Skill 管理', '上传和维护本机 Skill 包；安装后可在各个 Runtime 配置中分别选择。'], mcp: ['MCP 配置', '配置当前账号的 MCP Server，供所有本机 Runtime 使用。'], runtimes: ['子 Runtime 管理', '新增、停止、重启、删除和查看各个本机 Runtime；每个 Runtime 独立选择扩展 Skill，共享当前账号的 MCP。'], connectors: ['Connector 配置', '个人 Connector 只保存在 Desktop；配置凭据不会上传到云端。'] };
-  const errors = { browser_component_unavailable: '独立浏览器组件尚未配置，请完成本机组件安装。', browser_dependency_version_mismatch: '浏览器组件版本不匹配，请更新独立组件。', browser_settings_stale: '配置已变化，请重新读取后保存。', browser_resource_busy: '浏览器正在连接或处理操作，请稍后再试。', browser_disabled: '请先保存启用设置。', browser_operation_failed: '浏览器连接未完成，请检查本机组件后重新连接。', account_storage_outside_scope: '此目录不适用于当前账号，请选择其他目录。', runtime_must_be_stopped_for_configuration: '请先在 Runtime 页停止对应实例，再编辑配置。', runtime_active_runs_prevent_reconfiguration: '仍有活动任务，请等待任务结束。', runtime_configuration_stale: '配置已被其他页面修改，请重新读取后再编辑。', mcp_json_invalid: 'JSON 格式无效，请检查引号、括号和逗号。', mcp_credential_required: '缺少凭据；更换地址或认证目标后，必须重新填写。', mcp_server_key_duplicate: '当前账号的 MCP key 不能重复。', mcp_server_referenced_by_runtime: '该 MCP 已被一个或多个 Runtime 选择，不能删除。请先在对应 Runtime 中解除勾选。', connector_connection_not_authorized: '不能使用其他账号的 Connector 连接。', skill_import_invalid: 'Skill 包无效：请检查 SKILL.md、归档路径、文件类型和大小限制。', skill_manifest_v2_required: '此 Skill 使用旧版执行声明 v1。请将 agentloop.executors.json 升级到 v2，补齐输入 schema、serialization 及动作 effect、replayPolicy，重新打包后上传。', skill_runtime_active: '请先停止使用同名 Skill 的 Runtime，再重新上传。', skill_package_referenced: '该 Skill 已被 Runtime 选择，请先在对应 Runtime 配置中取消选择。', skill_metadata_runtime_active: '请先停止使用此 Skill 的 Runtime。', runtime_default_cannot_be_removed: '不能删除默认 Runtime。', web_search_api_key_required: 'Bocha 搜索需要 API Key。', web_search_endpoint_required: 'Bocha 搜索需要搜索端点。', web_search_endpoint_invalid: '搜索端点必须为 HTTP 或 HTTPS，且不能包含凭据、查询参数或片段。', web_search_provider_invalid: '搜索服务类型无效。', web_search_credentials_missing: '搜索凭据缺失，请重新填写 API Key。' };
+  const labels = { browser: ['浏览器控制', '使用独立的 Chrome 操作网页，与日常浏览器的登录状态隔离。'], general: ['常规', '管理当前账号的存储目录与本机 Memory。'], 'web-search': ['联网搜索', '为本机 Runtime 配置联网模型或搜索服务。'], skills: ['Skill 管理', '上传和维护本机 Skill 包；安装后可在各个 Runtime 配置中分别选择。'], mcp: ['MCP 配置', '配置当前账号的 MCP Server，供所有本机 Runtime 使用。'], runtimes: ['Runtime 管理', '管理本机运行实例。每个 Runtime 拥有独立会话，可以分别配置扩展 Skill。'], connectors: ['Connector 配置', '个人 Connector 只保存在 Desktop；配置凭据不会上传到云端。'] };
+  const errors = { browser_settings_invalid: '最多填写 30 个网站地址，仅包含协议、域名和可选端口，请去掉路径和末尾的斜杠。', browser_component_unavailable: '独立浏览器组件尚未配置，请完成本机组件安装。', browser_dependency_version_mismatch: '浏览器组件版本不匹配，请更新独立组件。', browser_settings_stale: '配置已变化，请重新读取后保存。', browser_resource_busy: '浏览器正在连接或处理操作，请稍后再试。', browser_disabled: '请先保存启用设置。', browser_operation_failed: '浏览器连接未完成，请检查本机组件后重新连接。', account_storage_outside_scope: '此目录不适用于当前账号，请选择其他目录。', runtime_must_be_stopped_for_configuration: '请先在 Runtime 页停止对应实例，再编辑配置。', runtime_active_runs_prevent_reconfiguration: '仍有活动任务，请等待任务结束。', runtime_configuration_stale: '配置已被其他页面修改，请重新读取后再编辑。', mcp_json_invalid: 'JSON 格式无效，请检查引号、括号和逗号。', mcp_credential_required: '缺少凭据；更换地址或认证目标后，必须重新填写。', mcp_server_key_duplicate: '当前账号的 MCP key 不能重复。', mcp_server_referenced_by_runtime: '该 MCP 已被一个或多个 Runtime 选择，不能删除。请先在对应 Runtime 中解除勾选。', connector_connection_not_authorized: '不能使用其他账号的 Connector 连接。', skill_import_invalid: 'Skill 包无效：请检查 SKILL.md、归档路径、文件类型和大小限制。', skill_manifest_v2_required: '此 Skill 使用旧版执行声明 v1。请将 agentloop.executors.json 升级到 v2，补齐输入 schema、serialization 及动作 effect、replayPolicy，重新打包后上传。', skill_runtime_active: '请先停止使用同名 Skill 的 Runtime，再重新上传。', skill_package_referenced: '该 Skill 已被 Runtime 选择，请先在对应 Runtime 配置中取消选择。', skill_metadata_runtime_active: '请先停止使用此 Skill 的 Runtime。', runtime_default_cannot_be_removed: '不能删除默认 Runtime。', web_search_endpoint_invalid: '搜索端点必须为 HTTP 或 HTTPS，且不能包含凭据、查询参数或片段。', web_search_provider_invalid: '搜索服务类型无效。' };
   Object.assign(errors, connectorCredentialMessages, { mcp_startup_failed: 'Runtime 启动失败：已配置的 MCP 服务当前不可用，请在“MCP 配置”中测试、修复或移除后重试。', runtime_resource_cleanup_failed: 'Runtime 资源清理失败，请重启 Desktop 后重试。', mcp_form_invalid: '请检查 MCP 配置中标出的输入问题。', mcp_configuration_invalid: 'MCP 配置无效，请检查地址、认证和参数。', mcp_url_must_not_contain_credentials_or_query: '请将凭据填写在认证区域，服务地址不能包含查询参数。' });
   const connectorBindings = {
     '126-mail': {
@@ -37,7 +38,33 @@ export function installCapabilitySettings({ api, element, refreshModels, status,
   function field(title, control) { const e = el('label', undefined, 'capability-field'); e.append(el('span', title), control); return e; }
   function jsonEditor(value, rows = 8) { const e = el('textarea', undefined, 'desktop-json'); e.value = JSON.stringify(value, null, 2); e.rows = rows; e.spellcheck = false; return e; }
   function cardInto(container, title, description) { const e = el('section', undefined, 'capability-card'); e.append(el('strong', title)); if (description) e.append(el('p', description)); container.append(e); return e; }
-  function card(title, description) { return cardInto(body, title, description); }
+  function settingsPanel(title, description, actions) {
+    const panel = el('section', undefined, 'settings-panel');
+    const heading = el('div', undefined, 'settings-section-title');
+    const copy = el('div');
+    copy.append(el('strong', title));
+    if (description) copy.append(el('p', description));
+    heading.append(copy);
+    if (actions) heading.append(actions);
+    panel.append(heading);
+    body.append(panel);
+    return panel;
+  }
+  function emptyState(title, description) {
+    const empty = el('div', undefined, 'settings-empty');
+    empty.append(el('strong', title));
+    if (description) empty.append(el('p', description));
+    return empty;
+  }
+  function settingsToggle(control, title, description) {
+    const toggle = el('label', undefined, 'settings-toggle');
+    const copy = el('span');
+    copy.append(el('strong', title), el('small', description));
+    control.setAttribute('role', 'switch');
+    control.setAttribute('aria-label', title);
+    toggle.append(copy, control);
+    return toggle;
+  }
   function canLeave() { if (working || dirty) { message(working ? '正在执行操作，请稍候。' : '有未保存更改，请先保存或重新读取。', true); return false; } return tab !== 'models' || models.canLeave(); }
   async function perform(fn) {
     if (working) return; working = true;
@@ -50,19 +77,22 @@ export function installCapabilitySettings({ api, element, refreshModels, status,
     }
     finally { working = false; controls.forEach(e => { if (e.isConnected) e.disabled = false; }); }
   }
-  function markDirty() { dirty = true; }
+  function markDirty() { if (tab !== 'browser') dirty = true; }
   body.addEventListener('input', markDirty);
   body.addEventListener('change', e => { if (!e.target.dataset.runtimePicker) markDirty(); });
   function reset() { dirty = false; metadataDrawer?.close(); body.querySelector('.runtime-detail-modal')?.remove(); body.replaceChildren(); snapshot = undefined; }
   async function changed() { await refreshCapabilities(); }
   async function load() {
     reset(); message('正在读取本机配置…');
+    if (tab === 'browser') {
+      await renderBrowserSettings({ container: body, api, perform, message, setDirty: value => { dirty = value; } });
+      message('');
+      return;
+    }
     if (tab === 'mcp') mcpCatalog = (await api('/api/mcp')).servers;
     else [runtimeList, packages, mcpCatalog] = await Promise.all([api('/api/runtimes').then(r => r.runtimes), api('/api/skills').then(r => r.skills), api('/api/mcp').then(r => r.servers)]);
     if (!runtimeList.some(r => r.id === target)) target = currentRuntime() || runtimeList[0]?.id;
-    if (tab === 'browser') {
-      await renderBrowserSettings({ container: body, api, perform, message, onSaved: async () => { dirty = false; await load(); } });
-    } else if (tab === 'general') {
+    if (tab === 'general') {
       await renderGeneral();
     } else if (tab === 'web-search') {
       await renderWebSearch();
@@ -76,13 +106,24 @@ export function installCapabilitySettings({ api, element, refreshModels, status,
     else if (tab === 'mcp') renderDeviceMcp();
     else if (tab === 'runtimes') renderRuntimes();
     else if (tab === 'connectors') await renderConnectors();
-    if (tab !== 'general' && tab !== 'web-search' && tab !== 'runtimes' && tab !== 'mcp') body.append(button('放弃更改并重新读取', load));
     if (tab === 'runtimes' && runtimeDetail !== undefined) renderRuntimeDetail();
-    dirty = false; message(tab === 'general' ? '' : '配置已读取。凭据不会回显；导入和保存不代表真实执行已验收。');
+    if (['skills', 'connectors', 'mcp'].includes(tab)) {
+      const footer = el('div', undefined, 'settings-footnote');
+      footer.append(el('small', '凭据不会回显。导入和保存配置后，仍需通过实际任务验证。'));
+      if (tab === 'skills' || tab === 'connectors') footer.append(button('放弃更改并重新读取', load));
+      body.append(footer);
+    }
+    dirty = false; message('');
   }
-  function detail(rows) {
-    const list = el('dl', undefined, 'capability-details');
-    for (const [term, value] of rows) { const definition = el('dd'); if (value instanceof Node) definition.append(value); else definition.textContent = value; list.append(el('dt', term), definition); }
+  function detail(rows, className) {
+    const list = el('dl', undefined, className);
+    for (const [term, value] of rows) {
+      const row = el('div'), definition = el('dd');
+      if (value instanceof Node) definition.append(value);
+      else definition.textContent = value;
+      row.append(el('dt', term), definition);
+      list.append(row);
+    }
     return list;
   }
   async function renderGeneral() {
@@ -90,31 +131,36 @@ export function installCapabilitySettings({ api, element, refreshModels, status,
     const workspace = input(storageResult.storage.workspaceRoot); workspace.className = 'general-storage-input'; workspace.setAttribute('aria-label', '当前账号工作目录');
     const uploads = input(storageResult.storage.uploadStorageRoot); uploads.className = 'general-storage-input'; uploads.setAttribute('aria-label', '上传源文件目录');
     function directoryControl(control, kind, label) {
-      control.readOnly = true;
+      control.readOnly = true; control.title = control.value;
       const row = el('div', undefined, 'general-storage-row');
       const edit = button('编辑', async () => {
         const result = await api('/api/device-storage/pick', { kind });
-        if (result.path && result.path !== control.value) { control.value = result.path; markDirty(); message('已选择目录，请保存目录配置。'); }
+        if (result.path && result.path !== control.value) { control.value = result.path; control.title = result.path; markDirty(); message('已选择目录，请保存目录配置。'); }
       });
       edit.setAttribute('aria-label', `编辑${label}`); row.append(control, edit); return row;
     }
-    body.append(detail([
-      ['Agent', 'Desktop · 开发模式'],
-      ['服务端', window.location.origin],
-      ['当前账号工作目录', directoryControl(workspace, 'workspace', '当前账号工作目录')],
-      ['上传源文件目录', directoryControl(uploads, 'uploads', '上传源文件目录')],
-      ['Skill 模式', 'Runtime 启动时统一加载'],
-    ]), el('p', '选择的目录下会为当前账号创建独立存储目录。保存后将在没有活动任务时重载本机 Runtime；原位置的数据不会自动迁移或删除。', 'general-storage-note'));
+    const storage = settingsPanel('本机存储');
+    storage.append(
+      detail([
+        ['Agent', 'Desktop · 开发模式'],
+        ['服务端', window.location.origin],
+        ['Skill 模式', 'Runtime 启动时统一加载'],
+      ], 'settings-environment'),
+      detail([
+        ['当前账号工作目录', directoryControl(workspace, 'workspace', '当前账号工作目录')],
+        ['上传源文件目录', directoryControl(uploads, 'uploads', '上传源文件目录')],
+      ], 'capability-details'),
+      el('p', '所选目录下会为当前账号创建独立存储目录。保存后将在没有活动任务时重载本机 Runtime，原位置的数据不会自动迁移或删除。')
+    );
     const storageActions = el('div', undefined, 'capability-actions general-storage-actions');
     storageActions.append(button('放弃更改', async () => { dirty = false; await load(); }), button('保存目录配置', async () => {
       await api('/api/device-storage', { workspaceRoot: workspace.value, uploadStorageRoot: uploads.value });
       dirty = false; await load(); message('目录配置已保存，本机 Runtime 已重载。');
-    })); storageActions.lastElementChild.classList.add('primary'); body.append(storageActions);
+    })); storageActions.lastElementChild.classList.add('primary'); storage.append(storageActions);
     const memory = memoryResult.memory;
     const options = modelResult.configuration.providers.flatMap(provider => provider.models.map(model => ({ key: `local:${model.key}`, label: `${model.displayName || model.key} · ${provider.displayName || provider.key}` })));
-    const section = el('section', undefined, 'capability-card local-memory-section'); body.append(section);
     const state = el('span', memory.enabled ? '已启用' : '已关闭', `memory-state${memory.enabled ? ' enabled' : ''}`);
-    const heading = el('div', undefined, 'settings-section-title'); heading.append(el('strong', 'Memory 偏好与隐私沉淀'), state); section.append(heading);
+    const section = settingsPanel('Memory 偏好与隐私沉淀', null, state);
     const enabled = input('', 'checkbox'); enabled.checked = memory.enabled === true;
     const model = el('select'); model.setAttribute('aria-label', 'Memory 沉淀模型');
     const placeholder = el('option', options.length ? '请选择沉淀模型' : '暂无本机模型'); placeholder.value = ''; model.append(placeholder);
@@ -125,7 +171,7 @@ export function installCapabilitySettings({ api, element, refreshModels, status,
     updateControls();
     enabled.onchange = () => { if (enabled.checked && !options.length) { enabled.checked = false; message('当前没有本机模型，无法开启 Memory。请先到“模型配置”添加模型。', true); } markDirty(); updateControls(); };
     model.onchange = markDirty;
-    const toggle = el('label', undefined, 'local-memory-toggle'); const toggleCopy = el('span'); toggleCopy.append(el('strong', '启用 Memory'), el('small', '启用后，本机 Runtime 会按当前用户范围沉淀可复用的偏好与经验。')); toggle.append(enabled, toggleCopy);
+    const toggle = settingsToggle(enabled, '启用 Memory', '启用后，本机 Runtime 会按当前用户范围沉淀可复用的偏好与经验。');
     const modelField = el('label', undefined, 'local-memory-model-field'); modelField.append(el('span', '沉淀模型'), model);
     section.append(toggle, modelField, el('p', options.length ? '仅显示本机模型；云端模型不会用于本机 Memory 沉淀。' : '当前没有本机模型，无法开启 Memory。请先到“模型配置”添加模型。'));
     const actions = el('div', undefined, 'capability-actions local-memory-actions');
@@ -140,24 +186,34 @@ export function installCapabilitySettings({ api, element, refreshModels, status,
     section.append(actions);
   }
   async function renderWebSearch() {
+    Object.assign(errors, searchErrors);
     const result = await api('/api/web-search-configuration');
     const config = result.webSearch;
-    const section = card('联网搜索服务', '保存后会重载当前账号的本机 Runtime；API Key 只写入账号专属的加密 Secret Store，不会回显。'); section.classList.add('web-search-card');
+    const section = settingsPanel('联网搜索服务', '保存后会重载当前账号的本机 Runtime。访问凭据仅保存在本机加密密钥库中。');
     if (config.unavailableReason) section.append(el('p', `${errors[config.unavailableReason] || config.unavailableReason} 联网搜索暂不可用，其他本机任务可继续使用。`, 'capability-help'));
     const enabled = input('', 'checkbox'); enabled.checked = config.enabled === true;
-    const provider = el('select'); for (const [value, title] of [['bocha', 'Bocha'], ['baidu', 'Baidu'], ['bing', 'Bing']]) { const option = el('option', title); option.value = value; provider.append(option); } provider.value = config.searchProvider ?? 'bocha';
-    const endpoint = input(config.searchEndpoint ?? ''); endpoint.maxLength = 4096; endpoint.placeholder = 'https://api.example.com/v1/web-search'; endpoint.autocomplete = 'url';
-    const key = input('', 'password'); key.maxLength = 4096; key.placeholder = config.credentialConfigured ? '已配置，留空保持不变' : '粘贴搜索 API Key'; key.autocomplete = 'new-password';
-    const update = () => { provider.disabled = endpoint.disabled = key.disabled = !enabled.checked; };
-    enabled.onchange = update; update();
-    const toggle = el('label', undefined, 'web-search-toggle'); const toggleCopy = el('span'); toggleCopy.append(el('strong', '启用联网搜索'), el('small', '允许本机 Runtime 使用 websearch 工具访问公开网页。')); toggle.append(enabled, toggleCopy);
-    const fields = el('div', undefined, 'web-search-fields'); fields.append(field('搜索服务', provider), field('搜索端点', endpoint), field('API Key', key));
-    section.append(toggle, fields, el('p', '端点不能包含账号、密码、查询参数或片段。Bocha 需要 API Key；Baidu/Bing 可使用默认服务端点。保存不代表真实搜索已验收，请发送任务验证。', 'capability-help'));
+    const form = createSearchForm(config, enabled, { el, input, field, jsonEditor });
+    const toggle = settingsToggle(enabled, '启用联网搜索', '允许本机 Runtime 使用 websearch 工具访问公开网页。');
+    const test = button('测试搜索', async () => {
+      const draft = form.read();
+      message('正在使用当前配置搜索…');
+      const result = await api('/api/web-search-configuration/test', draft);
+      message(result.returned ? '测试成功，已收到带来源链接的搜索结果。配置未更改。' : '请求成功，但没有返回来源链接，请检查返回格式。', !result.returned);
+    });
+    test.title = '向当前端点发送一次测试查询，可能产生费用。不会保存配置。';
+    test.disabled = !enabled.checked;
+    form.fields.addEventListener('input', () => message(''));
+    enabled.addEventListener('change', () => {
+      test.disabled = !enabled.checked;
+      message(!enabled.checked && config.credentialConfigured ? '关闭并保存后将清除搜索凭据，再次启用时需要重新填写。' : '');
+    });
     const actions = el('div', undefined, 'capability-actions');
-    actions.append(button('放弃更改', async () => { dirty = false; await load(); }), button('保存搜索配置', async () => {
-      await api('/api/web-search-configuration', { enabled: enabled.checked, searchProvider: provider.value, searchEndpoint: endpoint.value, ...(key.value.trim() ? { searchApiKey: key.value.trim() } : {}) });
-      key.value = ''; dirty = false; await load(); message('联网搜索配置已保存，本机 Runtime 已重载。');
-    })); actions.lastElementChild.classList.add('primary'); section.append(actions);
+    actions.append(test, button('放弃更改', async () => { dirty = false; await load(); }), button('保存搜索配置', async () => {
+      await api('/api/web-search-configuration', form.read());
+      dirty = false; await load(); await changed(); message('联网搜索配置已保存，本机 Runtime 已重载。');
+    }));
+    actions.lastElementChild.classList.add('primary');
+    section.append(toggle, form.fields, actions);
   }
   function stopped() { return runtimeList.find(r => r.id === target)?.status === 'stopped'; }
   function draft() { return { iconKey: snapshot.configuration.iconKey || 'xuanwu', skillPackageIds: snapshot.configuration.skills.map(s => s.packageId), mcpServerIds: [...snapshot.configuration.mcpServerIds] }; }
@@ -176,15 +232,17 @@ export function installCapabilitySettings({ api, element, refreshModels, status,
     }
     zip.onchange = () => void perform(() => importFiles([...zip.files], true));
     directory.onchange = () => void perform(() => importFiles([...directory.files], false));
-    const heading = el('section', undefined, 'skill-library-heading'); const copy = el('div'); copy.append(el('strong', '本机 Skill 包'), el('p', '内核 Skills 默认加载；此处管理 Custom / 上传 Skill。支持 ZIP 或目录；同名上传会覆盖现有包及其维护的元数据，使用中的 Runtime 需先停止。导入内容只保存在当前账号的本机库。'));
     // Opening a file chooser must happen before any import work disables the
     // hidden input. The import itself remains serialized by perform() above.
     const pickerButton = (title, picker) => { const control = el('button', title); control.type = 'button'; control.onclick = () => picker.click(); return control; };
-    const actions = el('div', undefined, 'capability-actions'); actions.append(pickerButton('上传 ZIP', zip), pickerButton('上传目录', directory)); heading.append(copy, actions);
-    const pickers = el('div', undefined, 'skill-upload-inputs'); pickers.append(zip, directory); body.append(heading, pickers);
-    if (!packages.length) card('暂无本机 Skill 包', '可以上传 ZIP 或目录；导入后不会自动启用、不会上传到账号服务。各 Runtime 可在自身配置中选择。');
+    const actions = el('div', undefined, 'capability-actions');
+    const upload = pickerButton('上传 ZIP', zip); upload.classList.add('primary');
+    actions.append(upload, pickerButton('上传目录', directory));
+    const library = settingsPanel('本机 Skill 包', '内核 Skill 默认加载。同名上传会覆盖原包及其元数据，请先停止使用它的 Runtime。', actions);
+    const pickers = el('div', undefined, 'skill-upload-inputs'); pickers.append(zip, directory); library.append(pickers);
+    if (!packages.length) library.append(emptyState('暂无本机 Skill 包', '上传 ZIP 或目录后，在 Runtime 中选择启用。导入的内容仅保存在本机。'));
     for (const p of packages) {
-      const c = card(p.displayName || p.skillName, p.description || '暂无描述。'); c.classList.add('skill-package-card');
+      const c = cardInto(library, p.displayName || p.skillName, p.description || '暂无描述。'); c.classList.add('skill-package-card');
       if (setupSkillIds.has(p.packageId)) {
         c.classList.replace('skill-package-card', 'skill-metadata-card');
         await renderSkillSetup({ container: c, pkg: p, api, changed,
@@ -256,18 +314,17 @@ export function installCapabilitySettings({ api, element, refreshModels, status,
     }
   }
   function renderRuntimes() {
-    const heading = el('section', undefined, 'runtime-manager-heading');
-    const copy = el('div'); copy.append(el('strong', '子 Runtime 管理'), el('p', '每个 Runtime 具有独立会话，分别选择 Skill；Skill 库、依赖环境和 MCP 等运行资源在本机共享。'));
-    const add = button('＋ 新增', () => createPanel(false)); add.classList.add('runtime-create'); heading.append(copy, add); body.append(heading);
-    const list = el('div', undefined, 'runtime-manager-list'); body.append(list);
+    const add = button('＋ 新增', () => createPanel(false)); add.classList.add('primary');
+    const manager = settingsPanel('本机实例', 'Skill 库、依赖环境与 MCP 服务在本机共享。', add);
+    const list = el('div', undefined, 'runtime-manager-list'); manager.append(list);
     for (const runtime of runtimeList) {
       const item = el('section', undefined, `runtime-manager-card${runtime.id === currentRuntime() ? ' selected' : ''}`);
       const main = el('div', undefined, 'runtime-manager-main'); const title = el('div', undefined, 'runtime-manager-title');
-      const avatar = document.createElement('img'); avatar.className = 'runtime-manager-icon'; avatar.src = runtimeIconUrl(runtime.iconKey); avatar.alt = `${runtime.displayName} 图标`; title.append(avatar, el('strong', runtime.displayName));
+      const avatar = document.createElement('img'); avatar.className = 'runtime-manager-icon'; avatar.src = runtimeIconUrl(runtime.iconKey); avatar.alt = `${runtime.displayName} 图标`; title.append(el('strong', runtime.displayName));
       if (runtime.isDefault) title.append(el('span', '默认', 'runtime-tag default'));
       title.append(el('span', runtime.status === 'ready' ? '就绪' : runtime.status === 'stopped' ? '已停止' : runtime.status, `runtime-tag ${runtime.status}`));
       const activity = runtime.activeRunCount ? `当前 ${runtime.activeRunCount} 个活动任务` : '当前无活动任务';
-      main.append(title, el('p', activity), el('small', `${runtime.extensionSkillCount} 个扩展 Skill · ${runtime.mcpServerCount} 个 MCP`));
+      main.append(avatar, title, el('p', activity), el('small', `${runtime.extensionSkillCount} 个扩展 Skill · ${runtime.mcpServerCount} 个 MCP`));
       if (runtime.skillDiagnostics?.length) main.append(el('p', `${runtime.skillDiagnostics.length} 项 Skill 加载异常，已隔离；可查看详情。`, 'capability-status error'));
       if (runtime.mcpDiagnostics?.length) main.append(el('p', `${runtime.mcpDiagnostics.length} 个 MCP 加载失败，Runtime 仍可运行；可查看详情。`, 'capability-status error'));
       const actions = runtimeActionMenu(runtime);
@@ -360,7 +417,9 @@ export function installCapabilitySettings({ api, element, refreshModels, status,
     const iconCard = cardInto(tabs.skills, 'Runtime 形象', '会话历史、输入框入口和对话流都会使用这个标识。');
     const icon = RUNTIME_ICONS.find(item => item.key === (runtime.iconKey || snapshot.configuration.iconKey)) || RUNTIME_ICONS[0];
     const image = document.createElement('img'); image.className = 'runtime-detail-icon'; image.src = runtimeIconUrl(icon.key); image.alt = icon.name;
-    iconCard.append(image, el('strong', `${icon.name} · ${icon.description}`));
+    const identity = el('div', undefined, 'runtime-detail-identity');
+    identity.append(image, el('strong', `${icon.name} · ${icon.description}`));
+    iconCard.append(identity);
     const enabledSkillIds = new Set(snapshot.configuration.skills.map(skill => skill.packageId));
     const selectedSkills = packages.filter(pkg => enabledSkillIds.has(pkg.packageId));
     const skills = cardInto(tabs.skills, '已选择的扩展 Skills', '内核 Skills 默认加载；以下为该 Runtime 已选择的扩展包。');
@@ -397,14 +456,10 @@ export function installCapabilitySettings({ api, element, refreshModels, status,
     for (const server of mcpCatalog) section.append(el('div', `${server.displayName} · ${server.key}`, 'runtime-detail-choice'));
   }
   function renderDeviceMcp() {
-    const header = el('section', undefined, 'mcp-list-heading');
-    const copy = el('div'); copy.append(el('strong', 'MCP Servers'), el('p', '统一管理当前账号的 MCP 服务，供所有本机 Runtime 使用。'));
-    const add = button('＋ 新增 MCP', () => openEditor()); add.classList.add('mcp-add');
-    header.append(copy, add); body.append(header);
-    const list = el('div', undefined, 'mcp-server-list'); body.append(list);
-    if (!mcpCatalog.length) {
-      const empty = el('div', undefined, 'mcp-empty'); empty.append(el('strong', '还没有 MCP 服务'), el('p', '添加服务后，可以在这里管理配置和探测连接。')); list.append(empty);
-    }
+    const add = button('＋ 新增 MCP', () => openEditor()); add.classList.add('primary');
+    const panel = settingsPanel('MCP Servers', null, add);
+    const list = el('div', undefined, 'mcp-server-list'); panel.append(list);
+    if (!mcpCatalog.length) list.append(emptyState('还没有 MCP 服务', '添加服务后，可以在这里管理配置和探测连接。'));
     function withoutStatus(server) {
       const { credentialConfigured, ...auth } = server.auth;
       return { ...server, auth };
@@ -468,21 +523,21 @@ export function installCapabilitySettings({ api, element, refreshModels, status,
   }
   async function renderConnectors() {
     const [{ connectors }, { connections }] = await Promise.all([api('/api/connectors/catalog'), api('/api/connectors')]);
-    const availableHead = el('section', undefined, 'connector-section-heading'); availableHead.append(el('strong', '可添加的 Connectors'), el('p', 'Connector 会供这台 Desktop 上的全部 Runtime 使用；凭据仅加密保存在本机，不会上传到云端。')); body.append(availableHead);
-    if (!connectors.length) { const empty = el('div', '尚无已加载的 Connector 模块', 'connector-empty'); empty.append(el('small', '请通过 AGENTLOOP_DESKTOP_CONNECTOR_MODULES_JSON 配置本机模块后重启 Desktop。网页不能安装或指定代码路径。')); body.append(empty); }
-    const catalog = el('div', undefined, 'connector-catalog'); body.append(catalog);
+    const available = settingsPanel('可添加的 Connectors', '连接供本机全部 Runtime 使用，凭据仅加密保存在本机。');
+    if (!connectors.length) available.append(emptyState('尚无已加载的 Connector 模块', '请通过 AGENTLOOP_DESKTOP_CONNECTOR_MODULES_JSON 配置本机模块后重启 Desktop。网页不能安装或指定代码路径。'));
+    const catalog = el('div', undefined, 'connector-catalog'); available.append(catalog);
     const capabilityNames = capabilities => capabilities.map(capability => typeof capability === 'string' ? capability : capability.displayName || capability.key || '已声明能力').join(' · ');
     for (const connector of connectors) {
       const item = el('section', undefined, 'connector-catalog-card'); const head = el('div', undefined, 'connector-card-head'); head.append(el('strong', connector.displayName));
       const add = button('＋', () => edit(undefined, connector.key)); add.classList.add('connector-add'); add.title = `添加 ${connector.displayName}`; add.setAttribute('aria-label', `添加 ${connector.displayName}`); head.append(add);
       item.append(head, el('p', connector.description || '由本机 Connector 模块提供。'), el('small', capabilityNames(connector.capabilities) || '能力由本机模块声明。')); catalog.append(item);
     }
-    const addedHead = el('section', undefined, 'connector-section-heading'); addedHead.append(el('strong', '已添加的 Connectors'), el('p', '账号连接对全部 Runtime 生效；保存后会在没有活动任务时重载运行中的 Runtime。')); body.append(addedHead);
-    if (!connections.length) body.append(el('div', '尚未配置本机 Connector', 'connector-empty'));
+    const added = settingsPanel('已添加的 Connectors', '保存后会在没有活动任务时重载运行中的 Runtime。');
+    if (!connections.length) added.append(emptyState('尚未配置本机 Connector'));
     for (const c of connections) {
       const section = el('section', undefined, 'connector-existing-card'); const head = el('div', undefined, 'connector-card-head'); head.append(el('strong', c.displayName));
       const actions = el('div', undefined, 'capability-actions'); const editButton = button('编辑', () => edit(c)); const removeButton = button('删除', async () => { if (!confirm('删除此账号的连接及本机凭据？')) return; await api(`/api/connectors/${c.id}/remove`, {}); dirty = false; await load(); await changed(); }, true); actions.append(editButton, removeButton); head.append(actions);
-      section.append(head, el('p', `${c.connectorKey} · ${c.enabled ? '已启用' : '已停用'} · ${connectorCredentialStatus(c)}${!c.moduleAvailable ? ' · 模块不可用' : ''}`)); body.append(section);
+      section.append(head, el('p', `${c.connectorKey} · ${c.enabled ? '已启用' : '已停用'} · ${connectorCredentialStatus(c)}${!c.moduleAvailable ? ' · 模块不可用' : ''}`)); added.append(section);
     }
     let editor;
     function edit(existing, connectorKey) {
@@ -551,7 +606,7 @@ export function installCapabilitySettings({ api, element, refreshModels, status,
     onTab?.(tab);
     element('settings-models').hidden = tab !== 'models';
     element('settings-capabilities').hidden = tab === 'models';
-    element(tab === 'models' ? 'settings-models' : 'settings-capabilities').scrollTop = 0;
+    element(tab === 'models' ? 'model-settings-fields' : 'settings-capabilities').scrollTop = 0;
     for (const b of tabs) {
       b.classList.toggle('active', b.dataset.settingsTab === tab);
       b.setAttribute('aria-pressed', String(b.dataset.settingsTab === tab));

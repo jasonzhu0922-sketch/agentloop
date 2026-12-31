@@ -563,6 +563,7 @@ export function createComputerTools(
       scopeRole: "base",
       capabilities: builtinToolCapabilities("workspace_artifact_write"),
       builtin: true, name: "computer_write_file",
+      productionTargets: fileProductionTargets,
       workspaceOutput: "workspace_write",
       createsArtifactsFromContent: true,
       effect: "write",
@@ -650,6 +651,7 @@ export function createComputerTools(
       scopeRole: "base",
       capabilities: builtinToolCapabilities("workspace_artifact_write"),
       builtin: true, name: "computer_patch_file",
+      productionTargets: fileProductionTargets,
       workspaceOutput: "workspace_write",
       effect: "write",
       description: "Repair an existing workspace text file atomically with exact revision-bound line hunks. Validation failure leaves the file unchanged. Successful patches return the next revisionId; delivery registration is separate." ,
@@ -725,6 +727,7 @@ export function createComputerTools(
       scopeRole: "base",
       capabilities: builtinToolCapabilities("workspace_command_computation", "skill_local_script_execution", "workspace_artifact_write"),
       builtin: true, name: "computer_run_command",
+      productionTargets: value => (value as { outputBindings?: { targetId: string }[] }).outputBindings?.map(entry => entry.targetId) ?? [],
       createsArtifactsFromContent: true,
       effect: "write",
       description: "Run an executable without a shell in the authorized standard executor. Inspect exitCode and fileChanges; recover omitted stdout/stderr from its committed Result instead of replaying an action. Unknown effects require reconciliation before retry." ,
@@ -921,6 +924,11 @@ function commandComputationInputs(value: unknown): Array<{ path: string }> {
     seen.add(path);
     return { path };
   });
+}
+
+function fileProductionTargets(input: unknown): string[] {
+  const target = (input as { deliveryTargetId?: string }).deliveryTargetId;
+  return target ? [target] : [];
 }
 
 function commandOutputBindings(value: unknown): Array<{ targetId: string; path: string }> {

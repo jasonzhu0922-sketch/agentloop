@@ -40,7 +40,6 @@ const compiledDraftSchema = z.strictObject({
       checks: ids.max(32).describe("Registered file verifier check IDs only. Omit for conversation targets and put semantic properties in description.").optional(),
       checksRequired: z.boolean().describe("True only when the user or an explicit application contract requires these checks before delivery; otherwise they are optional verification methods. Requires nonempty checks and a user_requirement or necessary_condition basis.").optional(), blocking: z.boolean() })).max(32).optional(),
     receipts: z.array(evidenceKind).max(20).optional(),
-    caveatPolicy: z.enum(["none", "mark_unverified_facts", "strict_fail_on_missing_source"]).optional(),
   })).min(1).max(20),
 });
 
@@ -240,7 +239,7 @@ export function expandPlanDraft(value: unknown, goal: string, options: {
     : draft.leaves.some(leaf => (leaf.role ?? (leaf.targetIds.length ? "deliver" : "fact_acquisition")) === "fact_acquisition") ? "fact_then_produce"
     : draft.leaves.some(leaf => leaf.dependsOn?.length) ? "pipeline" : "multi_deliverable");
   return { goal, shape, roundScope: draft.roundScope ?? null,
-    leaves: draft.leaves.map(({ key, inputs, receipts, caveatPolicy, ...leaf }) => {
+    leaves: draft.leaves.map(({ key, inputs, receipts, ...leaf }) => {
       return { ...leaf, id: keyMap.get(key),
       dependsOn: (leaf.dependsOn ?? []).map(key => keyMap.get(key)),
       role: leaf.role ?? (leaf.targetIds.length ? "deliver" : "fact_acquisition"),
@@ -253,6 +252,6 @@ export function expandPlanDraft(value: unknown, goal: string, options: {
         fileInputIds: inputs.filter(input => input.kind === "selected_file").map(input => input.id) }),
       ...(!inputs?.some(input => input.kind !== "result" && input.kind !== "selected_file") ? {} : { sourceConstraint: { bindings: ["uploaded_source", "visible_directory"]
         .map(kind => ({ kind, ids: inputs.filter(input => input.kind === kind).map(input => input.id) })).filter(binding => binding.ids.length) } }),
-      ...(!receipts?.length ? {} : { evidenceContract: { requiredKinds: [...new Set(receipts)], caveatPolicy: caveatPolicy ?? "none" } }),
+      ...(!receipts?.length ? {} : { evidenceContract: { requiredKinds: [...new Set(receipts)], caveatPolicy: "none" as const } }),
     }; }) };
 }
