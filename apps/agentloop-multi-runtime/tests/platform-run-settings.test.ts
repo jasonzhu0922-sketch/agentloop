@@ -1,3 +1,4 @@
+import {deploymentFingerprint} from "../src/platform/release-policy.ts";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -110,11 +111,16 @@ test("saved prefix policy rejects a later incompatible model and v2 Hosts requir
     await assert.rejects(models.seed(config, { KEY: "synthetic-secret" }), /placement_conflict/);
     assert.equal((await registry.list("model-catalog-revision")).length, 0);
     const binding = { agentId: "report", releaseId: "r1", storageDomainId: "private", runtimeId: "report-host", protocolVersion: 2 as const };
-    const services = createRuntimeServices({ deployments: [{ ...binding, endpoint: "http://fixture", serviceTokenEnv: "HOST_TOKEN", modelKeys: ["fixture"], capabilities: [] }], environment: { HOST_TOKEN: "synthetic-service-token" }, legacyGeneral: false, dispatchToken: "unused", attachmentToken: "unused", store, registry, runSettings: settings });
+    const deployment={ ...binding, endpoint: "http://fixture", serviceTokenEnv: "HOST_TOKEN", modelKeys: ["fixture"], capabilities: [] };
+    const release={schema:"agentloop.agentRelease/v1" as const,agentId:"report",releaseId:"r1",module:{specifier:"fixture",sha256:"1".repeat(64)},kernel:"fixture",skills:"fixture",python:"none",executionConfig:"fixture",modelKeys:["fixture"]};
+    await registry.registerAgent({schema:"agentloop.agentManifest/v1",agentId:"report",displayName:"Report",description:"Test",capabilities:[]});
+    await registry.registerRelease(release);
+    const services = createRuntimeServices({ deployments: [deployment], environment: { HOST_TOKEN: "synthetic-service-token" }, legacyGeneral: false, dispatchToken: "unused", attachmentToken: "unused", store, registry, runSettings: settings });
     const request = services.api.runSettingsConfiguration!;
     await assert.rejects(request({ runtimeId: binding.runtimeId }, "Bearer synthetic-service-token"), /binding_denied/);
     await assert.rejects(request({ runtimeId: binding.runtimeId, binding: { ...binding, agentId: "other" } }, "Bearer synthetic-service-token"), /binding_denied/);
-    assert.deepEqual(await request({ runtimeId: binding.runtimeId, binding }, "Bearer synthetic-service-token"), await settings.snapshot());
+    await assert.rejects(request({runtimeId:binding.runtimeId,binding,fingerprint:deploymentFingerprint({deployment,release:{...release,kernel:"other"}})},"Bearer synthetic-service-token"),/build_mismatch/);
+    assert.deepEqual(await request({ runtimeId: binding.runtimeId, binding, fingerprint:deploymentFingerprint({deployment,release}) }, "Bearer synthetic-service-token"), await settings.snapshot());
   } finally { await db.close(); }
 });
 

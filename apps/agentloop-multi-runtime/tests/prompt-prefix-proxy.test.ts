@@ -163,3 +163,35 @@ test(`typed execution guidance → ${modern ? "v2" : "legacy-only"} proxy → ${
   assert.equal(proof.wireVerified, true);
   assert.equal(proof.stageRequirements.coverage, "unknown", "JSON transport cannot manufacture process-local source witnesses");
 });
+
+test("a shared Host selects each catalog by binding and completion by verified Run", async t=>{
+  const {createRuntimeHostHttpServer}=await import("../src/runtime-host/api/runtime-host-api.ts");
+  const {RuntimeHostService}=await import("../src/runtime-host/service/runtime-host-service.ts");
+  const {controlBinding}=await import("../src/shared/runtime-binding.ts");
+  const calls:string[]=[];
+  const make=(id:string)=>{
+    const binding={agentId:id,releaseId:"one",runtimeId:"host",storageDomainId:"domain",protocolVersion:2 as const};
+    const receipt={binding,schema:"agentloop.runtimeDispatch/v2",requestedModelKey:id,dispatchKey:id,assignmentId:id,
+      subject:{tenantId:"t",userId:"u"},conversationId:id} as const;
+    const host=new RuntimeHostService({} as never,{} as never,undefined,{envelopeForRun:async()=>receipt} as never,
+      {deployment:binding,modelKeys:[id],authorize:async()=>{}});
+    return {binding,host,header:controlBinding(receipt),models:[{key:id,displayName:id}],refresh:async()=>{},
+      providers:{create:()=>({limits:{contextWindowTokens:100000,maxOutputTokens:4096},complete:async()=>{calls.push(id);return {content:id,toolCalls:[],finishReason:"stop" as const}}})},
+      capabilityCatalog:async()=>({observedAt:1,tools:[],skills:[]})};
+  };
+  const a=make("alpha"),b=make("beta");
+  const server=createRuntimeHostHttpServer(a.host,{dispatchToken:"private",instances:{
+    forBinding(value){const target=[a,b].find(v=>v.binding.agentId===(value as any)?.agentId);if(!target)throw Error("unknown");return target;},
+    async forRun(id){if(id!=="run")throw Error("unknown");return b;}
+  }});
+  await new Promise<void>(resolve=>server.listen(0,"127.0.0.1",resolve));
+  t.after(()=>{server.close()});
+  const url="http://127.0.0.1:"+(server.address() as import("node:net").AddressInfo).port;
+  const client=(header?:string)=>new HttpRuntimeControl(url,"Bearer private",header);
+  await assert.rejects(client().models(),/binding_required/);
+  for(const instance of [a,b])assert.deepEqual(await client().models(instance.binding),instance.models);
+  await assert.rejects(client(a.header).completeModel("beta",invocation),/binding_mismatch|403/);
+  await assert.rejects(client(b.header).completeModel("alpha",invocation),/binding_mismatch|403/);
+  assert.equal((await client(b.header).completeModel("beta",invocation)).content,"beta");
+  assert.deepEqual(calls,["beta"]);
+});

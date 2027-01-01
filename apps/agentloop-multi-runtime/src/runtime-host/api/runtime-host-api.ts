@@ -15,8 +15,8 @@ type ProviderSource = ModelProviderPort | (() => ModelProviderPort | Promise<Mod
 /** Private Router-to-Host transport. It is not exposed as a browser API. */
 export function createRuntimeHostHttpServer(defaultHost: RuntimeHostService, options: {
   readonly instances?: {
-    forBinding(value:unknown): {host:RuntimeHostService; capabilityCatalog:()=>Promise<AgentCapabilityCatalog>; refresh:()=>Promise<unknown>};
-    forRun(id:string):Promise<{host:RuntimeHostService;refresh:()=>Promise<unknown>}>;
+    forBinding(value:unknown): {models:ModelCatalogSource;host:RuntimeHostService; capabilityCatalog:()=>Promise<AgentCapabilityCatalog>; refresh:()=>Promise<unknown>};
+    forRun(id:string):Promise<{providers:ProviderSource;host:RuntimeHostService;refresh:()=>Promise<unknown>}>;
   }; readonly executorVerification?: RuntimeExecutorVerification; readonly dispatchToken?: string; readonly models?: ModelCatalogSource; readonly providers?: ProviderSource; readonly refresh?: () => void | Promise<void>; readonly capabilityCatalog?: () => AgentCapabilityCatalog | Promise<AgentCapabilityCatalog>; readonly integrationProbe?: { runtimeId: string; binding?: unknown } } = {}): Server {
   return createServer(async (request, response) => {
     try {
@@ -38,7 +38,7 @@ export function createRuntimeHostHttpServer(defaultHost: RuntimeHostService, opt
         const body = readRecord(await readBoundedJson(request, 256 * 1024));
         if (Object.keys(body).some(key => !["binding", "probe"].includes(key)) || !options.instances && canonicalJson(body.binding) !== canonicalJson(options.integrationProbe.binding)) return json(response, 403, { error: "integration_probe_binding_denied" });
         response.setHeader("cache-control", "no-store");
-        options.instances?.forBinding(body.binding);
+        if(body.binding!==undefined) options.instances?.forBinding(body.binding);
         return json(response, 200, await probeHostIntegration(options.integrationProbe.runtimeId, body.probe));
       }
       const protectedRun = request.url?.match(/^\/v1\/runtime-runs\/([^/?]+)/);
@@ -49,14 +49,30 @@ export function createRuntimeHostHttpServer(defaultHost: RuntimeHostService, opt
       }
       if (protectedRun) await host.assertControlBinding?.(decodeURIComponent(protectedRun[1]), typeof request.headers["x-agentloop-binding"] === "string" ? request.headers["x-agentloop-binding"] : undefined);
       if (!options.instances) await options.refresh?.();
-      if (options.instances && request.url === "/v1/model-completions") throw new Error("bound_model_required");
-      if (request.method === "GET" && request.url === "/v1/models") return json(response, 200, { models: await resolveModels(options.models) });
+      const header = request.headers["x-agentloop-binding"];
+      if (request.method === "GET" && request.url === "/v1/models") {
+        let models=options.models;
+        if (options.instances) {
+          if (typeof header!=="string") return json(response,403,{error:"model_binding_required"});
+          const {binding}=JSON.parse(Buffer.from(header,"base64url").toString());
+          models=options.instances.forBinding(binding).models;
+        }
+        return json(response,200,{models:await resolveModels(models)});
+      }
       if (request.method === "POST" && request.url === "/v1/model-completions") {
         if (options.dispatchToken !== undefined && request.headers.authorization !== `Bearer ${options.dispatchToken}`) return json(response, 401, { error: "runtime_dispatch_unauthorized" });
-        const providers = await resolveProviders(options.providers);
-        if (providers === undefined) return json(response, 503, { error: "model_invocation_unavailable" });
         const body = await readModelRequest(request);
         const invocation = body.invocation;
+        let source=options.providers;
+        if (options.instances) {
+          if (typeof header!=="string") return json(response,403,{error:"run_binding_required"});
+          const instance=await options.instances.forRun(invocation.runId);
+          await instance.refresh();
+          await instance.host.assertControlBinding(invocation.runId,header,body.modelKey);
+          source=instance.providers;
+        }
+        const providers = await resolveProviders(source);
+        if (providers === undefined) return json(response, 503, { error: "model_invocation_unavailable" });
         response.statusCode = 200;
         response.setHeader("content-type", "application/x-ndjson");
         response.setHeader("cache-control", "no-store");

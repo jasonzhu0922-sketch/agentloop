@@ -71,6 +71,7 @@ export type RouterHttpOptions = {
   readonly modelConfiguration?: (body: unknown, authorization: string | undefined) => Promise<unknown>;
   readonly platformAdmin?: (principal: Principal, method: string | undefined, path: string, body?: unknown, authorization?: string) => Promise<unknown>;
   readonly authorizeConversation?: (tenantId: string, userId: string, conversationId: string, agentId?: string, bind?: boolean) => Promise<unknown>;
+  readonly builtinDeployment?: (runtimeId:string,authorization?:string)=>unknown;
   readonly registerRuntimeSkills?: (body: unknown, authorization: string | undefined) => Promise<unknown>;
   readonly moduleAccess?: (body: unknown, authorization: string | undefined) => Promise<unknown>;
   readonly authorizeRuntime?: (runtimeId: string, authorization: string | undefined, binding: unknown) => void | Promise<void>;
@@ -102,5 +103,5 @@ export interface AdminRouterHttpContext extends RouterHttpContext {
 }
 
 export interface HostRouterHttpContext extends RouterHttpContext {
-  options: Pick<RouterHttpOptions, "integrationConfiguration" | "runSettingsConfiguration" | "modelConfiguration" | "attachments" | "registerRuntimeSkills" | "moduleAccess" | "authorizeRuntime" | "authorizeRuntimeDispatch" | "authorizeRuntimeAttachment" | "runtimeAttachmentToken" | "runtimeDispatchToken">;
+  options: Pick<RouterHttpOptions, "builtinDeployment" | "integrationConfiguration" | "runSettingsConfiguration" | "modelConfiguration" | "attachments" | "registerRuntimeSkills" | "moduleAccess" | "authorizeRuntime" | "authorizeRuntimeDispatch" | "authorizeRuntimeAttachment" | "runtimeAttachmentToken" | "runtimeDispatchToken">;
 }

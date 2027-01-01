@@ -75,13 +75,12 @@ export class HostDispatchStore {
           await this.database.records.insert("runtime_observations", { scope: "platform-dispatch/v2", id, category: "dispatch", created_at: input.now,
             payload_json: canonicalJson({ fingerprint, envelope: input.envelope, runtimeId: this.runtimeId }) });
         }
-        if (existing?.state === "starting") return { kind: "in_flight" };
       }
       if (existing && (existing.assignment_id !== input.assignmentId || existing.owner_user_id !== input.ownerUserId)) throw new PlatformError("dispatch_content_conflict");
       if (existing?.state === "accepted" && existing.remote_run_id !== null) {
         return { kind: "accepted", remoteRunId: existing.remote_run_id, ownerUserId: existing.owner_user_id };
       }
-      if (existing?.state === "starting" && (existing.lease_expires_at ?? 0) >= input.now) return { kind: "in_flight" };
+      if (existing?.state === "starting") return { kind: "in_flight" };
       await this.database.records.insert("runtime_dispatches", { dispatch_key: input.dispatchKey, assignment_id: input.assignmentId,
         owner_user_id: input.ownerUserId, state: "starting", lease_expires_at: input.now + input.leaseMs,
         created_at: existing?.created_at ?? input.now, updated_at: input.now }, "replace");
@@ -140,8 +139,12 @@ export class HostDispatchStore {
       if (this.binding) throw new PlatformError("parent_executor_missing");
       return;
     }
+    const [child] = await this.database.records.find("runs",{id:childRunId});
+    const [checkpoint] = await this.database.records.find("run_checkpoints",{run_id:parentRunId,child_run_id:childRunId});
+    if (!checkpoint || child?.parent_run_id!==parentRunId || child.owner_user_id!==ownerUserId)
+      throw new PlatformError("continuation_lineage_unverified");
     const existing = (await this.database.records.find("runtime_executors", { remote_run_id: childRunId }))[0];
-    if (existing && (existing.runtime_id !== this.runtimeId || existing.owner_user_id !== ownerUserId))
+    if (existing && (existing.dispatch_key!==source.dispatchKey || existing.runtime_id !== this.runtimeId || existing.owner_user_id !== ownerUserId))
       throw new PlatformError("continuation_owner_conflict");
     const scope = "platform-continuation/v1", id = childRunId;
     const payload_json = canonicalJson({ envelope: source, ownerUserId, runtimeId: this.runtimeId });
@@ -202,12 +205,20 @@ export class HostDispatchStore {
    * model/tool action, so it must not retain an admission slot while it waits.
    */
   async activeRunCount(): Promise<number> {
-    let count = 0;
+    return (await this.activeRunIds()).length;
+  }
+
+  async activeRunIds() {
+    const ids:string[]=[];
     for (const id of await this.ownedRunIds()) {
       const run = (await this.database.records.find("runs", { id, status: "running" }))[0];
-      if (run && !(await this.database.records.find("run_recovery_states", { run_id: id })).length) count++;
+      if (!run) continue;
+      const [recovery] = await this.database.records.find("run_recovery_states",{run_id:id});
+      if (recovery && !recovery.resume_token && !recovery.planning_token) continue;
+      if (!recovery && (await this.database.records.find("human_loop_requests",{run_id:id,status:"open"})).length) continue;
+      ids.push(id);
     }
-    return count;
+    return ids;
   }
 }
 

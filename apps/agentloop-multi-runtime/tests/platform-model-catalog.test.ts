@@ -55,7 +55,7 @@ test("model management rejects users and wrong Host identities before access; sc
  assert.equal((await request("/v1/platform/admin/models","synthetic-private-token")).status,401);
  assert.equal((await request("/v1/platform/admin/models",admin.token)).status,200);
  const expanded=config();(expanded.models as any).second={...expanded.models.fixture,providerModel:"second",displayName:"Second"};await models.save({expectedRevision:1,configuration:expanded},"admin");
- const internal="/v1/internal/model-configuration",binding={...executionScope(deployment),runtimeId:deployment.runtimeId,protocolVersion:2};
+ const internal="/v1/internal/model-configuration",binding={...executionScope(deployment),runtimeId:deployment.runtimeId,protocolVersion:2 as const};
  assert.equal((await request(internal,user.token,{runtimeId:"general"})).status,403);
  assert.equal((await request(internal,"synthetic-general-token",{runtimeId:"unregistered"})).status,403);
  assert.equal((await request(internal,"synthetic-private-token",{runtimeId:"private-host",binding,revision:2})).status,200);
@@ -65,7 +65,7 @@ test("model management rejects users and wrong Host identities before access; sc
  await registry.activate('example','r1','test');
  await registry.setUserAgents({tenantId:user.principal.tenantId,userId:user.principal.userId,agentIds:['example']},'test');
  await store.seedRuntimes([{id:deployment.runtimeId,endpoint:deployment.endpoint,profile:'general',capabilities:[],maxConcurrentRuns:2,activeRunCount:0,status:'ready'}]);
- await store.heartbeat({runtimeId:deployment.runtimeId,status:'ready',activeRunCount:0,queuedRunCount:0,observedAt:Date.now()});
+ await store.heartbeat({generation:1,sequence:1,instances:[{binding,status:"ready",activeRunCount:0,capabilities:deployment.capabilities}],runtimeId:deployment.runtimeId,status:'ready',activeRunCount:0,queuedRunCount:0,observedAt:Date.now()});
  const router=new RouterService({store,registry,endpointFactory:()=>({models:async()=>[{key:'second',displayName:'Second'}]}) as any});
  assert.deepEqual((await router.models(user.principal.tenantId,user.principal.userId,'example')).map(m=>m.key),['second']);
  const task={tenantId:user.principal.tenantId,ownerUserId:user.principal.userId,agentId:'example',conversationId:'shared-model',clientMessageId:'m',input:'synthetic',requestedModelKey:'second',requiredCapabilities:[],executionTarget:{kind:'cloud_pool' as const},dataPolicy:{mode:'cloud' as const}};

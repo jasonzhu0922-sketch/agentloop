@@ -72,8 +72,14 @@ export function agentDeploymentsMarkup(snapshot, agentId) {
   return `<div class="agent-current-deployment"><h3>当前部署</h3>
     ${table(["部署包 SHA-256", "打包更新日期"], `<tr><td>${mono(release.module.sha256)}</td><td>${e(packagedDate)}</td></tr>`)}
     <h3>实例</h3>
-    ${deployments.length ? table(["实例", "状态"], deployments.map(({ runtimeId }) =>
-      `<tr><td>${mono(runtimeId)}</td><td>${statusBadge(runtimes.get(runtimeId)?.status || "offline")}</td></tr>`).join(""))
+    ${deployments.length ? table(["节点","存储域","实例状态","调度"], deployments.map(({runtimeId,storageDomainId})=>{
+      const node=runtimes.get(runtimeId);
+      const matches=b=>b.runtimeId===runtimeId && b.agentId===agentId && b.releaseId===release.releaseId && b.storageDomainId===storageDomainId;
+      const instance=node?.instances?.find(item=>matches(item.binding));
+      const drain=snapshot.deploymentStates?.find(matches)?.status==="draining";
+      const status=node?.status!=="ready" ? node?.status : instance?.status==="ready" && drain ? "draining" : instance?.status;
+      return `<tr><td>${mono(runtimeId)}</td><td>${mono(storageDomainId)}</td><td>${statusBadge(status || "offline")}</td><td><button data-deployment="${e(JSON.stringify({agentId,runtimeId,storageDomainId,releaseId:release.releaseId,status:drain?"ready":"draining"}))}">${drain?"恢复接单":"排空实例"}</button></td></tr>`;
+    }).join(""))
       : empty("暂无实例", "实例注册后将在此显示。")}
   </div>`;
 }

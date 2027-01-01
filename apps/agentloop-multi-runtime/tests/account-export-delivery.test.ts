@@ -75,7 +75,7 @@ for (const via of ["initial", "transition"] as const) test(`Report export via ${
           planned++;
           assert.ok(request.tools.some(tool => tool.name === "submit_first_decision"));
           return call("submit_first_decision", conversationDecisionArguments(request, { skillIds: [], capabilityIds: via === "initial" ? [capability] : ["company_accounts.list"],
-            evidenceStrategy: "source_grounded", taskIntent: { fileRequests: [{ targetId: "accounts",
+            evidenceStrategy: "source_grounded", taskIntent: { fileRequests: [{ targetId: "accounts", ifMatches: false,
               purpose: "导出 2026 年10月全部账套清单", kind: "spreadsheet", format: "xlsx", requestQuote: "导出 2026 年10月全部账套清单为 XLSX" }] } }));
         }
         const events = await runs.events("fixture", request.runId);

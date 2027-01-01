@@ -1,3 +1,4 @@
+import {builtinRelease} from "./builtin-general.ts";
 import { verifyExternalModule } from "./module-package.ts";
 import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
@@ -86,7 +87,11 @@ export async function loadAgentInstance(path:string,runtimeId:string,config:Host
   assertScope(config.deployment);
   if (config.deployment.runtimeId !== runtimeId || config.deployment.agentId !== config.release.agentId || config.deployment.releaseId !== config.release.releaseId) throw new PlatformError("host_release_mismatch", 503);
   let module: AgentModule;
-  if (config.release.module.specifier === "builtin:general-agent") module = generalAgentModule;
+  if (config.release.module.specifier === "builtin:general-agent") {
+    if (config.modulePath || config.release.module.sha256 !== (await builtinRelease()).module.sha256)
+      throw new PlatformError("builtin_build_mismatch",503);
+    module = generalAgentModule;
+  }
   else {
     if (!config.modulePath) throw new PlatformError("module_path_required", 503);
     const modulePath = await verifyExternalModule(resolve(dirname(path), config.modulePath), config.release.module.sha256);

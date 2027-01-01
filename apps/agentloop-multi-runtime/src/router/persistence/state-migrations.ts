@@ -1,4 +1,5 @@
 import { installPlatformSchema, deploymentKey } from "../../platform/registry.ts";
+import {canonicalJson} from "../../platform/contracts.ts";
 import { upgradeAgentAccess } from "../../platform/agent-access-upgrade.ts";
 import type { SqlConnection } from "@zhujun/agentloop";
 import { installArtifactCatalogSchema } from "../artifacts/shared-workspace-artifact-catalog.ts";
@@ -150,7 +151,21 @@ const MIGRATIONS: readonly SchemaMigration[] = [{
   id: "router/0012_deployment_binding",
   definition: "agent-deployment:immutable-full-binding-key/v1",
   apply: async database => { await migrateDeploymentKeys(database, true); },
+}, {
+  id: "router/0013_deployment_node_capacity",
+  definition: "capacity-owned-by-runtime-node/v1",
+  apply: normalizeDeploymentCapacity,
 }];
+
+export async function normalizeDeploymentCapacity(database: SqlConnection) {
+  const rows = await database.prepare("SELECT id,payload FROM mr_platform_records WHERE kind='deployment'").all<{id:string;payload:string}>();
+  for (const {id,payload} of rows) {
+    const deployment = JSON.parse(payload);
+    if (!Object.hasOwn(deployment, "maxConcurrentRuns")) continue;
+    delete deployment.maxConcurrentRuns;
+    await database.prepare("UPDATE mr_platform_records SET payload=? WHERE kind='deployment' AND id=?").run(canonicalJson(deployment),id);
+  }
+}
 
 export async function migrateDeploymentKeys(database: SqlConnection, apply = false) {
   const rows = await database.prepare("SELECT id,payload FROM mr_platform_records WHERE kind='deployment'").all<{id:string;payload:string}>();

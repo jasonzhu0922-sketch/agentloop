@@ -1,3 +1,4 @@
+import {deploymentFingerprint} from "../../platform/release-policy.ts";
 import type { AdminRuntimeNode } from "../admin/ports/operations.ts";
 import type { IntegrationProbePayload, IntegrationProbeResult } from "../../shared/integration-probe-contracts.ts";
 import type { IntegrationSettingsService } from "../settings/integration-settings-service.ts";
@@ -14,6 +15,7 @@ import type { ModelCatalogService } from "../models/model-catalog-service.ts";
 /** Deployment credentials belong to service composition, never user or module request state. */
 export function createRuntimeServices(input: {
   deployments: readonly AgentDeployment[];
+  generalPool?:readonly import("../../platform/deployment-config.ts").HostEntry[];
   environment: Readonly<Record<string, string | undefined>>;
   legacyGeneral: boolean;
   dispatchToken: string;
@@ -48,7 +50,10 @@ export function createRuntimeServices(input: {
   }
 
   function endpoint(endpoint: string, assignment?: StoredAssignment) {
-    const deployment = deployments.find(d => assignment ? d.runtimeId === assignment.runtimeId : d.endpoint === endpoint);
+    const deployment = deployments.find(d => d.endpoint === endpoint && (!assignment || d.runtimeId === assignment.runtimeId &&
+      (!assignment.binding || canonicalJson({ ...executionScope(d),runtimeId:d.runtimeId,protocolVersion:2 }) === canonicalJson(assignment.binding))));
+    if (assignment?.binding && !deployment || assignment && !assignment.binding && deployments.some(d=>d.runtimeId===assignment.runtimeId))
+      throw new PlatformError("deployment_binding_denied",403);
     const token = deployment ? environment[deployment.serviceTokenEnv] : dispatchToken;
     if (!token) throw new PlatformError("service_identity_unavailable", 503);
     const binding = assignment?.binding ? controlBinding({
@@ -61,7 +66,13 @@ export function createRuntimeServices(input: {
     return new HttpRuntimeControl(endpoint, `Bearer ${token}`, binding);
   }
 
-  const api: Pick<RouterHttpOptions, "registerRuntimeSkills" | "integrationConfiguration" | "runSettingsConfiguration" | "modelConfiguration" | "authorizeRuntime" | "authorizeRuntimeDispatch" | "moduleAccess" | "authorizeRuntimeAttachment"> = {
+  const api: Pick<RouterHttpOptions, "builtinDeployment" | "registerRuntimeSkills" | "integrationConfiguration" | "runSettingsConfiguration" | "modelConfiguration" | "authorizeRuntime" | "authorizeRuntimeDispatch" | "moduleAccess" | "authorizeRuntimeAttachment"> = {
+    builtinDeployment(runtimeId,authorization){
+      const entry=input.generalPool?.find(item=>item.deployment.runtimeId===runtimeId);
+      if(!entry) throw new PlatformError("builtin_deployment_unregistered",403);
+      authenticate(runtimeId,authorization,{...executionScope(entry.deployment),runtimeId,protocolVersion:2});
+      return entry;
+    },
     async registerRuntimeSkills(body, authorization) {
       const value = body as { runtimeId?: string; binding?: unknown; skills?: unknown };
       if (!value || typeof value.runtimeId !== "string" || Object.keys(value).some(key => !["runtimeId", "binding", "skills"].includes(key))) throw new PlatformError("invalid_skill_catalog_request", 400);
@@ -91,11 +102,13 @@ export function createRuntimeServices(input: {
       return current;
     },
     async runSettingsConfiguration(body, authorization) {
-      const value = body as { runtimeId: string; binding?: unknown };
-      if (!value || typeof value.runtimeId !== "string" || Object.keys(value).some(key => !["runtimeId", "binding"].includes(key))) throw new PlatformError("invalid_run_settings_request", 400);
+      const value = body as { runtimeId: string; binding?: unknown; fingerprint?:string };
+      if (!value || typeof value.runtimeId !== "string" || Object.keys(value).some(key => !["runtimeId", "binding", "fingerprint"].includes(key))) throw new PlatformError("invalid_run_settings_request", 400);
       const deployment = authenticate(value.runtimeId, authorization,value.binding);
       if (deployment ? canonicalJson({ ...executionScope(deployment), runtimeId: deployment.runtimeId, protocolVersion: 2 }) !== canonicalJson(value.binding)
         : !input.legacyRuntimeIds?.includes(value.runtimeId)) throw new PlatformError("deployment_binding_denied", 403);
+      if (deployment && value.fingerprint!==deploymentFingerprint({deployment,release:await registry.release(deployment.agentId,deployment.releaseId)}))
+        throw new PlatformError("deployment_build_mismatch",403);
       if (!input.runSettings) throw new PlatformError("run_settings_not_configured", 503);
       return input.runSettings.snapshot();
     },
@@ -146,14 +159,18 @@ export function createRuntimeServices(input: {
     },
   };
   async function probeIntegration(node: AdminRuntimeNode, payload: IntegrationProbePayload): Promise<IntegrationProbeResult> {
-    const deployment = deployments.find(deployment => deployment.runtimeId === node.id);
+    // The probe exercises the node network, never an arbitrary assistant's service binding.
+    const candidates=deployments.filter(d=>d.runtimeId===node.id);
+    const deployment=candidates[0];
+    if(candidates.some(d=>d.serviceTokenEnv!==deployment.serviceTokenEnv || d.endpoint!==deployment.endpoint))
+      throw new PlatformError("runtime_identity_conflict",403);
     if (!deployment && (!legacyGeneral || !input.legacyRuntimeIds?.includes(node.id))) throw new PlatformError("runtime_identity_denied", 403);
     const token = deployment ? environment[deployment.serviceTokenEnv] : dispatchToken;
     if (!token || token.length < 16) throw new PlatformError("service_identity_unavailable", 503);
     const response = await fetch(new URL("/v1/integration-probes", deployment?.endpoint ?? node.endpoint), {
       method: "POST", redirect: "error", signal: AbortSignal.timeout(35000),
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ ...(deployment ? { binding: { ...executionScope(deployment), runtimeId: deployment.runtimeId, protocolVersion: 2 } } : {}), probe: payload }),
+      body: JSON.stringify({ ...(deployment && candidates.length===1 ? { binding: { ...executionScope(deployment), runtimeId: deployment.runtimeId, protocolVersion: 2 } } : {}), probe: payload }),
     });
     if (response.status === 404) throw new Error("Runtime Host 尚未支持连接测试，请升级该实例。");
     if (!response.ok) throw new Error(`Runtime Host 测试请求失败：HTTP ${response.status}`);

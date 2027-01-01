@@ -51,7 +51,12 @@ export class AgentRegistry {
       // Explicit platform deployments own their identity and are never replaced by defaults.
       if (!prior && await this.get("manifest", "general-agent")) return;
       await this.registerAgent({ schema: "agentloop.agentManifest/v1", agentId: "general-agent", displayName: "通用助手", description: "处理写作、资料整理与日常工作。", capabilities: [] });
-      const registered = new Set((await this.list<AgentDeployment>("deployment")).map(d => d.runtimeId));
+      const registered = new Set<string>();
+      for (const d of await this.list<AgentDeployment>("deployment")) {
+        if (prior?.runtimeIds.includes(d.runtimeId) && d.agentId==="general-agent" &&
+            d.storageDomainId==="general-managed" && (await this.release(d.agentId,d.releaseId)).module.specifier==="builtin:general-agent") continue;
+        registered.add(d.runtimeId);
+      }
       const next: BuiltinAgentRegistration = { schema: "agentloop.builtinAgent/v1", agentId: "general-agent", scope: LEGACY_GENERAL_SCOPE,
         runtimeIds: [...new Set(runtimeIds)].filter(id => !registered.has(id)).sort(), defaultAccess: true };
       await this.put("builtin-agent", "general-agent", next);
@@ -265,6 +270,20 @@ export class AgentRegistry {
     }
     if (this.legacyGeneral && !await this.get("manifest", "general-agent")) result.push({ schema: "agentloop.agentManifest/v1", agentId: "general-agent", displayName: "通用助手", description: "处理写作、资料整理与日常工作。", capabilities: [], activeReleaseId: LEGACY_GENERAL_SCOPE.releaseId });
     return result;
+  }
+  async deploymentEnabled(binding:AgentExecutionBinding) {
+    const policy=await this.get<{status:string}>("deployment-state",deploymentKey(binding));
+    return !policy || policy.status==="ready";
+  }
+  async setDeploymentState(binding:AgentExecutionBinding,status:string,actor:string) {
+    const key=deploymentKey(binding);
+    if(!["ready","draining"].includes(status)) throw new PlatformError("invalid_deployment_status",400);
+    if(!await this.get("deployment",key)) throw new PlatformError("unknown_deployment",404);
+    const record={...executionScope(binding),runtimeId:binding.runtimeId,protocolVersion:2,status};
+    await this.db.transaction(async()=>{
+      await this.put("deployment-state",key,record);
+      await this.audit(actor,"deployment.state",binding.agentId,record);
+    });
   }
   async setRuntimeState(runtimeId: string, status: "ready" | "draining" | "offline", actor: string): Promise<void> {
     if (!(await this.list<AgentDeployment>("deployment")).some(d=>d.runtimeId===runtimeId)) throw new PlatformError("unknown_runtime", 404);

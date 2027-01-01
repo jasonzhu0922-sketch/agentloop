@@ -51,8 +51,8 @@ export class HttpRuntimeControl implements RuntimeControlPort {
     } catch {
       throw new RuntimeDispatchOutcomeUnknownError("runtime_dispatch_ack_lost");
     }
-    if (typeof body.remoteRunId !== "string") {
-      throw new Error(body.error ?? `runtime dispatch failed with HTTP ${response.status}`);
+    if (typeof body.remoteRunId !== "string" || !body.remoteRunId.trim()) {
+      throw new RuntimeDispatchOutcomeUnknownError("runtime_dispatch_ack_lost");
     }
     return { remoteRunId: body.remoteRunId };
   }
@@ -116,13 +116,13 @@ export class HttpRuntimeControl implements RuntimeControlPort {
     return body;
   }
 
-  async models(): Promise<readonly RuntimeModelSummary[]> {
+  async models(binding?:import("../../platform/contracts.ts").AgentExecutionBinding): Promise<readonly RuntimeModelSummary[]> {
     const response = await fetch(new URL("/v1/models", `${this.endpoint.replace(/\/$/, "")}/`), {
-      headers: this.headers(),
+      headers: binding ? {...this.headers(), "x-agentloop-binding":Buffer.from(JSON.stringify({binding})).toString("base64url")} : this.headers(),
     });
     const body = await response.json() as { models?: RuntimeModelSummary[]; error?: string };
     if (!response.ok || !Array.isArray(body.models)) throw new Error(body.error ?? `runtime model catalog failed with HTTP ${response.status}`);
-    this.promptCapabilities = { at: Date.now(), catalog: body.models };
+    if (!binding) this.promptCapabilities = { at: Date.now(), catalog: body.models };
     return body.models;
   }
 

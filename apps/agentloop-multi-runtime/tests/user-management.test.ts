@@ -277,6 +277,10 @@ test("admin user browser creates, searches, edits, grants, disables and re-enabl
   assert.equal(await current.getByText("host-second", { exact: true }).count(), 1);
   assert.equal(await page.locator("#agent-dialog").getByText("历史部署").count(), 0);
   assert.equal(await current.getByText("host-r2", { exact: true }).count(), 0);
+  const instanceRow=current.locator("tr").filter({has:page.getByText("host",{exact:true})});
+  await instanceRow.getByRole("button",{name:"排空实例"}).click();
+  await instanceRow.getByRole("button",{name:"恢复接单"}).click();
+  await instanceRow.getByRole("button",{name:"排空实例"}).waitFor();
   assert.equal(await page.locator("#agent-dialog [data-release]").count(), 0);
   await page.locator("#agent-dialog [data-close]").click();
   await page.getByRole("link", { name: "Runtime 实例", exact: true }).click(); await page.locator("#runtime-rows").waitFor();

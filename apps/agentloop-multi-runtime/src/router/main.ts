@@ -1,3 +1,4 @@
+import { registerGeneralPool } from "../platform/builtin-general.ts";
 import { SkillAssetService } from "../platform/skills/skill-assets.ts";
 import { ProcessSkillDeployment, type SkillHostTemplate } from "../platform/skills/process-skill-deployment.ts";
 import { AgentCapabilityService } from "./admin/service/agent-capability-service.ts";
@@ -51,6 +52,7 @@ if (platformConfig) await registerPlatformConfig(registry, platformConfig, {
   localLatestReportAgent: process.env.AGENTLOOP_LOCAL_LATEST_REPORT_AGENT === "1",
 });
 await registry.registerBuiltinGeneral(config.runtimes.map(runtime => runtime.id));
+const generalPool=await registerGeneralPool(registry,config.runtimes);
 const deployments = await registry.list<AgentDeployment>("deployment");
 const store = new ControlPlaneStore(database, registry);
 await store.ready();
@@ -84,9 +86,9 @@ await artifactsCatalog.ready();
 await store.seedRuntimes(config.runtimes.map((runtime) => ({ ...toRuntimeInstance(runtime), endpoint: runtime.endpoint })));
 if (platformConfig) await store.seedRuntimes(platformConfig.runtimes.map(d => ({ id: d.runtimeId, endpoint: d.endpoint, profile: "general", capabilities: [...new Set(platformConfig.deployments.filter(i=>i.runtimeId===d.runtimeId).flatMap(i=>i.capabilities))], maxConcurrentRuns: d.maxConcurrentRuns, status: "ready", activeRunCount: 0 })));
 const runtimeServices = createRuntimeServices({
-  deployments, environment: process.env, legacyGeneral: platformConfig?.legacyGeneral ?? true,
+  generalPool, deployments, environment: process.env, legacyGeneral: false,
   dispatchToken: runtimeDispatchToken, attachmentToken: runtimeAttachmentToken, store, registry,
-  runSettings, integrations, models: modelCatalog, legacyRuntimeIds: config.runtimes.map(runtime => runtime.id),
+  runSettings, integrations, models: modelCatalog, legacyRuntimeIds: [],
   ...(accountUsers ? { authorizeSubject: subject => accountUsers.assertEnabled(subject), subjectAttributes: subject => accountUsers.attributes(subject) } : {}),
 });
 const integrationProbes = new IntegrationProbeService(integrations, () => store.adminOperations(positiveInteger(process.env.RUNTIME_HEARTBEAT_TTL_MS, 15_000)), runtimeServices.probeIntegration);

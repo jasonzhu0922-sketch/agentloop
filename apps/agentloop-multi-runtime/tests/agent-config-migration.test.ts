@@ -1,0 +1,46 @@
+import {builtinRelease} from "../src/platform/builtin-general.ts";
+import test from "node:test";
+import assert from "node:assert/strict";
+import {mkdtemp,readFile,writeFile,rm,stat,rename,symlink} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {migrateAgentConfig} from "../scripts/migrate-agent-config.ts";
+import {readPlatformConfig,readHostEntries} from "../src/platform/deployment-config.ts";
+import {materializeExternalModule,verifyExternalModule} from "../src/platform/module-package.ts";
+
+test("configuration migration requires complete evidence, rolls back and retries without overwriting",async t=>{
+  const root=await mkdtemp(join(tmpdir(),"migration-"));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const pkg=await materializeExternalModule({sourceRoot:root,destination:join(root,"report"),files:[],entry:{path:"index.mjs",content:"throw Error('preview must not execute code')"}});
+  const agents=["general-agent","report-agent"].map(agentId=>({schema:"agentloop.agentManifest/v1",agentId,displayName:agentId,description:"test",capabilities:[]}));
+  const builtin=await builtinRelease();
+  const releases=agents.map(({agentId},i)=>({schema:"agentloop.agentRelease/v1",agentId,releaseId:"one",module:i?{specifier:"report",sha256:pkg.inventorySha256}:builtin.module,kernel:"k",skills:"s",python:"none",executionConfig:"e",modelKeys:[]}));
+  const deployments=agents.map(({agentId})=>({runtimeId:"r1",agentId,releaseId:"one",storageDomainId:"s",protocolVersion:2,endpoint:"http://r1",serviceTokenEnv:"HOST_TOKEN",maxConcurrentRuns:3,modelKeys:[],capabilities:[]}));
+  const config={schema:"agentloop.platformConfig/v2",legacyGeneral:false,agents,releases,deployments,initialActive:[]};
+  const platform=join(root,"old.json"),out=join(root,"new");
+  const hosts=await Promise.all(deployments.map(async(deployment,i)=>{
+    const path=join(root,String(i)+".json");
+    await writeFile(path,JSON.stringify({schema:"agentloop.agentHost/v1",deployment,release:releases[i],modulePath:i?"report/module-inventory.json":undefined}));
+    return path;
+  }));
+  const original=JSON.stringify(config);
+  await writeFile(platform,original);
+  await assert.rejects(migrateAgentConfig(platform,hosts.slice(0,1),out,true),/missing/);
+  assert.equal((await migrateAgentConfig(platform,hosts,out)).state,"preview");
+  await assert.rejects(stat(out),{code:"ENOENT"});
+  assert.equal((await migrateAgentConfig(platform,hosts,out,true)).state,"created");
+  assert.equal((await migrateAgentConfig(platform,hosts.reverse(),out,true)).state,"unchanged");
+  assert.equal((await readPlatformConfig(join(out,"platform.json"))).runtimes.length,1);
+  assert.equal((await readHostEntries(join(out,"host-r1.json"),"r1")).length,2);
+  await writeFile(join(out,"platform.json"),"drift");
+  await assert.rejects(migrateAgentConfig(platform,hosts,out,true),/conflict/);
+  await rename(out,join(root,"quarantine"));
+  assert.equal(await readFile(platform,"utf8"),original);
+  deployments[1].maxConcurrentRuns=2;
+  await writeFile(platform,JSON.stringify(config));
+  await assert.rejects(migrateAgentConfig(platform,hosts,out,true),/conflicting/);
+  await writeFile(platform,original);
+  assert.equal((await migrateAgentConfig(platform,hosts,out,true)).state,"created");
+  await symlink(platform,join(root,"report","unlisted"));
+  await assert.rejects(verifyExternalModule(pkg.inventoryPath,pkg.inventorySha256),/unverified/);
+});

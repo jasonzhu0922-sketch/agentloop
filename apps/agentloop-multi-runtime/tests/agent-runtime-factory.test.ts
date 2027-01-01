@@ -194,3 +194,77 @@ test("same node interleaves two real RunServices, drains and revokes independent
   await assert.rejects(b.host.getRun(y.remoteRunId),/revoked/);
   assert.equal((await a.host.getRun(x.remoteRunId)).status,"completed");
 });
+
+test("packaged Report across R1/R2 and General on R1 keep HIL, lost acknowledgement and revocation isolated",
+  {skip:!process.env.REPORT_MODULE_PYTHON},async t=>{
+  const {packageReportAgent}=await import("../scripts/package-report-agent.ts");
+  const {verifyExternalModule}=await import("../src/platform/module-package.ts");
+  const {generalAgentModule}=await import("@zhujun/agentloop-agent");
+  const {controlBinding}=await import("../src/shared/runtime-binding.ts");
+  const {HostDispatchStore}=await import("../src/runtime-host/persistence/host-dispatch-store.ts");
+  const {NodeAdmission}=await import("../src/runtime-host/service/runtime-host-service.ts");
+  const {pathToFileURL}=await import("node:url");
+  const {execFileSync}=await import("node:child_process");
+  const root=await mkdtemp(join(tmpdir(),"multi-report-"));
+  const pkg=await packageReportAgent(join(root,"report"));
+  const report:AgentModule=(await import(pathToFileURL(await verifyExternalModule(pkg.inventoryPath,pkg.inventorySha256)).href)).default;
+  const db=new AppDatabase(":memory:"),state=runtimePersistence(db);
+  const nodes=["R1","R2"].map(id=>new NodeAdmission(2,new HostDispatchStore(state,id)));
+  let prompted=false,denied=false;
+  const adapter:ModelAdapter={limits:model.limits,complete:async request=>{
+    const first=request.tools.find(tool=>["submit_first_decision","resolve_conversation_turn"].includes(tool.name));
+    if(first && !prompted) {
+      prompted=true;
+      return {content:"",finishReason:"tool_calls",toolCalls:[{id:"ask",name:first.name==="submit_first_decision"?first.name:"clarify_goal",
+        arguments:{subject:"确认开始",question:"开始问候吗？",rationale:"用户要求先确认",responseFormat:{acceptLabel:"开始",rejectLabel:"取消"}}}]};
+    }
+    return model.complete(request);
+  }};
+  type Runtime=Awaited<ReturnType<typeof createAgentRuntime>>;
+  const create=async (module:AgentModule,index:number,shared?:Runtime)=>{
+    const runtimeId=index?"R2":"R1",agentId=module.manifest.agentId;
+    const releaseId=module===report?pkg.inventorySha256:"builtin-v1";
+    const binding={agentId,releaseId,storageDomainId:"domain",runtimeId,protocolVersion:2 as const};
+    const id=runtimeId+agentId;
+    const envelope={schema:"agentloop.runtimeDispatch/v2" as const,binding,assignmentId:id,dispatchKey:id,conversationId:id,
+      subject:{tenantId:"tenant",userId:module===report?"account1":"account2"},input:"你好",allowDangerousTools:false,requestedModelKey:"fixture",resourceRefs:[]};
+    const runtime=await createAgentRuntime({state,node:nodes[index],shared,runtimeId,catalogue:db,namespace:"test",workspaceRoot:join(root,"workspace"),archiveRoot:join(root,"archive"),
+      skillOptions:{skillDirectories:[],packageStoreRoot:join(root,"skills")},maxConcurrentRuns:1,attachmentToken:"unused",
+      runOptions:{modelFactory:()=>module===report?adapter:model,modelKeys:["fixture"]},resourceImporter:()=>({importForRun:async()=>[]}),
+      module,moduleRoot:join(root,"report"),moduleConfig:module===report?{python:process.env.REPORT_MODULE_PYTHON}:{},
+      deployment:{...binding,endpoint:"http://"+runtimeId,serviceTokenEnv:"FIXTURE",modelKeys:["fixture"],capabilities:module.manifest.capabilities},
+      release:{schema:"agentloop.agentRelease/v1",agentId,releaseId,module:{specifier:agentId,sha256:releaseId},kernel:"test",skills:"test",python:"test",executionConfig:"test",modelKeys:["fixture"]},
+      moduleAccess:async()=>({skillNames:["*"]}),authorize:async()=>{if(index && denied)throw Error("revoked")}});
+    return {...runtime,envelope};
+  };
+  const general=await create(generalAgentModule,0);
+  let one=await create(report,0,general);
+  const two=await create(report,1,general);
+  t.after(async()=>{
+    for(const r of [general,one,two])await r.runs.closeRunEvents();
+    await general.maintenance.close();await general.history.close();await db.close();
+    execFileSync("chmod",["-R","u+w",root]);await rm(root,{recursive:true,force:true});
+  });
+  const [a,b]=await Promise.all([general.host.dispatch(general.envelope),one.host.dispatch(one.envelope)]);
+  await Promise.all([general.runs.whenRunIdle(a.remoteRunId),one.runs.whenRunIdle(b.remoteRunId)]);
+  const question=await one.host.currentHumanLoop(b.remoteRunId);assert.ok(question);
+  assert.equal(await one.ledger.activeRunCount(),0);
+  assert.equal(await one.canRetire(),false);
+  await one.runs.closeRunEvents();
+  one=await create(report,0,general);
+  one.drain();
+  assert.deepEqual(await one.host.dispatch(one.envelope),b);
+  assert.deepEqual(await two.ledger.ownedRunIds(),[]);
+  await assert.rejects(one.host.assertControlBinding(b.remoteRunId,controlBinding(general.envelope)),/mismatch/);
+  assert.deepEqual(await one.host.currentHumanLoop(b.remoteRunId),question);
+  await one.host.respondHumanLoop(b.remoteRunId,question.id,{value:true,expectedRevision:question.revision});
+  await one.runs.whenRunIdle(b.remoteRunId);
+  assert.equal((await one.host.getRun(b.remoteRunId)).status,"completed");
+  await one.close();
+  const c=await two.host.dispatch(two.envelope);await two.runs.whenRunIdle(c.remoteRunId);
+  assert.equal((await two.host.getRun(c.remoteRunId)).status,"completed");
+  denied=true;
+  await assert.rejects(two.host.getRun(c.remoteRunId),/revoked/);
+  assert.equal((await general.host.getRun(a.remoteRunId)).status,"completed");
+  assert.equal((await state.records.find("runs")).length,3);
+});

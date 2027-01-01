@@ -47,6 +47,7 @@ export class RuntimeHostService implements RuntimeControlPort {
   private readonly capacity?: RuntimeCapacityGate;
   private readonly dispatchStore?: HostDispatchStore;
   private readonly deployment?: AgentExecutionBinding;
+  private readonly serviceConnectionIds?:readonly string[];
   private readonly authorize?: (envelope: RuntimeDispatchEnvelope) => Promise<void>;
   private readonly fingerprints = new Map<string, string>();
   private draining = false;
@@ -57,12 +58,13 @@ export class RuntimeHostService implements RuntimeControlPort {
     resourceImporter: ResourceImporter,
     capacity?: RuntimeCapacityGate,
     dispatchStore?: HostDispatchStore,
-    policy?: { deployment: AgentExecutionBinding; authorize(envelope: RuntimeDispatchEnvelope): Promise<void>; modelKeys: readonly string[] | (() => readonly string[]); },
+    policy?: { serviceConnectionIds?:readonly string[]; deployment: AgentExecutionBinding; authorize(envelope: RuntimeDispatchEnvelope): Promise<void>; modelKeys: readonly string[] | (() => readonly string[]); },
   ) {
     this.runs = runs;
     this.resourceImporter = resourceImporter;
     this.capacity = capacity;
     this.dispatchStore = dispatchStore;
+    this.serviceConnectionIds=policy?.serviceConnectionIds;
     this.deployment = policy ? { ...executionScope(policy.deployment), runtimeId: policy.deployment.runtimeId, protocolVersion: 2 } : undefined;
     this.authorize = policy ? async envelope => {
       if (!envelope.requestedModelKey || !(typeof policy.modelKeys === "function" ? policy.modelKeys() : policy.modelKeys).includes(envelope.requestedModelKey)) throw new PlatformError("model_not_authorized", 403);
@@ -75,13 +77,13 @@ export class RuntimeHostService implements RuntimeControlPort {
   get pending() {return this.pendingCount;}
   private pendingCount = 0;
 
-  async assertControlBinding(remoteRunId: string, header: string | undefined): Promise<void> {
+  async assertControlBinding(remoteRunId: string, header: string | undefined, modelKey?:string): Promise<void> {
     const envelope = await this.dispatchStore?.envelopeForRun(remoteRunId);
     if (!this.deployment && !envelope) return; // Explicit legacy host adapter only.
     if (!envelope || envelope.schema !== "agentloop.runtimeDispatch/v2" || !header) throw new PlatformError("run_binding_required", 403);
     if (!this.deployment || canonicalJson(envelope.binding) !== canonicalJson(this.deployment)) throw new PlatformError("run_binding_mismatch",403);
     const expected = controlBinding(envelope);
-    if (header !== expected) throw new PlatformError("run_binding_mismatch", 403);
+    if (header !== expected || modelKey!==undefined && envelope.requestedModelKey!==modelKey) throw new PlatformError("run_binding_mismatch", 403);
     await this.authorize?.(envelope);
   }
 
@@ -311,15 +313,18 @@ export class RuntimeHostService implements RuntimeControlPort {
       }
       if (claim.kind === "in_flight") throw new RuntimeDispatchInFlightError("Runtime dispatch is already being admitted");
     }
+    let entered = false;
     try {
-      return await this.startClaimed(envelope);
+      return await this.startClaimed(envelope, () => { entered = true; });
     } catch (error) {
+      // After entering the runtime port only an accepted receipt can settle this key.
+      if (entered && this.dispatchStore) throw new RuntimeDispatchInFlightError("Runtime dispatch is already being admitted");
       await this.dispatchStore?.release(envelope.dispatchKey);
       throw error;
     }
   }
 
-  private async startClaimed(envelope: RuntimeDispatchEnvelope): Promise<RuntimeDispatchResult> {
+  private async startClaimed(envelope: RuntimeDispatchEnvelope, onEnter:()=>void): Promise<RuntimeDispatchResult> {
     if (this.draining) throw new RuntimeHostCapacityError("runtime_draining");
     const actor = await this.dispatchStore?.actorFor(envelope) ?? envelope.subject.userId;
     const sourceIds = await this.resourceImporter.importForRun({
@@ -332,9 +337,11 @@ export class RuntimeHostService implements RuntimeControlPort {
       if (this.draining) throw new RuntimeHostCapacityError("runtime_draining");
       await this.authorize?.(envelope);
       await this.runs.ensureConversation(actor, envelope.conversationId, envelope.input);
+      onEnter();
       return await this.runs.startConversation(actor, envelope.input, {
           conversationId: envelope.conversationId,
           sourceIds,
+          ...(this.serviceConnectionIds?.length ? {connectorConnectionIds:this.serviceConnectionIds}:{}),
           allowDangerousTools: envelope.allowDangerousTools,
           ...(envelope.requestedModelKey === undefined ? {} : { modelKey: envelope.requestedModelKey }),
         }, { persist: async record => { await this.dispatchStore?.accept(envelope.dispatchKey, record.id); } });

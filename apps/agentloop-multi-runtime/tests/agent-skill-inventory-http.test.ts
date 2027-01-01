@@ -86,12 +86,12 @@ test("Agent creation automatically exposes its own and actual bundled kernel Ski
   assert.equal((await request("/v1/internal/agent-skills", { ...body, skills: [] }, `Bearer ${token}`)).status, 409, "same release cannot drift between Hosts");
 });
 
-test("new Host explicitly supports an older Router and retries inventory synchronization when it is upgraded", async t => {
-  let supported = false, calls = 0; const warnings: string[] = [];
+test("Host refuses readiness until Router accepts its Skill inventory", async t => {
+  let supported = false, calls = 0;
   const server = createServer((_req, res) => { calls++; res.statusCode = supported ? 200 : 404; res.end("{}"); });
   const routerUrl = await listen(server); t.after(() => close(server));
-  const publisher = new RouterSkillCatalog({ routerUrl, token: "fixture", binding: { agentId: "example", releaseId: "r1", runtimeId: "host", storageDomainId: "private", protocolVersion: 2 }, skills: [], warn: message => warnings.push(message) });
-  await publisher.synchronize(); await publisher.synchronize(); assert.equal(warnings.length, 1); assert.equal(calls, 2);
+  const publisher = new RouterSkillCatalog({ routerUrl, token: "fixture", binding: { agentId: "example", releaseId: "r1", runtimeId: "host", storageDomainId: "private", protocolVersion: 2 }, skills: [] });
+  await assert.rejects(publisher.synchronize(),/404/); await assert.rejects(publisher.synchronize(),/404/); assert.equal(calls, 2);
   supported = true; await publisher.synchronize(); await publisher.synchronize(); assert.equal(calls, 3);
 });
 

@@ -143,6 +143,9 @@ function showAgent(agentId) {
     ['capabilities', '能力目录', '<h3>Skill 与工具</h3><div id="agent-capabilities"></div>'], ['deployments', '部署版本', releases],
   ]) + '<p class="dialog-error" id="agent-error" role="alert"></p>');
   bindAgentTabs(dialog, previousTab);
+  for (const button of dialog.querySelectorAll("[data-deployment]")) button.onclick=()=>void perform(async()=>{
+    await mutate("/deployment-state",JSON.parse(button.dataset.deployment),"实例调度已更新");
+  });
   if(editableSkills) bindSkillPicker($("agent-skills"));
   void api('/models').then(data => { const target = $("agent-model-list"); if (!target || selectedAgentId !== agentId) return;
     imageBinding($("agent-image-binding"), agentId, data.images, { api, perform, notify });

@@ -5,6 +5,11 @@ import type { RuntimeDispatchEnvelope } from "../../../shared/contracts.ts";
 
 export async function handleHostRoutes(context: HostRouterHttpContext): Promise<void> {
   const { request, response, url, router, options } = context;
+  if(request.method==="POST" && url.pathname==="/v1/internal/builtin-deployment" && options.builtinDeployment){
+    const body=record(await readJson(request),"deployment request");
+    if(typeof body.runtimeId!=="string") throw new TypeError("runtimeId required");
+    return json(response,200,options.builtinDeployment(body.runtimeId,request.headers.authorization));
+  }
   if (request.method === "POST" && url.pathname === "/v1/internal/agent-skills") {
     if (!options.registerRuntimeSkills) return json(response, 503, { error: "agent_skill_catalog_unavailable" });
     return json(response, 200, await options.registerRuntimeSkills(await readJson(request), request.headers.authorization));
@@ -56,6 +61,7 @@ export async function handleHostRoutes(context: HostRouterHttpContext): Promise<
     await router.heartbeat({
       runtimeId: decodeURIComponent(heartbeatMatch[1]),
       ...(body.instances === undefined ? {} : {
+        activeAssignmentIds: body.activeAssignmentIds as string[] | undefined,
         instances: body.instances as import("../../ports/control-plane-contracts.ts").InstanceHeartbeat[],
         generation:positiveInteger(body.generation,"generation"), sequence: positiveInteger(body.sequence,"sequence") }),
       status: runtimeStatus(body.status),

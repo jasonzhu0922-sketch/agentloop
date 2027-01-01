@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { AppDatabase, runtimePersistence, type ToolExecutionContext } from "@zhujun/agentloop";
+import { AppDatabase, runtimePersistence, removeSkillPackage, type ToolExecutionContext } from "@zhujun/agentloop";
 import { IdentityService } from "@zhujun/agentloop-identity";
 import { chromium } from "playwright-core";
 import { AgentRegistry } from "../src/platform/registry.ts";
@@ -38,11 +38,12 @@ async function close(server: ReturnType<typeof createServer>) {
 }
 const manifest = { schema: "agentloop.agentManifest/v1" as const, agentId: "general-agent", displayName: "Custom general", description: "Explicit deployment", capabilities: [] };
 
-test("default Router executable bootstraps managed general identity from its actual deployment configuration", { timeout: 15000 }, async () => {
+test("default Router executable bootstraps managed general identity from its actual deployment configuration", { timeout: 30000 }, async () => {
   const root = await mkdtemp(join(tmpdir(), "builtin-router-startup-"));
+  const hostProbe=createServer(), hostUrl=await listen(hostProbe); await close(hostProbe);
   const portProbe = createServer(), origin = await listen(portProbe); await close(portProbe);
   const path = join(root, "router.sqlite"), config = join(root, "runtimes.json");
-  await writeFile(config, JSON.stringify({ schema: "agentloop.multiRuntimeConfig/v1", runtimes: [{ id: "actual-general-host", endpoint: "http://127.0.0.1:9", profile: "general", capabilities: [], maxConcurrentRuns: 1 }] }));
+  await writeFile(config, JSON.stringify({ schema: "agentloop.multiRuntimeConfig/v1", runtimes: [{ id: "actual-general-host", endpoint: hostUrl, profile: "general", capabilities: [], maxConcurrentRuns: 1 }] }));
   const child = spawn(process.execPath, [fileURLToPath(new URL("../src/router/main.ts", import.meta.url))], { env: { ...process.env,
     HOST: "127.0.0.1", PORT: new URL(origin).port, AGENT_PLATFORM_CONFIG_PATH: "", RUNTIME_CONFIG_PATH: config,
     AGENTLOOP_ROUTER_STATE_DRIVER: "sqlite", AGENTLOOP_ROUTER_STATE_SQLITE_PATH: path,
@@ -59,14 +60,62 @@ test("default Router executable bootstraps managed general identity from its act
       child.stderr.on("data", data => { output += data; });
       child.stdout.on("data", data => { output += data; if (output.includes("Router listening")) { clearTimeout(timeout); resolve(); } });
     });
+    const token="synthetic-startup-dispatch", runtimeId="actual-general-host";
+    const bootstrap=(id:string,key:string)=>fetch(origin+"/v1/internal/builtin-deployment",{
+      method:"POST",headers:{authorization:"Bearer "+key,"content-type":"application/json"},body:JSON.stringify({runtimeId:id})
+    });
+    assert.equal((await bootstrap(runtimeId,"invalid")).status,403);
+    assert.equal((await bootstrap("unknown",token)).status,403);
+    const {deployment}=await (await bootstrap(runtimeId,token)).json();
+    const provider=join(root,"providers.json"),mcp=join(root,"mcp.json");
+    await writeFile(provider,JSON.stringify({defaultModelKey:"fixture",providers:{synthetic:{kind:"openai-compatible",
+      baseUrl:"http://127.0.0.1:1/v1",apiKeyEnv:"TEST_FIXTURE_KEY",defaultModel:"fixture",protocol:"chat-completions"}},
+      models:{fixture:{providerKey:"synthetic",providerModel:"fixture",contextWindowTokens:32000,maxOutputTokens:1024}}}));
+    await writeFile(mcp,JSON.stringify({servers:[]}));
+    const worker=spawn(process.execPath,[fileURLToPath(new URL("../src/runtime-host/main.ts",import.meta.url))],{
+      env:{...process.env,HOST:"127.0.0.1",PORT:new URL(hostUrl).port,RUNTIME_ID:runtimeId,ROUTER_URL:origin,
+        TEST_FIXTURE_KEY:"synthetic-only",RUNTIME_DISPATCH_TOKEN:token,RUNTIME_ATTACHMENT_TOKEN:"synthetic-startup-attachments",
+        AGENTLOOP_RUNTIME_STATE_BACKEND:"sqlite",DATABASE_PATH:join(root,"host.sqlite"),WORKSPACE_ROOT:join(root,"work"),
+        RUNTIME_CATALOGUE_FILE:join(root,"catalogue"),SKILL_PACKAGE_STORE_ROOT:join(root,"skills"),RUNTIME_ARCHIVE_ROOT:join(root,"host-archive"),
+        AGENT_HOST_CONFIG_PATH:"",PLATFORM_MODEL_CATALOG_ENABLED:"0",LLM_PROVIDER_CONFIG_PATH:provider,MCP_SERVERS_CONFIG_PATH:mcp,
+        WEB_SEARCH_DISABLED:"1",HEARTBEAT_INTERVAL_MS:"200"},stdio:["ignore","pipe","pipe"]});
+    const stopped=once(worker,"exit");
+    try {
+      await new Promise<void>((resolve,reject)=>{
+        const timeout=setTimeout(()=>reject(Error("Host startup: "+output)),12000);
+        worker.once("exit",()=>{clearTimeout(timeout);reject(Error("Host exited: "+output))});
+        worker.stderr.on("data",data=>{output+=data});
+        worker.stdout.on("data",data=>{output+=data;if(output.includes("listening with 1 instance")){clearTimeout(timeout);resolve()}});
+      });
+      const headers={authorization:"Bearer "+token};
+      assert.equal((await fetch(hostUrl+"/v1/models",{headers})).status,403);
+      const {agentId,releaseId,storageDomainId,protocolVersion}=deployment;
+      const binding={runtimeId,agentId,releaseId,storageDomainId,protocolVersion};
+      const models=await fetch(hostUrl+"/v1/models",{headers:{...headers,"x-agentloop-binding":Buffer.from(JSON.stringify({binding})).toString("base64url")}});
+      assert.equal(models.status,200,output);
+      assert.equal((await models.json()).models[0].key,"fixture");
+      const control=new AppDatabase(path);
+      try {
+        const registry=new AgentRegistry(control);
+        for(let i=0;i<50 && !(await registry.list("skill-catalog")).length;i++) await new Promise(done=>setTimeout(done,50));
+        assert.equal((await registry.list("skill-catalog")).length,1,output);
+      } finally {await control.close()}
+    } finally {
+      if(worker.exitCode===null && worker.signalCode===null) worker.kill("SIGTERM");
+      await stopped;
+    }
     child.kill("SIGTERM"); await exited;
     const database = new AppDatabase(path);
     try {
       const registry = new AgentRegistry(database);
       assert.equal((await registry.get<any>("manifest", "general-agent"))?.displayName, "通用助手");
-      assert.deepEqual((await registry.builtinAgent("general-agent"))?.runtimeIds, ["actual-general-host"]);
+      const [deployment]=await registry.list<import("../src/platform/contracts.ts").AgentDeployment>("deployment");
+      assert.equal(deployment.runtimeId,"actual-general-host");
+      assert.equal(deployment.protocolVersion,2);
+      assert.equal((await registry.resolve("t","u","general-agent")).releaseId,deployment.releaseId);
+      assert.equal(await registry.builtinAgent("general-agent"),undefined);
     } finally { await database.close(); }
-  } finally { if (child.exitCode === null && child.signalCode === null) { child.kill("SIGTERM"); await exited; } await rm(root, { recursive: true, force: true }); }
+  } finally { if (child.exitCode === null && child.signalCode === null) { child.kill("SIGTERM"); await exited; } await removeSkillPackage(root); }
 });
 
 test("builtin registration persists real identity and MCP settings without changing legacy scope, permissions or explicit deployments", async () => {
@@ -224,4 +273,26 @@ test("Agent details save MCP selection for the real legacy Host, preserve old Ru
     await browser?.close(); if (web) await close(web); if (hostServer) await close(hostServer); await runtime?.close();
     await close(routerServer); await close(upstream); await hostDb.close(); await accounts.close(); await database.close(); await rm(root, { recursive: true, force: true });
   }
+});
+
+test("the managed General pool keeps pre-migration reservations read-only after restart", async()=>{
+  const db=new AppDatabase(":memory:"), registry=new AgentRegistry(db), store=new ControlPlaneStore(db,registry);
+  const {registerGeneralPool}=await import("../src/platform/builtin-general.ts");
+  const node={id:"legacy-host",endpoint:"http://legacy",profile:"general" as const,capabilities:[],maxConcurrentRuns:1};
+  try {
+    await store.ready();
+    await registry.registerBuiltinGeneral([node.id]);
+    await store.seedRuntimes([{...node,status:"ready",activeRunCount:0}]);
+    await store.heartbeat({runtimeId:node.id,status:"ready",activeRunCount:0,queuedRunCount:0,observedAt:10});
+    const task={tenantId:"t",ownerUserId:"u",conversationId:"old",clientMessageId:"m",input:"test"};
+    const opts={heartbeatTtlMs:1000,reservationTtlMs:5,now:10};
+    await store.reserve(task,opts);
+    const [entry]=await registerGeneralPool(registry,[node]);
+    await assert.rejects(store.reserve(task,{...opts,now:20}),/legacy_session_read_only/);
+    await assert.rejects(store.reserve({...task,clientMessageId:"next"},{...opts,now:20}),/legacy_session_read_only/);
+    await registry.disable("general-agent","admin");
+    await registry.registerBuiltinGeneral([node.id]);
+    assert.deepEqual(await registerGeneralPool(registry,[node]),[entry]);
+    await assert.rejects(registry.resolve("t","u","general-agent"),/agent_not_authorized/);
+  } finally {await db.close()}
 });

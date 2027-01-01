@@ -1,3 +1,4 @@
+import {builtinRelease} from "../builtin-general.ts";
 import { createHash } from "node:crypto";
 import { localServiceEnvironment } from "../../shared/service-environment.mjs";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -53,7 +54,7 @@ export class ProcessSkillDeployment implements SkillDeploymentPort {
         const selected = template.agentId === "general-agent" || !raw || source.origin === "agent" || source.origin === "kernel" && (raw.moduleConfig?.kernelSkillNames ?? []).includes(version.declaration.identity.name);
         if (selected && (settings.skillNames.includes("*") || settings.skillNames.includes(version.declaration.identity.name))) versions.push(version);
       }
-      const module = raw?.release.module ?? { specifier: "builtin:general-agent", sha256: hash("builtin:general-agent") };
+      const module = raw?.release.module ?? (await builtinRelease()).module;
       this.baselines.set(template.agentId, { ...(raw?.release ?? { schema: "agentloop.agentRelease/v1", agentId: template.agentId, releaseId: "", module, kernel: "installed", skills: "imported", python: "host", executionConfig: "host", modelKeys: [] }), skillBindings: versions.map(v => ({ versionId: v.versionId })) });
     }
   }

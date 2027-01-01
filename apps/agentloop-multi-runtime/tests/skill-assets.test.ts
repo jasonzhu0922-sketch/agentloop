@@ -1,3 +1,4 @@
+import {builtinRelease} from "../src/platform/builtin-general.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, lstat } from "node:fs/promises";
@@ -21,7 +22,7 @@ async function fixture(t: test.TestContext) {
 test("Adopting general-agent preserves existing pool scope while current user and Agent revocation still apply", async t => {
   const f=await fixture(t), registry=new AgentRegistry(f.db,true), {LEGACY_GENERAL_SCOPE}=await import("../src/platform/contracts.ts");
   await registry.registerBuiltinGeneral(["old-host"]);
-  const release={schema:"agentloop.agentRelease/v2" as const,agentId:"general-agent",releaseId:"managed",module:{specifier:"builtin:general-agent",sha256:"1".repeat(64)},kernel:"fixture",skills:"fixture",python:"host",executionConfig:"fixture",modelKeys:[],skillBindings:[]};
+  const release={schema:"agentloop.agentRelease/v2" as const,agentId:"general-agent",releaseId:"managed",module:(await builtinRelease()).module,kernel:"fixture",skills:"fixture",python:"host",executionConfig:"fixture",modelKeys:[],skillBindings:[]};
   await registry.registerRelease(release);await registry.activate("general-agent","managed","admin");
   await registry.authorize("tenant","user",LEGACY_GENERAL_SCOPE);
   await registry.setUserAgents({tenantId:"tenant",userId:"user",agentIds:[]},"admin");await assert.rejects(registry.authorize("tenant","user",LEGACY_GENERAL_SCOPE),/agent_not_authorized/);
@@ -106,7 +107,7 @@ test("Applying an Agent binding starts a real isolated Host and activates only a
   const oldToken=process.env.SKILL_TEST_HOST_TOKEN;process.env.SKILL_TEST_HOST_TOKEN=token;
   t.after(()=>{if(oldToken===undefined)delete process.env.SKILL_TEST_HOST_TOKEN;else process.env.SKILL_TEST_HOST_TOKEN=oldToken;});
   await f.registry.registerAgent({schema:"agentloop.agentManifest/v1",agentId,displayName:"General",description:"Synthetic",capabilities:[]});
-  const initial={schema:"agentloop.agentRelease/v2" as const,agentId,releaseId:"initial",module:{specifier:"builtin:general-agent",sha256:"1".repeat(64)},kernel:"fixture",skills:"fixture",python:"host",executionConfig:"fixture",modelKeys:["fixture"],skillBindings:[]};
+  const initial={schema:"agentloop.agentRelease/v2" as const,agentId,releaseId:"initial",module:(await builtinRelease()).module,kernel:"fixture",skills:"fixture",python:"host",executionConfig:"fixture",modelKeys:["fixture"],skillBindings:[]};
   const deployments=[{agentId,releaseId:"initial",runtimeId:"old-host",storageDomainId:"general-managed",protocolVersion:2 as const,endpoint:"http://127.0.0.1:1",serviceTokenEnv:"SKILL_TEST_HOST_TOKEN",modelKeys:["fixture"],capabilities:[]}];
   await f.registry.registerRelease(initial);await f.registry.registerDeployment(deployments[0]);await f.registry.activate(agentId,"initial","admin");
   const services=createRuntimeServices({deployments,environment:process.env,registry:f.registry,store:f.store,legacyGeneral:false,dispatchToken:token,attachmentToken:token,runSettings:new RunSettingsService(f.db,f.registry)});

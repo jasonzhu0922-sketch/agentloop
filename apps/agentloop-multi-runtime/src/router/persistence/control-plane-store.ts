@@ -364,7 +364,7 @@ export class ControlPlaneStore implements ControlPlaneRepository {
     const {runtimeId}=binding;
     const heartbeat = this.runtimeHeartbeats.get(runtimeId);
     const administrative = await this.registry.get<{ status: string }>("runtime-state", runtimeId);
-    return !!heartbeat?.instances?.some(i=>bindingKey(i.binding)===bindingKey(binding) && i.status==="ready") && heartbeat.status === "ready" && heartbeat.observedAt >= now - ttlMs && (!administrative || administrative.status === "ready");
+    return await this.registry.deploymentEnabled(binding) && !!heartbeat?.instances?.some(i=>bindingKey(i.binding)===bindingKey(binding) && i.status==="ready") && heartbeat.status === "ready" && heartbeat.observedAt >= now - ttlMs && (!administrative || administrative.status === "ready");
   }
 
   async heartbeat(heartbeat: RuntimeHeartbeat): Promise<void> {
@@ -374,6 +374,10 @@ export class ControlPlaneStore implements ControlPlaneRepository {
       throw new TypeError("maxConcurrentRuns must be a positive integer");
     }
     if (!this.registeredRuntimeIds.has(heartbeat.runtimeId)) throw new TypeError("runtime is not statically registered");
+    const ids=heartbeat.activeAssignmentIds;
+    if(ids!==undefined && (!Array.isArray(ids) || ids.length>Math.min(1024,heartbeat.activeRunCount) ||
+       ids.some(id=>typeof id!=="string" || !id || id.length>256) || new Set(ids).size!==ids.length))
+      throw new TypeError("invalid_active_assignments");
     const previous=this.runtimeHeartbeats.get(heartbeat.runtimeId);
     if (heartbeat.instances !== undefined) {
       if (!Array.isArray(heartbeat.instances) || !Number.isSafeInteger(heartbeat.sequence) || !Number.isSafeInteger(heartbeat.generation)
@@ -410,7 +414,7 @@ export class ControlPlaneStore implements ControlPlaneRepository {
       const heartbeatStatus = fresh ? heartbeat.status : "offline";
       return { id: node.id, endpoint: node.endpoint, heartbeatStatus, instances:fresh ? heartbeat.instances : undefined,
         ...(fresh && heartbeat.runSettings ? { runSettings: heartbeat.runSettings } : {}),
-        status: heartbeatStatus === "offline" ? "offline" : override ?? heartbeatStatus,
+        status: heartbeatStatus === "offline" || override==="offline" ? "offline" : override==="draining" ? "draining" : heartbeatStatus,
         lastHeartbeatAt: heartbeat?.observedAt ?? null, activeRunCount: fresh ? heartbeat.activeRunCount : null,
         queuedRunCount: fresh ? heartbeat.queuedRunCount : null,
         maxConcurrentRuns: Math.min(Number(node.max_concurrent_runs), heartbeat?.maxConcurrentRuns ?? Number(node.max_concurrent_runs)) };
@@ -670,6 +674,8 @@ export class ControlPlaneStore implements ControlPlaneRepository {
           const original = await this.latestAssignment(existing.id);
           if (!original) throw new PlatformError("assignment_binding_missing");
           // Uncertain acknowledgements and expired leases never permit migration or a new dispatch key.
+          if (!original.remote_run_id && canonicalJson(scope)===canonicalJson(LEGACY_GENERAL_SCOPE) &&
+              await this.registry.get("active","general-agent")) throw new PlatformError("legacy_session_read_only",409);
           if (original.status === "expired") {
             await this.database.prepare("UPDATE mr_assignments SET status = 'reserved', reservation_expires_at = ? WHERE id = ?").run(now + input.reservationTtlMs, original.id);
             original.status = "reserved";
@@ -679,6 +685,8 @@ export class ControlPlaneStore implements ControlPlaneRepository {
         if (requestHash(task) !== requestHash(taskFromRow(existing))) throw new PlatformError("idempotency_conflict");
         assertCloudTask({ executionTarget: JSON.parse(existing.execution_target_json), dataPolicy: JSON.parse(existing.data_policy_json) });
         const current = await this.latestAssignment(existing.id);
+        if (!current?.remote_run_id && await this.registry.get("active","general-agent"))
+          throw new PlatformError("legacy_session_read_only",409);
         if (current !== undefined && current.status !== "expired" && current.status !== "failed") {
           const assignment = toStoredAssignment(current);
           if (current.status === "reserved" && current.remote_run_id === null) {
@@ -927,6 +935,7 @@ export class ControlPlaneStore implements ControlPlaneRepository {
     const deployments = await this.registry.list<AgentDeployment>("deployment");
     const matching = deployments.filter(d => d.agentId === scope.agentId && d.releaseId === scope.releaseId && d.storageDomainId === scope.storageDomainId);
     const legacy = canonicalJson(scope) === canonicalJson(LEGACY_GENERAL_SCOPE);
+    if(legacy && await this.registry.get("active","general-agent")) throw new PlatformError("legacy_session_read_only",409);
     const selectedRuntimeId = task.requested_runtime_id;
     if (selectedRuntimeId !== null) {
       const configured = await this.database.prepare("SELECT id FROM mr_runtime_nodes WHERE id = ?").get(selectedRuntimeId) as { id: string } | undefined;
@@ -964,16 +973,17 @@ export class ControlPlaneStore implements ControlPlaneRepository {
       if (heartbeat === undefined || heartbeat.status !== "ready" || heartbeat.observedAt < now - heartbeatTtlMs) continue;
       const target = matching.find(d=>d.runtimeId===node.id);
       if (target) {
+        if (!await this.registry.deploymentEnabled(target)) continue;
         const instance=heartbeat.instances?.find(item=>bindingKey(item.binding)===bindingKey(target));
         if (!instance || instance.status!=="ready" || !required.every(cap=>target.capabilities.includes(cap) && instance.capabilities?.includes(cap))) continue;
-        if (instance.maxConcurrentRuns && instance.activeRunCount+await this.pendingAdmissionCount(node.id,heartbeat.observedAt,target)>=instance.maxConcurrentRuns) continue;
+        if (instance.maxConcurrentRuns && instance.activeRunCount+await this.pendingAdmissionCount(heartbeat,target)>=instance.maxConcurrentRuns) continue;
       }
       eligibleCandidates.push({
         ...node,
         active_run_count: heartbeat.activeRunCount,
         queued_run_count: heartbeat.queuedRunCount,
         max_concurrent_runs: Math.min(heartbeat.maxConcurrentRuns ?? node.max_concurrent_runs, node.max_concurrent_runs),
-        pending_admissions: await this.pendingAdmissionCount(node.id, heartbeat.observedAt),
+        pending_admissions: await this.pendingAdmissionCount(heartbeat),
       });
     }
     if (affinity !== undefined && affinityLocation !== "cloud") {
@@ -1029,25 +1039,21 @@ export class ControlPlaneStore implements ControlPlaneRepository {
       const head = await this.registry.get<{ revision: number }>("model-catalog-head", "current");
       const catalog = head ? await this.registry.get<{ configuration: { models: Record<string, unknown> } }>("model-catalog-revision", String(head.revision)) : undefined;
       const allowed = catalog ? Object.keys(catalog.configuration.models) : release.modelKeys;
-      if (!task.requestedModelKey || !allowed.includes(task.requestedModelKey)) throw new PlatformError("model_not_authorized", 403);
+      // The default pool without a central catalog verifies the live model on its bound Host.
+      const hostCatalog=!catalog && !allowed.length && release.module.specifier==="builtin:general-agent";
+      if (!task.requestedModelKey || !hostCatalog && !allowed.includes(task.requestedModelKey)) throw new PlatformError("model_not_authorized", 403);
     }
     return scope;
   }
 
-  private async pendingAdmissionCount(runtimeId: string, heartbeatObservedAt: number, binding?:AgentExecutionBinding): Promise<number> {
-    if(binding){
-      const rows=await this.database.prepare(`
-        SELECT b.binding_json FROM mr_assignments a JOIN mr_platform_assignment_bindings b ON a.id=b.assignment_id
-        WHERE a.runtime_id=? AND (a.status IN ('unknown','reserved') OR (a.status='accepted' AND a.updated_at>?))
-      `).all<{binding_json:string}>(runtimeId,heartbeatObservedAt);
-      return rows.filter(row=>bindingKey(JSON.parse(row.binding_json))===bindingKey(binding)).length;
-    }
-    const row = await this.database.prepare(`
-      SELECT COUNT(*) AS count
-      FROM mr_assignments
-      WHERE runtime_id = ? AND (status IN ('reserved','unknown') OR (status = 'accepted' AND updated_at > ?))
-    `).get(runtimeId, heartbeatObservedAt) as { count: number | string };
-    return Number(row.count);
+  private async pendingAdmissionCount(heartbeat:RuntimeHeartbeat, binding?:AgentExecutionBinding): Promise<number> {
+    const active=new Set(heartbeat.activeAssignmentIds);
+    const rows=await this.database.prepare(`
+      SELECT a.id,b.binding_json FROM mr_assignments a LEFT JOIN mr_platform_assignment_bindings b ON a.id=b.assignment_id
+      WHERE a.runtime_id=? AND (a.status IN ('unknown','reserved') OR (a.status='accepted' AND a.updated_at>?))
+    `).all<{id:string;binding_json:string|null}>(heartbeat.runtimeId,heartbeat.observedAt);
+    return rows.filter(row=>!active.has(row.id) && (!binding ||
+      row.binding_json && bindingKey(JSON.parse(row.binding_json))===bindingKey(binding))).length;
   }
 
   private async acquireDispatchLock(task: TaskRow, assignment: StoredAssignment, expiresAt: number): Promise<void> {

@@ -24,6 +24,7 @@ export interface InstanceHeartbeat {
   code?: string;
 }
 export interface RuntimeHeartbeat {
+  readonly activeAssignmentIds?: readonly string[];
   readonly instances?: readonly InstanceHeartbeat[];
   readonly generation?: number;
   readonly sequence?: number;
