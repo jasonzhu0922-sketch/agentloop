@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import type { ModelMessage } from "./contracts.ts";
-import type { CurrentDecisionView } from "./current-decision-view.ts";
-import { parseRuntimeResultRef } from "./runtime-result.ts";
+import type { ModelMessage } from "../../contracts.ts";
+import type { CurrentDecisionView } from "../../current-decision-view.ts";
+import { parseRuntimeResultRef } from "../../runtime-result.ts";
 
 export const EXECUTION_HISTORY_POLICY = "agentloop.executionHistory/v2";
 
@@ -19,9 +19,9 @@ export interface ExecutionHistoryBasis {
   readonly contextEvidenceBindings?: Readonly<Record<string, string>>;
   /** Cited Runtime-prepared inputs, separate from local Tool observations. */
   readonly contextInputResults?: readonly {
-    readonly result: import("./runtime-result.ts").RuntimeResultRef;
+    readonly result: import("../../runtime-result.ts").RuntimeResultRef;
     readonly version: string;
-    readonly scope: import("./bound-result-preparation.ts").BoundResultPreparation["scope"];
+    readonly scope: import("../../bound-result-preparation.ts").BoundResultPreparation["scope"];
   }[];
   readonly contextItemRevisions?: Readonly<Record<string, string>>;
   readonly workProductVersions?: readonly { readonly path: string; readonly versionId: string; readonly evidenceToolCallIds: readonly string[] }[];
@@ -157,4 +157,18 @@ function combineStatements(left: ExecutionHistoryRecord["statements"], right: Ex
 function stable(value: unknown): string {
   return JSON.stringify(value, (_key, entry) => entry && typeof entry === "object" && !Array.isArray(entry)
     ? Object.fromEntries(Object.keys(entry).sort().map(key => [key, entry[key]])) : entry);
+}
+
+/** Omit only matched pairs in a request-local copy. The caller establishes
+ * release eligibility from the original complete transcript, never a subset. */
+export function omitTransferredCalls(messages: readonly ModelMessage[], ids: ReadonlySet<string>): ModelMessage[] {
+  const kept: ModelMessage[] = [];
+  for (const message of messages) {
+    if (message.role === "tool" && ids.has(message.toolCallId)) continue;
+    if (message.role === "assistant" && message.toolCalls?.some(call => ids.has(call.id))) {
+      const toolCalls = message.toolCalls.filter(call => !ids.has(call.id));
+      if (toolCalls.length) kept.push({ ...message, toolCalls });
+    } else kept.push(message);
+  }
+  return kept;
 }

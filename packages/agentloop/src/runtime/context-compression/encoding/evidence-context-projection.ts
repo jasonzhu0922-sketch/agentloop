@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { parseRuntimeResultRef } from "./runtime-result.ts";
-import type { ContextProjectionNeed } from "./context-projection.ts";
+import { parseRuntimeResultRef } from "../../runtime-result.ts";
+import type { ContextProjectionNeed } from "../../context-projection.ts";
 
 /** Identity is supplied by the structured producer, never guessed from text.
  * Versions identify selected Result text, not the entire durable Result. */
@@ -85,7 +85,8 @@ export function projectEvidenceContext(input: Readonly<Record<string, unknown>>,
     // reference root keeps its local namespace and cannot become an anchor.
     if (value !== null && typeof value === "object" && !Array.isArray(value)
       && (value as Record<string, unknown>).schema === "agentloop.assessmentEvidenceReference/v1") return;
-    if (serialized.length >= 512 && !seen.has(serialized)) seen.set(serialized, pointer);
+    if (serialized.length >= 512 && pointer.length <= 2048 && !seen.has(serialized)
+      && !serialized.includes("agentloop.assessmentEvidenceReference/v1")) seen.set(serialized, pointer);
     if (Array.isArray(value)) value.forEach((child, index) => registerPrimary(child, pointerFor(pointer, index)));
     else if (value !== null && typeof value === "object") for (const [key, child] of Object.entries(value)) {
       registerPrimary(child, pointerFor(pointer, key));
@@ -100,13 +101,21 @@ export function projectEvidenceContext(input: Readonly<Record<string, unknown>>,
     if (pointer === "#/userAuthority" || pointer === "#/canonicalIntent") return value;
     if (serialized.length >= 512) {
       const previous = seen.get(serialized);
-      if (previous !== undefined) {
+      if (previous !== undefined && sharedReferences < 1024) {
         sharedReferences++;
         return { schema: "agentloop.assessmentEvidenceReference/v1", ref: previous };
       }
-      seen.set(serialized, pointer);
     }
-    if (Array.isArray(value)) return value.map((child, index) => visit(child, `${pointer}/${index}`));
+    // Register only a fully materialized anchor. A subtree containing
+    // an earlier reference would otherwise make a later alias multi-hop.
+    const priorCount = sharedReferences;
+    const encoded = children(value, pointer);
+    if (priorCount === sharedReferences && pointer.length <= 2048 && serialized.length >= 512
+      && !serialized.includes("agentloop.assessmentEvidenceReference/v1") && !seen.has(serialized)) seen.set(serialized,pointer);
+    return encoded;
+  };
+  const children = (value:unknown,pointer:string):unknown => {
+    if (Array.isArray(value)) return value.map((child,index) => visit(child,pointerFor(pointer,index)));
     if (value !== null && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, child]) =>
       [key, visit(child, `${pointer}/${key.replace(/~/g, "~0").replace(/\//g, "~1")}`)]));
     return value;

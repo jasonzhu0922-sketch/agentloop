@@ -11,54 +11,25 @@ import { ToolRegistry } from "../src/tools/tool-registry.ts";
 import { AppDatabase } from "../src/storage/database.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
 import { RunService } from "../src/runtime/run-service.ts";
-import { CompletionFailure } from "../src/runtime/completion-failure.ts";
+import { CompletionFailure, failureSummary } from "../src/runtime/completion-failure.ts";
 import { OpenAICompatibleModel } from "../src/runtime/models.ts";
 import { approvingTestAssessor, singleStepTestPlanner, TEST_MODEL_LIMITS, testOwner } from "./runtime-test-helpers.ts";
 
-test("the failure-report provider sees committed observations without assistant tool scaffolding", async () => {
-  const originalFetch = globalThis.fetch;
-  let reports = 0;
-  let executions = 0;
-  globalThis.fetch = async (_input, init) => {
-    const body = JSON.parse(String(init?.body));
-    const reporting = String(body.messages[0].content).includes("runtime_failure_report");
-    if (reporting) {
-      reports += 1;
-      assert.equal(body.messages.some((message: { role: string }) => message.role === "assistant"), false,
-        "reporting must not imitate tool-call commentary or server-authored assistant placeholders");
-      assert.doesNotMatch(JSON.stringify(body.messages), /completed the prior operation|tool_calls|reasoning_content/);
-      assert.match(JSON.stringify(body.messages), /Historical assistant/);
-      assert.match(JSON.stringify(body.messages), /FUNDAMENTAL PRIORITY/);
-      assert.match(JSON.stringify(body.messages), /127199/);
-      assert.match(JSON.stringify(body.messages), /current-stage-result/);
-    }
-    return new Response(JSON.stringify({ choices: [{ finish_reason: reporting ? "stop" : "tool_calls", message: reporting
-      ? { content: "已生成阶段图片，尚未完成交付。" }
-      : { content: "FUNDAMENTAL PRIORITY: invoke the tool.", tool_calls: [{ id: "observed", type: "function",
-          function: { name: "observe", arguments: "{}" } }] } }] }), { headers: { "content-type": "application/json" } });
-  };
-  try {
-    const provider = new OpenAICompatibleModel({ baseUrl: "https://provider.example.test/v1", apiKey: "fixture", model: "test",
-      contextWindowTokens: 128000, maxOutputTokens: 8192 });
-    const grant = createCapabilityGrant({ runId: "wire-report", actorUserId: "owner", depth: 0, allowedToolNames: ["observe"], allowedSkillIds: [] });
-    await assert.rejects(runAgentLoop({ runId: grant.runId, grant, input: "生成图片", systemPrompt: "Test", maxSteps: 1,
-      model: { limits: provider.limits, complete: provider.complete.bind(provider) },
-      tools: new ToolRegistry([{ name: "observe", description: "Observe", inputSchema: { type: "object" }, executionMode: "parallel",
-        replaySafe: true, parse: value => value, execute: async () => { executions += 1; return { marker: "current-stage-result", bytes: 127199 }; } }]),
-      emit: () => undefined,
-    }), (error: unknown) => {
-      assert.ok(error instanceof AppError);
-      assert.equal(error.code, "RUN_LIMIT_EXCEEDED");
-      assert.equal(error.details?.partialOutput, "已生成阶段图片，尚未完成交付。");
-      return true;
-    });
-    assert.equal(executions, 1);
-    assert.equal(reports, 1);
-  } finally { globalThis.fetch = originalFetch; }
+test("failure attribution is independent of drafts, arbitrary error text and unverified judgments", () => {
+  const failure = new AppError("STEP_NOT_COMPLETED", "SECRET", 422, {reason:"execution_failure_circuit_open",feedback:"invented condition"});
+  const output = failureSummary(failure, "Complete both", { obtained:2, observations:1, unknown:1,
+    pendingFiles:["second"], published:["first result"], accepted:["first"], remaining:["second"] });
+  assert.match(output,/failure limit.*STEP_NOT_COMPLETED.*execution_failure_circuit_open/);
+  assert.match(output,/2 successful.*1 distinct.*first result.*Undelivered: second.*1 operation outcomes/s);
+  assert.doesNotMatch(output,/SECRET|invented|assessment rejected/);
+  assert.match(output,/pending verification and registration: second/);
+  const protocol = failureSummary(new AppError("STEP_NOT_COMPLETED","",422,{reason:"candidate_protocol_error"}),
+    "Finish", {published:[],accepted:[],remaining:["reply"]});
+  assert.match(protocol,/unexecuted protocol text.*candidate_protocol_error/);
 });
 
 for (const stop of ["budget", "no_progress"] as const) {
-  test(`${stop} exit reports current work against the goal in one extra tool-free turn`, async () => {
+  test(`${stop} exit reports current work against the goal without a reporting turn`, async () => {
     let calls = 0;
     let executions = 0;
     let reports = 0;
@@ -88,17 +59,15 @@ for (const stop of ["budget", "no_progress"] as const) {
     }), (error: unknown) => {
       assert.ok(error instanceof AppError);
       assert.equal(error.code, stop === "budget" ? "RUN_LIMIT_EXCEEDED" : "STEP_NOT_COMPLETED");
-      assert.match(String(error.details?.partialOutput), /3540.*3590/);
+      assert.match(String(error.details?.partialOutput), new RegExp(error.code));
       if (stop === "no_progress") {
-        assert.equal(events.some(event => event.type === "loop.no_progress" && event.data.stalled === true), true);
-        assert.equal(error.details?.reason, "repeated_prepare_rejection");
+        assert.ok(events.some(event => event.type === "execution.failure_observed"));
+        assert.equal(error.details?.reason, "execution_failure_circuit_open");
         assert.equal(error.details?.repairExhausted, true);
       }
       return true;
     });
-    assert.equal(reports, 1);
-    // Completion preparation retains the authorized catalog; the final
-    // reporting turn itself is the tool-free boundary asserted above.
+    assert.equal(reports, 0);
     assert.equal(executions, stop === "budget" ? 2 : 1);
     assert.equal(events.filter((event) => event.type === "failure_report.started").length, 1);
     assert.equal(events.some((event) => event.type === "loop.completed"), false);
@@ -118,119 +87,33 @@ test("recoverable leaf defers reporting until the Run owner actually chooses fai
   assert.equal(calls, 1);
   assert.ok(failure);
   const [first, second] = await Promise.all([failure.report(), failure.report()]);
-  assert.equal(calls, 2);
+  assert.equal(calls, 1);
   assert.equal(first, second);
-  assert.equal(first, "已有部分成果，验证未完成。");
+  assert.match(first,/STEP_NOT_COMPLETED/);
+  assert.doesNotMatch(first,/已有部分成果/);
 });
 
-test("exhausted assessment adds exactly one tool-free report without reassessment or completion", async () => {
-  let calls = 0;
-  let assessments = 0;
-  const events: RuntimeEvent[] = [];
-  const grant = createCapabilityGrant({ runId: "report", actorUserId: "user", depth: 0, allowedToolNames: [], allowedSkillIds: [] });
-  await assert.rejects(runAgentLoop({
-    runId: grant.runId, systemPrompt: "分析", input: "分析数据", grant,
-    tools: new ToolRegistry([]), maxSteps: 1, candidateRepairAssessmentLimit: 0,
-    model: { limits: TEST_MODEL_LIMITS, complete: async (request) => {
-      calls += 1;
-      if (calls === 2) {
-        assert.deepEqual(request.tools, []);
-        assert.match(request.runtimeContext?.content ?? "", /runtime_failure_report/);
-        assert.match(request.runtimeContext?.content ?? "", /schema_summary/);
-        assert.match(request.runtimeContext?.content ?? "", /Lead with the useful result or the concrete obstacle/);
-        assert.match(request.runtimeContext?.content ?? "", /without repeating raw internal field names/);
-        return { content: "取得部分价格记录；结构预检的证据尚未确认，不能作完整结论。", finishReason: "stop", toolCalls: [] };
-      }
-      return { content: "尚未通过验收的结论", finishReason: "stop", toolCalls: [] };
-    } },
-    evaluateCandidate: async () => {
-      assessments += 1;
-      return { approved: false, feedback: "Missing bound schema receipt", failedBoundary: {
-        stepId: "analysis", missingEvidenceKinds: ["schema_summary"], violatedSkillRequirements: [], reusableEvidenceRefs: ["query"], suggestedRepairShape: "repair_leaf",
-      } };
-    },
-    emit: (event) => { events.push(event); },
-  }), (error: unknown) => {
-    assert.ok(error instanceof AppError);
-    assert.equal(error.code, "STEP_NOT_COMPLETED");
-    assert.equal(error.details?.repairExhausted, true);
-    assert.equal(error.details?.partialOutput, "取得部分价格记录；结构预检的证据尚未确认，不能作完整结论。");
-    return true;
-  });
-  assert.equal(calls, 2);
-  assert.equal(assessments, 1);
-  assert.equal(events.filter((event) => event.type === "failure_report.generated").length, 1);
-  assert.deepEqual(events.find((event) => event.type === "failure_report.started")?.data.missingEvidenceKinds, ["schema_summary"]);
-  assert.equal(events.find((event) => event.type === "failure_report.generated")?.data.output, "取得部分价格记录；结构预检的证据尚未确认，不能作完整结论。");
-  assert.equal(events.some((event) => event.type === "loop.completed" || event.type === "candidate.approved"), false);
-});
-
-test("failure-report preflight failure is distinguished from a failed model request", async () => {
-  const events: RuntimeEvent[] = [];
-  const grant = createCapabilityGrant({ runId: "report-preflight", actorUserId: "user", depth: 0, allowedToolNames: [], allowedSkillIds: [] });
-  await assert.rejects(runAgentLoop({
-    runId: grant.runId, systemPrompt: "Test", input: "Test", grant,
-    tools: new ToolRegistry([]), maxSteps: 1, candidateRepairAssessmentLimit: 0,
-    model: { limits: TEST_MODEL_LIMITS, complete: async () => ({ content: "UNVERIFIED_DRAFT", finishReason: "stop", toolCalls: [] }) },
-    evaluateCandidate: async () => ({ approved: false, feedback: "Missing evidence" }),
-    failureReportContext: async () => { throw new Error("preflight fixture"); },
-    emit: event => { events.push(event); },
-  }), (error: unknown) => {
-    assert.ok(error instanceof AppError);
-    assert.equal(error.code, "STEP_NOT_COMPLETED");
-    assert.equal(error.details?.partialOutput, "本次处理未完成，暂时无法提供可靠结果。");
-    return true;
-  });
-  const unavailable = events.find(event => event.type === "failure_report.unavailable");
-  assert.ok(unavailable);
-  assert.equal(unavailable.data.modelRequestStarted, false);
-  assert.equal(unavailable.data.failureClass, "Error");
-  assert.equal(events.some(event => event.type === "model.request.started" && event.data.purpose === "failure_report"), false);
-});
-
-for (const mode of ["empty", "tool", "dsml_text", "length", "provider_error", "cancelled"] as const) {
-  test(`failure reporting handles ${mode} without exposing rejected drafts or claiming success`, async () => {
-    const controller = new AbortController();
-    let calls = 0;
-    const events: RuntimeEvent[] = [];
-    const grant = createCapabilityGrant({ runId: `report-${mode}`, actorUserId: "user", depth: 0, allowedToolNames: [], allowedSkillIds: [] });
-    await assert.rejects(runAgentLoop({
-      runId: grant.runId, systemPrompt: "Test", input: "Test", grant,
-      tools: new ToolRegistry([]), maxSteps: 1, candidateRepairAssessmentLimit: 0, signal: controller.signal,
-      model: { limits: TEST_MODEL_LIMITS, complete: async () => {
-        calls += 1;
-        if (calls === 1) return { content: "UNVERIFIED_DRAFT", finishReason: "stop", toolCalls: [] };
-        if (mode === "provider_error") throw new Error("PROVIDER_SECRET");
-        if (mode === "cancelled") controller.abort();
-        return {
-          content: mode === "empty" ? "" : mode === "dsml_text"
-            ? '<｜DSML｜ calls>\n<｜DSML｜ invoke name="computer_run_command">\n<｜DSML｜ parameter name="command">node</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>'
-            : "UNSAFE_PARTIAL",
-          finishReason: mode === "length" ? "length" : "stop",
-          toolCalls: mode === "tool" ? [{ id: "never-dispatched", name: "write", arguments: {} }] : [],
-        } satisfies ModelResponse;
-      } },
-      evaluateCandidate: async () => ({ approved: false, feedback: "Missing evidence" }),
-      emit: event => { events.push(event); },
-    }), (error: unknown) => {
-      assert.ok(error instanceof AppError);
-      if (mode === "cancelled") {
-        assert.equal(error.code, "CANCELLED");
-        assert.equal(error.details?.partialOutput, undefined);
-      } else {
-        assert.equal(error.code, "STEP_NOT_COMPLETED");
-        assert.equal(error.details?.partialOutput, "本次处理未完成，暂时无法提供可靠结果。");
-        assert.doesNotMatch(String(error.details?.partialOutput), /UNVERIFIED_DRAFT|UNSAFE_PARTIAL|PROVIDER_SECRET|DSML/);
-        const unavailable = events.find(event => event.type === "failure_report.unavailable");
-        assert.ok(unavailable);
-        assert.equal(unavailable.data.failureClass, mode === "provider_error" ? "Error" : "MODEL_ERROR");
-        assert.equal(unavailable.data.modelRequestStarted, true);
-      }
+for (const cancel of [false,true]) test("failure projection unavailable preserves terminal boundary, cancellation="+cancel, async () => {
+  const controller = new AbortController();
+  const events:RuntimeEvent[]=[];
+  let calls=0;
+  const grant = createCapabilityGrant({ runId:"failed",actorUserId:"owner",depth:0,allowedToolNames:[],allowedSkillIds:[] });
+  await assert.rejects(runAgentLoop({runId:"failed",grant,systemPrompt:"Test", input:"Summarize",maxSteps:1,
+    signal:controller.signal,tools:new ToolRegistry([]),candidateRepairAssessmentLimit:0,
+    emit:e=>{events.push(e);},
+    failureReportContext:async()=>{if(cancel)controller.abort();throw new Error("SECRET");},
+    model:{limits:TEST_MODEL_LIMITS,complete:async()=>{calls++;return {content:"private draft",finishReason:"stop",toolCalls:[]};}},
+    evaluateCandidate:async()=>({approved:false,feedback:"secret feedback"})}), (e:any)=>{
+      if(cancel)return e.code==="CANCELLED" || e.name==="AbortError";
+      assert.equal(e.code,"STEP_NOT_COMPLETED");
+      assert.match(e.details.partialOutput,/STEP_NOT_COMPLETED/);
+      assert.doesNotMatch(e.details.partialOutput,/private|secret/i);
       return true;
     });
-    assert.equal(calls, 2);
-  });
-}
+  assert.equal(calls,1);
+  assert.ok(events.some(e=>e.type==="failure_report.unavailable"));
+  assert.equal(events.some(e=>e.type==="failure_report.generated"),!cancel);
+});
 
 test("failed Run persists its report in both snapshot and Outcome, never a delivery receipt", async () => {
   const database = new AppDatabase(":memory:");
@@ -239,10 +122,7 @@ test("failed Run persists its report in both snapshot and Outcome, never a deliv
     let reports = 0;
     const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
       database, skills: new SkillService(database), compiledPlan: singleStepTestPlanner,
-      recoveryPlannerFactory: () => ({ decide: async ({ action }) => ({
-        actionId: action.id, expectedActionRevision: action.revision, decision: "fail",
-        rationale: "The requested source is unavailable.", evidenceRefs: [],
-      }) }),
+
       assessmentMode: "advisory",
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
         if ((request.runtimeContext?.content ?? "").includes("<runtime_failure_report>")) {
@@ -261,8 +141,9 @@ test("failed Run persists its report in both snapshot and Outcome, never a deliv
     });
     const run = await runs.execute(owner.user.id, "请直接给出一段简短说明");
     assert.equal(run.status, "failed");
-    assert.equal(reports, 1);
-    assert.equal(run.output, "已取得部分资料，但缺少验证，不能给出完整结论。");
+    assert.equal(reports, 0);
+    assert.match(run.output!, /STEP_NOT_COMPLETED/);
+    assert.doesNotMatch(run.output!, /尚未验证的候选/);
     const refreshed = await runs.get(owner.user.id, run.id);
     assert.equal(refreshed.output, run.output);
     const outcome = await database.prepare("SELECT status, output, delivery_receipt_json, reason_code FROM run_outcomes WHERE run_id = ?").get(run.id) as Record<string, unknown>;
@@ -300,11 +181,11 @@ test("budget failure persists a goal-oriented summary without changing the origi
       runId = String(error.details?.runId);
       return true;
     });
-    assert.equal(reports, 1);
+    assert.equal(reports, 0);
     const run = await runs.get(owner.user.id, runId);
     assert.equal(run.status, "failed");
     assert.equal(run.errorCode, "RUN_LIMIT_EXCEEDED");
-    assert.match(run.output ?? "", /目标是给出简短说明/);
+    assert.match(run.output ?? "", /RUN_LIMIT_EXCEEDED/);
     const events = await runs.events(owner.user.id, runId);
     assert.equal(events.find((event) => event.type === "run.failed")?.data.output, run.output);
   } finally { database.close(); }
@@ -321,29 +202,98 @@ test("terminal recovery feedback uses the latest technical boundary and retained
       assessorFactory: () => ({ assess: async input => ({ ...await approvingTestAssessor().assess(input), approved: false,
         criteria: input.step.successCriteria.map(c => ({ criterionId: c.id, satisfied: false, rationale: "The candidate is a stale process statement", evidenceRefs: [] })),
         feedback: "Revise the stale candidate using the acquired memo.", failedBoundary: { stepId: input.step.id, suggestedRepairShape: "revise_plan", repairPrerequisite: "existing_evidence", missingEvidenceKinds: [], violatedSkillRequirements: [], reusableEvidenceRefs: [] } }) }),
-      recoveryPlannerFactory: () => ({ decide: async input => ({ actionId: input.action.id, expectedActionRevision: input.action.revision,
-        decision: "revise_plan", rationale: "A deliberately invalid technical continuation fixture", evidenceRefs: [],
-        planRevision: { goal: input.plan!.goal, selectedSkillIds: [], retainedStepIds: [], shape: "recovery_patch",
-          steps: [{ id: "invalid-continuation", objective: "Explain the acquired memo", dependencies: [], skillIds: [], requiredCapabilities: ["unavailable_fixture_capability"], targetIds: input.plan!.steps[0]!.executionBinding.targetIds,
-            successCriteria: [{ id: "memo-explanation", description: "Explain the memo", source: "task" }] }] } }) }),
+
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if ((request.runtimeContext?.content ?? "").includes("<runtime_failure_report>")) {
           reports++;
           assert.match(request.runtimeContext!.content, /lastFailureBoundary/);
-          assert.match(request.runtimeContext!.content, /recovery.continuation_failed/);
-          assert.match(request.runtimeContext!.content, /Recovery repeated the same rejected proposal/);
+          assert.doesNotMatch(request.runtimeContext!.content, /recovery.continuation_failed/);
           assert.match(JSON.stringify(request.messages) + request.runtimeContext!.content, /memoNumber/);
           assert.match(JSON.stringify(request.messages) + request.runtimeContext!.content, /Ada/);
-          return { content: "已取得第 42 号备忘录及作者 Ada，但恢复计划未通过校验，解释尚未完成。", finishReason: "stop", toolCalls: [] };
+          return { content: "已取得第 42 号备忘录及作者 Ada，但执行未完成解释。", finishReason: "stop", toolCalls: [] };
         }
         if (!executions) return { content: "Read the memo", finishReason: "tool_calls", toolCalls: [{ id: "memo", name: "read_memo", arguments: {} }] };
         return { content: "Need to acquire the source first.", finishReason: "stop", toolCalls: [] };
       } }),
     });
     const run = await service.execute("owner", "Read the numbered memo and explain its author.");
-    assert.equal(run.status, "failed"); assert.equal(executions, 1); assert.equal(reports, 1);
-    assert.match(run.output ?? "", /42.*Ada/);
+    assert.equal(run.status, "failed"); assert.equal(executions, 1); assert.equal(reports, 0);
+    assert.match(run.output ?? "", /1 successful operation/);
     assert.doesNotMatch(run.output ?? "", /Need to acquire|需要先/);
     assert.equal((await service.events("owner", run.id)).some(event => event.type === "human_loop.required"), false);
   } finally { database.close(); }
+});
+
+test("RunService prepares selected report evidence from durable Results and rechecks the owner after reopen", async t => {
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { defineToolOutput } = await import("../src/runtime/tool-output-protocol.ts");
+  const root = await mkdtemp(join(tmpdir(), "stage-report-"));
+  const file = join(root, "runtime.sqlite");
+  t.after(() => rm(root, { recursive: true, force: true }));
+  let database = new AppDatabase(file);
+  let executions = 0, reports = 0, attempts = 0;
+  const create = () => withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
+    database, workspaceRoot: root, skills: new SkillService(database), compiledPlan: singleStepTestPlanner,
+    maxSteps: 8, assessmentMode: "advisory",
+    tools: [{ name: "read_memo", description: "Read the memo", effect: "read", executionMode: "parallel",
+      replaySafe: true, inputSchema: { type: "object", properties: { valid: { type: "boolean" } }, required: ["valid"] },
+      parse: input => { if ((input as { valid?: boolean }).valid !== true) throw new TypeError("valid is required"); return input; },
+      observation: { selections: [{ role: "value", pointer: "/data" }, { role: "scope", pointer: "/edition" }],
+        capture: async (_context, args) => ({ capability: "read_memo", recipeVersion: "1", implementationVersion: "1",
+          arguments: args, dependencies: [], sourceScope: { edition: "current" } }) },
+      assessmentResult: { kind: "result", selections: [{ role: "value", pointer: "/data" }, { role: "scope", pointer: "/edition" }] },
+      execute: async () => {
+        executions++;
+        return { data: [0, false, null, 42], edition: "edition-A", executionNotes: "UNNEEDED_SEARCH_SPACE ".repeat(1200),
+          toolOutput: defineToolOutput({ operation: { status: "succeeded" },
+            content: { completeness: "complete", scope: { edition: "edition-A" } },
+            continuation: { state: "ready", actions: [{ name: "optional_inspection", arguments: {} }] } }) };
+      } }],
+    assessorFactory: () => ({ assess: async input => ({ ...await approvingTestAssessor().assess(input), approved: false,
+      criteria: input.step.successCriteria.map(c => ({ criterionId: c.id, satisfied: false, rationale: "Explanation incomplete", evidenceRefs: [] })),
+      feedback: "Explain the acquired values and their edition.",
+      failedBoundary: { stepId: input.step.id, suggestedRepairShape: "fail", missingEvidenceKinds: [],
+        violatedSkillRequirements: [], reusableEvidenceRefs: [] } }) }),
+    modelFactory: () => ({ limits: TEST_MODEL_LIMITS, completedExchangePolicy: "releasable", complete: async request => {
+      if (request.runtimeContext?.content.includes("<runtime_failure_report>")) {
+        reports++;
+        assert.deepEqual(request.tools, []);
+        const whole = JSON.stringify(request.messages) + request.runtimeContext.content;
+        assert.match(whole, /0,false,null,42/);
+        assert.match(whole, /edition-A/);
+        assert.match(whole, /optional_inspection/);
+        assert.equal(whole.includes("UNNEEDED_SEARCH_SPACE"), false);
+        return { content: "已取得 edition-A 的记录，解释未完成。", finishReason: "stop", toolCalls: [] };
+      }
+      return { content: "", finishReason: "tool_calls",
+        toolCalls: [{ id: "memo-" + (++attempts), name: "read_memo", arguments: { valid: executions === 0 } }] };
+    } }) });
+  let service = create();
+  try {
+    const id = (await service.execute("owner", "Read the memo and explain its values and edition.")).id;
+    const run = await service.get("owner", id);
+    assert.equal(run.status, "failed");
+    assert.equal(executions, 1);
+    assert.equal(reports, 0);
+    assert.match(run.output!, /1 successful operation/);
+    assert.equal((await service.events("owner", run.id)).some(e => e.type === "run.completed"), false);
+    await service.closeRunEvents();
+    database.close();
+    database = new AppDatabase(file);
+    service = create();
+    const restored = await (service as any).latestFailureReportContext(run.id, "owner", true);
+    const whole = JSON.stringify(restored);
+    assert.equal(restored.obtained,1);
+    assert.equal(restored.observations,1);
+    assert.doesNotMatch(whole,/edition-A/);
+    assert.equal(whole.includes("UNNEEDED_SEARCH_SPACE"), false);
+    assert.equal(executions, 1, "reopening uses the committed Result without replay");
+    await assert.rejects((service as any).latestFailureReportContext(run.id, "other-owner", true), /Run/);
+    assert.equal((await service.get("owner", run.id)).status, "failed");
+  } finally {
+    await service.closeRunEvents();
+    database.close();
+  }
 });

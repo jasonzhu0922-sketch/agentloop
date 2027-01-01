@@ -1,7 +1,7 @@
 import { prepareStageContextRequirements, type StageContextRequirement } from "./stage-context-requirements.ts";
 import { createHash } from "node:crypto";
 import type { RuntimePromptSections } from "./contracts.ts";
-import type { StageContextCopy } from "./stage-context-sharing.ts";
+import type { StageContextCopy } from "./context-compression/index.ts";
 import { bindStageInputMeasurements } from "./context-input-metrics.ts";
 
 export interface StageContextInput extends StageContextRequirement {
@@ -15,8 +15,8 @@ export interface StageContextInput extends StageContextRequirement {
 
 type Section = RuntimePromptSections["sections"][number];
 type Assembly = ReturnType<typeof assembleStageContext>;
-type RenderStageContext = (view: Readonly<Record<string, unknown>>, primaryKeys: readonly string[], copies: readonly StageContextCopy[]) => string;
-type RenderWorkSplit = (view: Readonly<Record<string, unknown>>, primaryKeys: readonly string[], copies: readonly StageContextCopy[]) => NonNullable<Section["historyPrefixV2"]>;
+type RenderStageContext = (view: Readonly<Record<string, unknown>>, primaryKeys: readonly string[], copies: readonly StageContextCopy[], direct?: boolean) => string;
+type RenderWorkSplit = (view: Readonly<Record<string, unknown>>, primaryKeys: readonly string[], copies: readonly StageContextCopy[], direct?: boolean) => NonNullable<Section["historyPrefixV2"]>;
 const typedSections = new WeakMap<Section, {
   digest: string; assembly: Assembly;
   render: RenderStageContext;

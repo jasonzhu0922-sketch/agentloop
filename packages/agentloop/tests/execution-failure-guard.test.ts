@@ -161,7 +161,7 @@ test("an exact quarantined operation is still blocked while the circuit is open"
   assert.equal(["review_stalled_work", "block_repeated_operation"].includes(repeat.decision), true);
 });
 
-test("material progress lifts quarantine so a fixed command can be retried", () => {
+test("unrelated material progress retains the original operation quarantine", () => {
   const guard = new ExecutionFailureGuard();
   guard.observe(failed({ toolCallId: "one" }));
   guard.observe(failed({ toolCallId: "two" }));
@@ -173,7 +173,7 @@ test("material progress lifts quarantine so a fixed command can be retried", () 
   });
   const retry = guard.beforeExecute(call({ toolCallId: "three" }));
   assert.equal(retry.state, "closed");
-  assert.equal(retry.decision, "continue");
+  assert.equal(retry.decision, "block_repeated_operation");
 });
 
 test("material progress resets the Gap failure budget instead of carrying it into later repairs", () => {
@@ -311,6 +311,14 @@ test("durable execution events rebuild the same Gap budget for a repair Step", (
       exitCode: 1,
     },
   });
+  const replay = [failure("one", "build"), failure("one", "build"), failure("one", "repair"),
+    failure("other", "independent"), { ...failure("blocked", "build"), type: "execution.failure_circuit_opened",
+      data: {...failure("blocked", "build").data, decision: "block_repeated_operation"} }];
+  const restored = new ExecutionFailureGuard({state:reconstructExecutionFailureGuardState([...replay, ...replay],
+    {stepIds:["build","repair"],scopeStepId:"replacement"})});
+  assert.equal(restored.summary(undefined, "replacement").totalFailures, 2);
+  assert.equal(restored.summary(undefined, "replacement").blockedAttempts, 1);
+  assert.equal(restored.summary(undefined, "independent").totalFailures, 1);
   const state = reconstructExecutionFailureGuardState(
     [failure("one", "build"), failure("two", "build")],
     { gapId: "gap-1", stepIds: ["build", "repair"] },

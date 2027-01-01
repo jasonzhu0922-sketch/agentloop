@@ -1,0 +1,1742 @@
+{
+  "baseline": [
+    {
+      "schema": "execution-recovery.syntheticRun/v1",
+      "configuration": "correct",
+      "status": "completed",
+      "actualActions": [
+        {
+          "kind": "seed",
+          "collection": "A"
+        },
+        {
+          "kind": "match",
+          "collection": "A"
+        },
+        {
+          "kind": "other_source",
+          "collection": "A"
+        },
+        {
+          "kind": "key",
+          "collection": "A"
+        },
+        {
+          "kind": "dates",
+          "collection": "A"
+        }
+      ],
+      "firstEmptyNextAction": "other_source",
+      "modelRequests": 7,
+      "recoveryProposals": 0,
+      "executorCalls": 5,
+      "actualEmptyMatches": 2,
+      "planStarts": 1,
+      "delivered": true,
+      "stopReason": "completed",
+      "elapsedMs": 263,
+      "serializedModelView": {
+        "sizes": [
+          {
+            "phase": "planning",
+            "bytes": 31028,
+            "characters": 31028,
+            "toolCount": 1
+          },
+          {
+            "phase": "execution",
+            "bytes": 58094,
+            "characters": 57670,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 63716,
+            "characters": 63292,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 67456,
+            "characters": 67032,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 71197,
+            "characters": 70773,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 75023,
+            "characters": 74599,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 78872,
+            "characters": 78448,
+            "toolCount": 13
+          }
+        ],
+        "firstBytes": 31028,
+        "peakBytes": 78872,
+        "totalBytes": 445386,
+        "unit": "UTF8_bytes_not_supplier_tokens"
+      },
+      "supplierUsage": "not_measured_scripted_model",
+      "privateData": false
+    },
+    {
+      "schema": "execution-recovery.syntheticRun/v1",
+      "configuration": "quarantine",
+      "status": "failed",
+      "actualActions": [
+        {
+          "kind": "seed",
+          "collection": "A"
+        },
+        {
+          "kind": "denied",
+          "collection": "A"
+        }
+      ],
+      "firstEmptyNextAction": null,
+      "modelRequests": 6,
+      "recoveryProposals": 1,
+      "executorCalls": 2,
+      "actualEmptyMatches": 0,
+      "planStarts": 1,
+      "delivered": false,
+      "stopReason": "ASSESSMENT_REPAIR_FAILED",
+      "elapsedMs": 189,
+      "serializedModelView": {
+        "sizes": [
+          {
+            "phase": "planning",
+            "bytes": 31028,
+            "characters": 31028,
+            "toolCount": 1
+          },
+          {
+            "phase": "execution",
+            "bytes": 58094,
+            "characters": 57670,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 63716,
+            "characters": 63292,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 69290,
+            "characters": 68866,
+            "toolCount": 13
+          },
+          {
+            "phase": "planning",
+            "bytes": 24560,
+            "characters": 24560,
+            "toolCount": 3
+          },
+          {
+            "phase": "execution",
+            "bytes": 38880,
+            "characters": 38456,
+            "toolCount": 0
+          }
+        ],
+        "firstBytes": 31028,
+        "peakBytes": 69290,
+        "totalBytes": 285568,
+        "unit": "UTF8_bytes_not_supplier_tokens"
+      },
+      "supplierUsage": "not_measured_scripted_model",
+      "privateData": false
+    },
+    {
+      "schema": "execution-recovery.syntheticRun/v1",
+      "configuration": "empty",
+      "status": "completed",
+      "actualActions": [
+        {
+          "kind": "seed",
+          "collection": "A"
+        },
+        {
+          "kind": "confirmed_scope",
+          "collection": "A"
+        }
+      ],
+      "firstEmptyNextAction": null,
+      "modelRequests": 4,
+      "recoveryProposals": 0,
+      "executorCalls": 2,
+      "actualEmptyMatches": 1,
+      "planStarts": 1,
+      "delivered": true,
+      "stopReason": "completed",
+      "elapsedMs": 112,
+      "serializedModelView": {
+        "sizes": [
+          {
+            "phase": "planning",
+            "bytes": 30948,
+            "characters": 30948,
+            "toolCount": 1
+          },
+          {
+            "phase": "execution",
+            "bytes": 57814,
+            "characters": 57390,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 63436,
+            "characters": 63012,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 67164,
+            "characters": 66740,
+            "toolCount": 13
+          }
+        ],
+        "firstBytes": 30948,
+        "peakBytes": 67164,
+        "totalBytes": 219362,
+        "unit": "UTF8_bytes_not_supplier_tokens"
+      },
+      "supplierUsage": "not_measured_scripted_model",
+      "privateData": false
+    },
+    {
+      "schema": "execution-recovery.syntheticRun/v1",
+      "configuration": "repeat",
+      "status": "failed",
+      "actualActions": [
+        {
+          "kind": "seed",
+          "collection": "A"
+        },
+        {
+          "kind": "match",
+          "collection": "A"
+        },
+        {
+          "kind": "match",
+          "collection": "A"
+        },
+        {
+          "kind": "match",
+          "collection": "A"
+        }
+      ],
+      "firstEmptyNextAction": "match",
+      "modelRequests": 7,
+      "recoveryProposals": 0,
+      "executorCalls": 4,
+      "actualEmptyMatches": 3,
+      "planStarts": 1,
+      "delivered": false,
+      "stopReason": "STEP_NOT_COMPLETED",
+      "elapsedMs": 157,
+      "serializedModelView": {
+        "sizes": [
+          {
+            "phase": "planning",
+            "bytes": 31028,
+            "characters": 31028,
+            "toolCount": 1
+          },
+          {
+            "phase": "execution",
+            "bytes": 58094,
+            "characters": 57670,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 63716,
+            "characters": 63292,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 67456,
+            "characters": 67032,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 72600,
+            "characters": 72176,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 49815,
+            "characters": 49391,
+            "toolCount": 0
+          },
+          {
+            "phase": "execution",
+            "bytes": 44196,
+            "characters": 43772,
+            "toolCount": 0
+          }
+        ],
+        "firstBytes": 31028,
+        "peakBytes": 72600,
+        "totalBytes": 386905,
+        "unit": "UTF8_bytes_not_supplier_tokens"
+      },
+      "supplierUsage": "not_measured_scripted_model",
+      "privateData": false
+    },
+    {
+      "schema": "execution-recovery.syntheticRun/v1",
+      "configuration": "renamed",
+      "status": "failed",
+      "actualActions": [
+        {
+          "kind": "seed",
+          "collection": "A"
+        },
+        {
+          "kind": "match-1",
+          "collection": "A"
+        },
+        {
+          "kind": "match-2",
+          "collection": "A"
+        },
+        {
+          "kind": "match-3",
+          "collection": "A"
+        },
+        {
+          "kind": "match-4",
+          "collection": "A"
+        },
+        {
+          "kind": "match-5",
+          "collection": "A"
+        },
+        {
+          "kind": "match-6",
+          "collection": "A"
+        },
+        {
+          "kind": "match-7",
+          "collection": "A"
+        },
+        {
+          "kind": "match-8",
+          "collection": "A"
+        },
+        {
+          "kind": "match-9",
+          "collection": "A"
+        },
+        {
+          "kind": "match-10",
+          "collection": "A"
+        },
+        {
+          "kind": "match-11",
+          "collection": "A"
+        },
+        {
+          "kind": "match-12",
+          "collection": "A"
+        },
+        {
+          "kind": "match-13",
+          "collection": "A"
+        },
+        {
+          "kind": "match-14",
+          "collection": "A"
+        }
+      ],
+      "firstEmptyNextAction": null,
+      "modelRequests": 18,
+      "recoveryProposals": 1,
+      "executorCalls": 15,
+      "actualEmptyMatches": 14,
+      "planStarts": 1,
+      "delivered": false,
+      "stopReason": "ASSESSMENT_REPAIR_FAILED",
+      "elapsedMs": 520,
+      "serializedModelView": {
+        "sizes": [
+          {
+            "phase": "planning",
+            "bytes": 31028,
+            "characters": 31028,
+            "toolCount": 1
+          },
+          {
+            "phase": "execution",
+            "bytes": 58094,
+            "characters": 57670,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 63716,
+            "characters": 63292,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 67460,
+            "characters": 67036,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 71189,
+            "characters": 70765,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 74918,
+            "characters": 74494,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 78646,
+            "characters": 78222,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 82375,
+            "characters": 81951,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 86104,
+            "characters": 85680,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 89833,
+            "characters": 89409,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 93563,
+            "characters": 93139,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 97308,
+            "characters": 96884,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 101048,
+            "characters": 100624,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 104787,
+            "characters": 104363,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 109735,
+            "characters": 109311,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 113474,
+            "characters": 113050,
+            "toolCount": 13
+          },
+          {
+            "phase": "planning",
+            "bytes": 49496,
+            "characters": 49496,
+            "toolCount": 3
+          },
+          {
+            "phase": "execution",
+            "bytes": 86488,
+            "characters": 86064,
+            "toolCount": 0
+          }
+        ],
+        "firstBytes": 31028,
+        "peakBytes": 113474,
+        "totalBytes": 1459262,
+        "unit": "UTF8_bytes_not_supplier_tokens"
+      },
+      "supplierUsage": "not_measured_scripted_model",
+      "privateData": false
+    },
+    {
+      "schema": "execution-recovery.syntheticRun/v1",
+      "configuration": "chat-stable",
+      "status": "completed",
+      "actualActions": [
+        {
+          "kind": "seed",
+          "collection": "A"
+        },
+        {
+          "kind": "match",
+          "collection": "A"
+        },
+        {
+          "kind": "other_source",
+          "collection": "A"
+        },
+        {
+          "kind": "key",
+          "collection": "A"
+        },
+        {
+          "kind": "dates",
+          "collection": "A"
+        }
+      ],
+      "firstEmptyNextAction": "other_source",
+      "modelRequests": 7,
+      "recoveryProposals": 0,
+      "executorCalls": 5,
+      "actualEmptyMatches": 2,
+      "planStarts": 1,
+      "delivered": true,
+      "stopReason": "completed",
+      "elapsedMs": 298,
+      "serializedModelView": {
+        "sizes": [
+          {
+            "phase": "planning",
+            "bytes": 31028,
+            "characters": 31028,
+            "toolCount": 1
+          },
+          {
+            "phase": "execution",
+            "bytes": 58094,
+            "characters": 57670,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 63716,
+            "characters": 63292,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 67456,
+            "characters": 67032,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 71197,
+            "characters": 70773,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 75023,
+            "characters": 74599,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 78872,
+            "characters": 78448,
+            "toolCount": 13
+          }
+        ],
+        "firstBytes": 31028,
+        "peakBytes": 78872,
+        "totalBytes": 445386,
+        "unit": "UTF8_bytes_not_supplier_tokens"
+      },
+      "supplierUsage": "not_measured_scripted_model",
+      "privateData": false
+    },
+    {
+      "schema": "execution-recovery.syntheticRun/v1",
+      "configuration": "chat-history",
+      "status": "completed",
+      "actualActions": [
+        {
+          "kind": "seed",
+          "collection": "A"
+        },
+        {
+          "kind": "match",
+          "collection": "A"
+        },
+        {
+          "kind": "other_source",
+          "collection": "A"
+        },
+        {
+          "kind": "key",
+          "collection": "A"
+        },
+        {
+          "kind": "dates",
+          "collection": "A"
+        }
+      ],
+      "firstEmptyNextAction": "other_source",
+      "modelRequests": 7,
+      "recoveryProposals": 0,
+      "executorCalls": 5,
+      "actualEmptyMatches": 2,
+      "planStarts": 1,
+      "delivered": true,
+      "stopReason": "completed",
+      "elapsedMs": 339,
+      "serializedModelView": {
+        "sizes": [
+          {
+            "phase": "planning",
+            "bytes": 31028,
+            "characters": 31028,
+            "toolCount": 1
+          },
+          {
+            "phase": "execution",
+            "bytes": 58094,
+            "characters": 57670,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 63716,
+            "characters": 63292,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 67456,
+            "characters": 67032,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 71197,
+            "characters": 70773,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 75023,
+            "characters": 74599,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 78872,
+            "characters": 78448,
+            "toolCount": 13
+          }
+        ],
+        "firstBytes": 31028,
+        "peakBytes": 78872,
+        "totalBytes": 445386,
+        "unit": "UTF8_bytes_not_supplier_tokens"
+      },
+      "supplierUsage": "not_measured_scripted_model",
+      "privateData": false
+    },
+    {
+      "schema": "execution-recovery.syntheticRun/v1",
+      "configuration": "responses-stable",
+      "status": "completed",
+      "actualActions": [
+        {
+          "kind": "seed",
+          "collection": "A"
+        },
+        {
+          "kind": "match",
+          "collection": "A"
+        },
+        {
+          "kind": "other_source",
+          "collection": "A"
+        },
+        {
+          "kind": "key",
+          "collection": "A"
+        },
+        {
+          "kind": "dates",
+          "collection": "A"
+        }
+      ],
+      "firstEmptyNextAction": "other_source",
+      "modelRequests": 7,
+      "recoveryProposals": 0,
+      "executorCalls": 5,
+      "actualEmptyMatches": 2,
+      "planStarts": 1,
+      "delivered": true,
+      "stopReason": "completed",
+      "elapsedMs": 284,
+      "serializedModelView": {
+        "sizes": [
+          {
+            "phase": "planning",
+            "bytes": 31028,
+            "characters": 31028,
+            "toolCount": 1
+          },
+          {
+            "phase": "execution",
+            "bytes": 58094,
+            "characters": 57670,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 63716,
+            "characters": 63292,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 67456,
+            "characters": 67032,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 71197,
+            "characters": 70773,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 75023,
+            "characters": 74599,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 78872,
+            "characters": 78448,
+            "toolCount": 13
+          }
+        ],
+        "firstBytes": 31028,
+        "peakBytes": 78872,
+        "totalBytes": 445386,
+        "unit": "UTF8_bytes_not_supplier_tokens"
+      },
+      "supplierUsage": "not_measured_scripted_model",
+      "privateData": false
+    },
+    {
+      "schema": "execution-recovery.syntheticRun/v1",
+      "configuration": "responses-history",
+      "status": "completed",
+      "actualActions": [
+        {
+          "kind": "seed",
+          "collection": "A"
+        },
+        {
+          "kind": "match",
+          "collection": "A"
+        },
+        {
+          "kind": "other_source",
+          "collection": "A"
+        },
+        {
+          "kind": "key",
+          "collection": "A"
+        },
+        {
+          "kind": "dates",
+          "collection": "A"
+        }
+      ],
+      "firstEmptyNextAction": "other_source",
+      "modelRequests": 7,
+      "recoveryProposals": 0,
+      "executorCalls": 5,
+      "actualEmptyMatches": 2,
+      "planStarts": 1,
+      "delivered": true,
+      "stopReason": "completed",
+      "elapsedMs": 266,
+      "serializedModelView": {
+        "sizes": [
+          {
+            "phase": "planning",
+            "bytes": 31028,
+            "characters": 31028,
+            "toolCount": 1
+          },
+          {
+            "phase": "execution",
+            "bytes": 58094,
+            "characters": 57670,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 63716,
+            "characters": 63292,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 67456,
+            "characters": 67032,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 71197,
+            "characters": 70773,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 75023,
+            "characters": 74599,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 78872,
+            "characters": 78448,
+            "toolCount": 13
+          }
+        ],
+        "firstBytes": 31028,
+        "peakBytes": 78872,
+        "totalBytes": 445386,
+        "unit": "UTF8_bytes_not_supplier_tokens"
+      },
+      "supplierUsage": "not_measured_scripted_model",
+      "privateData": false
+    }
+  ],
+  "candidate": [
+    {
+      "schema": "execution-recovery.syntheticRun/v1",
+      "configuration": "correct",
+      "status": "completed",
+      "actualActions": [
+        {
+          "kind": "seed",
+          "collection": "A"
+        },
+        {
+          "kind": "match",
+          "collection": "A"
+        },
+        {
+          "kind": "other_source",
+          "collection": "A"
+        },
+        {
+          "kind": "key",
+          "collection": "A"
+        },
+        {
+          "kind": "dates",
+          "collection": "A"
+        }
+      ],
+      "firstEmptyNextAction": "other_source",
+      "modelRequests": 7,
+      "recoveryProposals": 0,
+      "executorCalls": 5,
+      "actualEmptyMatches": 2,
+      "planStarts": 1,
+      "delivered": true,
+      "stopReason": "completed",
+      "elapsedMs": 89,
+      "serializedModelView": {
+        "sizes": [
+          {
+            "phase": "planning",
+            "bytes": 31028,
+            "characters": 31028,
+            "toolCount": 1
+          },
+          {
+            "phase": "execution",
+            "bytes": 58660,
+            "characters": 58236,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 64282,
+            "characters": 63858,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 68022,
+            "characters": 67598,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 71763,
+            "characters": 71339,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 75589,
+            "characters": 75165,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 79438,
+            "characters": 79014,
+            "toolCount": 13
+          }
+        ],
+        "firstBytes": 31028,
+        "peakBytes": 79438,
+        "totalBytes": 448782,
+        "unit": "UTF8_bytes_not_supplier_tokens"
+      },
+      "supplierUsage": "not_measured_scripted_model",
+      "privateData": false
+    },
+    {
+      "schema": "execution-recovery.syntheticRun/v1",
+      "configuration": "quarantine",
+      "status": "completed",
+      "actualActions": [
+        {
+          "kind": "seed",
+          "collection": "A"
+        },
+        {
+          "kind": "denied",
+          "collection": "A"
+        },
+        {
+          "kind": "match",
+          "collection": "A"
+        },
+        {
+          "kind": "other_source",
+          "collection": "A"
+        },
+        {
+          "kind": "key",
+          "collection": "A"
+        },
+        {
+          "kind": "dates",
+          "collection": "A"
+        }
+      ],
+      "firstEmptyNextAction": "other_source",
+      "modelRequests": 9,
+      "recoveryProposals": 0,
+      "executorCalls": 6,
+      "actualEmptyMatches": 2,
+      "planStarts": 1,
+      "delivered": true,
+      "stopReason": "completed",
+      "elapsedMs": 105,
+      "serializedModelView": {
+        "sizes": [
+          {
+            "phase": "planning",
+            "bytes": 31028,
+            "characters": 31028,
+            "toolCount": 1
+          },
+          {
+            "phase": "execution",
+            "bytes": 58660,
+            "characters": 58236,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 64282,
+            "characters": 63858,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 69856,
+            "characters": 69432,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 71177,
+            "characters": 70753,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 74629,
+            "characters": 74205,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 78369,
+            "characters": 77945,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 82195,
+            "characters": 81771,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 86045,
+            "characters": 85621,
+            "toolCount": 13
+          }
+        ],
+        "firstBytes": 31028,
+        "peakBytes": 86045,
+        "totalBytes": 616241,
+        "unit": "UTF8_bytes_not_supplier_tokens"
+      },
+      "supplierUsage": "not_measured_scripted_model",
+      "privateData": false
+    },
+    {
+      "schema": "execution-recovery.syntheticRun/v1",
+      "configuration": "empty",
+      "status": "completed",
+      "actualActions": [
+        {
+          "kind": "seed",
+          "collection": "A"
+        },
+        {
+          "kind": "confirmed_scope",
+          "collection": "A"
+        }
+      ],
+      "firstEmptyNextAction": null,
+      "modelRequests": 4,
+      "recoveryProposals": 0,
+      "executorCalls": 2,
+      "actualEmptyMatches": 1,
+      "planStarts": 1,
+      "delivered": true,
+      "stopReason": "completed",
+      "elapsedMs": 42,
+      "serializedModelView": {
+        "sizes": [
+          {
+            "phase": "planning",
+            "bytes": 30948,
+            "characters": 30948,
+            "toolCount": 1
+          },
+          {
+            "phase": "execution",
+            "bytes": 58380,
+            "characters": 57956,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 64002,
+            "characters": 63578,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 67730,
+            "characters": 67306,
+            "toolCount": 13
+          }
+        ],
+        "firstBytes": 30948,
+        "peakBytes": 67730,
+        "totalBytes": 221060,
+        "unit": "UTF8_bytes_not_supplier_tokens"
+      },
+      "supplierUsage": "not_measured_scripted_model",
+      "privateData": false
+    },
+    {
+      "schema": "execution-recovery.syntheticRun/v1",
+      "configuration": "repeat",
+      "status": "failed",
+      "actualActions": [
+        {
+          "kind": "seed",
+          "collection": "A"
+        },
+        {
+          "kind": "match",
+          "collection": "A"
+        },
+        {
+          "kind": "match",
+          "collection": "A"
+        },
+        {
+          "kind": "match",
+          "collection": "A"
+        }
+      ],
+      "firstEmptyNextAction": "match",
+      "modelRequests": 7,
+      "recoveryProposals": 0,
+      "executorCalls": 4,
+      "actualEmptyMatches": 3,
+      "planStarts": 1,
+      "delivered": false,
+      "stopReason": "STEP_NOT_COMPLETED",
+      "elapsedMs": 58,
+      "serializedModelView": {
+        "sizes": [
+          {
+            "phase": "planning",
+            "bytes": 31028,
+            "characters": 31028,
+            "toolCount": 1
+          },
+          {
+            "phase": "execution",
+            "bytes": 58660,
+            "characters": 58236,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 64282,
+            "characters": 63858,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 68022,
+            "characters": 67598,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 73166,
+            "characters": 72742,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 50381,
+            "characters": 49957,
+            "toolCount": 0
+          },
+          {
+            "phase": "execution",
+            "bytes": 44205,
+            "characters": 43781,
+            "toolCount": 0
+          }
+        ],
+        "firstBytes": 31028,
+        "peakBytes": 73166,
+        "totalBytes": 389744,
+        "unit": "UTF8_bytes_not_supplier_tokens"
+      },
+      "supplierUsage": "not_measured_scripted_model",
+      "privateData": false
+    },
+    {
+      "schema": "execution-recovery.syntheticRun/v1",
+      "configuration": "renamed",
+      "status": "failed",
+      "actualActions": [
+        {
+          "kind": "seed",
+          "collection": "A"
+        },
+        {
+          "kind": "match-1",
+          "collection": "A"
+        },
+        {
+          "kind": "match-2",
+          "collection": "A"
+        },
+        {
+          "kind": "match-3",
+          "collection": "A"
+        },
+        {
+          "kind": "match-4",
+          "collection": "A"
+        },
+        {
+          "kind": "match-5",
+          "collection": "A"
+        },
+        {
+          "kind": "match-6",
+          "collection": "A"
+        },
+        {
+          "kind": "match-7",
+          "collection": "A"
+        },
+        {
+          "kind": "match-8",
+          "collection": "A"
+        },
+        {
+          "kind": "match-9",
+          "collection": "A"
+        },
+        {
+          "kind": "match-10",
+          "collection": "A"
+        },
+        {
+          "kind": "match-11",
+          "collection": "A"
+        },
+        {
+          "kind": "match-12",
+          "collection": "A"
+        },
+        {
+          "kind": "match-13",
+          "collection": "A"
+        },
+        {
+          "kind": "match-14",
+          "collection": "A"
+        }
+      ],
+      "firstEmptyNextAction": null,
+      "modelRequests": 17,
+      "recoveryProposals": 0,
+      "executorCalls": 15,
+      "actualEmptyMatches": 14,
+      "planStarts": 1,
+      "delivered": false,
+      "stopReason": "STEP_NOT_COMPLETED",
+      "elapsedMs": 168,
+      "serializedModelView": {
+        "sizes": [
+          {
+            "phase": "planning",
+            "bytes": 31028,
+            "characters": 31028,
+            "toolCount": 1
+          },
+          {
+            "phase": "execution",
+            "bytes": 58660,
+            "characters": 58236,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 64282,
+            "characters": 63858,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 68026,
+            "characters": 67602,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 71755,
+            "characters": 71331,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 75484,
+            "characters": 75060,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 79212,
+            "characters": 78788,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 82941,
+            "characters": 82517,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 86670,
+            "characters": 86246,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 90399,
+            "characters": 89975,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 94129,
+            "characters": 93705,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 97874,
+            "characters": 97450,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 101614,
+            "characters": 101190,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 105353,
+            "characters": 104929,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 110301,
+            "characters": 109877,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 114040,
+            "characters": 113616,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 85920,
+            "characters": 85496,
+            "toolCount": 0
+          }
+        ],
+        "firstBytes": 31028,
+        "peakBytes": 114040,
+        "totalBytes": 1417688,
+        "unit": "UTF8_bytes_not_supplier_tokens"
+      },
+      "supplierUsage": "not_measured_scripted_model",
+      "privateData": false
+    },
+    {
+      "schema": "execution-recovery.syntheticRun/v1",
+      "configuration": "chat-stable",
+      "status": "completed",
+      "actualActions": [
+        {
+          "kind": "seed",
+          "collection": "A"
+        },
+        {
+          "kind": "match",
+          "collection": "A"
+        },
+        {
+          "kind": "other_source",
+          "collection": "A"
+        },
+        {
+          "kind": "key",
+          "collection": "A"
+        },
+        {
+          "kind": "dates",
+          "collection": "A"
+        }
+      ],
+      "firstEmptyNextAction": "other_source",
+      "modelRequests": 7,
+      "recoveryProposals": 0,
+      "executorCalls": 5,
+      "actualEmptyMatches": 2,
+      "planStarts": 1,
+      "delivered": true,
+      "stopReason": "completed",
+      "elapsedMs": 145,
+      "serializedModelView": {
+        "sizes": [
+          {
+            "phase": "planning",
+            "bytes": 31028,
+            "characters": 31028,
+            "toolCount": 1
+          },
+          {
+            "phase": "execution",
+            "bytes": 58660,
+            "characters": 58236,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 64282,
+            "characters": 63858,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 68022,
+            "characters": 67598,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 71763,
+            "characters": 71339,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 75589,
+            "characters": 75165,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 79438,
+            "characters": 79014,
+            "toolCount": 13
+          }
+        ],
+        "firstBytes": 31028,
+        "peakBytes": 79438,
+        "totalBytes": 448782,
+        "unit": "UTF8_bytes_not_supplier_tokens"
+      },
+      "supplierUsage": "not_measured_scripted_model",
+      "privateData": false
+    },
+    {
+      "schema": "execution-recovery.syntheticRun/v1",
+      "configuration": "chat-history",
+      "status": "completed",
+      "actualActions": [
+        {
+          "kind": "seed",
+          "collection": "A"
+        },
+        {
+          "kind": "match",
+          "collection": "A"
+        },
+        {
+          "kind": "other_source",
+          "collection": "A"
+        },
+        {
+          "kind": "key",
+          "collection": "A"
+        },
+        {
+          "kind": "dates",
+          "collection": "A"
+        }
+      ],
+      "firstEmptyNextAction": "other_source",
+      "modelRequests": 7,
+      "recoveryProposals": 0,
+      "executorCalls": 5,
+      "actualEmptyMatches": 2,
+      "planStarts": 1,
+      "delivered": true,
+      "stopReason": "completed",
+      "elapsedMs": 135,
+      "serializedModelView": {
+        "sizes": [
+          {
+            "phase": "planning",
+            "bytes": 31028,
+            "characters": 31028,
+            "toolCount": 1
+          },
+          {
+            "phase": "execution",
+            "bytes": 58660,
+            "characters": 58236,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 64282,
+            "characters": 63858,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 68022,
+            "characters": 67598,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 71763,
+            "characters": 71339,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 75589,
+            "characters": 75165,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 79438,
+            "characters": 79014,
+            "toolCount": 13
+          }
+        ],
+        "firstBytes": 31028,
+        "peakBytes": 79438,
+        "totalBytes": 448782,
+        "unit": "UTF8_bytes_not_supplier_tokens"
+      },
+      "supplierUsage": "not_measured_scripted_model",
+      "privateData": false
+    },
+    {
+      "schema": "execution-recovery.syntheticRun/v1",
+      "configuration": "responses-stable",
+      "status": "completed",
+      "actualActions": [
+        {
+          "kind": "seed",
+          "collection": "A"
+        },
+        {
+          "kind": "match",
+          "collection": "A"
+        },
+        {
+          "kind": "other_source",
+          "collection": "A"
+        },
+        {
+          "kind": "key",
+          "collection": "A"
+        },
+        {
+          "kind": "dates",
+          "collection": "A"
+        }
+      ],
+      "firstEmptyNextAction": "other_source",
+      "modelRequests": 7,
+      "recoveryProposals": 0,
+      "executorCalls": 5,
+      "actualEmptyMatches": 2,
+      "planStarts": 1,
+      "delivered": true,
+      "stopReason": "completed",
+      "elapsedMs": 107,
+      "serializedModelView": {
+        "sizes": [
+          {
+            "phase": "planning",
+            "bytes": 31028,
+            "characters": 31028,
+            "toolCount": 1
+          },
+          {
+            "phase": "execution",
+            "bytes": 58660,
+            "characters": 58236,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 64282,
+            "characters": 63858,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 68022,
+            "characters": 67598,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 71763,
+            "characters": 71339,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 75589,
+            "characters": 75165,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 79438,
+            "characters": 79014,
+            "toolCount": 13
+          }
+        ],
+        "firstBytes": 31028,
+        "peakBytes": 79438,
+        "totalBytes": 448782,
+        "unit": "UTF8_bytes_not_supplier_tokens"
+      },
+      "supplierUsage": "not_measured_scripted_model",
+      "privateData": false
+    },
+    {
+      "schema": "execution-recovery.syntheticRun/v1",
+      "configuration": "responses-history",
+      "status": "completed",
+      "actualActions": [
+        {
+          "kind": "seed",
+          "collection": "A"
+        },
+        {
+          "kind": "match",
+          "collection": "A"
+        },
+        {
+          "kind": "other_source",
+          "collection": "A"
+        },
+        {
+          "kind": "key",
+          "collection": "A"
+        },
+        {
+          "kind": "dates",
+          "collection": "A"
+        }
+      ],
+      "firstEmptyNextAction": "other_source",
+      "modelRequests": 7,
+      "recoveryProposals": 0,
+      "executorCalls": 5,
+      "actualEmptyMatches": 2,
+      "planStarts": 1,
+      "delivered": true,
+      "stopReason": "completed",
+      "elapsedMs": 100,
+      "serializedModelView": {
+        "sizes": [
+          {
+            "phase": "planning",
+            "bytes": 31028,
+            "characters": 31028,
+            "toolCount": 1
+          },
+          {
+            "phase": "execution",
+            "bytes": 58660,
+            "characters": 58236,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 64282,
+            "characters": 63858,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 68022,
+            "characters": 67598,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 71763,
+            "characters": 71339,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 75589,
+            "characters": 75165,
+            "toolCount": 13
+          },
+          {
+            "phase": "execution",
+            "bytes": 79438,
+            "characters": 79014,
+            "toolCount": 13
+          }
+        ],
+        "firstBytes": 31028,
+        "peakBytes": 79438,
+        "totalBytes": 448782,
+        "unit": "UTF8_bytes_not_supplier_tokens"
+      },
+      "supplierUsage": "not_measured_scripted_model",
+      "privateData": false
+    }
+  ],
+  "candidateEvidence": {
+    "log": "synthetic-candidate-final.log",
+    "packages": [
+      {
+        "name": "@zhujun/agentloop",
+        "path": "/Users/zhujun/coding/agentloop/docs/verification/execution-owned-recovery/20261231/zhujun-agentloop-0.1.0.tgz",
+        "sha256": "3da5cc938b91f40415d53ee19fc3a90ebb73182f4e927ac2cd99bffe17e86554"
+      },
+      {
+        "name": "@zhujun/agentloop-resolver-default",
+        "path": "/Users/zhujun/coding/agentloop/docs/verification/execution-owned-recovery/20261231/zhujun-agentloop-resolver-default-0.1.0.tgz",
+        "sha256": "be18be89b42e81b2f9f601965e4812ba34b049c4a23a1aff4ccf8fb0c390aaa2"
+      }
+    ],
+    "supplierUsage": "not_measured_scripted_model"
+  }
+}

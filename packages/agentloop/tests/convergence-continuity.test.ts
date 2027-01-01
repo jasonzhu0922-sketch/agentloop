@@ -3,7 +3,6 @@ import { testPlanner } from "./fixtures/in-memory-decisions.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
 import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import { registeredTestTools } from "./registered-runtime-tools.ts";
-import { ModelRecoveryPlanner } from "../src/runtime/recovery-planning.ts";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -188,10 +187,7 @@ test('a replacement continuation stream failure preserves the new Plan and pause
         return {...result,approved:false,criteria:result.criteria.map(c=>({...c,satisfied:false})),feedback:'Explain the missing distinction.',
           failedBoundary:{stepId:input.step.id,suggestedRepairShape:'revise_plan',missingEvidenceKinds:[],violatedSkillRequirements:[],reusableEvidenceRefs:[]}};
       } }),
-      recoveryPlannerFactory: () => ({ decide: async input => new ModelRecoveryPlanner({ limits, complete: async () => ({ content: '', finishReason: 'tool_calls', toolCalls: [{
-        id: 'replan', name: 'submit_recovery_replan', arguments: { rationale: 'Reconstruct the remaining explanation.', evidenceRefs: [], plan: { schema: 'agentloop.planDraft/v2', leaves: [{ key: 'explain', objective: 'Explain the distinction.',
-            targetIds: Object.values(input.canonicalState.targets).filter(target => target.status !== 'accepted').map(target => target.targetId), execution: { kind: 'conversation' } }] } },
-      }] }) }).decide(input) }),
+
       modelFactory:()=>({limits,complete:async()=>({content:'Incomplete.',finishReason:'stop',toolCalls:[]}),streamComplete:async(_request,sink)=>{
         if(++streams===1)return {content:'Incomplete.',finishReason:'stop',toolCalls:[]};
         await sink({type:'text_delta',text:'Partial corrected output'});
@@ -207,36 +203,7 @@ test('a replacement continuation stream failure preserves the new Plan and pause
   }finally{await database.close();}
 });
 
-test('replan feedback remains historical while the current graph explicitly retains an authorized input', async () => {
-  const { admitPlan } = await import('../src/planning/admission.ts');
-  const { compilePlanDraft } = await import('../src/planning/planner.ts');
-  const goal = 'Explain supplied value 42.';
-  const state = createCanonicalRunState({ runId: 'run', userInput: goal, understanding: understandTask({ objective: goal,
-    resolvedTaskIntent: { schema: 'agentloop.conversationTaskIntent/v1', operation: 'analysis', requiresExecution: true,
-      deliverables: [{ targetId: 'answer', purpose: goal, expectedArtifactCount: 1, action: 'none', kind: 'none', surface: 'conversation' }] } }) });
-  const task = { runId: 'run', canonicalState: state, availableSkills: [], availableToolNames: [], availableTools: registeredTestTools([]) };
-  const proposal = compilePlanDraft({ schema: 'agentloop.planDraft/v2', leaves: [{ key: 'answer', objective: goal, targetIds: ['answer'], execution: { kind: 'conversation' } }] }, task);
-  const plan = admitPlan({ ...task, proposal, availableToolNames: new Set<string>() });
-  const before = JSON.stringify(plan);
-  const ref = { schema: 'agentloop.resultRef/v1' as const, resultId: 'rr_00000000-0000-0000-0000-000000000001' };
-  const feedback = { attempt: 2, stage: 'result_handoff_admission', code: 'PLAN_NOT_ADMITTED', feedback: 'Read the supplied value before explaining the distinction.', evidenceRefs: [] };
-  const corrected = await new ModelRecoveryPlanner({ limits, complete: async request => {
-    assert.deepEqual(request.tools.map(tool => tool.name), ['submit_recovery_decision', 'submit_recovery_replan', 'replace_recovery_method']);
-    const context = JSON.parse(request.runtimeContext!.content);
-    assert.equal(context.revisionFeedback[0].feedback, feedback.feedback);
-    return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'replan', name: 'submit_recovery_replan', arguments: {
-      rationale: 'Select the existing value and rebuild the explanation.', evidenceRefs: [ref.resultId],
-      plan: { schema: 'agentloop.planDraft/v2', leaves: [{ key: 'explain', objective: 'Read the retained value and explain the distinction.', targetIds: ['answer'],
-        execution: { kind: 'conversation' }, inputs: [{ kind: 'result', id: ref.resultId }] }] },
-    } }] };
-  } }).decide({ runId: 'run', userInput: goal, canonicalState: state, plan, events: [], userResponses: [],
-    action: { id: 'review', revision: 1,  metadata: {} } as any, revisionFeedback: [feedback] as any,
-    compilePlan: draft => compilePlanDraft(draft, { ...task, roundResultBindings: [{ schema: 'agentloop.resultBinding/v1', result: ref, relation: 'continue_prior' }] }) });
-  assert.equal(JSON.stringify(plan), before);
-  assert.equal(corrected.planRevision!.replan, true);
-  assert.deepEqual(corrected.planRevision!.steps[0]!.inputResultRefs, [ref]);
-  assert.equal(corrected.planRevision!.steps[0]!.objective, 'Read the retained value and explain the distinction.');
-});
+
 
 test('Run-pinned draft protocol survives a new GraphDecisionRuntime configuration and persistence projection', async () => {
   const goal='Explain supplied value 42.';

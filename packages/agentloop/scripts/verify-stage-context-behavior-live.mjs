@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { assembleStageContext } from '../src/runtime/stage-context-assembly.ts';
-import { encodeSelectedContext } from '../src/runtime/selected-context-encoding.ts';
+import { encodeSelectedContext } from '../src/runtime/context-compression/index.ts';
 import { renderPromptBlocks } from '../src/runtime/prompt-sections.ts';
 import { LlmProviderRegistry } from '../src/runtime/provider-registry.ts';
 

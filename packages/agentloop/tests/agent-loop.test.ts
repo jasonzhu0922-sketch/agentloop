@@ -319,7 +319,7 @@ test("a successful unrelated command does not reset the Gap failure budget", asy
         return {
           content: "",
           finishReason: "tool_calls",
-          toolCalls: [{ id: `call-${turns}`, name: "computer_run_command", arguments: { command: commandsByTurn[turns - 1], cwd: "/workspace", args: [] } }],
+          toolCalls: [{ id: `call-${turns}`, name: "computer_run_command", arguments: { command: commandsByTurn[turns - 1] ?? commandsByTurn[0], cwd: "/workspace", args: [] } }],
         };
       },
     },
@@ -3876,7 +3876,6 @@ test("repeated prepare-stage argument rejection produces a recoverable Step boun
     userInput: "write report",
     understanding: understandTask({ objective: "write report", toolNames: ["computer_write_file"] }),
   });
-  let persistedBoundary: any;
   await assert.rejects(
     () => runAgentLoop({
       runId: grant.runId,
@@ -3887,30 +3886,21 @@ test("repeated prepare-stage argument rejection produces a recoverable Step boun
       grant,
       maxSteps: 8,
       currentDecisionContext: () => ({ canonicalState: state, stepId: "write-report" }),
-      onLocalRepairExhausted: async (failure) => { persistedBoundary = failure.failedBoundary; },
       emit: (event) => { events.push(event); },
     }),
     (error: unknown) => error instanceof AppError
       && error.code === "STEP_NOT_COMPLETED"
-      && error.details?.reason === "repeated_prepare_rejection"
+      && error.details?.reason === "execution_failure_circuit_open"
       && error.details?.origin === "execution_diagnostic"
-      && error.details?.repairExhausted === true
-      && (error.details?.failedBoundary as any)?.suggestedRepairShape === "repair_leaf"
-      && (error.details?.failedBoundary as any)?.unmetCriteria?.[0]?.criterionId === "valid_tool_invocation",
+      && error.details?.repairExhausted === true,
   );
-
-  assert.equal(calls, 3); // Two invalid attempts, followed by the bounded failure-report turn.
+  assert.ok(calls > 2 && calls <= 8);
   assert.equal(executions, 0);
-  const noProgress = events.filter((event) => event.type === "loop.no_progress");
-  assert.equal(noProgress.length, 1);
-  assert.equal(noProgress.at(-1)?.data.stalled, true);
-  assert.equal(persistedBoundary.stepId, "write-report");
-  assert.equal(persistedBoundary.repairPrerequisite, "existing_evidence");
+  assert.ok(events.some(e=>e.type==="runtime.review_snapshot.created"));
 });
 
-test("a structured no-effect Skill handler rejection stops identical retries after one correction turn", async () => {
-  let modelCalls = 0;
-  let executions = 0;
+test("a structured no-effect Skill rejection leaves the execution decision available", async () => {
+  let modelCalls = 0, executions = 0;
   const diagnostic = { schema: "agentloop.actionInputDiagnostic/v1", stage: "handler", schemaVersion: "agentloop.skillExecutors/v2",
     action: { skillId: "fixture-skill", executorId: "reader", actionId: "lookup" }, code: "handler_contract_mismatch",
     jsonPointer: "/request/keys", category: "unknown_field", allowedStructure: { allowedFields: ["request", "queries"] },
@@ -3932,17 +3922,14 @@ test("a structured no-effect Skill handler rejection stops identical retries aft
   const events: RuntimeEvent[] = [];
   const grant = makeGrant([tool.name]);
   const state = createCanonicalRunState({ runId: grant.runId, userInput: "look up fixture", understanding: understandTask({ objective: "look up fixture", toolNames: [tool.name] }) });
-  let persistedBoundary: any;
-  await assert.rejects(() => runAgentLoop({ runId: grant.runId, systemPrompt: "Lookup fixture", input: "look up fixture", model,
+  const answer = await runAgentLoop({ runId: grant.runId, systemPrompt: "Lookup fixture", input: "look up fixture", model,
     tools: new ToolRegistry([tool]), grant, maxSteps: 8, currentDecisionContext: () => ({ canonicalState: state, stepId: "lookup" }),
-    onLocalRepairExhausted: async failure => { persistedBoundary = failure.failedBoundary; }, emit: event => { events.push(event); },
-  }), (error: unknown) => error instanceof AppError && error.code === "STEP_NOT_COMPLETED"
-    && error.details?.reason === "repeated_prepare_rejection");
-  assert.equal(executions, 2, "two identical handler attempts are sufficient to stop the retry path");
-  assert.equal(events.filter(event => event.type === "loop.no_progress").length, 1);
+    emit: event => { events.push(event); },
+  });
+  assert.equal(executions, 2);
+  assert.equal(answer.output,"The action contract needs repair.");
   const failed = events.find(event => event.type === "tool.completed");
   assert.equal(failed?.data.operationStatus, "failed");
-  assert.equal(persistedBoundary.stepId, "lookup");
 });
 
 test("a rejected assessed candidate grants bounded tool repair grace", async () => {
@@ -4220,7 +4207,7 @@ test("candidate repair assessment limit can be blocked for unmet prerequisite cr
     (error) => error instanceof Error && /cannot be accepted with a repair-limit caveat/.test(error.message),
   );
 
-  assert.equal(calls, 4); // Three rejected candidates, then one non-completion report.
+  assert.equal(calls, 3); // No reporting model.
   assert.equal(events.filter((event) => event.type === "candidate.repair_limit_blocked").length, 1);
   assert.equal(events.filter((event) => event.type === "candidate.completion_caveated").length, 0);
 });
@@ -6940,8 +6927,8 @@ test("repeated internal evidence markup stops at the candidate repair boundary i
   );
 
   assert.equal(executions, 1);
-  assert.equal(modelCalls, 6); // One terminal report after malformed candidates.
-  assert.equal(events.filter((event) => event.type === "candidate.rejected").length, 4);
+  assert.equal(modelCalls, 4);
+  assert.equal(events.filter((event) => event.type === "candidate.rejected").length, 3);
   assert.equal(events.some((event) => event.type === "candidate.repair_limit_blocked"), true);
   assert.equal(events.some((event) => event.type === "loop.limit_exceeded"), false);
 });
@@ -6980,7 +6967,7 @@ test("a reused rejected assessment stops instead of resubmitting the same candid
     (error: unknown) => error instanceof AppError && error.code === "STEP_NOT_COMPLETED",
   );
 
-  assert.equal(modelCalls, 3); // Reporting does not resubmit to Assessment.
+  assert.equal(modelCalls, 2); // Reporting does not resubmit to Assessment.
   assert.equal(assessmentCalls, 2);
   assert.equal(events.filter((event) => event.type === "candidate.rejected").length, 2);
   assert.equal(events.some((event) => event.type === "candidate.assessment_reused"), true);

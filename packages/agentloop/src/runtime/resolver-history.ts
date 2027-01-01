@@ -227,7 +227,7 @@ export function resolverInputs(workset: ConversationWorkingSet | undefined, uplo
         targetIds: file.targetIds, name: file.name, path: file.path, type: file.mimeType, bytes: file.bytes, version: file.sha256 });
   }
   for (const [id, card] of results) inputCandidates.push({ id, goal: goalCandidateIdByRunId.get(card.producer.runId),
-    kind: card.kind === "run" ? "run_reply" : "step_result", version: card.payloadSha256,
+    kind: card.kind === "run" ? "run_reply" : card.kind === "tool" ? "committed_read" : "step_result", version: card.payloadSha256,
     ...(card.kind !== "run" && { purpose: card.goal }), summary: card.summary, summaryTruncated: card.summaryTruncated });
   for (const { fileCandidateId: id, ...file } of workset?.workspaceSourceCandidates ?? [])
     if (id) inputCandidates.push({ id, kind: "workspace_file", ...file });

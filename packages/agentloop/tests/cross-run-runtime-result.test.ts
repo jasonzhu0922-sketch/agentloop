@@ -450,3 +450,43 @@ test('intent history reader requires actual consumer ownership and canonical pub
     assert.equal(await repository.readConversationPublishedResult(args), undefined);
   } finally { database.close(); }
 });
+
+test("a failed leaf's committed read needs an explicit current version and live producer access", async t => {
+  const database = new AppDatabase(":memory:");
+  t.after(async () => {await database.close();});
+  await database.prepare("INSERT INTO conversations(id, owner_user_id, title, created_at, updated_at) VALUES ('reuse', 'owner', 'History', 1, 1)").run();
+  const producer = {runId:"source",planId:"p",stepId:"read"};
+  const consumer = {runId:"consumer",planId:"q",stepId:"use",actorUserId:"owner",conversationId:"reuse"};
+  await insertCurrentPlan(database,{...producer,owner:"owner",conversationId:"reuse",resultId:"none",now:1});
+  const actions = new RuntimeActionRepository(database);
+  let id="";
+  await actions.execute({...producer,kind:"tool_call",deadlineMs:1000,
+    metadata:{toolCallId:"measurement",toolName:"sensor",methodBinding:{schema:"agentloop.actionMethodBinding/v1",
+      toolName:"sensor",operationToolName:"sensor",toolSourceId:"inventory",effect:"read"}},
+    prepareResult:async (value,action)=>{
+      const result=createRuntimeResult({kind:"tool",producer:{...producer,toolName:"sensor",toolCallId:"measurement",actionId:action.id},
+        value,publication:{status:"committed"}});
+      id=result.ref.resultId;
+      return result;
+    }},async()=>({value:[0,false,null,42]}));
+  await database.prepare("UPDATE runs SET status='failed' WHERE id='source'").run();
+  await database.prepare("UPDATE plan_steps SET status='failed' WHERE plan_id='p'").run();
+  await insertCurrentPlan(database,{...consumer,owner:"owner",resultId:id,now:2});
+  let allowed=true;
+  const repo = new RuntimeResultRepository(database,async (owner,run,binding)=>allowed && owner==="owner" && run==="consumer" && binding.toolName==="sensor");
+  const [entry]=await repo.intermediateReads("owner","reuse","source");
+  assert.ok(entry);
+  assert.equal((await repo.publishedResults("owner","reuse","source")).entries.length,0);
+  assert.equal(await repo.readConversationPublishedResult({...consumer,resultId:id}),undefined);
+  const read=()=>repo.readAuthorized({...consumer,resultId:id});
+  assert.equal(await read(),undefined);
+  const pin=async (version:string)=>database.prepare("UPDATE plans SET input_bindings_json=json_set(input_bindings_json,'$[0].payloadSha256',?) WHERE id='q'").run(version);
+  await pin(entry.result.payload.sha256);
+  assert.deepEqual(JSON.parse((await read())!.payload.content),{value:[0,false,null,42]});
+  assert.equal(await new RuntimeResultRepository(database).readAuthorized({...consumer,resultId:id}),undefined);
+  allowed=false; assert.equal(await read(),undefined);
+  allowed=true; await pin("a".repeat(64)); assert.equal(await read(),undefined);
+  await pin(entry.result.payload.sha256);
+  await database.prepare("UPDATE runtime_actions SET metadata_json=json_set(metadata_json,'$.methodBinding.effect','write') WHERE result_ref=?").run(id);
+  assert.equal(await read(),undefined);
+});

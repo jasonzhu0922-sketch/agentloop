@@ -169,15 +169,15 @@ test("changing progress envelopes and argument order cannot evade repeated prepa
       return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `verify-${turns}`, name: "verify_artifact_acceptance", arguments: { ...args,
         _agentloopContext: { decision: { target: targetId, progress: `attempt ${turns}`, remaining: "identity", purpose: "inspect", evidence: [], disposition: "retain" } } } }] };
     } }, emit: event => { events.push(event); if (event.type === "tool.completed") executed++; },
-  }), (error: any) => error instanceof AppError && error.details?.reason === "repeated_prepare_rejection");
-  assert.equal(events.filter(event => event.type === "tool.rejected").length, 2); assert.equal(executed, 0);
-  assert.ok(turns <= 3); assert.ok(!events.some(event => event.type === "loop.limit_exceeded"));
+  }), (error: any) => error instanceof AppError && error.details?.reason === "execution_failure_circuit_open");
+  assert.equal(events.filter(event => event.type === "tool.rejected").length, 7); assert.equal(executed, 0);
+  assert.ok(turns <= 8); assert.ok(!events.some(event => event.type === "loop.limit_exceeded"));
 });
 
 test("full RunService recovery reuses an accepted PNG, reads the bound producing Result and never regenerates", async t => {
   const root = await workspace(t); const db = new AppDatabase(join(root, "service.db")); t.after(() => db.close());
   let produced = 0, phase = 0, repairRead = false, boundResultId = "", repairAssessed = false, recovering = false;
-  const { approvingTestAssessor, replanTestRecovery } = await import("./runtime-test-helpers.ts");
+  const { approvingTestAssessor } = await import("./runtime-test-helpers.ts");
   const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database: db, workspaceRoot: root, skills: new SkillService(db), maxSteps: 20,
     computerCommandRunner: async request => {
       produced++; await fs.mkdir(join(request.cwd, "artifacts"), { recursive: true });
@@ -189,7 +189,7 @@ test("full RunService recovery reuses an accepted PNG, reads the bound producing
       successCriteria: [{ id: "accurate-source", description: "Ground the chart in supplied source", source: "task" }] }] }) }),
     assessorFactory: () => ({ assess: async input => {
       const assessment = await approvingTestAssessor().assess(input);
-      if (input.step.id !== "produce") {
+      if (repairRead) {
         repairAssessed = true;
         const calls = input.evidence.toolCalls;
         assert.ok(calls.some(call => call.toolName === "read_result"));
@@ -203,18 +203,14 @@ test("full RunService recovery reuses an accepted PNG, reads the bound producing
         failedBoundary: { stepId: "produce", missingEvidenceKinds: [], violatedSkillRequirements: [], reusableEvidenceRefs: [boundResultId],
           suggestedRepairShape: "repair_leaf", repairPrerequisite: "existing_evidence" } };
     } }),
-    recoveryPlannerFactory: () => ({ decide: async input => {
-      recovering = true;
-      return replanTestRecovery(input, { schema: "agentloop.planDraft/v2", leaves: [{ key: "remaining", objective: "Explain and deliver the already generated chart without regeneration.",
-        role: "produce", targetIds: [targetId], execution: { kind: "capabilities", capabilityIds: ["workspace_file_read", "workspace_artifact_write"] },
-        inputs: [{ kind: "result", id: boundResultId }] }] }, [boundResultId]);
-    } }),
+
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
         mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: "Create chart", evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         taskIntent: { fileRequests: [{ targetId, purpose: "Chart", requestQuote: "Create chart", format: null, kind: "image" }] },
       } }] };
       if ((request.runtimeContext?.content ?? "").includes("<runtime_failure_report>")) return { content: "Stopped", finishReason: "stop", toolCalls: [] };
+      recovering ||= JSON.stringify(request).includes("Explain the source from the existing generated result");
       if (recovering && !repairRead) {
         repairRead = true;
         assert.match(request.runtimeContext?.content ?? "", /27782ce04b119/);
@@ -231,8 +227,8 @@ test("full RunService recovery reuses an accepted PNG, reads the bound producing
   if (run.status !== "completed") await fs.writeFile("/tmp/9f-service-events.json", JSON.stringify(events, null, 2));
   assert.equal(run.status, "completed", JSON.stringify(events.filter(event => /failed|rejected/.test(event.type))));
   assert.equal(produced, 1); assert.equal(repairRead, true); assert.equal(repairAssessed, true);
-  assert.ok(events.some(event => event.type === "recovery.work_products_carried"));
-  assert.ok(events.some(event => event.type === "recovery.work_product_observed"));
+  assert.equal(events.some(event => event.type === "recovery.plan_revision_applied"), false);
+  assert.equal(events.filter(event => event.type === "plan.step.started").length, 1);
   assert.equal(events.filter(event => event.type === "terminal.delivery_committed").length, 1);
 });
 

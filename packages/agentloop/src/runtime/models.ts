@@ -2,7 +2,7 @@ import { assertModelRequestCurrent, ModelRequestInvalidated } from "./model-requ
 import { decodeToolContainers } from "./tool-container-decoding.ts";
 import { assertSameToolCall, coalesceProviderToolCalls } from "./tool-call-protocol.ts";
 import { PromptCacheDiagnostics, providerCacheUsage, attachPromptDiagnostics } from "./prompt-cache-diagnostics.ts";
-import { assertInputTokens } from "./model-input-budget.ts";
+import { assertInputTokens, estimateProviderInputTokens } from "./context-compression/index.ts";
 import { createAlibaba } from "@ai-sdk/alibaba";
 import { createDeepSeek } from "@ai-sdk/deepseek";
 import { modelProviderDefinition, MODEL_REASONING_LEVELS, type ModelProviderKind, type ModelReasoning } from "./model-configuration-schema.ts";
@@ -15,11 +15,11 @@ import type { ModelAdapter, ModelInvocation, ModelRequestLogContext, ModelRespon
 import { assertPromptLayout, isHistoryPromptLayout } from "./prompt-layout.ts";
 import { encodeOpenAICompatiblePrompt, type RuntimeContextPlacement } from "./prompt-protocol.ts";
 import { type OpenAICompatibleModelOptions, type ResponsesReasoningContinuationStore } from "./model-provider-options.ts";
-import { ProviderTransport, JsonProviderResponse, normalizeJsonPayload, type ProviderProtocol } from "./model-provider-transport.ts";
+import { encodeProviderInput, ProviderTransport, JsonProviderResponse, normalizeJsonPayload, type ProviderProtocol } from "./model-provider-transport.ts";
 import * as policy from "./model-provider-policy.ts";
 import { performance } from "node:perf_hooks";
 import { runtimePerformanceSpan } from "../diagnostics/runtime-performance.ts";
-import { prepareContextPresentation } from "./context-presentation.ts";
+import { prepareContextPresentation, responsesEmptyInputText } from "./context-presentation.ts";
 export { InMemoryResponsesReasoningContinuationStore } from "./model-provider-options.ts";
 export type { OpenAICompatibleModelOptions, ResponsesReasoningContinuationStore } from "./model-provider-options.ts";
 
@@ -281,7 +281,7 @@ class AiSdkModel implements ModelAdapter {
           type: "reasoning" as const, text: "", providerOptions: { openai: { itemId: item.id as string, reasoningEncryptedContent: item.encrypted_content as string } },
         })) });
       }
-      if (!prompt.length) prompt.push({ role: "user", content: [{ type: "text", text: "Continue." }] });
+      if (!prompt.length) prompt.push({ role: "user", content: [{ type: "text", text: responsesEmptyInputText }] });
     }
     const thinkingMode = invocation.plannerRequest && this.planningThinkingMode !== undefined ? this.planningThinkingMode : this.thinkingMode;
     const vendorOptions = {
@@ -368,6 +368,48 @@ class AiSdkModel implements ModelAdapter {
     this.reasoningContinuationStore.set(this.reasoningContinuationScope, runId, items);
   }
 
+  private prefixScope(invocation: ModelInvocation, request: ModelRequestLogContext) {
+    return JSON.stringify([this.prefixDiagnosticsScope, this.model, invocation.runId, invocation.phase, this.protocol, request.promptLayout]);
+  }
+
+  private wireOptions(invocation: ModelInvocation, request: ModelRequestLogContext) {
+    return { protocol: this.protocol, invocation,
+      sdkReasoning: this.reasoning !== undefined || this.providerOptions !== undefined || this.providerKind !== "openai-compatible",
+      // The Responses SDK strips this vendor extension from SDK options.
+      parameters: this.protocol === "responses" && this.providerKind === "openai-compatible" && this.enableThinking !== undefined
+        ? { enable_thinking: this.enableThinking, ...this.providerParameters } : this.providerParameters,
+      ...(!isHistoryPromptLayout(request.promptLayout) ? {} : {
+        expectedRuntimeTail: String(this.encodePrompt(invocation).messages.at(-1)!.content),
+      }),
+      continuation: this.reasoningEncryptedContent ? this.reasoningContinuationStore?.get(this.reasoningContinuationScope, invocation.runId) : undefined,
+      reasoning: this.reasoningEffort !== undefined || this.reasoningSummary !== undefined ? {
+        ...(this.reasoningEffort === undefined ? {} : { effort: this.reasoningEffort }),
+        ...(this.reasoningSummary === undefined ? {} : { summary: this.reasoningSummary }),
+      } : undefined };
+  }
+
+  async previewInput(invocation: ModelInvocation, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    const request = this.requestLogContext(invocation,true);
+    const options = this.wireOptions(invocation,request);
+    const presentation = prepareContextPresentation(invocation, this.encodePrompt(invocation), this.protocol, request.insertedEmptyInputSentinel);
+    let result: { tokens:number; matchingSections?:number; verified:boolean } | undefined;
+    // Stop at the SDK fetch boundary. Never create a transport, timeout,
+    // attempt, billing entry, continuation update or prefix observation.
+    const provider = this.provider(async (_url,init) => {
+      const wire = encodeProviderInput(options,init);
+      result = { tokens: estimateProviderInputTokens(wire,this.protocol),
+        matchingSections:this.prefixDiagnostics.matchingSections(this.prefixScope(invocation,request),invocation.runtimeContext?.promptSections),
+        verified:presentation.verify(wire,this.protocol).wireVerified };
+      throw new Error("Local SDK preview complete");
+    });
+    try { await provider.doStream(this.callOptions(invocation,signal ?? new AbortController().signal)); }
+    catch (error) { if (!result) throw error; }
+    signal?.throwIfAborted();
+    if (!result) throw new TypeError("SDK preview did not encode input");
+    return result;
+  }
+
   private async invoke(invocation: ModelInvocation, stream: boolean, sink: ModelStreamSink | undefined, signal?: AbortSignal): Promise<ModelResponse> {
     // Execution/compaction retain their explicit ContextPolicy budgets. This
     // fills the previously unguarded planning/assessment entry points.
@@ -375,33 +417,28 @@ class AiSdkModel implements ModelAdapter {
       assertInputTokens(this.estimateInputTokens(invocation), this.limits, invocation, "adapter_admission");
     }
     const request = this.requestLogContext(invocation, stream);
-    const contextPresentation = prepareContextPresentation(invocation, this.encodePrompt(invocation), this.protocol);
+    const contextPresentation = prepareContextPresentation(invocation, this.encodePrompt(invocation), this.protocol, request.insertedEmptyInputSentinel);
     const attempts: Record<string, unknown>[] = [];
     const maxAttempts = invocation.phase === "assessment" ? 1 : this.maxAttempts;
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       if (attempt > 1) assertModelRequestCurrent(invocation);
       const timeout = policy.createStreamingModelTimeout(this.timeoutMs, signal);
       const budget = policy.createModelResponseBudget(invocation, this.limits);
-      const transport = new ProviderTransport({ protocol: this.protocol, invocation, request, apiKey: this.apiKey, model: this.model,
-        sdkReasoning: this.reasoning !== undefined || this.providerOptions !== undefined || this.providerKind !== "openai-compatible",
-        budget, limits: this.limits,
-        // The Responses SDK strips this vendor extension from SDK options.
-        parameters: this.protocol === "responses" && this.providerKind === "openai-compatible" && this.enableThinking !== undefined
-          ? { enable_thinking: this.enableThinking, ...this.providerParameters } : this.providerParameters,
-        ...(!isHistoryPromptLayout(request.promptLayout) ? {} : {
-          expectedRuntimeTail: String(this.encodePrompt(invocation).messages.at(-1)!.content),
-        }),
-        observeWire: (wire, inputBudget) => { attempts.push({ requestAttempt: attempt, ...this.prefixDiagnostics.observe(
-          JSON.stringify([this.prefixDiagnosticsScope, invocation.runId, invocation.phase, this.protocol, request.promptLayout]), wire, this.protocol, request.promptLayout,
+      const transport = new ProviderTransport({ ...this.wireOptions(invocation,request), request, apiKey:this.apiKey, model:this.model,
+        budget, limits:this.limits,
+        observeWire: (wire, inputBudget) => {
+          const presentation = contextPresentation.verify(wire, this.protocol);
+          if (!presentation.wireVerified) {
+            throw new AppError("MODEL_ERROR", "SDK conversion changed the authorized prompt or tool protocol", 400,
+              { promptLayoutUnsupported:true });
+          }
+          attempts.push({ requestAttempt: attempt, ...this.prefixDiagnostics.observe(
+          this.prefixScope(invocation,request), wire, this.protocol, request.promptLayout,
           { system: invocation.systemPromptSections, runtime: invocation.runtimeContext?.promptSections }),
-          contextPresentation: contextPresentation.verify(wire, this.protocol),
+          contextPresentation: presentation,
           ...(inputBudget === undefined ? {} : { inputBudget }) }); },
         recordActivity: timeout.recordActivity, writer: this.streamRawCaptureWriter,
-        continuation: this.reasoningEncryptedContent ? this.reasoningContinuationStore?.get(this.reasoningContinuationScope, invocation.runId) : undefined,
-        reasoning: this.reasoningEffort !== undefined || this.reasoningSummary !== undefined ? {
-          ...(this.reasoningEffort === undefined ? {} : { effort: this.reasoningEffort }),
-          ...(this.reasoningSummary === undefined ? {} : { summary: this.reasoningSummary }),
-        } : undefined });
+      });
       const call = this.callOptions(invocation, timeout.signal);
       const provider = this.provider(transport.fetch);
       try {

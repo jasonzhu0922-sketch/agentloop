@@ -173,7 +173,7 @@ test("explicit source values, selection boundaries and encoding preserve null/ze
   assert.ok(projected.values.some((entry: any) => entry.complete === false && entry.nextCharacterOffset !== undefined));
 });
 
-test("actual bytes, arguments, scope, catalog version, format and columns invalidate; refresh lineage alone does not", async t => {
+test("actual bytes, arguments, scope, catalog version, format and columns invalidate; independent refresh remains distinct", async t => {
   const f = await observationFixture(t);
   const first = await f.execute("original"), key = (first.value as any).runtimeObservation.requestKey;
   for (const change of [{ entity: "B" }, { period: "H2" }, { columns: ["other"] }, { format: "csv" }, { sourceVersion: "v2" }, { authorizationScope: "B-only" }, { limit: 1 }]) {
@@ -187,10 +187,10 @@ test("actual bytes, arguments, scope, catalog version, format and columns invali
   await fs.rm(join(f.workspace, ".neutral-cache.json")); // producer freshness policy; Runtime adds no TTL
   const refreshed = await f.execute("refresh");
   assert.equal((refreshed.value as any).runtimeObservation.requestKey, key);
-  assert.equal((refreshed.value as any).runtimeObservation.signature, (first.value as any).runtimeObservation.signature);
+  assert.notEqual((refreshed.value as any).runtimeObservation.signature, (first.value as any).runtimeObservation.signature);
   assert.equal((refreshed.value as any).runtimeObservation.acquisition.kind, "fresh");
   assert.notEqual((refreshed.value as any).runtimeObservation.acquisition.origin, (first.value as any).runtimeObservation.acquisition.origin);
-  assert.equal(materialProgressFromToolEvidence(evidence("refresh", refreshed), [evidence("original", first)]), false);
+  assert.equal(materialProgressFromToolEvidence(evidence("refresh", refreshed), [evidence("original", first)]), true);
   const temporal = neutralRecipe();
   (temporal.selections as any[]).push({ role: "freshness", pointer: "/stdout", encoding: "json-string", select: "/acquisition/collectedAt" });
   const timed = await observationFixture(t, { recipe: temporal });
@@ -227,7 +227,7 @@ test("v2 parser compatibility, malformed recipes and model-forged identities pre
   await assert.rejects(() => readSkillExecutionManifest(f.packageRoot), /every declared input exactly one role/);
   let effects = 0;
   const registry = new ToolRegistry([{ name: "legacy-write", description: "Legacy writes remain independent", effect: "write", replaySafe: false, executionMode: "exclusive",
-    inputSchema: { type: "object" }, parse: value => value, execute: async () => { effects++; return { value: [], runtimeObservation: { schema: "agentloop.observationIdentity/v1", integrity: "verified", requestKey: "fake" } }; } }]);
+    inputSchema: { type: "object" }, parse: value => value, execute: async () => { effects++; return { value: [], runtimeObservation: { schema: "agentloop.observationIdentity/v2", integrity: "verified", requestKey: "fake" } }; } }]);
   const grant = createCapabilityGrant({ ...observationScope, depth: 0, allowedSkillIds: [], allowedToolNames: ["legacy-write"] });
   const tool = registry.materialize(grant);
   for (let n = 0; n < 3; n++) assert.equal((await tool.prepare({ id: String(n), name: "legacy-write", arguments: { output: "same", identity: "same" } }).execute({ grant }) as any).runtimeObservation.requestKey, "fake");

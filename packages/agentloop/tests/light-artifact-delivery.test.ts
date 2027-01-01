@@ -171,7 +171,7 @@ test("RunService commits delivery after production, registration and a reused ch
     assert.equal(acceptanceResults.filter(result => result.schema === "agentloop.artifactAcceptance/v1").length, 1);
     assert.equal(acceptanceResults.filter(result => result.schema === "agentloop.artifactAcceptanceReuse/v1").length, 1);
     assert.equal(events.filter(event => event.type === "runtime.artifact_acceptance.reused").length, 1);
-    assert.equal(events.some(event => event.type === "loop.convergence_requested" && event.data.reason === "accepted_artifact_check_reused"), true);
+    assert.equal(events.some(event => event.type === "loop.convergence_requested" && event.data.reason === "accepted_artifact_check_reused"), false);
     assert.equal(events.filter(event => event.type === "candidate.approved").length, 1);
     assert.equal(events.filter(event => event.type === "terminal.delivery_committed").length, 1);
   } finally { database.close(); }
@@ -269,7 +269,7 @@ for (const rejectUnreadInput of [false, true]) test(`feedback reuses the publish
   try {
     const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, workspaceRoot: root, skills: new SkillService(database), maxSteps: 6,
       assessorFactory: () => approvingTestAssessor(),
-      recoveryPlannerFactory: () => ({ decide: async () => { throw new Error("Feedback should execute the new request directly"); } }),
+
       compiledPlan: () => ({ plan: async task => {
         if (followup) resultId = task.canonicalState.intent.turnResolution!.inputs.flatMap(i => i.kind === "result" ? [i.result] : [])?.[0]!.resultId;
         return { goal: task.canonicalState.intent.userInput, selectedSkillIds: [], steps: [{ id: "produce", objective: task.canonicalState.intent.userInput,
@@ -335,7 +335,7 @@ for (const rejectUnreadInput of [false, true]) test(`feedback reuses the publish
   } finally { await database.close(); }
 }));
 
-test("bounded argument repair records the current contract before canonical Recovery", () => workspace(async root => {
+test("isolated invalid input spends the same repair budget without execution or assessment", () => workspace(async root => {
   const database = new AppDatabase(join(root, "repair.db"));
   let calls = 0, recoveries = 0;
   const goal = "Generate report.html for review.";
@@ -345,12 +345,7 @@ test("bounded argument repair records the current contract before canonical Reco
         dependencies: [], role: "produce", skillIds: [], targetIds: ["report"], requiredCapabilities: ["workspace_artifact_write", "artifact_acceptance"],
         successCriteria: [{ id: "content", description: goal, source: "task", verification: "model_judged" }] }] }) }),
       assessorFactory: () => approvingTestAssessor(),
-      recoveryPlannerFactory: () => ({ decide: async input => {
-        recoveries++;
-        assert.equal(input.failedBoundary?.unmetCriteria?.[0]?.criterionId, "valid_tool_invocation");
-        assert.equal(input.action.metadata.localRepairExhausted, true);
-        return { actionId: input.action.id, expectedActionRevision: input.action.revision, decision: "fail", rationale: "Stop bounded invalid argument attempts.", evidenceRefs: [] };
-      } }),
+
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
           mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal, evidenceStrategy: "none", userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
@@ -362,15 +357,18 @@ test("bounded argument repair records the current contract before canonical Reco
       } }),
     });
     const run = await runs.executeConversation("owner", goal, { allowDangerousTools: true });
-    assert.equal(run.status, "failed"); assert.ok(calls <= 4); assert.equal(recoveries, 1);
+    assert.equal(run.status, "failed"); assert.equal(recoveries, 0);
     const repository = new PlanRepository(database); const plan = (await repository.getByRun(run.id))!;
     assert.equal((await repository.assessments(plan.id)).length, 0, "Argument validation failure is an execution diagnostic, not a semantic assessment");
     const state = await new CanonicalRunStateRepository(database).get(run.id);
     assert.equal(state.steps[plan.steps[0]!.id]!.evaluationContractDigest, plan.steps[0]!.executionBinding.evaluationContract!.digest);
     assert.ok(state.gaps.some(gap => gap.origin === "execution_diagnostic"));
     const events = await runs.events("owner", run.id);
-    assert.equal(events.filter(e => e.type === "tool.rejected").length, 2);
-    assert.equal(calls, 2, "the second no-progress argument rejection reaches Recovery without an extra model retry");
+    assert.equal(events.filter(e => e.type === "tool.rejected").length, 7);
+    assert.equal(events.filter(e => e.type === "tool.completed").length, 0);
+    assert.equal(calls, 7);
+    assert.equal(events.filter(e => e.type === "execution.failure_observed").length, 2);
+    assert.equal(events.filter(e => e.type === "execution.failure_circuit_opened").length, 5);
     assert.equal(events.some(e => e.type === "terminal.delivery_committed"), false);
   } finally { await database.close(); }
 }));
@@ -399,7 +397,7 @@ for (const scenario of [{ format: "html", failed: false }, { format: "csv", fail
           { id: "browser-observation", targetId: "report", description: "Optional browser observation", source: "planner", checks: ["rendered_open"], blocking: false },
           { id: "extra-proof", targetId: "report", description: "Independent quality certificate", source: "planner", verification: "model_judged", blocking: true },
         ] }] }) }),
-      recoveryPlannerFactory: () => ({ decide: async () => { recovery++; throw new Error("Optional QA must not enter Recovery"); } }),
+
       assessorFactory: () => ({ assess: async input => {
         const assessment = await approvingTestAssessor().assess(input);
         return { ...assessment, criteria: assessment.criteria.map(c => c.criterionId === "extra-proof"
@@ -451,4 +449,33 @@ for (const scenario of [{ format: "html", failed: false }, { format: "csv", fail
     const repository = new PlanRepository(database); const plan = await repository.getByRun(runId);
     assert.deepEqual({ plan, assessments: await repository.assessments(plan!.id), events: await runs.events("owner", runId) }, snapshot);
   } finally { await database.close(); }
+}));
+
+test("new compatible file advances work once, without choosing, registering or publishing it", () => workspace(async root => {
+  const {runAgentLoop}=await import("../src/runtime/agent-loop.ts");
+  const events:any[]=[];
+  const registry=new ToolRegistry([...createComputerTools(new ComputerExecutor(root)), {
+    name:"inspect",description:"Inspect",executionMode:"parallel",replaySafe:true,effect:"read",inputSchema:{type:"object"},
+    parse:v=>v,execute:async()=>({exitCode:1})}]);
+  const grant=createCapabilityGrant({runId:"file",actorUserId:"owner",workspaceRoot:root,depth:0,artifactTargetIds:["report"],
+    allowedToolNames:["computer_write_file","inspect"],allowedSkillIds:[]});
+  let turn=0;
+  const result=await runAgentLoop({runId:"file",grant,tools:registry,systemPrompt:"Inspect and author.",input:"Create a report.",maxSteps:12,
+    emit:e=>{events.push(e);},
+    workProductContext:{goalId:"g",goal:"Create a report.",workspaceId:root,candidateOwnsSelection:true,
+      deliveryTargets:[{targetId:"report",purpose:"report",kind:"html",format:"html"}],
+      storeSnapshot:async content=>({kind:"content_addressed",path:"snapshot",bytes:Buffer.byteLength(content),characters:content.length,
+        sha256:createHash("sha256").update(content).digest("hex"),format:"json"})},
+    model:{limits:TEST_MODEL_LIMITS,complete:async()=>{
+      turn++;
+      if(turn===10)return {content:"Work in progress.",finishReason:"stop",toolCalls:[]};
+      const file=turn===4?"helper.js":turn===8?"draft.html":undefined;
+      return {content:"",finishReason:"tool_calls",toolCalls:[{id:"action-"+turn,name:file?"computer_write_file":"inspect",
+        arguments:file?{path:file,mode:"create",content:html}:{index:turn}}]};
+    }}});
+  assert.equal(result.toolEvidence.length,9);
+  assert.deepEqual(events.filter(e=>e.type==="execution.failure_circuit_recovered").map(e=>[e.data.toolCallId,e.data.locatedTargets]),
+    [["action-8",["report"]]]);
+  assert.equal(events.filter(e=>e.type==="execution.failure_observed").at(-1).data.totalFailures,1);
+  assert.equal(events.some(e=>e.type==="terminal.delivery_committed"),false);
 }));

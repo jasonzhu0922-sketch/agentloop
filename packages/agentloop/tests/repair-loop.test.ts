@@ -182,7 +182,14 @@ test("changing repair operations exhausts the local window through Assessment wi
   assert.equal(modelTurns, 10);
   assert.equal(assessed, 1);
   assert.equal(events.some(event => event.type === "loop.limit_exceeded"), false);
-  assert.equal(events.filter(event => event.type === "loop.artifact_repair_checkpoint").length, 5);
+  const checkpoints = events.filter(event => event.type === "loop.artifact_repair_checkpoint");
+  assert.equal(checkpoints.filter(event => event.data.warning).length, 5);
+  const restored = new ArtifactRepairProgress(checkpoints.slice(0,9));
+  const last = {toolCallId:"after-restart",toolName:"build",isError:true,result:"{}"};
+  const resumed = restored.observe({policy,latestEvidence:[last],toolEffect:()=>"write",productionTargets:()=>["deck"],
+    view:deriveCurrentDecisionView({runId:"repair",evidence:deriveRuntimeStepEvidenceState({policy,evidence:[last]}),toolEvidence:[last]})});
+  assert.equal(resumed?.turnsWithoutDeliveryProgress,10);
+  assert.equal(resumed?.assessmentRequired,true);
 });
 
 test("unbound executable failures and successes belong to the ordinary guard", () => {

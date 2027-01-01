@@ -137,7 +137,7 @@ test("all declared uses must bind independently, including same branch on a diff
   const p=f.projection();
   const needs=[p.sources.find(s=>s.id==="page")!];
   assert.match(JSON.stringify((await f.assemble({...p,needs})).messages),/RAW_page/);
-  assert.match(JSON.stringify((await f.assemble(p,[])).messages),/RAW_page/);
+  assert.doesNotMatch(JSON.stringify((await f.assemble(p,[])).messages),/RAW_page/);
   const original=f.proofs.get("second")!;
   f.proofs.delete("second");
   assert.match(JSON.stringify((await f.assemble()).messages),/RAW_page/);
@@ -469,4 +469,57 @@ test("three formal outputs, preparation repair and candidate under pressure: "+m
   assert.equal(rebuilt.length,1);
   assert.equal(rebuilt[0].data.estimated,109760);
   assert.equal(rebuilt[0].data.usable,107520);
+});
+
+for (const Model of [OpenAICompatibleModel, ResponsesModel]) test(Model.name + " revalidates exact inline handoff after closing the tool catalog", async t => {
+  const f = library(Model);
+  f.finish();
+  const before = await f.assemble();
+  const closed = await f.assemble(f.projection(), []);
+  assert.doesNotMatch(JSON.stringify(closed.messages), /RAW_page|RAW_prep|RAW_first|RAW_second/);
+  assert.match(JSON.stringify(closed.messages), /RAW_other/, "uncovered content stays native without a reader");
+  assert.equal(f.assembler.decisionWorkingSet?.evidenceInventory.find(entry => entry.toolCallId === "page")?.replacedBy?.length, 2);
+  assert.ok(closed.estimatedInputTokens < before.estimatedInputTokens);
+  const wire: any[] = [];
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    wire.push(JSON.parse(String(init?.body)));
+    return new Response(JSON.stringify(Model === ResponsesModel
+      ? { status: "completed", output_text: "Done" }
+      : { choices: [{ finish_reason: "stop", message: { role: "assistant", content: "Done" } }] }),
+      { headers: { "content-type": "application/json" } });
+  });
+  await f.model.complete({ runId, phase: "execution", systemPrompt: "Fixed rules", runtimeContext: closed.runtimeContext,
+    messages: closed.messages, tools: [] });
+  const items = wire[0].input ?? wire[0].messages;
+  const calls = Model === ResponsesModel ? items.filter(x => x.type === "function_call").map(x => x.call_id)
+    : items.flatMap(x => x.tool_calls ?? []).map(x => x.id);
+  const outputs = Model === ResponsesModel ? items.filter(x => x.type === "function_call_output").map(x => x.call_id)
+    : items.filter(x => x.role === "tool").map(x => x.tool_call_id);
+  assert.deepEqual(closed.messages.flatMap(message => message.role === "assistant" ? message.toolCalls?.map(call => call.id) ?? [] : []), ["other"]);
+  assert.deepEqual(calls, [], "the no-tool wire uses neutral transcript records");
+  assert.deepEqual(outputs, calls);
+  assert.match(JSON.stringify(items), /RAW_other/);
+  assert.match(JSON.stringify(items), /edition-1|edition-2/);
+  assert.doesNotMatch(JSON.stringify(items), /RAW_page|RAW_prep|RAW_first|RAW_second/);
+  assert.ok(items.at(-1).role === "system" || items.at(-1).role === "developer");
+  f.proofs.delete("second");
+  const revoked = await f.assemble(f.projection(), []);
+  assert.match(JSON.stringify(revoked.messages), /RAW_page/);
+  assert.match(JSON.stringify(revoked.messages), /RAW_second/);
+  assert.equal(f.assembler.decisionWorkingSet?.evidenceInventory.find(entry => entry.toolCallId === "page")?.replacedBy, undefined);
+});
+
+test("closing tools cannot authorize model-carry or provider-retained history", async () => {
+  const f = library();
+  f.finish();
+  f.assembler.setDomainContextProjection(undefined, { status: "current" });
+  const out = await f.assembler.assemble(f.messages(), []);
+  assert.match(JSON.stringify(out.messages), /RAW_page/);
+  assert.match(JSON.stringify(out.messages), /RAW_first/);
+  const g = library();
+  g.finish();
+  Object.defineProperty(g.model, "completedExchangePolicy", { value: "retain" });
+  const retained = await g.assemble(g.projection(), []);
+  assert.match(JSON.stringify(retained.messages), /RAW_page/);
+  assert.match(JSON.stringify(retained.messages), /RAW_first/);
 });

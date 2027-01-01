@@ -69,6 +69,12 @@ Runtime 继续独立核验当前权限、来源及版本、实际覆盖范围、
 - Admission 核验当前选择、必要依赖、来源与权限。Runtime 按正式 Step 绑定，唯一绑定在首轮执行前通过现有受控加载路径准备，保留 Action、Result 和回执。多项绑定按实际组合选择，加载失败不得推定已激活。
 - Execution 直接使用已准备的方法。新需求通过工作变更重新准入，不能直接加载未绑定的 Skill。Assessment 独立核对业务交付。候选、提案、准入、实际加载和交付分别取证。详见[职责与验证记录](docs/skill-planning-ownership-20261218.md)。
 
+## 执行自主修正与技术续跑
+
+Execution 持续负责当前用户目标。参数拒绝、空查、操作隔离、候选缺口在当前有效工作内根据正式回执修正，不调用独立 Recovery Planner；局部换参数无需重建工作图。能力集合变化使用 `request_work_transition/select_methods`，依赖、分工或目标分配变化使用同入口的 `replan` 与既有 Planner v2。不得把未经证实的失败前提写成新目标。
+
+`advanceRecovery` / `resumeRecovery` 仅核验并续接技术 checkpoint，保留初始规划事务、租约/fence、正式 Result、授权/版本、HIL 和预算。旧未提交业务恢复提案不再执行；无法转换的工作明确拒绝，历史记录继续可检查。新业务链路不使用 `ModelRecoveryPlanner`、`RecoveryPlannerFactory`、恢复专用工具或 `purpose=recovery_planning`。停止当前叶后可继续依赖已满足的独立工作；全部义务未满足前不能标为成功。实现及验证边界见 [执行自主恢复记录](docs/verification/execution-owned-recovery/20261231/README.md)。本条覆盖历史文档中由独立恢复模型接管业务决策的约定。
+
 ## 标准执行范式
 
 执行统一遵守[标准执行范式：正式结果驱动下一步](docs/standard-execution-paradigm-20261218.md)：当前工作 → 必要精确输入 → 范围内动作 → Action/Result 正式提交 → 下一决策视图 → 继续、候选验收或恢复。复用现有正式拥有者，不新增进度账本或平行编排协议。
@@ -158,4 +164,3 @@ Desktop Local Runtime 和 Multi Runtime 的每个受管实例均须通过标准�
 ## 长文件与工具输出读取
 
 处理长设计文档、事件流、日志或大批量源码时，必须先用 `rg`、`rg -n` 或等价索引定位相关段落，再按明确的行号范围分批读取。单次读取和一次 `functions.exec` 聚合输出应保持有界；多个独立文件不要无上限并行合并。若输出可能被截断，应缩小范围后重读，并在分析中记录已读取的段落范围；不得把被截断的结果当作完整证据。
-

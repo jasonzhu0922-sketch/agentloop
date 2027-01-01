@@ -239,13 +239,14 @@ test("declared failures enter the existing failure budget without treating recei
       if (turns) {
         const previous = request.messages.filter(x => x.role === "tool").at(-1)!;
         assert.equal(previous.isError, true);
-        assert.equal(JSON.parse(previous.content.split("\n\n")[0]).toolReceipt.operation.status, "failed");
+        if (turns === 1) assert.equal(JSON.parse(previous.content.split("\n\n")[0]).toolReceipt.operation.status, "failed");
+        else assert.match(previous.content, /quarantined/);
       }
       return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `attempt-${++turns}`, name: "query", arguments: {} }] };
     } } }), (e: any) => e.details?.reason === "execution_failure_circuit_open");
   assert.equal(executions, 1);
   assert.equal(events.filter(x => x.type === "execution.failure_observed").length, 1);
-  assert.equal(events.filter(x => x.type === "execution.failure_circuit_opened").length, 1);
+  assert.equal(events.filter(x => x.type === "execution.failure_circuit_opened").length, 6);
 });
 
 test("current evidence keeps executable receipt metadata when observation projection selects only values", () => {

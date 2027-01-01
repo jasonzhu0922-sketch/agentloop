@@ -57,7 +57,7 @@ const report = { schema: 'agentloop.contextAB/v1', startedAt: new Date().toISOSt
   providerModel: selected.providerModel, parameters, configSha256: createHash('sha256').update(source).digest('hex'),
   routing: '混合路由、上游身份未知', design: '5 pairs per scenario; alternating AB/BA; same model, user, system, tool schemas/data; only executionHistoryProjection differs',
   limitations: ['Controlled simulated read tools; not production task success.', 'Deterministic rubric is necessary coverage, not independent semantic review.', 'No upstream hardware attribution.'], results: [] };
-report.sourceHashes = Object.fromEntries(await Promise.all(['./audit-execution-history.mjs', '../src/runtime/execution-history-projection.ts', '../src/runtime/context-assembler.ts', '../src/runtime/prompt-protocol.ts', '../src/runtime/models.ts']
+report.sourceHashes = Object.fromEntries(await Promise.all(['./audit-execution-history.mjs', '../src/runtime/context-compression/encoding/execution-history-projection.ts', '../src/runtime/context-assembler.ts', '../src/runtime/prompt-protocol.ts', '../src/runtime/models.ts']
   .map(async path => [path, createHash('sha256').update(await readFile(new URL(path, import.meta.url))).digest('hex')])));
 let interrupted = false;
 const controller = new AbortController();

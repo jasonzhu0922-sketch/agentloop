@@ -2,6 +2,7 @@ import type { AgentLoopToolEvidence, ModelToolCall } from "./contracts.ts";
 import { toolCallWithoutDecisionContext } from "./decision-context-transport.ts";
 import { parseJsonRecord } from "./tool-result-evidence.ts";
 import { observationHash, observationProgressIdentity } from "./observation-identity.ts";
+import { correctsRead } from "../tools/result-read-diagnostic.ts";
 import { parseRuntimeResultRef } from "./runtime-result.ts";
 
 /** Independent dimensions: a source observation or an authenticated product
@@ -14,15 +15,15 @@ export function materialProgressFromToolEvidence(evidence: AgentLoopToolEvidence
   return hasNewProductIdentity(evidence, previous);
 }
 
-/** Progress on an unrelated source or output cannot settle an outstanding failure. */
-export function failureRepairProgress(evidence: AgentLoopToolEvidence, previous: readonly AgentLoopToolEvidence[],
-  targets?: readonly string[], bound?: (item: AgentLoopToolEvidence) => readonly string[] | undefined): boolean {
-  if (!materialProgressFromToolEvidence(evidence, previous)) return false;
-  const last = previous.findLast(item => item.executionFailure?.materialProgress || item.isError);
-  if (!last?.isError) return true;
-  const pending = bound?.(last);
-  if (pending?.length) return pending.some(id => targets?.includes(id));
-  return (last.invokedToolName ?? last.toolName) === (evidence.invokedToolName ?? evidence.toolName);
+/** Only a new window of the failed source can advance that local read.
+ * Producing a file is a separate work milestone, never a read correction. */
+export function correctedRead(evidence: AgentLoopToolEvidence, previous: readonly AgentLoopToolEvidence[]) {
+  if (evidence.toolName !== "read_result" || !materialProgressFromToolEvidence(evidence, previous)) return;
+  const value = parseJsonRecord(evidence.result);
+  return previous.findLast(item => {
+    const missing = item.toolReceipt?.resultReadDiagnostic;
+    return item.isError && missing && correctsRead(missing, value);
+  })?.executionFailure;
 }
 
 /** An observation may advance acquisition without creating a work product. */

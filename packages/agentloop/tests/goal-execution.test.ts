@@ -70,7 +70,7 @@ test("current work, graph, recovery and admission inherit the resolved goal with
     assert.equal(proposal.steps[0]!.objective, objective);
     const criterion = proposal.steps[0]!.successCriteria.find(c => c.id === "requested_goal")!;
     assert.ok(criterion.description.includes(effectiveGoal));
-    assert.equal(criterion.basis?.requirement, userInput);
+    assert.equal(criterion.basis?.requirement, effectiveGoal);
   }
   const admitted = admitPlan({ runId: input.runId, canonicalState, availableSkills: [], availableToolNames: new Set(),
     proposal: { ...ordinary, goal: "A different goal proposed by the host" }, localMethodSelection: "at_dispatch" });

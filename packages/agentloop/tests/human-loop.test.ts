@@ -125,11 +125,7 @@ test("an assessment gap cannot become a Recovery approval even when it carries e
     const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
       database, skills: new SkillService(database), tools: [{ name: "observe_fixture", description: "Read a neutral fixture",
         inputSchema: { type: "object" }, executionMode: "parallel", replaySafe: true, parse: value => value, execute: async () => ({ observed: true }) }],
-      recoveryPlannerFactory: () => ({ decide: async ({ action, failedBoundary }) => ({
-        actionId: action.id, expectedActionRevision: action.revision, decision: "ask_user",
-        question: "Accept this unverified result?", rationale: "Request acceptance",
-        evidenceRefs: failedBoundary!.reusableEvidenceRefs,
-      }) }),
+
       compiledPlan: singleStepTestPlanner,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS,
         complete: async () => {
@@ -154,8 +150,8 @@ test("an assessment gap cannot become a Recovery approval even when it carries e
       .get(started.id) as { decision: string; evidence_refs_json: string } | undefined;
     assert.equal(stopped.status, "failed");
     assert.equal(await runs.currentHumanLoop(owner.user.id, started.id), undefined);
-    assert.equal(decision?.decision, "fail");
-    assert.deepEqual(JSON.parse(decision?.evidence_refs_json ?? "[]"), reusableEvidenceRefs);
+    assert.equal(decision, undefined);
+    assert.equal((await runs.events(owner.user.id, started.id)).some(e => e.type === "recovery.proposal_attempt_started"), false);
   } finally { database.close(); }
 });
 
@@ -188,12 +184,7 @@ test("a failed operation stays available to execution and business Recovery", as
         criteria: assessment.criteria.map(criterion => ({ ...criterion, satisfied: false })),
         failedBoundary: { stepId: input.step.id, missingEvidenceKinds: [], violatedSkillRequirements: [], reusableEvidenceRefs: [], suggestedRepairShape: "revise_plan" as const } };
     } }),
-    recoveryPlannerFactory: () => ({ async decide(input) {
-      recovery.push((input.availableTools ?? []).map(tool => tool.name));
-      assert.ok(input.actions?.some(action => action.metadata.toolName === unsafe.name && action.state === "failed"));
-      return { actionId: input.action.id, expectedActionRevision: input.action.revision,
-        decision: "fail", rationale: "No verified job status.", evidenceRefs: [] };
-    } }),
+
   });
   const run = await runs.execute("job-owner", "Submit the external job and verify status");
   const stopped = await waitForRunCompletion(runs, "job-owner", run.id);
@@ -204,8 +195,8 @@ test("a failed operation stays available to execution and business Recovery", as
   assert.ok(offered[1].includes(reader.name));
   const rejection = events.find(event => event.type === "tool.rejected");
   assert.equal(rejection?.data.policyCode, undefined);
-  assert.equal(recovery.length, 1);
-  assert.ok(recovery[0].includes(reader.name) && recovery[0].includes(unsafe.name));
+  assert.equal(recovery.length, 0);
+  assert.equal(events.some(e => e.type === "recovery.proposal_attempt_started"), false);
 });
 
 test("a failed operation reaches business Recovery without creating user approval", async () => {
@@ -271,10 +262,7 @@ test("a Recovery Planner cannot turn an unverified result into a user approval",
           unmetCriteria: [{ criterionId: "requested-result", status: "unverified" as const,
             rationale: "No available capability can observe the requested result.", evidenceRefs: [] }] },
       }) }),
-      recoveryPlannerFactory: () => ({ decide: async (input) => ({
-        actionId: input.action.id, expectedActionRevision: input.action.revision, decision: "ask_user" as const,
-        rationale: "Ask whether the user accepts the current candidate.", evidenceRefs: [], question: "Is the quality acceptable?",
-      }) }),
+
     });
     const started = await runs.execute(owner.user.id, "produce a result that must be visually verified");
     const stopped = await waitForRunCompletion(runs, owner.user.id, started.id);
@@ -282,8 +270,8 @@ test("a Recovery Planner cannot turn an unverified result into a user approval",
       .get(started.id) as { decision: string; rationale: string } | undefined;
     assert.equal(stopped.status, "failed");
     assert.equal(await runs.currentHumanLoop(owner.user.id, started.id), undefined);
-    assert.equal(decision?.decision, "fail");
-    assert.match(decision?.rationale ?? "", /cannot supply the missing observation/);
+    assert.equal(decision, undefined);
+    assert.equal((await runs.events(owner.user.id, started.id)).some(e => e.type === "human_loop.requested"), false);
   } finally { database.close(); }
 });
 
@@ -349,22 +337,9 @@ test("accepted HIL answers survive v2 recovery replan and result-set assessment"
         return { ...check, approved: false, criteria: check.criteria.map(c => ({...c, satisfied: false})),
           feedback: "An outline does not include the required greeting.",
           failedBoundary: { stepId: input.step.id, missingEvidenceKinds: [], violatedSkillRequirements: [],
-            reusableEvidenceRefs: [], suggestedRepairShape: "repair_leaf" as const, repairPrerequisite: "new_observation" as const } };
+            reusableEvidenceRefs: [], suggestedRepairShape: "repair_leaf" as const, repairPrerequisite: "existing_evidence" as const } };
       } }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, async complete(invocation) {
-        if (invocation.tools.some(tool => tool.name === "submit_recovery_replan")) {
-          const context = JSON.parse(invocation.runtimeContext!.content);
-          const answersInContext = context.currentGoal.humanLoopAnswers.map((item: any) => item.value);
-          assert.deepEqual(answersInContext, answers);
-          const targetIds = context.deliveryScope.outstandingTargets.map((target: any) => target.targetId);
-          replans++;
-          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "replan", name: "submit_recovery_replan", arguments: {
-            rationale: "Complete the requested greeting using the user's accepted subject and scope.", evidenceRefs: [],
-            plan: { schema: "agentloop.planDraft/v2", shape: "single_leaf", leaves: [{ key: "answer",
-              objective: "Write the requested greeting for the confirmed southwest branch.", targetIds,
-              execution: { kind: "conversation" } }] },
-          } }] };
-        }
         if (invocation.phase === "execution") {
           const serialized = JSON.stringify(invocation.runtimeContext);
           if (executionCalls === 0) assert.ok(serialized.includes("originalUserInput"));
@@ -372,7 +347,7 @@ test("accepted HIL answers survive v2 recovery replan and result-set assessment"
           const requirement = requests[executionCalls - 1];
           if (requirement !== undefined) return { content: "", finishReason: "tool_calls",
             toolCalls: [{ id: `ask-${executionCalls}`, name: HUMAN_LOOP_TOOL_NAME, arguments: requirement }] };
-          return { content: executionCalls <= 4 ? "西南分公司欢迎词提纲" : "欢迎西南分公司的各位同事！", finishReason: "stop", toolCalls: [] };
+          return { content: executionCalls === 4 ? "西南分公司欢迎词提纲" : "欢迎西南分公司的各位同事！", finishReason: "stop", toolCalls: [] };
         }
         throw new Error(`Unexpected ${invocation.phase} model call`);
       } }), maxSteps: 8,
@@ -387,12 +362,12 @@ test("accepted HIL answers survive v2 recovery replan and result-set assessment"
     assert.equal(completed.status, "completed", JSON.stringify({ code: completed.errorCode,
       tail: (await runs.events(userId, run.id)).filter(event => /failed|rejected/.test(event.type)).slice(-4) }));
     const events = await runs.events(userId, run.id);
-    assert.equal(assessments, 2); assert.equal(replans, 1, JSON.stringify(events.filter(event => /recovery|plan\.revision|assessed/.test(event.type))));
-    assert.equal(executionCalls, 6);
+    assert.equal(assessments, 2); assert.equal(replans, 0, JSON.stringify(events.filter(event => /recovery|plan\.revision|assessed/.test(event.type))));
+    assert.equal(executionCalls, 5);
     const persisted = await new HumanLoopRepository(database).answers(run.id);
     assert.deepEqual(persisted.map(answer => answer.question.responseType), ["select", "form", "confirm"]);
     assert.ok(persisted.every((answer, index) => index === 0 || answer.eventSeq > persisted[index - 1]!.eventSeq));
-    assert.equal((await runs.plan(userId, run.id)).plan.version, 2);
+    assert.equal((await runs.plan(userId, run.id)).plan.version, 1);
     assert.equal(events.some(event => event.type === "plan.steer_revision_assessed"), false);
     assert.equal((await new HumanLoopRepository(database).answers("other-run")).length, 0);
   } finally { database.close(); }

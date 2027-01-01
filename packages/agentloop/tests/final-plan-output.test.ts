@@ -2,7 +2,6 @@ import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
 import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import { registeredTestTools } from "./registered-runtime-tools.ts";
-import { ModelRecoveryPlanner } from "../src/runtime/recovery-planning.ts";
 import { readLoopStepFrame } from "./fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -103,6 +102,11 @@ for (const outputs of [["结果 A", "结果 B"], ["相同结果", "相同结果"
               taskIntent: { operation: "analysis", fileRequests: [], conversationOutputs: deliverables.map(d => d.purpose) },
             },
           }] };
+          if (JSON.stringify(request).includes("保留已接受的文件，只修复未完成的说明。")) {
+            corrected = true;
+            const state = await new CanonicalRunStateRepository(database).get(request.runId);
+            acceptedBefore = ["first", "second"].map(id => state.targets[id]);
+          }
           const frame = readLoopStepFrame(request.runtimeContext?.content)!;
           const stepId = frame.currentDecisionView.identity.stepId;
           assert.ok(stepIds.includes(stepId), "no new summary step is permitted");
@@ -140,7 +144,7 @@ for (const recovery of [false, true]) {
     const outputs = ["结果 A\n\n[第一份](first.html)", "结果 B"];
     const written = new Set<string>();
     let acceptedBefore: unknown;
-    let recoveries = 0;
+    let recoveries = 0, corrected = false;
     try {
       const steps = ["first", "second"].map((id, index) => ({ id, objective: `交付第 ${index + 1} 份文件和说明。`,
         dependencies: [], skillIds: [], requiredCapabilities: ["workspace_artifact_write", "artifact_acceptance", "conversation_delivery"],
@@ -152,7 +156,7 @@ for (const recovery of [false, true]) {
         }] : steps }) }),
         assessorFactory: () => ({ assess: async input => {
           const base = await approvingTestAssessor().assess(input);
-          if (input.step.id !== "mixed") return base;
+          if (input.step.id !== "mixed" || corrected) return base;
           return { ...base, approved: false,
             criteria: base.criteria.map(criterion => criterion.targetId?.startsWith("answer-") ? { ...criterion, satisfied: false } : criterion),
             feedback: "保留已接受的文件，只修复未完成的说明。", failedBoundary: { stepId: "mixed", missingEvidenceKinds: [],
@@ -161,16 +165,7 @@ for (const recovery of [false, true]) {
                 status: "unverified" as const, rationale: "说明待修复。", evidenceRefs: [] })),
             } };
         } }),
-        recoveryPlannerFactory: () => ({ decide: async input => {
-          recoveries += 1;
-          acceptedBefore = artifacts.map(target => input.canonicalState.targets[target.targetId]);
-          assert.ok(artifacts.every(target => acceptedCanonicalDelivery(input.canonicalState.targets[target.targetId]) !== undefined));
-          return new ModelRecoveryPlanner({ limits: TEST_MODEL_LIMITS, complete: async () => ({ content: "", finishReason: "tool_calls", toolCalls: [{
-            id: "replan", name: "submit_recovery_replan", arguments: { rationale: "Preserve accepted files and complete only the outstanding explanations.", evidenceRefs: [],
-              plan: { schema: "agentloop.planDraft/v2", leaves: steps.map((step, index) => ({ key: `${step.id}-explanation`, objective: step.objective,
-                targetIds: [`answer-${index}`], execution: { kind: "conversation" } })) } },
-          }] }) }).decide(input);
-        } }),
+
         modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
           if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{
             id: "resolve", name: "resolve_conversation_turn", arguments: {
@@ -180,6 +175,11 @@ for (const recovery of [false, true]) {
                 conversationOutputs: conversationDeliverables(2).map(d => d.purpose) },
             },
           }] };
+          if (JSON.stringify(request).includes("保留已接受的文件，只修复未完成的说明。")) {
+            corrected = true;
+            const state = await new CanonicalRunStateRepository(database).get(request.runId);
+            acceptedBefore = ["first", "second"].map(id => state.targets[id]);
+          }
           const frame = readLoopStepFrame(request.runtimeContext?.content)!;
           const stepId = frame.currentDecisionView.identity.stepId;
           const current = (await new PlanRepository(database).getByRun(request.runId)).steps.find(step => step.id === stepId)!;
@@ -190,14 +190,14 @@ for (const recovery of [false, true]) {
             return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `write-${fileId}`, name: "computer_write_file",
               arguments: { path: `${fileId}.html`, content: html, deliveryTargetId: fileId } }] };
           }
-          return { content: stepId === "mixed" ? "已淘汰步骤的旧正文" : outputs[current.executionBinding.targetIds.includes("answer-0") ? 0 : 1], finishReason: "stop", toolCalls: [] };
+          return { content: stepId === "mixed" ? corrected ? outputs.join("\n\n") : "未完成的旧正文" : outputs[current.executionBinding.targetIds.includes("answer-0") ? 0 : 1], finishReason: "stop", toolCalls: [] };
         } }),
       });
       const run = await runs.executeConversation("owner", goal, { allowDangerousTools: true });
       assert.equal(run.status, "completed");
       assert.equal(run.output, `${outputs.join("\n\n")}\n\n[second file](second.html)`);
       assert.doesNotMatch(run.output!, /"stepId"|mixed|repair|已淘汰/);
-      assert.equal(recoveries, recovery ? 1 : 0);
+      assert.equal(recoveries, 0);
       assert.equal(written.size, 2);
       const state = await new CanonicalRunStateRepository(database).get(run.id);
       assert.equal(state.phase, "completed");
@@ -222,7 +222,7 @@ for (const recovery of [false, true]) {
         assert.equal(run.output!.split(`](${targetId}.html)`).length - 1, 1);
       }
       const plan = await new PlanRepository(database).getByRun(run.id);
-      assert.equal(plan.steps.find(step => step.id === "mixed")?.retiredAt !== undefined, recovery);
+      assert.equal(plan.steps.find(step => step.id === "mixed")?.retiredAt !== undefined, false);
       assert.equal(events.filter(event => event.type === "terminal.delivery_committed").length, 1);
     } finally { database.close(); await rm(root, { recursive: true, force: true }); }
   });

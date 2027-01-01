@@ -1,0 +1,12 @@
+export * from "./encoding/selected-context-encoding.ts";
+export * from "./encoding/stage-context-sharing.ts";
+export * from "./encoding/evidence-context-projection.ts";
+export * from "./encoding/execution-history-projection.ts";
+export type { ContextCompressionEngine, CompressionInput, CompressionOption, CompressionPlan } from "./candidates.ts";
+export { defaultEngine, identityEngine } from "./default-engine.ts";
+export { evaluateCompression } from "./evaluate.ts";
+export { encodeDomainProjection, measureDomainProjection, verifyDomainEncoding } from "./encoding/domain.ts";
+export { selectSummaryBoundary } from "./summary.ts";
+export { selectExecutionCarrier } from "./request.ts";
+export * from "./admission.ts";
+export { prepareStageRequest, renderSelection, requestCompressionDiagnostics } from "./stage.ts";

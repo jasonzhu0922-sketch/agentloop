@@ -97,7 +97,9 @@ test("real frontend-design retains exact instructions during result repair witho
     for (const probe of scenario.instructionProbes) assert.ok(carrier.includes(probe));
     if (turns === 1) return toolResponse("write", "computer_write_file", { path: scenario.deliveryFiles[0]!.path, content: scenario.deliveryFiles[0]!.content });
     if (turns === 2) return toolResponse("register", "register_artifacts", { files: [{ path: scenario.deliveryFiles[0]!.path }] });
-    return { content: turns === 3 ? "UNVERIFIED DRAFT" : scenario.finalOutput, finishReason: "stop", toolCalls: [] };
+    if (turns === 3) return { content: "UNVERIFIED DRAFT", finishReason: "stop", toolCalls: [] };
+    assert.ok(request.tools.some(tool => tool.name === "submit_step_candidate"));
+    return toolResponse("revise", "submit_step_candidate", { output: scenario.finalOutput });
   } };
   const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills, workspaceRoot: workspace, assessmentMode: "advisory", modelFactory: () => model,
     compiledPlan: () => ({ plan: async task => compilePlanDraft({ schema: "agentloop.planDraft/v2", leaves: [{ key: "page", objective: scenario.task,

@@ -6,7 +6,7 @@ import { renderPromptBlocks } from "../src/runtime/prompt-sections.ts";
 import { bindNativeContextSources, prepareContextPresentation } from "../src/runtime/context-presentation.ts";
 import { encodeOpenAICompatiblePrompt } from "../src/runtime/prompt-protocol.ts";
 import { decideContextProjection } from "../src/runtime/context-projection.ts";
-import { encodeSelectedContext } from "../src/runtime/selected-context-encoding.ts";
+import { encodeSelectedContext } from "../src/runtime/context-compression/index.ts";
 
 const scope = { runId: "run", phase: "execution", revision: 3 };
 

@@ -8,7 +8,7 @@ import { createCanonicalRunState, type CanonicalGoalGap } from "../src/runtime/c
 import { understandTask } from "../src/runtime/task-intent.ts";
 import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
 import { ExecutionFailureGuard, executionFailureGap, reconstructExecutionFailureGuardState } from "../src/runtime/execution-failure-guard.ts";
-import { blockedRecoveryOperation, canResumeWork, repeatedRecoveryLeaf, sameRecoveryRoute } from "../src/runtime/recovery-planning.ts";
+import { canResumeWork } from "../src/runtime/recovery-planning.ts";
 import { runAgentLoop } from "../src/runtime/agent-loop.ts";
 import { ToolRegistry } from "../src/tools/tool-registry.ts";
 import { createResultTool } from "../src/tools/result-tool.ts";
@@ -117,11 +117,9 @@ for (const recovery of [false, true]) test("RunService activates the provider be
           requiredCapabilityReferences: [{ kind: "tool_source", reference: "library", instructionQuote: "Use library" }],
         }));
         if (request.tools.some(tool => tool.name === "select_methods")) return call("select_methods", { skillIds: [], capabilityIds: recovery ? ["library.legacy"] : [] });
-        if (request.tools.some(tool => tool.name === "submit_recovery_replan")) {
+        if (recovery && failed && !revisions && request.tools.some(tool => tool.name === "request_work_transition")) {
           revisions++;
-          return call("submit_recovery_replan", { rationale: "Use the currently available reader.", evidenceRefs: [],
-            plan: { schema: "agentloop.planDraft/v2", leaves: [{ key: "answer", objective: goal, role: "produce", targetIds: ["answer"],
-              execution: { kind: "capabilities", capabilityIds: ["library.read"] } }] } });
+          return call("request_work_transition", { kind: "select_methods", skillIds: [], capabilityIds: ["library.read"] });
         }
         if (recovery && !revisions && attempts++ < 2) return call("legacy", {});
         if (!reads) {
@@ -134,13 +132,13 @@ for (const recovery of [false, true]) test("RunService activates the provider be
     await runs.whenRunIdle(run.id);
     const events = await runs.events("owner", run.id);
     if (recovery) {
-      const blocked = events.find(e => e.type === "execution.failure_circuit_opened")!;
+      const blocked = events.find(e => e.type === "execution.failure_observed")!;
       assert.equal(blocked.data.stepId, events.find(e => e.type === "plan.step.started")?.data.stepId);
-      assert.equal(blockedRecoveryOperation({ events, action: { stepId: blocked.data.stepId, metadata: { localRepairExhausted: true } } } as any), true);
+      assert.equal(events.some(e => e.type === "recovery.proposal_attempt_started"), false);
     }
     assert.equal(failed, recovery ? 1 : 0);
     assert.equal(revisions, recovery ? 1 : 0);
-    assert.equal(events.filter(e => e.type === "recovery.plan_revision_applied").length, revisions);
+    assert.equal(events.filter(e => e.type === "work.transition.applied").length, revisions);
     assert.deepEqual(events.findLast(e => e.type === "plan.step.started")?.data.skillIds, [method.id]);
     assert.equal(reads, 1);
     assert.equal(events.filter(e => e.type === "tool.completed" && e.data.toolName === "load_skill").length, 1);
@@ -165,23 +163,23 @@ test("real preflight denials across sources and views share one budget, includin
         return { content: "The required input remains unavailable.", finishReason: "stop", toolCalls: [] };
       }
       if (turns++) assert.match(JSON.stringify(request.messages), /source_unavailable/);
-      const next = turns === 1 ? [read(1), read(2)] : turns === 2 ? [read(1, "step_history"), read(3)] : [read(4), read(5)];
+      const next = turns === 1 ? [read(1), read(2)] : turns === 2 ? [read(1, "step_history"), read(3)] : turns === 3 ? [read(4), read(5)] : [read(6)];
       return { content: "", finishReason: "tool_calls", toolCalls: next };
     } } }), (error: any) => error.details?.reason === "execution_failure_circuit_open");
-  assert.equal(turns, 3);
+  assert.equal(turns, 4);
   assert.equal(events.filter(e => e.type === "failure_report.started").length, 1);
-  assert.equal(checks, 6);
+  assert.equal(checks, 7);
   const failures = events.filter(e => e.type === "execution.failure_observed").map(e => e.data);
-  assert.deepEqual(failures.map(e => e.totalFailures), [1, 2, 3, 4, 5, 6]);
+  assert.deepEqual(failures.map(e => e.totalFailures), [1, 2, 3, 4, 5, 6, 7]);
   assert.equal(failures[0].operationFingerprint, failures[2].operationFingerprint);
   assert.equal(new Set(failures.map(e => e.failureFamilyFingerprint)).size, 1);
   assert.equal(failures[2].decision, "require_strategy_change");
   assert.equal(failures[5].decision, "review_stalled_work");
   assert.equal(events.filter(e => e.type === "tool.failed" && e.data.executionReceipt?.startState === "not_started"
-    && e.data.resultReadDiagnostic?.reason === "source_unavailable").length, 6);
+    && e.data.resultReadDiagnostic?.reason === "source_unavailable").length, 7);
   const state = reconstructExecutionFailureGuardState(events, { gapId: "repair", stepIds: ["consumer"] });
   const guard = new ExecutionFailureGuard({ state });
-  assert.equal(guard.summary("repair").totalFailures, 6);
+  assert.equal(guard.summary("repair").totalFailures, 7);
   const probe = { toolCallId: "next", stepId: "next-step", gapId: "repair", toolName: "read_result" };
   assert.equal(guard.beforeExecute(probe).state, "half_open");
   const ok = guard.observe({ ...probe, operationStatus: "succeeded", materialProgress: true });
@@ -233,39 +231,4 @@ test("a previously unavailable reference can be used immediately after a live bi
     } } });
   assert.deepEqual(result.toolEvidence.map(item => item.isError), [true, true, false]);
   assert.equal(result.toolEvidence[2]!.executionFailure?.materialProgress, true);
-});
-
-test("an extra sibling cannot hide a blocked continuation, and unrelated work is excluded", () => {
-  const plan = admit(), step = plan.steps[0]!;
-  const repeated = { ...step, id: "again" };
-  const other = { ...step, id: "other", dependencies: ["source"] };
-  const next = { ...plan, steps: [step, other, repeated] };
-  assert.equal(repeatedRecoveryLeaf(plan, next, step.id, ["other", "again"])?.id, repeated.id);
-  assert.equal(repeatedRecoveryLeaf(plan, next, step.id, ["other"]), undefined);
-  const advisory = { schema: "agentloop.hostExecutionContext/v1" as const, namespace: "host", key: "input",
-    revision: "2", targetIds: ["answer"], kind: "advisory_reference" as const, content: {} };
-  const withContext = (kind: "advisory_reference" | "execution_constraint") => ({ ...repeated,
-    executionBinding: { ...repeated.executionBinding, executionContexts: [{ ...advisory, kind }] } });
-  assert.equal(sameRecoveryRoute(step, withContext("advisory_reference")), true);
-  assert.equal(sameRecoveryRoute(step, withContext("execution_constraint")), false);
-});
-
-test("a scoped block survives route renaming but not new inputs, other gaps or verified progress", () => {
-  const step = admit().steps[0]!;
-  const action = { stepId: step.id, metadata: { localRepairExhausted: true } };
-  const base = { stepId: step.id, operationFingerprint: "op", gapId: "specific" };
-  const events: any[] = [{ seq: 1, type: "execution.failure_observed", data: base },
-    { seq: 2, type: "execution.failure_circuit_opened", data: { ...base, decision: "block_repeated_operation" } }];
-  const blocked = () => blockedRecoveryOperation({ action, events } as any);
-  assert.equal(blocked(), true);
-  assert.equal(sameRecoveryRoute(step, { ...step, id: "new" }), true);
-  assert.equal(sameRecoveryRoute(step, { ...step, executionBinding: { ...step.executionBinding, fileInputIds: ["new"] } }), false);
-  events[1].data.stepId = "other";
-  assert.equal(blocked(), false);
-  events[1].data.stepId = step.id;
-  events.push({ seq: 3, type: "execution.failure_circuit_recovered", data: base });
-  assert.equal(blocked(), false);
-  const gaps = [{ status: "open", id: "target" }, { status: "open", id: "specific", repairScopeStepIds: [step.id] }] as CanonicalGoalGap[];
-  assert.equal(executionFailureGap(gaps, step.id)?.id, "specific");
-  assert.equal(executionFailureGap(gaps, "other"), undefined);
 });

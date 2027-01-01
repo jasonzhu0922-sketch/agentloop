@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600" role="img" aria-labelledby="title desc">
+  <title id="title">简笔画灯塔</title>
+  <desc id="desc">红白相间条纹的灯塔立在礁石上，塔顶亮着黄色灯光，下方是蓝色海浪。</desc>
+
+  <!-- 天空 -->
+  <rect width="800" height="600" fill="#eaf4fb"/>
+
+  <!-- 黄色灯光光晕 -->
+  <g fill="#ffe066" opacity="0.35">
+    <polygon points="400,150 120,60 120,240"/>
+    <polygon points="400,150 680,60 680,240"/>
+  </g>
+  <circle cx="400" cy="150" r="70" fill="#ffe066" opacity="0.45"/>
+  <circle cx="400" cy="150" r="46" fill="#ffd633" opacity="0.6"/>
+
+  <!-- 塔身：红白相间 -->
+  <g stroke="#2b2b2b" stroke-width="4" stroke-linejoin="round">
+    <polygon points="352,470 448,470 428,200 372,200" fill="#ffffff"/>
+    <polygon points="372,200 428,200 432,250 368,250" fill="#e63946"/>
+    <polygon points="368,250 432,250 437,310 363,310" fill="#ffffff"/>
+    <polygon points="363,310 437,310 442,370 358,370" fill="#e63946"/>
+    <polygon points="358,370 442,370 448,470 352,470" fill="#ffffff"/>
+  </g>
+
+  <!-- 塔顶平台 -->
+  <rect x="356" y="186" width="88" height="16" rx="3" fill="#2b2b2b"/>
+
+  <!-- 灯室 -->
+  <rect x="374" y="128" width="52" height="58" fill="#ffd633" stroke="#2b2b2b" stroke-width="4"/>
+  <line x1="400" y1="128" x2="400" y2="186" stroke="#2b2b2b" stroke-width="3"/>
+  <line x1="374" y1="157" x2="426" y2="157" stroke="#2b2b2b" stroke-width="3"/>
+
+  <!-- 塔顶 -->
+  <polygon points="366,128 434,128 400,86" fill="#e63946" stroke="#2b2b2b" stroke-width="4" stroke-linejoin="round"/>
+  <circle cx="400" cy="80" r="7" fill="#2b2b2b"/>
+
+  <!-- 礁石 -->
+  <path d="M250,470 L300,440 L360,455 L400,430 L450,452 L520,438 L560,470 Z" fill="#8d99ae" stroke="#2b2b2b" stroke-width="4" stroke-linejoin="round"/>
+
+  <!-- 蓝色海浪 -->
+  <rect x="0" y="470" width="800" height="130" fill="#3a86ff"/>
+  <g fill="none" stroke="#ffffff" stroke-width="6" stroke-linecap="round">
+    <path d="M20,500 q30,-22 60,0 t60,0 t60,0 t60,0 t60,0 t60,0 t60,0 t60,0 t60,0 t60,0 t60,0 t60,0"/>
+    <path d="M-10,540 q30,-22 60,0 t60,0 t60,0 t60,0 t60,0 t60,0 t60,0 t60,0 t60,0 t60,0 t60,0 t60,0 t60,0"/>
+    <path d="M20,580 q30,-22 60,0 t60,0 t60,0 t60,0 t60,0 t60,0 t60,0 t60,0 t60,0 t60,0 t60,0 t60,0"/>
+  </g>
+</svg>

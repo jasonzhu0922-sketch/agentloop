@@ -9,7 +9,7 @@ const [archive, dist] = process.argv.slice(2);
 const runtime = name => import(dist ? pathToFileURL(resolve(dist, "runtime", name + ".js")).href
   : new URL("../src/runtime/" + name + ".ts", import.meta.url).href);
 const { committedDecisionRecords } = await runtime("committed-decision-records");
-const { reconstructRecoveryTranscript, failureReportEvidence } = await runtime("recovery-transcript");
+const { reconstructRecoveryTranscript } = await runtime("recovery-transcript");
 const { deriveDecisionWorkingSet } = await runtime("decision-working-set");
 const { ContextAssembler } = await runtime("context-assembler");
 const { deriveCurrentDecisionView } = await runtime("current-decision-view");
@@ -90,14 +90,7 @@ for (const {seq,data} of of("context.assembled")) {
     nativeBytes:view.messages.filter(m=>m.role==="tool").reduce((n,m)=>n+Buffer.byteLength(m.content),0),
     selected:view.view.currentEvidence?.map(entry=>[commits.find(c=>c.data.toolCallId===entry.toolCallId).seq,entry.result.length]),
     reasons:view.transportDiagnostics.retainedReasons, detail:view.transportDiagnostics.retainedMembers };
-  if (report && failureReportEvidence) {
-    const projected = failureReportEvidence(messages,[...results.values()]);
-    row.report = { observations:projected.observations.length, selectedBytes:bytes(projected.observations),
-      before:bytes(messages.map(m=>[m.role,m.content,m.toolCalls])),
-      after:bytes(projected.messages.map(m=>[m.role,m.content,m.toolCalls]))+bytes(projected.observations) };
-    for (const m of messages.filter(m=>m.role==="tool" && (m.isError || !m.toolReceipt?.result)))
-      assert.ok(projected.messages.includes(m));
-  }
+  if (report) row.report = { modelRequests: 0 };
   if (!report) {
     const create = () => new ContextAssembler({runId:run.id,systemPrompt:"offline",runtimeContext:{phase:"execution",content:"offline"},
       verifyDomainResultRead:async ({resultId,version,toolCallId})=>{

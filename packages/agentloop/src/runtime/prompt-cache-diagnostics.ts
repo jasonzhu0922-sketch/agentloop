@@ -62,7 +62,17 @@ function fingerprint(text: string): Fingerprint {
 
 /** Adapter-owned, bounded hashes only. No raw prompts or public scope identifiers. */
 export class PromptCacheDiagnostics {
-  private readonly entries = new Map<string, { at: number; parts: Record<string, Fingerprint>; history?: HistoryFingerprint; tools: ToolCatalogFingerprint }>();
+  private readonly entries = new Map<string, { at: number; parts: Record<string, Fingerprint>; runtimeHashes?: string[]; history?: HistoryFingerprint; tools: ToolCatalogFingerprint }>();
+  /** Read-only, typed Runtime section continuity. A hint, never a cache receipt. */
+  matchingSections(scope: string, runtime?: RuntimePromptSections) {
+    const entry = this.entries.get(scope);
+    if (!entry?.runtimeHashes || !runtime || Date.now() - entry.at > 10 * 60 * 1000) return;
+    let i = 0;
+    while (i < entry.runtimeHashes.length && i < runtime.sections.length
+      && sha(JSON.stringify(runtime.sections[i])) === entry.runtimeHashes[i]) i++;
+    return i;
+  }
+
   observe(scope: string, wire: Record<string, unknown>, protocol: string, layout?: string,
     sections?: { system?: RuntimePromptSections; runtime?: RuntimePromptSections }): Readonly<Record<string, unknown>> {
     const started = performance.now();
@@ -134,7 +144,8 @@ export class PromptCacheDiagnostics {
     const tools = toolCatalogFingerprint(wire.tools ?? []);
     const toolCatalog = compareToolCatalog(tools, previous?.tools, previous?.parts.tools.digest === parts.tools.digest);
     const runtimeSections = sections?.runtime?.sections;
-    this.entries.set(scope, { at: now, parts, history: historyPrint, tools });
+    this.entries.set(scope, { at: now, parts, history: historyPrint, tools,
+      runtimeHashes: runtimeSections?.slice(0,RUNTIME_SECTION_LIMIT).map(s => sha(JSON.stringify(s))) });
     return { comparisonScope: "same_diagnostics_store_model_run_phase_protocol_layout",
       comparisonBoundary: "sdk_encoded_before_http_dispatch;not_provider_received_or_cache_hit", unit: "bytes_lower_bound",
       comparisonAvailable: previous !== undefined, sampleLimitBytes: LIMIT, blockBytes: BLOCK,

@@ -5,7 +5,7 @@ import { createRuntimeCapabilitySnapshot } from "../src/runtime/capability-snaps
 import { createCanonicalRunState, amendCanonicalIntent } from "../src/runtime/canonical-run-state.ts";
 import { understandTask } from "../src/runtime/task-intent.ts";
 import { buildUserAuthorityContext, projectUserAuthorityForPrompt } from "../src/runtime/user-authority.ts";
-import { ModelRecoveryPlanner, recordedActionProgress } from "../src/runtime/recovery-planning.ts";
+import { recordedActionProgress } from "../src/runtime/recovery-planning.ts";
 import { ToolRegistry } from "../src/tools/tool-registry.ts";
 import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
 import { registeredTestTools } from "./registered-runtime-tools.ts";
@@ -65,25 +65,7 @@ test("scoped schema omission rejects guessed calls before execution and never gr
   assert.deepEqual(revoked.definitions, []);
 });
 
-test("recovery identity is Runtime-bound; model cannot submit a different action or revision", async () => {
-  const userInput = "Complete the remaining work", state = createCanonicalRunState({ runId: "recover", userInput,
-    understanding: understandTask({ objective: userInput }) });
-  const input: any = { runId: state.runId, userInput, canonicalState: state, events: [], userResponses: [],
-    action: { id: "owner-action", revision: 7,  metadata: {} } };
-  const decide = (extra: object = {}) => new ModelRecoveryPlanner({ limits: { contextWindowTokens: 100000, maxOutputTokens: 1000 },
-    complete: async request => {
-      const schema: any = request.tools[0].inputSchema;
-      assert.equal(schema.properties.actionId, undefined); assert.equal(schema.properties.expectedActionRevision, undefined);
-      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "c", name: "submit_recovery_decision", arguments: {
-        decision: "fail", rationale: "No current safe continuation", evidenceRefs: [], ...extra } }] };
-    } }).decide(input);
-  const result = await decide();
-  assert.equal(result.actionId, input.action.id); assert.equal(result.expectedActionRevision, 7);
-  await assert.rejects(decide({ actionId: "other", expectedActionRevision: 8 }), /current control fields/);
-  const actions: any[] = Array.from({ length: 100 }, (_, index) => ({ id: String(index), kind: "tool_call", state: index === 0 ? "failed" : "succeeded", metadata: {}, resultRef: `result-${index}` }));
-  const progress = recordedActionProgress(actions);
-  assert.equal(progress.length, 100); assert.equal(progress[0].state, "failed");
-});
+
 
 test("actual execution assembly shares exact criterion bytes while preserving the direct current requirement", () => {
   const criterion = { id: "current", description: "Preserve the selected version, source identity, range and exact zero/false/null values. ".repeat(30), blocking: true };

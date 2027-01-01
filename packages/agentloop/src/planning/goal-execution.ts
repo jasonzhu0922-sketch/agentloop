@@ -1,3 +1,4 @@
+import { prepareStageRequest, renderSelection } from "../runtime/context-compression/index.ts";
 import { createHash } from "node:crypto";
 import { requestDecision } from "../runtime/decision-request.ts";
 import { compileCurrentWork } from "./current-work.ts";
@@ -230,7 +231,8 @@ export class PlanningRuntime implements PlanningDriver {
       const canRequestGraph = !draft && turn < this.maxPlanningTurns;
       const controls = draft ? [selectMethods] : [selectMethods, PLANNING_INPUT_TOOL, ...(canRequestGraph ? [graphRequest] : []), unavailable];
       const correction = draft ?? (feedback ? { diagnostics: [feedback] } : undefined);
-      const context = renderPromptBlocks([{ key: "runtime.base", content: JSON.stringify({ ...facts, correction }) }]);
+      const context = renderPromptBlocks([{ key: "runtime.base", ...renderSelection({ ...facts, correction },
+        ["goal","constraints","requirements","amendments","answers","decisions","targets","required","inputs","capabilities","skills","gaps","correction"]) }]);
       const prepared = preparePlanner(this.module, task, "methods", facts, draft ?? (feedback ? { feedback } : undefined));
       if (prepared.kind === "proposal") {
         const checked = checkMethods(prepared.proposal, ids, bindings);
@@ -251,8 +253,8 @@ export class PlanningRuntime implements PlanningDriver {
       const model = this.model;
       const response = await requestDecision(signal, emit,
         { type: "planning.turn.started", data: { ...base, basisDigest: basis(), toolCount: controls.length, messageCount: 1 } },
-        () => emit ? completeWithStreaming({ model, invocation, signal, emit, base, responseVisibility: "internal" })
-          : model.complete(invocation, signal), checkAccess);
+        async () => emit ? completeWithStreaming({ model, invocation, signal, emit, base, responseVisibility: "internal" })
+          : model.complete(await prepareStageRequest(model,invocation,signal), signal), checkAccess);
       await emit?.({ type: "planning.turn.completed", data: { ...base, finishReason: response.finishReason, toolCallCount: response.toolCalls.length } });
       const [call] = response.toolCalls;
       const complete = response.finishReason !== "length" && response.finishReason !== "error" && response.toolCalls.length === 1;

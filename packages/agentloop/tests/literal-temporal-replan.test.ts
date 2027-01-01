@@ -1,3 +1,5 @@
+import { understandTask } from "../src/runtime/task-intent.ts";
+import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
 import { withPlanFixture } from "./fixtures/compiled-plan.ts";
 import { testDecisions } from "./fixtures/in-memory-decisions.ts";
 import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
@@ -20,7 +22,6 @@ import { OpenAICompatibleModel, ResponsesModel } from '../src/runtime/models.ts'
 import { compilePlanDraft } from '../src/planning/planner.ts';
 import { createRunPlanningState } from '../src/planning/progressive-plan.ts';
 import { executionPlanningOptions } from '../src/planning/goal-execution.ts';
-import { ModelRecoveryPlanner } from '../src/runtime/recovery-planning.ts';
 
 const clock = createRuntimeClock(Date.parse('2026-12-15T00:21:43.229Z'), 'Asia/Shanghai');
 for (const [expression, start, end] of [
@@ -182,151 +183,174 @@ for (const invalid of [false, true]) test(`resolver literal reaches planning onl
   assert.equal((await runs.events('owner', run.id)).filter(e => e.type === 'conversation.turn.resolution_rejected').length, invalid ? 1 : 0);
 });
 
-for (const mode of ['approve', 'result-reject', 'cancel', 'stale', 'commit-failure', 'forged', 'stringified', 'revoked'] as const)
-  test(`v2 temporal replan preserves authority and commits atomically: ${mode}`, async t => {
-    const database = new AppDatabase(':memory:');
-    const root = await mkdtemp(join(tmpdir(), 'literal-replan-v2-'));
-    t.after(async () => { await database.close(); await rm(root, { recursive: true, force: true }); });
-    const skills = new SkillService(database);
-    const skill = mode === 'revoked' ? await skills.create('owner', { name: 'review-calendar',
-      description: 'Explain the authorized calendar', instructions: 'Use the authorized calendar definition.' }) : undefined;
-    const goal = 'Explain the current review period (2026年12月) using the authorized calendar definition.';
-    const revision = { expectedVersion: mode === 'stale' ? 99 : 1,
-      scope: { expression: mode === 'forged' ? 'invented authorized date' : 'current review period',
-        basis: 'runtime_clock', alignment: 'calendar_year', startPeriodOffset: 0, endAtReferenceInstant: true },
-      reason: 'Correct the derived calendar interpretation', evidenceRefs: [] };
-    let assessments = 0, executed = 0, proposals = 0, injected = false;
-    const persistence = runtimePersistence(database);
-    const update = persistence.records.update.bind(persistence.records);
-    persistence.records.update = async (table, where, change) => {
-      if (mode === 'commit-failure' && table === 'recovery_decisions' && !injected) {
-        injected = true; throw new Error('Injected transaction failure');
-      }
-      return update(table, where, change);
-    };
-    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills, workspaceRoot: root, assessmentMode: 'advisory', maxSteps: 4,
-      timeZone: clock.timeZone, clock: () => Date.parse(clock.anchorDateTimeIso), compiledPlan: singleStepTestPlanner,
-      assessorFactory: () => ({ assess: async input => {
-        assessments++;
-        const result = await approvingTestAssessor().assess(input);
-        const adopted = input.canonicalState.intent.turnResolution?.temporalScope?.interpretationVersion === 2;
-        if (adopted && mode !== 'result-reject') return result;
-        return { ...result, approved: false, criteria: result.criteria.map(c => ({ ...c, satisfied: false })),
-          feedback: adopted ? 'The delivered result does not answer the corrected period.' : 'Correct the derived review calendar.',
-          failedBoundary: { stepId: input.step.id, suggestedRepairShape: 'revise_plan', repairPrerequisite: 'existing_evidence',
-            missingEvidenceKinds: [], violatedSkillRequirements: [], reusableEvidenceRefs: [] } };
-      } }),
-      modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
-        if (request.tools[0]?.name === 'resolve_conversation_turn') return { content: '', finishReason: 'tool_calls', toolCalls: [{
-          id: 'intent', name: 'resolve_conversation_turn', arguments: {
-            mode: 'execute', relation: 'new_goal', inputs: [], effectiveGoal: goal, evidenceStrategy: 'none',
-            taskIntent: { fileRequests: [], operation: 'answer' },
-            userConstraints: [], memoryAction: 'none', memoryIntents: [],
-            requiredCapabilityReferences: [], timeRequirements: [{ kind: 'interval', expression: '2026年12月', period: '2026-12' }],
-          },
-        }] };
-        const tool = request.tools.find(t => t.name === 'submit_recovery_replan');
-        if (tool) {
-          proposals++;
-          const schema: any = tool.inputSchema;
-          assert.equal(schema.properties.plan.properties.temporalScopeRevision, undefined);
-          assert.ok(schema.properties.temporalScopeRevision.properties.scope.properties.expression);
-          const context = JSON.parse(request.runtimeContext!.content);
-          const persisted = await new CanonicalRunStateRepository(database).get(request.runId);
-          if (proposals === 1) {
-            assert.equal(persisted.intent.turnResolution?.temporalScope?.interpretationVersion, 1);
-            assert.equal(persisted.plan?.version, 1);
-          }
-          const plan = { schema: 'agentloop.planDraft/v2',
-            roundScope: { kind: 'delivery', targetIds: ['answer'], purpose: goal, completionBoundary: 'Answer the corrected period', continuation: 'Finish' },
-            leaves: [{ key: 'correct-period', objective: goal, targetIds: ['answer'],
-              execution: skill ? { kind: 'skills', bindings: [{ skillId: skill.id, role: 'support', reason: 'Use the calendar workflow' }] }
-                : { kind: 'conversation' } }] };
-          assert.equal(schema.properties.temporalScopeRevision.properties.expectedVersion, undefined);
-          const { expectedVersion, ...correction } = revision;
-          const args = {
-            rationale: 'Reconstruct the work using the corrected interval', evidenceRefs: [], plan, temporalScopeRevision: correction };
-          const validator = z.fromJSONSchema(schema);
-          assert.equal(validator.safeParse(args).success, true);
-          assert.equal(validator.safeParse({ ...args, plan: JSON.stringify(plan) }).success, false);
-          assert.equal(validator.safeParse({ ...args, plan: { ...plan, retainedStepIds: [] } }).success, false);
-          if (mode === 'cancel') await runs.cancel('owner', request.runId);
-          if (mode === 'revoked') skills.resolveForConversation = async () => [];
-          return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'replan', name: tool.name,
-            arguments: mode === 'stringified' ? { ...args, plan: JSON.stringify(plan) } : mode === 'stale' ? { ...args, temporalScopeRevision: revision } : args }] };
-        }
-        const current = await new CanonicalRunStateRepository(database).get(request.runId);
-        if (current.intent.turnResolution?.temporalScope?.interpretationVersion === 2) {
-          executed++;
-          assert.equal(current.intent.turnResolution.temporalScope.startInclusive, '2025-12-31T16:00:00.000Z');
-          assert.match(request.systemPrompt + request.runtimeContext?.content, /2025-12-31T16:00:00.000Z/);
-        }
-        return { content: 'The review period is explained.', finishReason: 'stop', toolCalls: [] };
-      } }),
-    });
-    let run;
-    try { run = await runs.executeConversation('owner', goal); }
-    catch (error) {
-      const id = (error as { details?: { runId?: string } }).details?.runId;
-      assert.ok(id, String(error)); run = await runs.get('owner', id);
-    }
-    const state = await new CanonicalRunStateRepository(database).get(run.id);
-    const plan = (await runs.plan('owner', run.id)).plan;
-    const events = await runs.events('owner', run.id);
-    const decisions = (await runs.recoveryForRun('owner', run.id)).decisions;
-    assert.equal(state.intent.runtimeClock?.anchorDateTimeIso, clock.anchorDateTimeIso);
-    assert.ok(proposals >= 1);
-    if (mode === 'approve' || mode === 'result-reject') {
-      assert.equal(run.status, mode === 'approve' ? 'completed' : 'failed',
-        JSON.stringify(events.filter(e => /failed|rejected/.test(e.type))));
-      assert.ok(assessments >= 2); assert.ok(executed > 0);
-      assert.equal(plan.version, 2); assert.equal(state.plan?.version, 2);
-      assert.equal(state.intent.turnResolution?.temporalScope?.interpretationVersion, 2);
-      assert.deepEqual(decisions.find(d => d.state === 'admitted')?.planRevision?.temporalScopeRevision, revision);
-      assert.equal(events.some(e => e.type === 'run.completed'), mode === 'approve');
-    } else {
-      assert.equal(run.status, mode === 'cancel' ? 'cancelled' : 'failed');
-      assert.equal(plan.version, 1); assert.equal(state.plan?.version, 1);
-      assert.equal(state.intent.turnResolution?.temporalScope?.interpretationVersion, 1);
-      assert.equal(executed, 0); assert.equal(decisions.some(d => d.state === 'admitted'), false);
-      assert.equal(events.some(e => e.type === 'recovery.plan_revision_applied'), false);
-      if (mode === 'commit-failure') assert.equal(injected, true);
-    }
-  });
+test('ordinary work planning cannot silently replace an adopted temporal interpretation', () => {
+  const state = createCanonicalRunState({ runId: 'time-authority', userInput: 'Explain 2026年12月.',
+    understanding: understandTask({ objective: 'Explain 2026年12月.' }) });
+  const task = { runId: state.runId, canonicalState: state, availableSkills: [], availableTools: [], availableToolNames: [] };
+  const draft = { schema: 'agentloop.planDraft/v2', leaves: [{ key: 'answer', objective: state.intent.userInput,
+    targetIds: Object.keys(state.targets), execution: { kind: 'conversation' } }] };
+  assert.throws(() => compilePlanDraft({ ...draft, temporalScopeRevision: { scope: { expression: 'a different interval' },
+    reason: 'Retired recovery proposal cannot change user time authority', evidenceRefs: [] } } as any, task), /undeclared|unsupported|temporalScopeRevision|Unknown|Invalid/);
+});
 
-for (const Model of [OpenAICompatibleModel, ResponsesModel]) test(`${Model.name}: actual HTTP tools preserve temporal replan and round scope`, async t => {
-  // Capture the tool built by the real planner, then send it through both provider encoders.
-  const { createCanonicalRunState } = await import('../src/runtime/canonical-run-state.ts');
-  const { understandTask } = await import('../src/runtime/task-intent.ts');
-  const goal = 'Explain the period';
-  const state = createCanonicalRunState({ runId: 'wire', userInput: goal,
-    planningState: createRunPlanningState(executionPlanningOptions({ maxRounds: 4, maxPlanningCalls: 8, maxStepExecutions: 8 })),
-    understanding: understandTask({ objective: goal,
-    resolvedTaskIntent: { schema: 'agentloop.conversationTaskIntent/v1', operation: 'answer', requiresExecution: true,
-      deliverables: [{ targetId: 'answer', purpose: goal, expectedArtifactCount: 1, action: 'none', kind: 'none', surface: 'conversation' }] } }) });
-  let captured: any;
-  const action: any = { id: 'recovery', revision: 1, kind: 'recovery_review', state: 'recovery_required',  metadata: {} };
-  const current: any = { id: 'plan', version: 1, goal: state.intent.userInput, selectedSkillIds: [], steps: [] };
-  const roundScope = { schema: 'agentloop.roundScope/v2', kind: 'exploration', supportsTargetIds: ['answer'], purpose: 'Read the definition', completionBoundary: 'Definition found', continuation: 'Deliver an answer', stopCondition: 'Stop on missing authorization' };
-  const planner = new ModelRecoveryPlanner({ limits: TEST_MODEL_LIMITS, complete: async invocation => {
-    captured = invocation;
-    const tool = invocation.tools.find(t => t.name === 'submit_recovery_replan')!;
-    const args = { rationale: 'Explore the missing definition', evidenceRefs: [], plan: { schema: 'agentloop.planDraft/v2', roundScope, leaves: [{ key: 'inspect', objective: 'Read definition', role: 'produce', targetIds: [], execution: { kind: 'conversation' } }] } };
-    assert.equal(z.fromJSONSchema(tool.inputSchema as any).safeParse(args).success, true);
-    return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'replan', name: tool.name, arguments: args }] };
-  } });
-  const decision = await planner.decide({ runId: state.runId, userInput: state.intent.userInput, canonicalState: state, action, plan: current, events: [], userResponses: [], compilePlan: draft => compilePlanDraft(draft, { runId: state.runId, canonicalState: state, availableSkills: [], availableToolNames: [], availableTools: registeredTestTools([]), planAdmissionPolicy: 'progressive-v1' }) });
-  assert.deepEqual(decision.planRevision?.roundScope, roundScope);
-  let sent: any;
-  t.mock.method(globalThis, 'fetch', async (_url: unknown, init: RequestInit) => {
-    sent = JSON.parse(String(init.body));
-    return new Response(JSON.stringify(Model === ResponsesModel ? { status: 'completed', output_text: 'observed' } : { choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'observed' } }] }), { headers: { 'content-type': 'application/json' } });
+for (const mode of ['correct', 'retain', 'forged', 'stale', 'cancel', 'revoked', 'commit-failure', 'identity'] as const)
+test(`Execution returns an adopted temporal conflict to its original Resolver: ${mode}`, async t => {
+  const database = new AppDatabase(':memory:');
+  const root = await mkdtemp(join(tmpdir(), 'execution-time-conflict-'));
+  t.after(async () => { await database.close(); await rm(root, { recursive: true, force: true }); });
+  const goal = 'Explain the current review period using the authorized calendar definition.';
+  const canonical = new CanonicalRunStateRepository(database);
+  let reviews = 0, plans = 0, requested = false, revoked = false, injected = false, facts = 0;
+  const records = runtimePersistence(database).records;
+  const update = records.update.bind(records);
+  records.update = async (table, where, change) => {
+    if (mode === 'commit-failure' && table === 'plans' && requested && !injected) {
+      injected = true; throw new Error('Injected plan transaction failure');
+    }
+    return update(table, where, change);
+  };
+  const requests: import('../src/runtime/contracts.ts').ModelInvocation[] = [];
+  const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
+    database, skills: new SkillService(database), workspaceRoot: root, assessmentMode: 'auto_approve', maxSteps: 6,
+    timeZone: clock.timeZone, clock: () => Date.parse(clock.anchorDateTimeIso),
+    toolExecutionPlugins: [{ id: 'live-time-grant', version: '1', evaluate: input =>
+      input.tool.name === 'request_work_transition' && revoked ? { decision: 'deny', code: 'REVOKED', reason: 'Grant withdrawn' } : { decision: 'allow' } }],
+    compiledPlan: () => ({ plan: async input => {
+      plans++;
+      assert.equal(input.canonicalState.intent.turnResolution?.temporalScope?.interpretationVersion ?? 1, plans);
+      if (plans === 2) assert.equal(input.canonicalState.intent.turnResolution?.temporalScope?.startInclusive, '2025-12-31T16:00:00.000Z');
+      const proposal = await singleStepTestPlanner().plan(input);
+      if (plans === 1 && mode === 'correct') return { ...proposal, steps: [
+        { ...proposal.steps[0], id: 'calendar-fact', objective: 'Read an independent retained calendar fact', role: 'fact_acquisition', targetIds: [], successCriteria: [{ id: 'calendar-fact', description: 'Record the independent calendar fact', source: 'task' as const }], dependencies: [] },
+        ...proposal.steps.map(step => ({ ...step, dependencies: ['calendar-fact'] })),
+      ] };
+      return proposal;
+    } }),
+    modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+      const call = (name: string, args: unknown) => ({ content: '', finishReason: 'tool_calls' as const,
+        toolCalls: [{ id: crypto.randomUUID(), name, arguments: args }] });
+      if (request.tools[0]?.name === 'resolve_conversation_turn') return call('resolve_conversation_turn', {
+        mode: 'execute', relation: 'new_goal', inputs: [], effectiveGoal: goal, evidenceStrategy: 'none',
+        taskIntent: { fileRequests: [], operation: 'answer' }, userConstraints: [], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
+        timeRequirements: [{ kind: 'interval', expression: 'current review period', window: { kind: 'calendar', unit: 'month', relation: 'current', through: 'now' } }],
+      });
+      if (request.tools[0]?.name === 'resolve_input_conflict') {
+        reviews++; requests.push(request);
+        const active = await database.prepare("SELECT id FROM runs WHERE status = 'running'").get();
+        assert.ok(active);
+        const state = await canonical.get(String(active.id));
+        assert.equal(state.intent.turnResolution?.temporalScope?.interpretationVersion ?? 1, 1);
+        assert.match(request.systemPrompt, /input_conflict/);
+        assert.match(request.runtimeContext!.content, /agentloop.userAuthority|userAuthority/);
+        assert.equal(request.tools.length, 1);
+        assert.doesNotMatch(JSON.stringify(request.tools), /expectedVersion|retainedStepIds|taskIntent/);
+        if (mode === 'stale') await canonical.commit({ expectedRevision: state.revision,
+          state: { ...state, revision: state.revision + 1 }, reason: 'test_concurrent_time_update' });
+        if (mode === 'cancel') await runs.cancel('owner', String(active.id));
+        revoked = mode === 'revoked';
+        return call('resolve_input_conflict', { scope: mode === 'retain' ? null : {
+          expression: mode === 'forged' ? 'invented time authority' : 'current review period',
+          window: { kind: 'calendar', unit: 'year', relation: 'current', through: 'now' },
+        }, explanation: 'The original review-period interpretation must follow the authoritative calendar.',
+          ...(mode === 'identity' ? { expectedVersion: 99 } : {}) });
+      }
+      if (request.runtimeContext?.content.includes('<runtime_failure_report>')) return { content: 'The calendar interpretation remains unresolved.', finishReason: 'stop', toolCalls: [] };
+      const state = await canonical.get(request.runId);
+      if (state.steps['calendar-fact']?.status === 'running') {
+        facts++;
+        return { content: 'Independent fact retained.', finishReason: 'stop', toolCalls: [] };
+      }
+      if (!requested) {
+        requested = true;
+        requests.push(request);
+        assert.match(JSON.stringify(request.tools), /\/temporalScope/);
+        return call('request_work_transition', { kind: 'report_semantic_conflict', pointers: ['/temporalScope'],
+          reason: 'The adopted month interval contradicts the calendar definition for the review period; ask its original decision owner.' });
+      }
+      if (mode === 'retain') assert.doesNotMatch(JSON.stringify(request.tools), /\/temporalScope/);
+      if (mode === 'correct') {
+        assert.equal(state.intent.turnResolution?.temporalScope?.interpretationVersion, 2);
+        assert.match(request.systemPrompt + request.runtimeContext?.content, /2025-12-31T16:00:00.000Z/);
+      }
+      return { content: 'The review period is explained.', finishReason: 'stop', toolCalls: [] };
+    } }),
   });
-  const model = new Model({ baseUrl: 'https://temporal.example.test/v1', apiKey: 'test', model: 'test', ...TEST_MODEL_LIMITS, maxAttempts: 1 });
-  await model.complete(captured);
-  const tool = sent.tools.find((t: any) => (t.function?.name ?? t.name) === 'submit_recovery_replan');
-  const schema = tool.function?.parameters ?? tool.parameters;
-  assert.deepEqual(schema.properties.temporalScopeRevision, captured.tools.find((t: any) => t.name === 'submit_recovery_replan').inputSchema.properties.temporalScopeRevision);
-  assert.ok(schema.properties.plan.properties.roundScope.anyOf);
-  assert.equal(sent.promptLayout, undefined);
+  const started = await runs.startConversation('owner', goal);
+  await runs.whenRunIdle(started.id);
+  const run = await runs.get('owner', started.id);
+  const events = await runs.events('owner', started.id);
+  const diagnostics = JSON.stringify(events.filter(e => /failed|rejected/.test(e.type)));
+  assert.equal(reviews, 1, diagnostics);
+  const state = await canonical.get(started.id);
+  const plan = (await runs.plan('owner', started.id)).plan;
+  assert.equal(state.intent.userInput, goal);
+  assert.equal(state.intent.runtimeClock?.anchorDateTimeIso, clock.anchorDateTimeIso);
+  assert.equal(plan.version, mode === 'correct' ? 2 : 1, diagnostics);
+  assert.equal(state.plan?.version, plan.version);
+  assert.equal(state.intent.turnResolution?.temporalScope?.interpretationVersion ?? 1, mode === 'correct' ? 2 : 1);
+  assert.equal(plans, mode === 'correct' ? 2 : mode === 'forged' || mode === 'identity' ? 1 : mode === 'retain' || mode === 'cancel' || mode === 'stale' ? 1 : 2);
+  assert.equal(events.some(e => e.type.startsWith('recovery.') && /decision|plan_revision/.test(e.type)), false);
+  assert.equal(events.filter(e => e.type === 'work.transition.applied').length, mode === 'correct' ? 1 : 0);
+  assert.equal(run.status, mode === 'correct' || mode === 'retain' ? 'completed' : mode === 'cancel' ? 'cancelled' : 'failed', diagnostics);
+  if (mode === 'commit-failure') assert.ok(injected);
+  if (mode === 'correct') {
+    assert.equal(facts, 1, 'unchanged completed facts are not acquired again');
+    assert.equal(plan.steps.find(step => step.id === 'calendar-fact')?.status, 'completed');
+    const bodies: any[] = [];
+    t.mock.method(globalThis, 'fetch', async (url: unknown, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)));
+      return Response.json(String(url).includes('responses') ? { status: 'completed', output_text: 'ok' }
+        : { choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'ok' } }] });
+    });
+    for (const Model of [OpenAICompatibleModel, ResponsesModel]) for (const promptLayout of ['stable-prefix-v1', 'history-prefix-v1'] as const) {
+      const adapter = new Model({ baseUrl: 'https://temporal-fixture.example.test/v1', apiKey: 'fixture', model: 'fixture', ...TEST_MODEL_LIMITS, maxAttempts: 1 });
+      for (const invocation of requests) {
+        await adapter.complete({ ...invocation, promptLayout });
+        const body = bodies.at(-1);
+        const tool = body.tools.find((entry: any) => (entry.function?.name ?? entry.name) === invocation.tools.find(t => t.name === 'resolve_input_conflict' || t.name === 'request_work_transition')!.name);
+        const schema = (tool.function ?? tool).parameters;
+        if ((tool.function?.name ?? tool.name) === 'resolve_input_conflict') {
+          assert.ok(schema.properties.scope.anyOf[0].properties.window);
+          assert.equal(schema.properties.expectedVersion, undefined);
+        } else {
+          const branch = schema.anyOf.find((item: any) => item.properties?.pointers?.items?.const === '/temporalScope');
+          assert.ok(branch, 'the execution selector uses a homogeneous array understood by provider JSON Schema');
+          assert.equal(branch.properties.pointers.minItems, 1);
+          assert.equal(branch.properties.pointers.maxItems, 1);
+        }
+        assert.match(JSON.stringify(body), /current review period/);
+        assert.equal(body.privateDecisionScope, undefined);
+        if (promptLayout === 'history-prefix-v1') assert.ok(['system', 'developer'].includes((Model === ResponsesModel ? body.input : body.messages).at(-1).role));
+      }
+    }
+  }
+});
+
+
+test('Resolver temporal correction reopens only invalidated accepted producers and retains their historical claims', async () => {
+  const { proposeTemporalScopeRevision, temporalReassessmentStepIds, acceptedCanonicalDelivery } = await import('../src/runtime/canonical-run-state.ts');
+  const goal = 'Explain the current review period.';
+  const original = createCanonicalRunState({ runId: 'time-correction-claims', userInput: goal,
+    runtimeClock: clock, understanding: understandTask({ objective: goal }) });
+  const oldScope = resolveTemporalScope({ expression: 'current review period', window: { kind: 'calendar', unit: 'month', relation: 'current', through: 'now' } }, clock, [goal]);
+  const accepted = { targetId: 'answer', purpose: goal, surface: 'conversation' as const, kind: 'none', expectedCount: 1,
+    terminalRequired: true as const, status: 'accepted' as const, ownerStepIds: ['old'], temporalScopeVersion: 1,
+    claims: [{ stepId: 'old', assessmentId: 'old-assessment', output: 'Old interval facts', evidenceRefs: [], temporalScopeVersion: 1, acceptedAt: 1 }] };
+  const independent = { ...accepted, targetId: 'independent', ownerStepIds: ['independent'], temporalScopeVersion: undefined,
+    claims: [{ ...accepted.claims[0], stepId: 'independent', temporalScopeVersion: undefined }] };
+  const state: any = { ...original, intent: { ...original.intent, turnResolution: { temporalScope: { ...oldScope, targetIds: ['answer'] } } },
+    targets: { answer: accepted, independent } };
+  const revision = { expectedVersion: 1, scope: { expression: 'current review period',
+    window: { kind: 'calendar', unit: 'year', relation: 'current', through: 'now' } }, reason: 'Authorized calendar definition', evidenceRefs: [] };
+  const corrected = proposeTemporalScopeRevision(state, revision);
+  assert.equal(corrected.targets.answer.status, 'open');
+  assert.equal(acceptedCanonicalDelivery(corrected.targets.answer), undefined);
+  assert.deepEqual(corrected.targets.answer.claims, accepted.claims);
+  assert.equal(corrected.targets.independent, independent);
+  assert.equal(corrected.intent.runtimeClock, state.intent.runtimeClock);
+  assert.deepEqual(temporalReassessmentStepIds(corrected, { steps: [
+    { id: 'old', status: 'completed', executionBinding: { targetIds: ['answer'] } },
+    { id: 'independent', status: 'completed', executionBinding: { targetIds: ['independent'] } },
+  ] as any }), ['old']);
+  assert.throws(() => proposeTemporalScopeRevision(corrected, revision), /stale/);
 });

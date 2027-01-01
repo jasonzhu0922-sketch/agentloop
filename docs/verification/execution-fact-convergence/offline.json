@@ -1,0 +1,2839 @@
+{
+  "kernelSha256": "9f4eb76b9591da2720d540a30339a45eb81b7cb6ae3b22cb33a1cd1619735fd9",
+  "supplierUsage": null,
+  "scripted": true,
+  "suiteCounts": {
+    "unit": {
+      "tests": 769,
+      "pass": 769,
+      "fail": 0,
+      "skipped": 0,
+      "cancelled": 0
+    },
+    "recheck": {
+      "tests": 1966,
+      "pass": 1964,
+      "fail": 0,
+      "skipped": 2,
+      "cancelled": 0
+    },
+    "agentloop-local-runtime.test": {
+      "tests": 143,
+      "pass": 143,
+      "fail": 0,
+      "skipped": 0,
+      "cancelled": 0
+    },
+    "agentloop-desktop.test": {
+      "tests": 269,
+      "pass": 262,
+      "fail": 0,
+      "skipped": 7,
+      "cancelled": 0
+    },
+    "chrome": {
+      "tests": 10,
+      "pass": 10,
+      "fail": 0,
+      "skipped": 0,
+      "cancelled": 0
+    },
+    "agentloop-multi-runtime.test": {
+      "tests": 87,
+      "pass": 87,
+      "fail": 0,
+      "skipped": 0,
+      "cancelled": 0
+    },
+    "stage-final.test": {
+      "tests": 617,
+      "pass": 617,
+      "fail": 0,
+      "skipped": 0,
+      "cancelled": 0
+    },
+    "stage-final-wire": {
+      "tests": 14,
+      "pass": 14,
+      "fail": 0,
+      "skipped": 0,
+      "cancelled": 0
+    },
+    "frozen-final-wire": {
+      "tests": 14,
+      "pass": 14,
+      "fail": 0,
+      "skipped": 0,
+      "cancelled": 0
+    },
+    "final-run.log": {
+      "tests": 11,
+      "pass": 11,
+      "fail": 0,
+      "skipped": 0,
+      "cancelled": 0
+    },
+    "lockfileCleanInstall": {
+      "tests": 9,
+      "pass": 9,
+      "fail": 0,
+      "skipped": 0,
+      "cancelled": 0
+    }
+  },
+  "execution": {
+    "baseline": {
+      "all": {
+        "modelRequests": 72,
+        "executorCalls": 52,
+        "elapsedMs": 1029,
+        "delivered": 7,
+        "utf8": 4888643
+      },
+      "delivered": {
+        "modelRequests": 48,
+        "executorCalls": 33,
+        "elapsedMs": 756,
+        "delivered": 7,
+        "utf8": 3081211
+      },
+      "runs": [
+        {
+          "schema": "execution-recovery.syntheticRun/v1",
+          "configuration": "correct",
+          "status": "completed",
+          "actualActions": [
+            {
+              "kind": "seed",
+              "collection": "A"
+            },
+            {
+              "kind": "match",
+              "collection": "A"
+            },
+            {
+              "kind": "other_source",
+              "collection": "A"
+            },
+            {
+              "kind": "key",
+              "collection": "A"
+            },
+            {
+              "kind": "dates",
+              "collection": "A"
+            }
+          ],
+          "firstEmptyNextAction": "other_source",
+          "modelRequests": 7,
+          "recoveryProposals": 0,
+          "executorCalls": 5,
+          "actualEmptyMatches": 2,
+          "planStarts": 1,
+          "delivered": true,
+          "stopReason": "completed",
+          "elapsedMs": 90,
+          "serializedModelView": {
+            "sizes": [
+              {
+                "phase": "planning",
+                "bytes": 31028,
+                "characters": 31028,
+                "toolCount": 1
+              },
+              {
+                "phase": "execution",
+                "bytes": 58660,
+                "characters": 58236,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 64282,
+                "characters": 63858,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 68022,
+                "characters": 67598,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 71763,
+                "characters": 71339,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 75589,
+                "characters": 75165,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 79438,
+                "characters": 79014,
+                "toolCount": 13
+              }
+            ],
+            "firstBytes": 31028,
+            "peakBytes": 79438,
+            "totalBytes": 448782,
+            "unit": "UTF8_bytes_not_supplier_tokens"
+          },
+          "supplierUsage": "not_measured_scripted_model",
+          "privateData": false
+        },
+        {
+          "schema": "execution-recovery.syntheticRun/v1",
+          "configuration": "quarantine",
+          "status": "completed",
+          "actualActions": [
+            {
+              "kind": "seed",
+              "collection": "A"
+            },
+            {
+              "kind": "denied",
+              "collection": "A"
+            },
+            {
+              "kind": "match",
+              "collection": "A"
+            },
+            {
+              "kind": "other_source",
+              "collection": "A"
+            },
+            {
+              "kind": "key",
+              "collection": "A"
+            },
+            {
+              "kind": "dates",
+              "collection": "A"
+            }
+          ],
+          "firstEmptyNextAction": "other_source",
+          "modelRequests": 9,
+          "recoveryProposals": 0,
+          "executorCalls": 6,
+          "actualEmptyMatches": 2,
+          "planStarts": 1,
+          "delivered": true,
+          "stopReason": "completed",
+          "elapsedMs": 133,
+          "serializedModelView": {
+            "sizes": [
+              {
+                "phase": "planning",
+                "bytes": 31028,
+                "characters": 31028,
+                "toolCount": 1
+              },
+              {
+                "phase": "execution",
+                "bytes": 58660,
+                "characters": 58236,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 64282,
+                "characters": 63858,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 69856,
+                "characters": 69432,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 71177,
+                "characters": 70753,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 74629,
+                "characters": 74205,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 78369,
+                "characters": 77945,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 82195,
+                "characters": 81771,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 86045,
+                "characters": 85621,
+                "toolCount": 13
+              }
+            ],
+            "firstBytes": 31028,
+            "peakBytes": 86045,
+            "totalBytes": 616241,
+            "unit": "UTF8_bytes_not_supplier_tokens"
+          },
+          "supplierUsage": "not_measured_scripted_model",
+          "privateData": false
+        },
+        {
+          "schema": "execution-recovery.syntheticRun/v1",
+          "configuration": "empty",
+          "status": "completed",
+          "actualActions": [
+            {
+              "kind": "seed",
+              "collection": "A"
+            },
+            {
+              "kind": "confirmed_scope",
+              "collection": "A"
+            }
+          ],
+          "firstEmptyNextAction": null,
+          "modelRequests": 4,
+          "recoveryProposals": 0,
+          "executorCalls": 2,
+          "actualEmptyMatches": 1,
+          "planStarts": 1,
+          "delivered": true,
+          "stopReason": "completed",
+          "elapsedMs": 45,
+          "serializedModelView": {
+            "sizes": [
+              {
+                "phase": "planning",
+                "bytes": 30948,
+                "characters": 30948,
+                "toolCount": 1
+              },
+              {
+                "phase": "execution",
+                "bytes": 58380,
+                "characters": 57956,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 64002,
+                "characters": 63578,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 67730,
+                "characters": 67306,
+                "toolCount": 13
+              }
+            ],
+            "firstBytes": 30948,
+            "peakBytes": 67730,
+            "totalBytes": 221060,
+            "unit": "UTF8_bytes_not_supplier_tokens"
+          },
+          "supplierUsage": "not_measured_scripted_model",
+          "privateData": false
+        },
+        {
+          "schema": "execution-recovery.syntheticRun/v1",
+          "configuration": "repeat",
+          "status": "failed",
+          "actualActions": [
+            {
+              "kind": "seed",
+              "collection": "A"
+            },
+            {
+              "kind": "match",
+              "collection": "A"
+            },
+            {
+              "kind": "match",
+              "collection": "A"
+            },
+            {
+              "kind": "match",
+              "collection": "A"
+            }
+          ],
+          "firstEmptyNextAction": "match",
+          "modelRequests": 7,
+          "recoveryProposals": 0,
+          "executorCalls": 4,
+          "actualEmptyMatches": 3,
+          "planStarts": 1,
+          "delivered": false,
+          "stopReason": "STEP_NOT_COMPLETED",
+          "elapsedMs": 69,
+          "serializedModelView": {
+            "sizes": [
+              {
+                "phase": "planning",
+                "bytes": 31028,
+                "characters": 31028,
+                "toolCount": 1
+              },
+              {
+                "phase": "execution",
+                "bytes": 58660,
+                "characters": 58236,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 64282,
+                "characters": 63858,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 68022,
+                "characters": 67598,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 73166,
+                "characters": 72742,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 50381,
+                "characters": 49957,
+                "toolCount": 0
+              },
+              {
+                "phase": "execution",
+                "bytes": 44205,
+                "characters": 43781,
+                "toolCount": 0
+              }
+            ],
+            "firstBytes": 31028,
+            "peakBytes": 73166,
+            "totalBytes": 389744,
+            "unit": "UTF8_bytes_not_supplier_tokens"
+          },
+          "supplierUsage": "not_measured_scripted_model",
+          "privateData": false
+        },
+        {
+          "schema": "execution-recovery.syntheticRun/v1",
+          "configuration": "renamed",
+          "status": "failed",
+          "actualActions": [
+            {
+              "kind": "seed",
+              "collection": "A"
+            },
+            {
+              "kind": "match-1",
+              "collection": "A"
+            },
+            {
+              "kind": "match-2",
+              "collection": "A"
+            },
+            {
+              "kind": "match-3",
+              "collection": "A"
+            },
+            {
+              "kind": "match-4",
+              "collection": "A"
+            },
+            {
+              "kind": "match-5",
+              "collection": "A"
+            },
+            {
+              "kind": "match-6",
+              "collection": "A"
+            },
+            {
+              "kind": "match-7",
+              "collection": "A"
+            },
+            {
+              "kind": "match-8",
+              "collection": "A"
+            },
+            {
+              "kind": "match-9",
+              "collection": "A"
+            },
+            {
+              "kind": "match-10",
+              "collection": "A"
+            },
+            {
+              "kind": "match-11",
+              "collection": "A"
+            },
+            {
+              "kind": "match-12",
+              "collection": "A"
+            },
+            {
+              "kind": "match-13",
+              "collection": "A"
+            },
+            {
+              "kind": "match-14",
+              "collection": "A"
+            }
+          ],
+          "firstEmptyNextAction": null,
+          "modelRequests": 17,
+          "recoveryProposals": 0,
+          "executorCalls": 15,
+          "actualEmptyMatches": 14,
+          "planStarts": 1,
+          "delivered": false,
+          "stopReason": "STEP_NOT_COMPLETED",
+          "elapsedMs": 204,
+          "serializedModelView": {
+            "sizes": [
+              {
+                "phase": "planning",
+                "bytes": 31028,
+                "characters": 31028,
+                "toolCount": 1
+              },
+              {
+                "phase": "execution",
+                "bytes": 58660,
+                "characters": 58236,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 64282,
+                "characters": 63858,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 68026,
+                "characters": 67602,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 71755,
+                "characters": 71331,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 75484,
+                "characters": 75060,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 79212,
+                "characters": 78788,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 82941,
+                "characters": 82517,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 86670,
+                "characters": 86246,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 90399,
+                "characters": 89975,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 94129,
+                "characters": 93705,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 97874,
+                "characters": 97450,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 101614,
+                "characters": 101190,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 105353,
+                "characters": 104929,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 110301,
+                "characters": 109877,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 114040,
+                "characters": 113616,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 85920,
+                "characters": 85496,
+                "toolCount": 0
+              }
+            ],
+            "firstBytes": 31028,
+            "peakBytes": 114040,
+            "totalBytes": 1417688,
+            "unit": "UTF8_bytes_not_supplier_tokens"
+          },
+          "supplierUsage": "not_measured_scripted_model",
+          "privateData": false
+        },
+        {
+          "schema": "execution-recovery.syntheticRun/v1",
+          "configuration": "chat-stable",
+          "status": "completed",
+          "actualActions": [
+            {
+              "kind": "seed",
+              "collection": "A"
+            },
+            {
+              "kind": "match",
+              "collection": "A"
+            },
+            {
+              "kind": "other_source",
+              "collection": "A"
+            },
+            {
+              "kind": "key",
+              "collection": "A"
+            },
+            {
+              "kind": "dates",
+              "collection": "A"
+            }
+          ],
+          "firstEmptyNextAction": "other_source",
+          "modelRequests": 7,
+          "recoveryProposals": 0,
+          "executorCalls": 5,
+          "actualEmptyMatches": 2,
+          "planStarts": 1,
+          "delivered": true,
+          "stopReason": "completed",
+          "elapsedMs": 137,
+          "serializedModelView": {
+            "sizes": [
+              {
+                "phase": "planning",
+                "bytes": 31028,
+                "characters": 31028,
+                "toolCount": 1
+              },
+              {
+                "phase": "execution",
+                "bytes": 58660,
+                "characters": 58236,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 64282,
+                "characters": 63858,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 68022,
+                "characters": 67598,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 71763,
+                "characters": 71339,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 75589,
+                "characters": 75165,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 79438,
+                "characters": 79014,
+                "toolCount": 13
+              }
+            ],
+            "firstBytes": 31028,
+            "peakBytes": 79438,
+            "totalBytes": 448782,
+            "unit": "UTF8_bytes_not_supplier_tokens"
+          },
+          "supplierUsage": "not_measured_scripted_model",
+          "privateData": false
+        },
+        {
+          "schema": "execution-recovery.syntheticRun/v1",
+          "configuration": "chat-history",
+          "status": "completed",
+          "actualActions": [
+            {
+              "kind": "seed",
+              "collection": "A"
+            },
+            {
+              "kind": "match",
+              "collection": "A"
+            },
+            {
+              "kind": "other_source",
+              "collection": "A"
+            },
+            {
+              "kind": "key",
+              "collection": "A"
+            },
+            {
+              "kind": "dates",
+              "collection": "A"
+            }
+          ],
+          "firstEmptyNextAction": "other_source",
+          "modelRequests": 7,
+          "recoveryProposals": 0,
+          "executorCalls": 5,
+          "actualEmptyMatches": 2,
+          "planStarts": 1,
+          "delivered": true,
+          "stopReason": "completed",
+          "elapsedMs": 118,
+          "serializedModelView": {
+            "sizes": [
+              {
+                "phase": "planning",
+                "bytes": 31028,
+                "characters": 31028,
+                "toolCount": 1
+              },
+              {
+                "phase": "execution",
+                "bytes": 58660,
+                "characters": 58236,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 64282,
+                "characters": 63858,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 68022,
+                "characters": 67598,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 71763,
+                "characters": 71339,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 75589,
+                "characters": 75165,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 79438,
+                "characters": 79014,
+                "toolCount": 13
+              }
+            ],
+            "firstBytes": 31028,
+            "peakBytes": 79438,
+            "totalBytes": 448782,
+            "unit": "UTF8_bytes_not_supplier_tokens"
+          },
+          "supplierUsage": "not_measured_scripted_model",
+          "privateData": false
+        },
+        {
+          "schema": "execution-recovery.syntheticRun/v1",
+          "configuration": "responses-stable",
+          "status": "completed",
+          "actualActions": [
+            {
+              "kind": "seed",
+              "collection": "A"
+            },
+            {
+              "kind": "match",
+              "collection": "A"
+            },
+            {
+              "kind": "other_source",
+              "collection": "A"
+            },
+            {
+              "kind": "key",
+              "collection": "A"
+            },
+            {
+              "kind": "dates",
+              "collection": "A"
+            }
+          ],
+          "firstEmptyNextAction": "other_source",
+          "modelRequests": 7,
+          "recoveryProposals": 0,
+          "executorCalls": 5,
+          "actualEmptyMatches": 2,
+          "planStarts": 1,
+          "delivered": true,
+          "stopReason": "completed",
+          "elapsedMs": 118,
+          "serializedModelView": {
+            "sizes": [
+              {
+                "phase": "planning",
+                "bytes": 31028,
+                "characters": 31028,
+                "toolCount": 1
+              },
+              {
+                "phase": "execution",
+                "bytes": 58660,
+                "characters": 58236,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 64282,
+                "characters": 63858,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 68022,
+                "characters": 67598,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 71763,
+                "characters": 71339,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 75589,
+                "characters": 75165,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 79438,
+                "characters": 79014,
+                "toolCount": 13
+              }
+            ],
+            "firstBytes": 31028,
+            "peakBytes": 79438,
+            "totalBytes": 448782,
+            "unit": "UTF8_bytes_not_supplier_tokens"
+          },
+          "supplierUsage": "not_measured_scripted_model",
+          "privateData": false
+        },
+        {
+          "schema": "execution-recovery.syntheticRun/v1",
+          "configuration": "responses-history",
+          "status": "completed",
+          "actualActions": [
+            {
+              "kind": "seed",
+              "collection": "A"
+            },
+            {
+              "kind": "match",
+              "collection": "A"
+            },
+            {
+              "kind": "other_source",
+              "collection": "A"
+            },
+            {
+              "kind": "key",
+              "collection": "A"
+            },
+            {
+              "kind": "dates",
+              "collection": "A"
+            }
+          ],
+          "firstEmptyNextAction": "other_source",
+          "modelRequests": 7,
+          "recoveryProposals": 0,
+          "executorCalls": 5,
+          "actualEmptyMatches": 2,
+          "planStarts": 1,
+          "delivered": true,
+          "stopReason": "completed",
+          "elapsedMs": 115,
+          "serializedModelView": {
+            "sizes": [
+              {
+                "phase": "planning",
+                "bytes": 31028,
+                "characters": 31028,
+                "toolCount": 1
+              },
+              {
+                "phase": "execution",
+                "bytes": 58660,
+                "characters": 58236,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 64282,
+                "characters": 63858,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 68022,
+                "characters": 67598,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 71763,
+                "characters": 71339,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 75589,
+                "characters": 75165,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 79438,
+                "characters": 79014,
+                "toolCount": 13
+              }
+            ],
+            "firstBytes": 31028,
+            "peakBytes": 79438,
+            "totalBytes": 448782,
+            "unit": "UTF8_bytes_not_supplier_tokens"
+          },
+          "supplierUsage": "not_measured_scripted_model",
+          "privateData": false
+        }
+      ]
+    },
+    "candidate": {
+      "all": {
+        "modelRequests": 69,
+        "executorCalls": 52,
+        "elapsedMs": 918,
+        "delivered": 7,
+        "utf8": 4712219
+      },
+      "delivered": {
+        "modelRequests": 48,
+        "executorCalls": 33,
+        "elapsedMs": 716,
+        "delivered": 7,
+        "utf8": 3084001
+      },
+      "runs": [
+        {
+          "schema": "execution-recovery.syntheticRun/v1",
+          "configuration": "correct",
+          "status": "completed",
+          "actualActions": [
+            {
+              "kind": "seed",
+              "collection": "A"
+            },
+            {
+              "kind": "match",
+              "collection": "A"
+            },
+            {
+              "kind": "other_source",
+              "collection": "A"
+            },
+            {
+              "kind": "key",
+              "collection": "A"
+            },
+            {
+              "kind": "dates",
+              "collection": "A"
+            }
+          ],
+          "firstEmptyNextAction": "other_source",
+          "modelRequests": 7,
+          "recoveryProposals": 0,
+          "executorCalls": 5,
+          "actualEmptyMatches": 2,
+          "planStarts": 1,
+          "delivered": true,
+          "stopReason": "completed",
+          "elapsedMs": 95,
+          "serializedModelView": {
+            "sizes": [
+              {
+                "phase": "planning",
+                "bytes": 31028,
+                "characters": 31028,
+                "toolCount": 1
+              },
+              {
+                "phase": "execution",
+                "bytes": 58728,
+                "characters": 58304,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 64350,
+                "characters": 63926,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 68090,
+                "characters": 67666,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 71831,
+                "characters": 71407,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 75657,
+                "characters": 75233,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 79506,
+                "characters": 79082,
+                "toolCount": 13
+              }
+            ],
+            "firstBytes": 31028,
+            "peakBytes": 79506,
+            "totalBytes": 449190,
+            "unit": "UTF8_bytes_not_supplier_tokens"
+          },
+          "supplierUsage": "not_measured_scripted_model",
+          "privateData": false
+        },
+        {
+          "schema": "execution-recovery.syntheticRun/v1",
+          "configuration": "quarantine",
+          "status": "completed",
+          "actualActions": [
+            {
+              "kind": "seed",
+              "collection": "A"
+            },
+            {
+              "kind": "denied",
+              "collection": "A"
+            },
+            {
+              "kind": "match",
+              "collection": "A"
+            },
+            {
+              "kind": "other_source",
+              "collection": "A"
+            },
+            {
+              "kind": "key",
+              "collection": "A"
+            },
+            {
+              "kind": "dates",
+              "collection": "A"
+            }
+          ],
+          "firstEmptyNextAction": "other_source",
+          "modelRequests": 9,
+          "recoveryProposals": 0,
+          "executorCalls": 6,
+          "actualEmptyMatches": 2,
+          "planStarts": 1,
+          "delivered": true,
+          "stopReason": "completed",
+          "elapsedMs": 119,
+          "serializedModelView": {
+            "sizes": [
+              {
+                "phase": "planning",
+                "bytes": 31028,
+                "characters": 31028,
+                "toolCount": 1
+              },
+              {
+                "phase": "execution",
+                "bytes": 58728,
+                "characters": 58304,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 64350,
+                "characters": 63926,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 69924,
+                "characters": 69500,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 71245,
+                "characters": 70821,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 74697,
+                "characters": 74273,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 78437,
+                "characters": 78013,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 82263,
+                "characters": 81839,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 86115,
+                "characters": 85691,
+                "toolCount": 13
+              }
+            ],
+            "firstBytes": 31028,
+            "peakBytes": 86115,
+            "totalBytes": 616787,
+            "unit": "UTF8_bytes_not_supplier_tokens"
+          },
+          "supplierUsage": "not_measured_scripted_model",
+          "privateData": false
+        },
+        {
+          "schema": "execution-recovery.syntheticRun/v1",
+          "configuration": "empty",
+          "status": "completed",
+          "actualActions": [
+            {
+              "kind": "seed",
+              "collection": "A"
+            },
+            {
+              "kind": "confirmed_scope",
+              "collection": "A"
+            }
+          ],
+          "firstEmptyNextAction": null,
+          "modelRequests": 4,
+          "recoveryProposals": 0,
+          "executorCalls": 2,
+          "actualEmptyMatches": 1,
+          "planStarts": 1,
+          "delivered": true,
+          "stopReason": "completed",
+          "elapsedMs": 47,
+          "serializedModelView": {
+            "sizes": [
+              {
+                "phase": "planning",
+                "bytes": 30948,
+                "characters": 30948,
+                "toolCount": 1
+              },
+              {
+                "phase": "execution",
+                "bytes": 58448,
+                "characters": 58024,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 64070,
+                "characters": 63646,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 67798,
+                "characters": 67374,
+                "toolCount": 13
+              }
+            ],
+            "firstBytes": 30948,
+            "peakBytes": 67798,
+            "totalBytes": 221264,
+            "unit": "UTF8_bytes_not_supplier_tokens"
+          },
+          "supplierUsage": "not_measured_scripted_model",
+          "privateData": false
+        },
+        {
+          "schema": "execution-recovery.syntheticRun/v1",
+          "configuration": "repeat",
+          "status": "failed",
+          "actualActions": [
+            {
+              "kind": "seed",
+              "collection": "A"
+            },
+            {
+              "kind": "match",
+              "collection": "A"
+            },
+            {
+              "kind": "match",
+              "collection": "A"
+            },
+            {
+              "kind": "match",
+              "collection": "A"
+            }
+          ],
+          "firstEmptyNextAction": "match",
+          "modelRequests": 5,
+          "recoveryProposals": 0,
+          "executorCalls": 4,
+          "actualEmptyMatches": 3,
+          "planStarts": 1,
+          "delivered": false,
+          "stopReason": "STEP_NOT_COMPLETED",
+          "elapsedMs": 49,
+          "serializedModelView": {
+            "sizes": [
+              {
+                "phase": "planning",
+                "bytes": 31028,
+                "characters": 31028,
+                "toolCount": 1
+              },
+              {
+                "phase": "execution",
+                "bytes": 58728,
+                "characters": 58304,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 64350,
+                "characters": 63926,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 68090,
+                "characters": 67666,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 73234,
+                "characters": 72810,
+                "toolCount": 13
+              }
+            ],
+            "firstBytes": 31028,
+            "peakBytes": 73234,
+            "totalBytes": 295430,
+            "unit": "UTF8_bytes_not_supplier_tokens"
+          },
+          "supplierUsage": "not_measured_scripted_model",
+          "privateData": false
+        },
+        {
+          "schema": "execution-recovery.syntheticRun/v1",
+          "configuration": "renamed",
+          "status": "failed",
+          "actualActions": [
+            {
+              "kind": "seed",
+              "collection": "A"
+            },
+            {
+              "kind": "match-1",
+              "collection": "A"
+            },
+            {
+              "kind": "match-2",
+              "collection": "A"
+            },
+            {
+              "kind": "match-3",
+              "collection": "A"
+            },
+            {
+              "kind": "match-4",
+              "collection": "A"
+            },
+            {
+              "kind": "match-5",
+              "collection": "A"
+            },
+            {
+              "kind": "match-6",
+              "collection": "A"
+            },
+            {
+              "kind": "match-7",
+              "collection": "A"
+            },
+            {
+              "kind": "match-8",
+              "collection": "A"
+            },
+            {
+              "kind": "match-9",
+              "collection": "A"
+            },
+            {
+              "kind": "match-10",
+              "collection": "A"
+            },
+            {
+              "kind": "match-11",
+              "collection": "A"
+            },
+            {
+              "kind": "match-12",
+              "collection": "A"
+            },
+            {
+              "kind": "match-13",
+              "collection": "A"
+            },
+            {
+              "kind": "match-14",
+              "collection": "A"
+            }
+          ],
+          "firstEmptyNextAction": null,
+          "modelRequests": 16,
+          "recoveryProposals": 0,
+          "executorCalls": 15,
+          "actualEmptyMatches": 14,
+          "planStarts": 1,
+          "delivered": false,
+          "stopReason": "STEP_NOT_COMPLETED",
+          "elapsedMs": 153,
+          "serializedModelView": {
+            "sizes": [
+              {
+                "phase": "planning",
+                "bytes": 31028,
+                "characters": 31028,
+                "toolCount": 1
+              },
+              {
+                "phase": "execution",
+                "bytes": 58728,
+                "characters": 58304,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 64350,
+                "characters": 63926,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 68094,
+                "characters": 67670,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 71823,
+                "characters": 71399,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 75552,
+                "characters": 75128,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 79280,
+                "characters": 78856,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 83009,
+                "characters": 82585,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 86738,
+                "characters": 86314,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 90467,
+                "characters": 90043,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 94197,
+                "characters": 93773,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 97942,
+                "characters": 97518,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 101682,
+                "characters": 101258,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 105421,
+                "characters": 104997,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 110369,
+                "characters": 109945,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 114108,
+                "characters": 113684,
+                "toolCount": 13
+              }
+            ],
+            "firstBytes": 31028,
+            "peakBytes": 114108,
+            "totalBytes": 1332788,
+            "unit": "UTF8_bytes_not_supplier_tokens"
+          },
+          "supplierUsage": "not_measured_scripted_model",
+          "privateData": false
+        },
+        {
+          "schema": "execution-recovery.syntheticRun/v1",
+          "configuration": "chat-stable",
+          "status": "completed",
+          "actualActions": [
+            {
+              "kind": "seed",
+              "collection": "A"
+            },
+            {
+              "kind": "match",
+              "collection": "A"
+            },
+            {
+              "kind": "other_source",
+              "collection": "A"
+            },
+            {
+              "kind": "key",
+              "collection": "A"
+            },
+            {
+              "kind": "dates",
+              "collection": "A"
+            }
+          ],
+          "firstEmptyNextAction": "other_source",
+          "modelRequests": 7,
+          "recoveryProposals": 0,
+          "executorCalls": 5,
+          "actualEmptyMatches": 2,
+          "planStarts": 1,
+          "delivered": true,
+          "stopReason": "completed",
+          "elapsedMs": 116,
+          "serializedModelView": {
+            "sizes": [
+              {
+                "phase": "planning",
+                "bytes": 31028,
+                "characters": 31028,
+                "toolCount": 1
+              },
+              {
+                "phase": "execution",
+                "bytes": 58728,
+                "characters": 58304,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 64350,
+                "characters": 63926,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 68090,
+                "characters": 67666,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 71831,
+                "characters": 71407,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 75657,
+                "characters": 75233,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 79506,
+                "characters": 79082,
+                "toolCount": 13
+              }
+            ],
+            "firstBytes": 31028,
+            "peakBytes": 79506,
+            "totalBytes": 449190,
+            "unit": "UTF8_bytes_not_supplier_tokens"
+          },
+          "supplierUsage": "not_measured_scripted_model",
+          "privateData": false
+        },
+        {
+          "schema": "execution-recovery.syntheticRun/v1",
+          "configuration": "chat-history",
+          "status": "completed",
+          "actualActions": [
+            {
+              "kind": "seed",
+              "collection": "A"
+            },
+            {
+              "kind": "match",
+              "collection": "A"
+            },
+            {
+              "kind": "other_source",
+              "collection": "A"
+            },
+            {
+              "kind": "key",
+              "collection": "A"
+            },
+            {
+              "kind": "dates",
+              "collection": "A"
+            }
+          ],
+          "firstEmptyNextAction": "other_source",
+          "modelRequests": 7,
+          "recoveryProposals": 0,
+          "executorCalls": 5,
+          "actualEmptyMatches": 2,
+          "planStarts": 1,
+          "delivered": true,
+          "stopReason": "completed",
+          "elapsedMs": 111,
+          "serializedModelView": {
+            "sizes": [
+              {
+                "phase": "planning",
+                "bytes": 31028,
+                "characters": 31028,
+                "toolCount": 1
+              },
+              {
+                "phase": "execution",
+                "bytes": 58728,
+                "characters": 58304,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 64350,
+                "characters": 63926,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 68090,
+                "characters": 67666,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 71831,
+                "characters": 71407,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 75657,
+                "characters": 75233,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 79506,
+                "characters": 79082,
+                "toolCount": 13
+              }
+            ],
+            "firstBytes": 31028,
+            "peakBytes": 79506,
+            "totalBytes": 449190,
+            "unit": "UTF8_bytes_not_supplier_tokens"
+          },
+          "supplierUsage": "not_measured_scripted_model",
+          "privateData": false
+        },
+        {
+          "schema": "execution-recovery.syntheticRun/v1",
+          "configuration": "responses-stable",
+          "status": "completed",
+          "actualActions": [
+            {
+              "kind": "seed",
+              "collection": "A"
+            },
+            {
+              "kind": "match",
+              "collection": "A"
+            },
+            {
+              "kind": "other_source",
+              "collection": "A"
+            },
+            {
+              "kind": "key",
+              "collection": "A"
+            },
+            {
+              "kind": "dates",
+              "collection": "A"
+            }
+          ],
+          "firstEmptyNextAction": "other_source",
+          "modelRequests": 7,
+          "recoveryProposals": 0,
+          "executorCalls": 5,
+          "actualEmptyMatches": 2,
+          "planStarts": 1,
+          "delivered": true,
+          "stopReason": "completed",
+          "elapsedMs": 115,
+          "serializedModelView": {
+            "sizes": [
+              {
+                "phase": "planning",
+                "bytes": 31028,
+                "characters": 31028,
+                "toolCount": 1
+              },
+              {
+                "phase": "execution",
+                "bytes": 58728,
+                "characters": 58304,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 64350,
+                "characters": 63926,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 68090,
+                "characters": 67666,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 71831,
+                "characters": 71407,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 75657,
+                "characters": 75233,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 79506,
+                "characters": 79082,
+                "toolCount": 13
+              }
+            ],
+            "firstBytes": 31028,
+            "peakBytes": 79506,
+            "totalBytes": 449190,
+            "unit": "UTF8_bytes_not_supplier_tokens"
+          },
+          "supplierUsage": "not_measured_scripted_model",
+          "privateData": false
+        },
+        {
+          "schema": "execution-recovery.syntheticRun/v1",
+          "configuration": "responses-history",
+          "status": "completed",
+          "actualActions": [
+            {
+              "kind": "seed",
+              "collection": "A"
+            },
+            {
+              "kind": "match",
+              "collection": "A"
+            },
+            {
+              "kind": "other_source",
+              "collection": "A"
+            },
+            {
+              "kind": "key",
+              "collection": "A"
+            },
+            {
+              "kind": "dates",
+              "collection": "A"
+            }
+          ],
+          "firstEmptyNextAction": "other_source",
+          "modelRequests": 7,
+          "recoveryProposals": 0,
+          "executorCalls": 5,
+          "actualEmptyMatches": 2,
+          "planStarts": 1,
+          "delivered": true,
+          "stopReason": "completed",
+          "elapsedMs": 113,
+          "serializedModelView": {
+            "sizes": [
+              {
+                "phase": "planning",
+                "bytes": 31028,
+                "characters": 31028,
+                "toolCount": 1
+              },
+              {
+                "phase": "execution",
+                "bytes": 58728,
+                "characters": 58304,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 64350,
+                "characters": 63926,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 68090,
+                "characters": 67666,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 71831,
+                "characters": 71407,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 75657,
+                "characters": 75233,
+                "toolCount": 13
+              },
+              {
+                "phase": "execution",
+                "bytes": 79506,
+                "characters": 79082,
+                "toolCount": 13
+              }
+            ],
+            "firstBytes": 31028,
+            "peakBytes": 79506,
+            "totalBytes": 449190,
+            "unit": "UTF8_bytes_not_supplier_tokens"
+          },
+          "supplierUsage": "not_measured_scripted_model",
+          "privateData": false
+        }
+      ]
+    }
+  },
+  "dataAgent": {
+    "baseline": [
+      {
+        "mode": "full",
+        "wire": [
+          {
+            "request": [
+              57266,
+              57316
+            ],
+            "tools": [
+              49505,
+              49505
+            ],
+            "fingerprint": "9c8693c4f6da8fb28892b884382031011efff91ad0421ed82dddbe1153524e80",
+            "system": [
+              7616,
+              7666
+            ],
+            "exchanges": [
+              2,
+              2
+            ],
+            "names": [
+              "mcp_semantic_retrieval_get_scenario_overview",
+              "mcp_semantic_retrieval_discover_semantics",
+              "mcp_semantic_retrieval_prepare_query_context",
+              "mcp_semantic_retrieval_probe_values",
+              "mcp_semantic_retrieval_lookup_entity_candidates",
+              "mcp_semantic_retrieval_resolve_entity",
+              "mcp_semantic_retrieval_inspect_results",
+              "mcp_semantic_retrieval_present_result",
+              "mcp_semantic_retrieval_export_result",
+              "mcp_semantic_retrieval_compute_result",
+              "mcp_semantic_retrieval_execute_sql",
+              "mcp_semantic_retrieval_execute_query_spec"
+            ]
+          },
+          {
+            "request": [
+              65452,
+              65520
+            ],
+            "tools": [
+              49505,
+              49505
+            ],
+            "fingerprint": "9c8693c4f6da8fb28892b884382031011efff91ad0421ed82dddbe1153524e80",
+            "system": [
+              9484,
+              9540
+            ],
+            "exchanges": [
+              6319,
+              6331
+            ],
+            "names": [
+              "mcp_semantic_retrieval_get_scenario_overview",
+              "mcp_semantic_retrieval_discover_semantics",
+              "mcp_semantic_retrieval_prepare_query_context",
+              "mcp_semantic_retrieval_probe_values",
+              "mcp_semantic_retrieval_lookup_entity_candidates",
+              "mcp_semantic_retrieval_resolve_entity",
+              "mcp_semantic_retrieval_inspect_results",
+              "mcp_semantic_retrieval_present_result",
+              "mcp_semantic_retrieval_export_result",
+              "mcp_semantic_retrieval_compute_result",
+              "mcp_semantic_retrieval_execute_sql",
+              "mcp_semantic_retrieval_execute_query_spec"
+            ]
+          },
+          {
+            "request": [
+              85627,
+              85701
+            ],
+            "tools": [
+              49505,
+              49505
+            ],
+            "fingerprint": "9c8693c4f6da8fb28892b884382031011efff91ad0421ed82dddbe1153524e80",
+            "system": [
+              9281,
+              9331
+            ],
+            "exchanges": [
+              26697,
+              26721
+            ],
+            "names": [
+              "mcp_semantic_retrieval_get_scenario_overview",
+              "mcp_semantic_retrieval_discover_semantics",
+              "mcp_semantic_retrieval_prepare_query_context",
+              "mcp_semantic_retrieval_probe_values",
+              "mcp_semantic_retrieval_lookup_entity_candidates",
+              "mcp_semantic_retrieval_resolve_entity",
+              "mcp_semantic_retrieval_inspect_results",
+              "mcp_semantic_retrieval_present_result",
+              "mcp_semantic_retrieval_export_result",
+              "mcp_semantic_retrieval_compute_result",
+              "mcp_semantic_retrieval_execute_sql",
+              "mcp_semantic_retrieval_execute_query_spec"
+            ]
+          },
+          {
+            "request": [
+              89335,
+              89409
+            ],
+            "tools": [
+              49505,
+              49505
+            ],
+            "fingerprint": "9c8693c4f6da8fb28892b884382031011efff91ad0421ed82dddbe1153524e80",
+            "system": [
+              9240,
+              9290
+            ],
+            "exchanges": [
+              30446,
+              30470
+            ],
+            "names": [
+              "mcp_semantic_retrieval_get_scenario_overview",
+              "mcp_semantic_retrieval_discover_semantics",
+              "mcp_semantic_retrieval_prepare_query_context",
+              "mcp_semantic_retrieval_probe_values",
+              "mcp_semantic_retrieval_lookup_entity_candidates",
+              "mcp_semantic_retrieval_resolve_entity",
+              "mcp_semantic_retrieval_inspect_results",
+              "mcp_semantic_retrieval_present_result",
+              "mcp_semantic_retrieval_export_result",
+              "mcp_semantic_retrieval_compute_result",
+              "mcp_semantic_retrieval_execute_sql",
+              "mcp_semantic_retrieval_execute_query_spec"
+            ]
+          }
+        ]
+      },
+      {
+        "mode": "focused",
+        "wire": [
+          {
+            "request": [
+              57508,
+              57558
+            ],
+            "tools": [
+              49747,
+              49747
+            ],
+            "fingerprint": "68d615bb36557fdde622ad863b4d85637fc2258abfcc6b19b764d377513f8195",
+            "system": [
+              7616,
+              7666
+            ],
+            "exchanges": [
+              2,
+              2
+            ],
+            "names": [
+              "mcp_semantic_retrieval_get_scenario_overview",
+              "mcp_semantic_retrieval_discover_semantics",
+              "mcp_semantic_retrieval_prepare_query_context",
+              "mcp_semantic_retrieval_probe_values",
+              "mcp_semantic_retrieval_lookup_entity_candidates",
+              "mcp_semantic_retrieval_resolve_entity",
+              "mcp_semantic_retrieval_inspect_results",
+              "mcp_semantic_retrieval_present_result",
+              "mcp_semantic_retrieval_export_result",
+              "mcp_semantic_retrieval_compute_result",
+              "mcp_semantic_retrieval_execute_sql",
+              "mcp_semantic_retrieval_execute_query_spec"
+            ]
+          },
+          {
+            "request": [
+              65694,
+              65762
+            ],
+            "tools": [
+              49747,
+              49747
+            ],
+            "fingerprint": "68d615bb36557fdde622ad863b4d85637fc2258abfcc6b19b764d377513f8195",
+            "system": [
+              9484,
+              9540
+            ],
+            "exchanges": [
+              6319,
+              6331
+            ],
+            "names": [
+              "mcp_semantic_retrieval_get_scenario_overview",
+              "mcp_semantic_retrieval_discover_semantics",
+              "mcp_semantic_retrieval_prepare_query_context",
+              "mcp_semantic_retrieval_probe_values",
+              "mcp_semantic_retrieval_lookup_entity_candidates",
+              "mcp_semantic_retrieval_resolve_entity",
+              "mcp_semantic_retrieval_inspect_results",
+              "mcp_semantic_retrieval_present_result",
+              "mcp_semantic_retrieval_export_result",
+              "mcp_semantic_retrieval_compute_result",
+              "mcp_semantic_retrieval_execute_sql",
+              "mcp_semantic_retrieval_execute_query_spec"
+            ]
+          },
+          {
+            "request": [
+              85869,
+              85943
+            ],
+            "tools": [
+              49747,
+              49747
+            ],
+            "fingerprint": "68d615bb36557fdde622ad863b4d85637fc2258abfcc6b19b764d377513f8195",
+            "system": [
+              9281,
+              9331
+            ],
+            "exchanges": [
+              26697,
+              26721
+            ],
+            "names": [
+              "mcp_semantic_retrieval_get_scenario_overview",
+              "mcp_semantic_retrieval_discover_semantics",
+              "mcp_semantic_retrieval_prepare_query_context",
+              "mcp_semantic_retrieval_probe_values",
+              "mcp_semantic_retrieval_lookup_entity_candidates",
+              "mcp_semantic_retrieval_resolve_entity",
+              "mcp_semantic_retrieval_inspect_results",
+              "mcp_semantic_retrieval_present_result",
+              "mcp_semantic_retrieval_export_result",
+              "mcp_semantic_retrieval_compute_result",
+              "mcp_semantic_retrieval_execute_sql",
+              "mcp_semantic_retrieval_execute_query_spec"
+            ]
+          },
+          {
+            "request": [
+              89577,
+              89651
+            ],
+            "tools": [
+              49747,
+              49747
+            ],
+            "fingerprint": "68d615bb36557fdde622ad863b4d85637fc2258abfcc6b19b764d377513f8195",
+            "system": [
+              9240,
+              9290
+            ],
+            "exchanges": [
+              30446,
+              30470
+            ],
+            "names": [
+              "mcp_semantic_retrieval_get_scenario_overview",
+              "mcp_semantic_retrieval_discover_semantics",
+              "mcp_semantic_retrieval_prepare_query_context",
+              "mcp_semantic_retrieval_probe_values",
+              "mcp_semantic_retrieval_lookup_entity_candidates",
+              "mcp_semantic_retrieval_resolve_entity",
+              "mcp_semantic_retrieval_inspect_results",
+              "mcp_semantic_retrieval_present_result",
+              "mcp_semantic_retrieval_export_result",
+              "mcp_semantic_retrieval_compute_result",
+              "mcp_semantic_retrieval_execute_sql",
+              "mcp_semantic_retrieval_execute_query_spec"
+            ]
+          }
+        ]
+      },
+      {
+        "scenario": "fixed calendar month",
+        "handoff": false,
+        "elapsedMs": 412,
+        "firstPostQuery": {
+          "nativeResults": 1,
+          "runtimeBytes": 82437,
+          "messageBytes": 1864
+        },
+        "modelRequests": 5,
+        "toolCalls": 4
+      },
+      {
+        "scenario": "fixed month complementary batch",
+        "handoff": true,
+        "elapsedMs": 394,
+        "firstPostQuery": {
+          "nativeResults": 1,
+          "runtimeBytes": 67478,
+          "messageBytes": 1864
+        },
+        "modelRequests": 6,
+        "toolCalls": 7
+      },
+      {
+        "scenario": "fixed month with domain Result handoff",
+        "handoff": true,
+        "elapsedMs": 365,
+        "firstPostQuery": {
+          "nativeResults": 1,
+          "runtimeBytes": 57184,
+          "messageBytes": 1864
+        },
+        "modelRequests": 5,
+        "toolCalls": 4
+      },
+      {
+        "scenario": "fixed month missing outcome",
+        "handoff": true,
+        "elapsedMs": 347,
+        "firstPostQuery": {
+          "nativeResults": 3,
+          "runtimeBytes": 61254,
+          "messageBytes": 27299
+        },
+        "modelRequests": 5,
+        "toolCalls": 4
+      },
+      {
+        "scenario": "fixed month oversized outcome",
+        "handoff": true,
+        "elapsedMs": 347,
+        "firstPostQuery": {
+          "nativeResults": 3,
+          "runtimeBytes": 61255,
+          "messageBytes": 35612
+        },
+        "modelRequests": 5,
+        "toolCalls": 4
+      },
+      {
+        "scenario": "fixed month foreign scope",
+        "handoff": true,
+        "elapsedMs": 311,
+        "firstPostQuery": {
+          "nativeResults": 3,
+          "runtimeBytes": 61254,
+          "messageBytes": 27435
+        },
+        "modelRequests": 5,
+        "toolCalls": 4
+      }
+    ],
+    "candidate": [
+      {
+        "mode": "full",
+        "wire": [
+          {
+            "request": [
+              57266,
+              57316
+            ],
+            "tools": [
+              49505,
+              49505
+            ],
+            "fingerprint": "9c8693c4f6da8fb28892b884382031011efff91ad0421ed82dddbe1153524e80",
+            "system": [
+              7616,
+              7666
+            ],
+            "exchanges": [
+              2,
+              2
+            ],
+            "names": [
+              "mcp_semantic_retrieval_get_scenario_overview",
+              "mcp_semantic_retrieval_discover_semantics",
+              "mcp_semantic_retrieval_prepare_query_context",
+              "mcp_semantic_retrieval_probe_values",
+              "mcp_semantic_retrieval_lookup_entity_candidates",
+              "mcp_semantic_retrieval_resolve_entity",
+              "mcp_semantic_retrieval_inspect_results",
+              "mcp_semantic_retrieval_present_result",
+              "mcp_semantic_retrieval_export_result",
+              "mcp_semantic_retrieval_compute_result",
+              "mcp_semantic_retrieval_execute_sql",
+              "mcp_semantic_retrieval_execute_query_spec"
+            ]
+          },
+          {
+            "request": [
+              65452,
+              65520
+            ],
+            "tools": [
+              49505,
+              49505
+            ],
+            "fingerprint": "9c8693c4f6da8fb28892b884382031011efff91ad0421ed82dddbe1153524e80",
+            "system": [
+              9484,
+              9540
+            ],
+            "exchanges": [
+              6319,
+              6331
+            ],
+            "names": [
+              "mcp_semantic_retrieval_get_scenario_overview",
+              "mcp_semantic_retrieval_discover_semantics",
+              "mcp_semantic_retrieval_prepare_query_context",
+              "mcp_semantic_retrieval_probe_values",
+              "mcp_semantic_retrieval_lookup_entity_candidates",
+              "mcp_semantic_retrieval_resolve_entity",
+              "mcp_semantic_retrieval_inspect_results",
+              "mcp_semantic_retrieval_present_result",
+              "mcp_semantic_retrieval_export_result",
+              "mcp_semantic_retrieval_compute_result",
+              "mcp_semantic_retrieval_execute_sql",
+              "mcp_semantic_retrieval_execute_query_spec"
+            ]
+          },
+          {
+            "request": [
+              85627,
+              85701
+            ],
+            "tools": [
+              49505,
+              49505
+            ],
+            "fingerprint": "9c8693c4f6da8fb28892b884382031011efff91ad0421ed82dddbe1153524e80",
+            "system": [
+              9281,
+              9331
+            ],
+            "exchanges": [
+              26697,
+              26721
+            ],
+            "names": [
+              "mcp_semantic_retrieval_get_scenario_overview",
+              "mcp_semantic_retrieval_discover_semantics",
+              "mcp_semantic_retrieval_prepare_query_context",
+              "mcp_semantic_retrieval_probe_values",
+              "mcp_semantic_retrieval_lookup_entity_candidates",
+              "mcp_semantic_retrieval_resolve_entity",
+              "mcp_semantic_retrieval_inspect_results",
+              "mcp_semantic_retrieval_present_result",
+              "mcp_semantic_retrieval_export_result",
+              "mcp_semantic_retrieval_compute_result",
+              "mcp_semantic_retrieval_execute_sql",
+              "mcp_semantic_retrieval_execute_query_spec"
+            ]
+          },
+          {
+            "request": [
+              89335,
+              89409
+            ],
+            "tools": [
+              49505,
+              49505
+            ],
+            "fingerprint": "9c8693c4f6da8fb28892b884382031011efff91ad0421ed82dddbe1153524e80",
+            "system": [
+              9240,
+              9290
+            ],
+            "exchanges": [
+              30446,
+              30470
+            ],
+            "names": [
+              "mcp_semantic_retrieval_get_scenario_overview",
+              "mcp_semantic_retrieval_discover_semantics",
+              "mcp_semantic_retrieval_prepare_query_context",
+              "mcp_semantic_retrieval_probe_values",
+              "mcp_semantic_retrieval_lookup_entity_candidates",
+              "mcp_semantic_retrieval_resolve_entity",
+              "mcp_semantic_retrieval_inspect_results",
+              "mcp_semantic_retrieval_present_result",
+              "mcp_semantic_retrieval_export_result",
+              "mcp_semantic_retrieval_compute_result",
+              "mcp_semantic_retrieval_execute_sql",
+              "mcp_semantic_retrieval_execute_query_spec"
+            ]
+          }
+        ]
+      },
+      {
+        "mode": "focused",
+        "wire": [
+          {
+            "request": [
+              57508,
+              57558
+            ],
+            "tools": [
+              49747,
+              49747
+            ],
+            "fingerprint": "68d615bb36557fdde622ad863b4d85637fc2258abfcc6b19b764d377513f8195",
+            "system": [
+              7616,
+              7666
+            ],
+            "exchanges": [
+              2,
+              2
+            ],
+            "names": [
+              "mcp_semantic_retrieval_get_scenario_overview",
+              "mcp_semantic_retrieval_discover_semantics",
+              "mcp_semantic_retrieval_prepare_query_context",
+              "mcp_semantic_retrieval_probe_values",
+              "mcp_semantic_retrieval_lookup_entity_candidates",
+              "mcp_semantic_retrieval_resolve_entity",
+              "mcp_semantic_retrieval_inspect_results",
+              "mcp_semantic_retrieval_present_result",
+              "mcp_semantic_retrieval_export_result",
+              "mcp_semantic_retrieval_compute_result",
+              "mcp_semantic_retrieval_execute_sql",
+              "mcp_semantic_retrieval_execute_query_spec"
+            ]
+          },
+          {
+            "request": [
+              65694,
+              65762
+            ],
+            "tools": [
+              49747,
+              49747
+            ],
+            "fingerprint": "68d615bb36557fdde622ad863b4d85637fc2258abfcc6b19b764d377513f8195",
+            "system": [
+              9484,
+              9540
+            ],
+            "exchanges": [
+              6319,
+              6331
+            ],
+            "names": [
+              "mcp_semantic_retrieval_get_scenario_overview",
+              "mcp_semantic_retrieval_discover_semantics",
+              "mcp_semantic_retrieval_prepare_query_context",
+              "mcp_semantic_retrieval_probe_values",
+              "mcp_semantic_retrieval_lookup_entity_candidates",
+              "mcp_semantic_retrieval_resolve_entity",
+              "mcp_semantic_retrieval_inspect_results",
+              "mcp_semantic_retrieval_present_result",
+              "mcp_semantic_retrieval_export_result",
+              "mcp_semantic_retrieval_compute_result",
+              "mcp_semantic_retrieval_execute_sql",
+              "mcp_semantic_retrieval_execute_query_spec"
+            ]
+          },
+          {
+            "request": [
+              85869,
+              85943
+            ],
+            "tools": [
+              49747,
+              49747
+            ],
+            "fingerprint": "68d615bb36557fdde622ad863b4d85637fc2258abfcc6b19b764d377513f8195",
+            "system": [
+              9281,
+              9331
+            ],
+            "exchanges": [
+              26697,
+              26721
+            ],
+            "names": [
+              "mcp_semantic_retrieval_get_scenario_overview",
+              "mcp_semantic_retrieval_discover_semantics",
+              "mcp_semantic_retrieval_prepare_query_context",
+              "mcp_semantic_retrieval_probe_values",
+              "mcp_semantic_retrieval_lookup_entity_candidates",
+              "mcp_semantic_retrieval_resolve_entity",
+              "mcp_semantic_retrieval_inspect_results",
+              "mcp_semantic_retrieval_present_result",
+              "mcp_semantic_retrieval_export_result",
+              "mcp_semantic_retrieval_compute_result",
+              "mcp_semantic_retrieval_execute_sql",
+              "mcp_semantic_retrieval_execute_query_spec"
+            ]
+          },
+          {
+            "request": [
+              89577,
+              89651
+            ],
+            "tools": [
+              49747,
+              49747
+            ],
+            "fingerprint": "68d615bb36557fdde622ad863b4d85637fc2258abfcc6b19b764d377513f8195",
+            "system": [
+              9240,
+              9290
+            ],
+            "exchanges": [
+              30446,
+              30470
+            ],
+            "names": [
+              "mcp_semantic_retrieval_get_scenario_overview",
+              "mcp_semantic_retrieval_discover_semantics",
+              "mcp_semantic_retrieval_prepare_query_context",
+              "mcp_semantic_retrieval_probe_values",
+              "mcp_semantic_retrieval_lookup_entity_candidates",
+              "mcp_semantic_retrieval_resolve_entity",
+              "mcp_semantic_retrieval_inspect_results",
+              "mcp_semantic_retrieval_present_result",
+              "mcp_semantic_retrieval_export_result",
+              "mcp_semantic_retrieval_compute_result",
+              "mcp_semantic_retrieval_execute_sql",
+              "mcp_semantic_retrieval_execute_query_spec"
+            ]
+          }
+        ]
+      },
+      {
+        "scenario": "fixed calendar month",
+        "handoff": false,
+        "elapsedMs": 446,
+        "firstPostQuery": {
+          "nativeResults": 1,
+          "runtimeBytes": 82288,
+          "messageBytes": 1864
+        },
+        "modelRequests": 5,
+        "toolCalls": 4
+      },
+      {
+        "scenario": "fixed month complementary batch",
+        "handoff": true,
+        "elapsedMs": 424,
+        "firstPostQuery": {
+          "nativeResults": 1,
+          "runtimeBytes": 67340,
+          "messageBytes": 1864
+        },
+        "modelRequests": 6,
+        "toolCalls": 7
+      },
+      {
+        "scenario": "fixed month with domain Result handoff",
+        "handoff": true,
+        "elapsedMs": 337,
+        "firstPostQuery": {
+          "nativeResults": 1,
+          "runtimeBytes": 57035,
+          "messageBytes": 1864
+        },
+        "modelRequests": 5,
+        "toolCalls": 4
+      },
+      {
+        "scenario": "fixed month missing outcome",
+        "handoff": true,
+        "elapsedMs": 364,
+        "firstPostQuery": {
+          "nativeResults": 3,
+          "runtimeBytes": 61105,
+          "messageBytes": 27299
+        },
+        "modelRequests": 5,
+        "toolCalls": 4
+      },
+      {
+        "scenario": "fixed month oversized outcome",
+        "handoff": true,
+        "elapsedMs": 341,
+        "firstPostQuery": {
+          "nativeResults": 3,
+          "runtimeBytes": 61106,
+          "messageBytes": 35612
+        },
+        "modelRequests": 5,
+        "toolCalls": 4
+      },
+      {
+        "scenario": "fixed month foreign scope",
+        "handoff": true,
+        "elapsedMs": 309,
+        "firstPostQuery": {
+          "nativeResults": 3,
+          "runtimeBytes": 61105,
+          "messageBytes": 27435
+        },
+        "modelRequests": 5,
+        "toolCalls": 4
+      }
+    ]
+  },
+  "kernelTestTypeDiagnostics": {
+    "baseline": 581,
+    "candidate": 575,
+    "addedByFileAndCode": 0
+  },
+  "beforeCounterexamples": [
+    "committed acquisition, not call text, identifies support and progress",
+    "equal values on a new acquisition remain independent",
+    "failure families respect producer boundaries",
+    "effective goal and required delivery survive a nudge",
+    "same tool success is not evidence of a correction"
+  ],
+  "packageDelivery": {
+    "schema": "data-agent.agentloop-delivery/v1",
+    "sourceCommit": "a652ee7d559aeb6f084e13d78c9b55bab7c5fa17",
+    "sourceState": "local-working-tree",
+    "uncommittedChanges": true,
+    "sourceBranch": "codex/context-compression-engine",
+    "sourceCommitRole": "base",
+    "packages": [
+      {
+        "name": "@zhujun/agentloop",
+        "version": "0.1.0",
+        "file": "zhujun-agentloop-0.1.0-9f4eb76b9591.tgz",
+        "sha256": "9f4eb76b9591da2720d540a30339a45eb81b7cb6ae3b22cb33a1cd1619735fd9",
+        "sourceCommit": "a652ee7d559aeb6f084e13d78c9b55bab7c5fa17",
+        "provenance": "local-working-tree",
+        "uncommittedChanges": true
+      },
+      {
+        "name": "@zhujun/agentloop-resolver-default",
+        "version": "0.1.0",
+        "file": "zhujun-agentloop-resolver-default-0.1.0-be18be89b42e.tgz",
+        "sha256": "be18be89b42e81b2f9f601965e4812ba34b049c4a23a1aff4ccf8fb0c390aaa2",
+        "sourceCommit": "a652ee7d559aeb6f084e13d78c9b55bab7c5fa17"
+      },
+      {
+        "name": "@zhujun/agentloop-planner-default",
+        "version": "0.1.0",
+        "file": "zhujun-agentloop-planner-default-0.1.0-273216024a23.tgz",
+        "sha256": "273216024a23597dcb1e95eb78a2266f5adcb7ce1df6cf07ca65ba498494ba6d",
+        "sourceCommit": "a652ee7d559aeb6f084e13d78c9b55bab7c5fa17"
+      },
+      {
+        "name": "@zhujun/agentloop-skills",
+        "version": "0.1.0",
+        "file": "zhujun-agentloop-skills-0.1.0-9bfb678ab57a.tgz",
+        "sha256": "9bfb678ab57a046c75acd6c53a6ffac36fefce8750499d9105f4a621c257694b",
+        "sourceCommit": "4a20ee8ac2e72834d020635e99b631a22303d7ca",
+        "provenance": "retained-existing"
+      }
+    ]
+  },
+  "agentloopSourceDelta": {
+    "packages/agentloop/scripts/replay-context-lifecycle.mjs": {
+      "baseline": "840d33daa2938508acfdb0e243204fa1d0f6496168de20d48ab94528ceb28376",
+      "candidate": "73a991ed135629482ea8be6bce809422cd8b8829c829417a42d6579028800de3"
+    },
+    "packages/agentloop/scripts/replay-stage-report.mjs": {
+      "baseline": "a8c6d0d6c7fecf78ce26004f3d84c76a0955bd3d56136faff862667daa19b101",
+      "candidate": "85bfb75d48e6fb3bc30c81a9288743f71713080db6d36125b32884b0d9c7603b"
+    },
+    "packages/agentloop/scripts/run-test-suite.mjs": {
+      "baseline": "a02a23b64abffcf417f8804261ef6145099b0d03163b9d2f10238e2a12633824",
+      "candidate": "c08da03d9097b3e1ea90d245ae1062cb6c4acb27f8cf29be3fb7b7e4846ef124"
+    },
+    "packages/agentloop/src/index.ts": {
+      "baseline": "52df8297105eea25d856813fb620d6d516a735e04aa94891c62efa8c15f3d591",
+      "candidate": "616e5f113b3824517437a0c44bc5be80083bf7e0f838ab029d29e819dfd69692"
+    },
+    "packages/agentloop/src/planning/contracts.ts": {
+      "baseline": "f3f4c15f7372b2c5868a5f5658e0ad777b97333f21d65f5908cedd8fc6f42f1e",
+      "candidate": "35c5fedf777e8f031ad94e2bd34f94587317aa542f967f09e349555d354b57be"
+    },
+    "packages/agentloop/src/planning/criterion-basis.ts": {
+      "baseline": "bf77e86dbdd81717abbcda63b17e62be9674027d805bf57630d18893ab53cf0d",
+      "candidate": "5e06e5563a5cdfe5a9ce83c27b3b9fc099a810b50ff274fd86e3b6f35576ea96"
+    },
+    "packages/agentloop/src/runtime/agent-loop.ts": {
+      "baseline": "85fed6d0d306c35c1ecb14c37297e774bac7ba94a4f999f2ab49517bade78a4e",
+      "candidate": "89c3255cbc2997fa5a07cbf68aff714db9088e2b184ae0c682d98d5fb7dee353"
+    },
+    "packages/agentloop/src/runtime/artifact-repair-progress.ts": {
+      "baseline": "d971953623cb219274248f729bed6ae7ac7a6c42dc0c69845bcd5f15696f2590",
+      "candidate": "8479585acdd370a969fe89669cd6ed55212f56a84d54f37b4b3efcb3799cd1c7"
+    },
+    "packages/agentloop/src/runtime/committed-decision-records.ts": {
+      "baseline": "821aa7f956452c3fa955c2e08692435b5e7827ba43be9176682b8644ad993bfe",
+      "candidate": "64ba4ad96601540d91c43d356bb9063e7f6683b6361ff16382e4595c4714ecb8"
+    },
+    "packages/agentloop/src/runtime/completion-failure.ts": {
+      "baseline": "6dfcde723bddadbb23f258281998d02132471b25241dc3b12629045ef1b8406e",
+      "candidate": "4d0de897535634cb2f600bd706c4789f3bd503162d25ae5bd544ec50693555f9"
+    },
+    "packages/agentloop/src/runtime/conversation-history-discovery.ts": {
+      "baseline": "550d7d192a83605b54612dba5e5b0bc369540638d0fc3e53e2bb4bb1bd3cbda8",
+      "candidate": "82287fe1e05aead131b6b82eff69fa249eca4618d0de1623f162dfd3d5f81eea"
+    },
+    "packages/agentloop/src/runtime/conversation-task-intent.ts": {
+      "baseline": "71a66ef899d0016b143d2bf2a7d938e2f156b1bf394437532aa7d924d704a36f",
+      "candidate": "5ba4900ac3198ae414032572ac460568ea578e56ed113033d7465669a2bf84ed"
+    },
+    "packages/agentloop/src/runtime/current-decision-view.ts": {
+      "baseline": "6dab43fb290bf1303e67b488fc4a2d4a6a803bb368e05699001cf65d80a711a1",
+      "candidate": "07b47cf76a78c6be0eda7548c6089150c9e5d236ea957b5e53e781c410ecfaed"
+    },
+    "packages/agentloop/src/runtime/decision-working-set.ts": {
+      "baseline": "829bfd2573175cb8e45eb84b825c68295e34d9d1a6d8492e3bf5c2b9ea506388",
+      "candidate": "cdd5e95e62c0e89de324a9a5aa3639aca6a2515078ede8481f410584dd6e9f43"
+    },
+    "packages/agentloop/src/runtime/execution-failure-guard.ts": {
+      "baseline": "5ee8f325e2d055af0c95c49904f5c9717584c25b420f30b0b9ce8c9989574307",
+      "candidate": "d5704bb33a2d2f494483553fe09400856c3b14ae176e4e33b7f0393c319ccbdb"
+    },
+    "packages/agentloop/src/runtime/execution-progress.ts": {
+      "baseline": "4f1fbdac0ce94c745e5ec104d74b7f2de80407738ed145f38ccbb29c2b7d6af4",
+      "candidate": "de5276d9eab42a667ee65799231a4c10a515677b74178833829414554d2b5a81"
+    },
+    "packages/agentloop/src/runtime/observation-identity.ts": {
+      "baseline": "f8e7c9f3a73b256d8408358410dd28990cfce880f62494ad728b7f8762b2cb29",
+      "candidate": "36cf6d7b3414a4d128af810327d15076d61d2194c48e651bff36c7555faacc88"
+    },
+    "packages/agentloop/src/runtime/recovery-transcript.ts": {
+      "baseline": "e49738aec5308f260e4f810963eb97dbfddd0ab92533e91ca3ccba33bdbc97cb",
+      "candidate": "9d7207f89ffa03a7d3bbc13533f98b60c7ce8c1da0548a4a01cb7b98f0d1d700"
+    },
+    "packages/agentloop/src/runtime/resolver-binding.ts": {
+      "baseline": "716e81ecefdaf0eb970da73f2b09649d64f1496dec61a59b36d29e00681c7dc5",
+      "candidate": "f0f7d5a4b5d9b9ffe708422fc6722919fcc4bc3781649589307b6d2131077337"
+    },
+    "packages/agentloop/src/runtime/resolver-history.ts": {
+      "baseline": "172a72db57e7609c749bdf51d5ef8e48ecca131bec48e5bac9d307b9ea56aa01",
+      "candidate": "ed31b7eadf7b7d68ec91e3f9d4596422f8b40248cae69ef55e9e19e5631facfe"
+    },
+    "packages/agentloop/src/runtime/run-service.ts": {
+      "baseline": "3985eadca47ed4a280d67cad2db036111e8727b89510fb282b2fc25e8d90d597",
+      "candidate": "eb5ca28e09036f4449006ffad1cd71b889a9309d840d4cca8fc4cd32b35f5841"
+    },
+    "packages/agentloop/src/runtime/runtime-result-repository.ts": {
+      "baseline": "644b5cbb70abf2085389186d9430ad4bbc88dece3d5a5eb4eadd0e8923517a68",
+      "candidate": "7702e64318361e3a5d9e5d4fa88a75435b69bc8e5ab826864ad7ebd0392a9efb"
+    },
+    "packages/agentloop/src/runtime/step-lifecycle.ts": {
+      "baseline": "8bf6036a4e12e9efc1fbdfecb73569c8dfe20f82bfb525709458c78649d85d72",
+      "candidate": "09699ea2c6e616c3e6ba772ae78dfd41d2e6d50bebaa37f77d29329268126b4e"
+    },
+    "packages/agentloop/src/tools/result-read-diagnostic.ts": {
+      "baseline": "55433dc4aeaf1c47c9191a14a2baac6bb5e0fcb69a06303418e61b31a3441752",
+      "candidate": "83d04ab790903ed1704f2b3b6ce50ad2ad2236e80c044d196b86aea1187fed84"
+    },
+    "packages/agentloop/tests/agent-loop.test.ts": {
+      "baseline": "78b23f824944aa44fa3dbdbb4d617daec4bf2ff5973cef2086e98c77f810161f",
+      "candidate": "767aac58bab0187655f42517c7862166f2d7b9275bcffee69f75d86d7689dfbe"
+    },
+    "packages/agentloop/tests/batch.test.ts": {
+      "baseline": "8ff49051e9bd5954885555cebd71370b86d2457cbfd67f6455933835bb035c7e",
+      "candidate": "fd79c2dc9a92df7b0355f2fd9fa5cf8b0fbdcc90cb6dd0c93f3d4a7cb1d9406f"
+    },
+    "packages/agentloop/tests/calculation-recovery.test.ts": {
+      "baseline": "a776739ee1dd8ff95f6e7929ca68b9b97499940d1e51dfc322dc7b83ba60b373",
+      "candidate": "b4e6bae451a9454196c1d5d346d8733390110b069d1b956104ffb68890f01f27"
+    },
+    "packages/agentloop/tests/candidate-recovery-chain.test.ts": {
+      "baseline": "205432089a64197c1eba4a36158626e2073eceebbe292fbb672fe7cdac9d6a02",
+      "candidate": "c5a108f56a965d035b7719a24cf521d128eb574ae18fea1a5b46dbf0d70ad889"
+    },
+    "packages/agentloop/tests/context-lifecycle.test.ts": {
+      "baseline": "89144e2cf80e530e7f186aee5d24eb1ea2ef4a4e0f94337a48b7ad31c2955319",
+      "candidate": "857ff7e0b2b99a003a146f283211ee88d935d9f86da78669e63ef7891d457609"
+    },
+    "packages/agentloop/tests/context-observation-identity.test.ts": {
+      "baseline": "86cee067f1e44d55d1906ab46fc2ef1fbae1cd25d725c16aec55db75958415b9",
+      "candidate": "843e74da81098647da4cb412ef73286bf9eae9cc50ad302b8ee5894365341051"
+    },
+    "packages/agentloop/tests/cross-run-runtime-result.test.ts": {
+      "baseline": "cbed2fc1b555d8fa922ea72e7b91f3662b01223c71c2860caf60eee3e7993524",
+      "candidate": "49d6de73f4765fbfa365490d69813fb2ad4b0858a83a710e51313828db36216e"
+    },
+    "packages/agentloop/tests/current-action-decision.test.ts": {
+      "baseline": "493e7000f95373c6d4e377e5071f954c0d76d2ab6ba87a8f3e239306cd388f59",
+      "candidate": "4d445e6d6d595568875206e2c971b01cfb2486eb18ab7f8606e0e5e641276a64"
+    },
+    "packages/agentloop/tests/execution-fact-convergence.test.ts": {
+      "baseline": null,
+      "candidate": "44fe59979d1bf2c4ec6652ac68e4102fbebc17ce14fdc516f17452a6c25e9f85"
+    },
+    "packages/agentloop/tests/execution-failure-command.test.ts": {
+      "baseline": "9efa1b2a48cc82858888b346b277322b19d9ff7ba67d883000cf368c1b5a1ead",
+      "candidate": "40c0f1771640722d2e395a0302243a9741739989b4f2538f1cd827676c87f587"
+    },
+    "packages/agentloop/tests/execution-failure-guard.test.ts": {
+      "baseline": "52bf639d53b741542d3f2bd5ac25c25a9f8fe60dbc96c960390cef8a363210e9",
+      "candidate": "6e5fe3029cb231a4b53f6132f7b27f9ef7d13ffcb5b2595c95f9f249a5f20946"
+    },
+    "packages/agentloop/tests/execution-owned-recovery.test.ts": {
+      "baseline": "0e08a7244618f7985fd71cb695eebf85bea228131fa799bf87536fa7135e5c38",
+      "candidate": "895d7cb41228249e09e6c106c0b9575f1e4f53679a46c53620b0a9b40560fd64"
+    },
+    "packages/agentloop/tests/failure-report.test.ts": {
+      "baseline": "db5374597b02120000057467d293f82eba6de9a28151a8583fb5763105d839cc",
+      "candidate": "6d6671af12ebdad4e80f22ee09336cce5edcfa7c27312a4bdb16e83851e0e47f"
+    },
+    "packages/agentloop/tests/goal-execution.test.ts": {
+      "baseline": "402815a5c2823291134df747588ef29699cdb607d4e52b26a56885708c3015ee",
+      "candidate": "f6eb967c25da835f1736d0f860ae5d748a73f00e6e74dddfcc4320e3362b7fbe"
+    },
+    "packages/agentloop/tests/goal-loop-contract.test.ts": {
+      "baseline": "f8a92dcb26cae3146fe0a6eb7fe680c14a3f73a1bbb3517050ed08e0b1939850",
+      "candidate": "bfa455f3fc3b7cf6b571f7d1c97fe167aee1017a297a70c63d855dd7e0fe3bf3"
+    },
+    "packages/agentloop/tests/historical-report-fixture.ts": {
+      "baseline": null,
+      "candidate": "03aad771d98896a85c33522e59ef3fae63150e0d2c1d2e32ac7d6176f9a6a323"
+    },
+    "packages/agentloop/tests/light-artifact-delivery.test.ts": {
+      "baseline": "976d4728ac4972c960e29d6090c988522931c1097c7a658bb9cc2326212dd2b1",
+      "candidate": "dc39a16e0498f70d9aaaa8de15d4bfbb1c581903e1ae25caebd1d2995915a90c"
+    },
+    "packages/agentloop/tests/repair-loop.test.ts": {
+      "baseline": "c6d0a55ead6d8587f71c5e11cb751d0a29afc5b24ccf4a3dd878eac868d29925",
+      "candidate": "aa700ed0d4109949ed75ffb6e2d3b305512233e16dbab124af342052451878fd"
+    },
+    "packages/agentloop/tests/result-read-recovery.test.ts": {
+      "baseline": "eb5bf35ba32d42c7e14f745312deae35884941277dad4937f2e727ac850eeaa0",
+      "candidate": "fa7714fc726b90fd1c5d7735bd8e99238ae3ab28c04c434b4117b38386daca83"
+    },
+    "packages/agentloop/tests/tool-output-protocol.test.ts": {
+      "baseline": "a70482c456f1aa1ea5e30ea6a99ce29a096e39b6064722b58b31fe9bbff27717",
+      "candidate": "82a50171f1e73b1d2592309bb2d4829cacea2e2c2a0c7e61b7cd25bd4f3e2f67"
+    },
+    "packages/agentloop/tests/tool-protocol-chain.test.ts": {
+      "baseline": "a3283c2e8a4003a5ecf195d3589e0aa21aebe6202b807d82babed3df5bdc0fbb",
+      "candidate": "bb0f2b13126af67ef9aabc7f83db8175db485726af5649b86c21223621cfe8dd"
+    }
+  },
+  "data-agentSourceDelta": {
+    "skills/data-analysis/scripts/data_access.py": {
+      "baseline": "3dbdb56e708f86544136c524379542c31b68c6483d76ec92088edccf4f49a81c",
+      "candidate": "93363a66e343e64561d75304cb7a86cffac9c2b51b291629b7e889d875c370a1"
+    },
+    "skills/data-analysis/scripts/query_reuse.py": {
+      "baseline": "d8afa5f70a351cd8170b5928a07007ba618f5657356700d1d77a9d4378bc5167",
+      "candidate": "35f169320783df61dd211c358d4758bcb302bddfdd140698a56dbebdba9a0d39"
+    },
+    "skills/data-analysis/scripts/test_semantic_workflow.py": {
+      "baseline": "e5fc9ad75f93b1339185ce8ea757711d37c670ce6198a7b8498cf1c36db2df25",
+      "candidate": "ac3245bbc1800a5b2dc8347e92eaf590862ad8a1a8146f9776e0b15c75dda23c"
+    },
+    "src/analysis-progress.ts": {
+      "baseline": "ec296b0c535f7864bbcbf1922e0e15278fb323a543b10f3c04a231bb6c1e9a1c",
+      "candidate": "e8de51fea78b1de7e7ec1ace358ff891427ecde39ef7db665abb291c7332d707"
+    },
+    "src/domain-context-view.ts": {
+      "baseline": "df2513e89e052ecb334debd6f9a3056227ea36aac528c6be35487ab0a261afb0",
+      "candidate": "2a8a61b9596aad4b31479bc7c82c82b04a255d860394c5acbe3beaa7004e033e"
+    },
+    "src/domain-context.ts": {
+      "baseline": "a8af9c44d448210ccc36a941b003d10156609716d387343a396cde18322a26fd",
+      "candidate": "d210bfe8a31017a34bf83b6228248a255a081cbaf7d30c8a3f42c7e3d28dae9e"
+    },
+    "src/mcp/semantic-retrieval/service.ts": {
+      "baseline": "bf6b40519f6f77ee2b1c372cf969490ae06f3eb341e3e9bbb0088a7adc83f2a4",
+      "candidate": "76bba40d2416a696f695c938a9149ee26eb144cf9f297304ff74f53a7b67b631"
+    },
+    "src/run-decision-state.ts": {
+      "baseline": "d314dffe5da6b68f4e93b65695196d76e8948b9456fac5623bc498275517cd68",
+      "candidate": "1c83431e3b454a60cfa8d4cec54c064fdda9253b3d14df72f844cc1245eb4ca9"
+    },
+    "tests/domain-context.test.ts": {
+      "baseline": "0be5c7e1b6a5dbacbe28c8bf9e3b82362f77f5cc237072c2c5464d0b678a04a8",
+      "candidate": "5a39dd6bbcbc5dda17238489c2139984761fd76c20c59c5a24f19948a97c9a81"
+    },
+    "tests/mcp-contract-progress.test.ts": {
+      "baseline": "e800797f69bacd23931e7b41d044435498a3a5a9adb957a36b1de5113a406299",
+      "candidate": "2f88c3639d0105b6517207efb1185079ca6be8f667c915506fb38e20151bbdb3"
+    },
+    "tests/pending-temporal-integration.test.ts": {
+      "baseline": "7aa2efe5b897b2637de22c9140a559cdaec9268044bafb1b475c3e11b49ef991",
+      "candidate": "e411e11b573d5b6ec0bf9b475c8337d58735dc0c5c4d3a271b9244d59b49e596"
+    },
+    "tests/pie-result-reuse.test.ts": {
+      "baseline": "7c790241b3111b85a1caa19fddda514fba53faafb99d702233d59d02f6eeb248",
+      "candidate": "011fa2f96b2a50bcc62b1b41754a719666d4565e71443689c3cbb8cdb12feaa3"
+    },
+    "tests/query-observation-integration.test.ts": {
+      "baseline": "8c944769cedec34efc7127b930fef403d8501cceb7234404d23658542b363bbc",
+      "candidate": "58ffaaef0ddab02e671b6af9355d798d52d8cb2be44a4899b22c40cedfd72316"
+    }
+  }
+}

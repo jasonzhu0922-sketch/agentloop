@@ -1,3 +1,4 @@
+import { prepareStageRequest, requestCompressionDiagnostics } from "./context-compression/index.ts";
 import { assertModelRequestCurrent } from "./model-request-guard.ts";
 import { promptDiagnosticsFromError } from "./prompt-cache-diagnostics.ts";
 import { mayContinueRuntimeContextEcho, publicAssistantContent } from "./internal-runtime-markup.ts";
@@ -66,11 +67,19 @@ export interface ModelRequestTelemetryOptions {
  * user-visible deltas, but must never appear as a silent dispatched Action.
  */
 export async function completeWithRequestTelemetry(options: ModelRequestTelemetryOptions): Promise<ModelResponse> {
-  const { model, invocation, emit, signal, base } = options;
+  const invocation = await prepareStageRequest(options.model, options.invocation, options.signal);
+  return completePreparedWithRequestTelemetry({ ...options, invocation });
+}
+
+export async function completePreparedWithRequestTelemetry(options: ModelRequestTelemetryOptions): Promise<ModelResponse> {
+  const { model, emit, signal, base, invocation } = options;
+  signal?.throwIfAborted();
+  assertModelRequestCurrent(invocation);
   const request = model.requestLogContext?.(invocation, false) ?? fallbackRequestLogContext(invocation, false);
   const contextComposition = modelInvocationComposition(invocation);
+  const compression = requestCompressionDiagnostics(invocation);
   const startedAt = Date.now();
-  await emit({ type: "model.request.started", data: { ...base, request, contextComposition } });
+  await emit({ type: "model.request.started", data: { ...base, request, contextComposition, ...(compression && { compression }) } });
   try {
     const response = await model.complete(invocation, signal);
     if (signal?.aborted === true) throw new AppError("CANCELLED", "Run was cancelled", 409);
@@ -121,7 +130,14 @@ export async function completeWithRequestTelemetry(options: ModelRequestTelemetr
  * streaming fall back to complete().
  */
 export async function completeWithStreaming(options: ModelStreamingOptions): Promise<ModelResponse> {
-  const { model, invocation, emit, signal, base, onToolCallReady } = options;
+  const invocation = await prepareStageRequest(options.model, options.invocation, options.signal);
+  return completePreparedWithStreaming({ ...options, invocation });
+}
+
+export async function completePreparedWithStreaming(options: ModelStreamingOptions): Promise<ModelResponse> {
+  const { model, emit, signal, base, invocation, onToolCallReady } = options;
+  signal?.throwIfAborted();
+  assertModelRequestCurrent(invocation);
   const internalResponse = options.responseVisibility === "internal";
   const visibility = internalResponse ? { responseVisibility: "internal" } : {};
   // Planner responses never retain reasoning. The global visibility setting
@@ -132,10 +148,11 @@ export async function completeWithStreaming(options: ModelStreamingOptions): Pro
   const stream = model.streamComplete !== undefined;
   const request = model.requestLogContext?.(invocation, stream) ?? fallbackRequestLogContext(invocation, stream);
   const contextComposition = modelInvocationComposition(invocation);
+  const compression = requestCompressionDiagnostics(invocation);
   const startedAt = Date.now();
   let firstEventAt: number | undefined;
   let firstVisibleAt: number | undefined;
-  await emit({ type: "model.request.started", data: { ...base, ...visibility, request, contextComposition } });
+  await emit({ type: "model.request.started", data: { ...base, ...visibility, request, contextComposition, ...(compression && { compression }) } });
   const completed = async (response: ModelResponse): Promise<ModelResponse> => {
     await emit({
       type: "model.request.completed",

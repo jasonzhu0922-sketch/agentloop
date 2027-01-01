@@ -15,7 +15,6 @@ import { deriveDecisionWorkingSet } from "../src/runtime/decision-working-set.ts
 import { reconstructRecoveryTranscript } from "../src/runtime/recovery-transcript.ts";
 import { ContextAssembler } from "../src/runtime/context-assembler.ts";
 import { OpenAICompatibleModel, ResponsesModel } from "../src/runtime/models.ts";
-import { ModelRecoveryPlanner } from "../src/runtime/recovery-planning.ts";
 import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
 import { understandTask } from "../src/runtime/task-intent.ts";
 import { TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
@@ -109,18 +108,6 @@ for (const layout of ["stable-prefix-v1", "history-prefix-v1"] as const) test(`r
       if (layout === "history-prefix-v1") assert.ok(["system", "developer"].includes((wire.messages ?? wire.input).at(-1).role));
     }
 
-    const state = createCanonicalRunState({ runId: grant.runId, userInput: "Read exact evidence", understanding: understandTask({ objective: "Read exact evidence" }) });
-    let sawRecovery = false;
-    await new ModelRecoveryPlanner({ limits: TEST_MODEL_LIMITS, complete: async request => {
-      const context = JSON.parse(request.runtimeContext!.content);
-      assert.equal(context.decisionWorkingSet, undefined, "Recovery does not duplicate the execution read frontier");
-      assert.equal(context.currentGoal.originalUserInput, undefined);
-      assert.ok(request.messages.some(message => message.role === "user" && message.content === state.intent.userInput));
-      assert.match(context.instruction, /No admitted Plan/);
-      sawRecovery = true;
-      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "stop", name: "submit_recovery_decision", arguments: { decision: "fail", rationale: "Missing task prerequisites remain unresolved; preparation is not evidence sufficiency.", evidenceRefs: [] } }] };
-    } }).decide({ runId: grant.runId, userInput: state.intent.userInput, canonicalState: state, events, userResponses: [], action: { id: "recovery", revision: 1, stepId: "facts", metadata: {} } as any });
-    assert.equal(sawRecovery, true);
     await fs.writeFile(join(root, "neutral.json"), JSON.stringify({ definitions: [1, 2, 3, 4, 5] }));
     const changed = deriveJsonReadSelections(records.observations, [{ path: "neutral.json", sha256: "b".repeat(64), presence: "present" }]);
     assert.equal(changed.selections.find(s => s.sourcePointer === "/definitions/4")?.sourceVersionStatus, "superseded");

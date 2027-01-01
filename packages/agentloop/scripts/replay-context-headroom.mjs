@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { ContextAssembler } from '../src/runtime/context-assembler.ts';
 import { reconstructRecoveryTranscript } from '../src/runtime/recovery-transcript.ts';
-import { estimateModelInputTokens } from '../src/runtime/model-input-budget.ts';
+import { estimateModelInputTokens } from '../src/runtime/context-compression/index.ts';
 import { pathToFileURL } from 'node:url';
 const [archive, output] = process.argv.slice(2);
 if (!archive || !output) throw Error('Usage: replay-context-headroom.mjs archive-directory output.json');

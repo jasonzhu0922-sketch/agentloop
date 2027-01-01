@@ -1,0 +1,92 @@
+[
+  {
+    "file": "convergence-continuity.test.ts",
+    "title": "'replan feedback remains historical while the current graph explicitly retains an authorized input'",
+    "reason": "retired independent recovery-model control/wire contract"
+  },
+  {
+    "file": "decision-working-set.test.ts",
+    "title": "\"recovery planning retains authority and operation failures without a parallel safety state\"",
+    "reason": "retired independent recovery-model control/wire contract"
+  },
+  {
+    "file": "initial-planning-boundary.test.ts",
+    "title": "'no-Plan recovery schema offers no Plan revision or Step resume'",
+    "reason": "retired independent recovery-model control/wire contract"
+  },
+  {
+    "file": "initial-planning-boundary.test.ts",
+    "title": "`${Model.name}: no-Plan recovery exposes only legal actions on the actual wire`",
+    "reason": "retired independent recovery-model control/wire contract"
+  },
+  {
+    "file": "literal-temporal-replan.test.ts",
+    "title": "`${Model.name}: actual HTTP tools preserve temporal replan and round scope`",
+    "reason": "independent Recovery proposal/wire protocol removed; replaced by original-Resolver temporal conflict, authority/version/revocation/cancel/rollback, completed-fact inheritance, temporal target invalidation, and actual Chat/Responses SDK wire regressions in the same registered test file"
+  },
+  {
+    "file": "minimal-stage-views.test.ts",
+    "title": "\"recovery identity is Runtime-bound; model cannot submit a different action or revision\"",
+    "reason": "retired independent recovery-model control/wire contract"
+  },
+  {
+    "file": "phase-input-budget.test.ts",
+    "title": "\"recovery v2 feedback stays dynamic and is budgeted before the next complete replan\"",
+    "reason": "retired independent recovery-model control/wire contract"
+  },
+  {
+    "file": "planner-source-constraints.test.ts",
+    "title": "\"Recovery control cannot submit the retired partial plan revision protocol\"",
+    "reason": "retired independent recovery-model control/wire contract"
+  },
+  {
+    "file": "goal-loop-contract.test.ts",
+    "title": "\"Recovery rebuilds v2 work from the current goal without inheriting old leaf criteria\"",
+    "reason": "retired recovery-model/route control contract; current work-transition and checkpoint regressions replace it"
+  },
+  {
+    "file": "recovery-replan-paradigm.test.ts",
+    "title": "'recovery correction must change its rejected execution choice; removing selected Results is not progress'",
+    "reason": "retired recovery-model/route control contract; current work-transition and checkpoint regressions replace it"
+  },
+  {
+    "file": "recovery-replan-paradigm.test.ts",
+    "title": "'Recovery uses the ordinary v2 compiler and does not expose a second plan assessment stage'",
+    "reason": "retired recovery-model/route control contract; current work-transition and checkpoint regressions replace it"
+  },
+  {
+    "file": "recovery-replan-paradigm.test.ts",
+    "title": "`Recovery refuses retired or invalid authority: ${kind}`",
+    "reason": "retired recovery-model/route control contract; current work-transition and checkpoint regressions replace it"
+  },
+  {
+    "file": "recovery-replan-paradigm.test.ts",
+    "title": "`Recovery v2 reaches actual SDK wire with Runtime prefix layout: ${Model.name}/${layout}`",
+    "reason": "retired recovery-model/route control contract; current work-transition and checkpoint regressions replace it"
+  },
+  {
+    "file": "recovery-replan-paradigm.test.ts",
+    "title": "'changing only the obsolete graph cannot change remaining work or force its sources onto the new consumer'",
+    "reason": "retired recovery-model/route control contract; current work-transition and checkpoint regressions replace it"
+  },
+  {
+    "file": "recovery-replan-paradigm.test.ts",
+    "title": "'repeated unproducible receipt is not progress when Runtime allocates fresh work IDs'",
+    "reason": "retired recovery-model/route control contract; current work-transition and checkpoint regressions replace it"
+  },
+  {
+    "file": "recovery-replan-paradigm.test.ts",
+    "title": "\"an exhausted route changes only with new work choices\"",
+    "reason": "retired recovery-model/route control contract; current work-transition and checkpoint regressions replace it"
+  },
+  {
+    "file": "recovery-replan-paradigm.test.ts",
+    "title": "\"a failed assessment does not quarantine a route, and an operation block is scoped to the failed gap\"",
+    "reason": "retired recovery-model/route control contract; current work-transition and checkpoint regressions replace it"
+  },
+  {
+    "file": "literal-temporal-replan.test.ts",
+    "title": "Recovery-only temporal replacement proposal variants",
+    "reason": "independent Recovery proposal/wire protocol removed; replaced by original-Resolver temporal conflict, authority/version/revocation/cancel/rollback, completed-fact inheritance, temporal target invalidation, and actual Chat/Responses SDK wire regressions in the same registered test file"
+  }
+]

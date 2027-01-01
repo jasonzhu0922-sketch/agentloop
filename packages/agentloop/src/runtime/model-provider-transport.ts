@@ -1,7 +1,7 @@
 import { assertModelRequestCurrent } from "./model-request-guard.ts";
 import { createParser } from "eventsource-parser";
 import { AppError } from "../shared/errors.ts";
-import { assertInputTokens, estimateProviderInputTokens } from "./model-input-budget.ts";
+import { assertInputTokens, estimateProviderInputTokens } from "./context-compression/index.ts";
 import type { ModelInvocation, ModelRequestLogContext, ModelStreamRawCaptureWriter } from "./contracts.ts";
 import * as policy from "./model-provider-policy.ts";
 import { performance } from "node:perf_hooks";
@@ -22,6 +22,61 @@ const RESPONSE_EVENTS = new Set([
   "response.function_call_arguments.delta", "response.function_call_arguments.done",
   "response.refusal.delta", "response.refusal.done",
 ]);
+
+/** Shared SDK conversion. Pure, including continuation and strict schemas. */
+export function encodeProviderInput(options: Pick<ProviderTransport["options"],
+  "parameters" | "protocol" | "invocation" | "sdkReasoning" | "reasoning" | "continuation" | "expectedRuntimeTail">,
+  init?: RequestInit) {
+  const body = JSON.parse(String(init?.body)) as RecordValue;
+  const wire = { ...options.parameters, ...body };
+  // The registry owns these fields, even when the SDK omits an empty list.
+  wire.tools = (body.tools ?? []).map((encoded: RecordValue) => {
+    const fn = options.protocol === "responses" ? encoded : encoded.function;
+    const source = options.invocation.tools.find(tool => tool.name === fn.name);
+    if (!source) throw new AppError("MODEL_ERROR", "SDK encoded an undeclared model tool", 502);
+    // Treat external JSON Schema as opaque. OpenAI-specific schema rewriting
+    // is not valid for every Responses-compatible server.
+    const restored = { ...fn, parameters: source.inputSchema };
+    if (source.strict === undefined) delete restored.strict;
+    else restored.strict = source.strict;
+    return options.protocol === "responses" ? restored : { ...encoded, function: restored };
+  });
+  if (options.protocol === "responses") {
+    delete wire.temperature;
+    delete wire.top_p;
+    // Explicit server configuration is authoritative. The OpenAI catalog
+    // may otherwise remove an effort or add a default summary for a proxy.
+    if (!options.sdkReasoning) {
+      if (options.reasoning) wire.reasoning = options.reasoning;
+      else delete wire.reasoning;
+    }
+    wire.input = (body.input ?? []).map((item: RecordValue) => {
+      // A generic Responses server may require the opaque item itself.
+      // Replaying its original envelope does not change remote store policy.
+      if (item.type === "item_reference") return options.continuation?.find(saved => saved.id === item.id) ?? item;
+      if (!item.role) return item;
+      return { type: "message", ...item, content: typeof item.content === "string"
+        ? [{ type: item.role === "assistant" ? "output_text" : "input_text", text: item.content }] : item.content };
+    });
+    const continuation = wire.input.filter((item: RecordValue) =>
+      item.type === "item_reference" || item.type === "reasoning");
+    if (JSON.stringify(continuation) !== JSON.stringify(options.continuation ?? [])) {
+      throw new AppError("MODEL_ERROR", "Provider encoding changed the authorized reasoning continuation", 400,
+        { promptLayoutUnsupported:true });
+    }
+  }
+  if (options.expectedRuntimeTail !== undefined) {
+    const items = options.protocol === "responses" ? wire.input : wire.messages;
+    const tail = Array.isArray(items) ? items.at(-1) : undefined;
+    const text = typeof tail?.content === "string" ? tail.content
+      : Array.isArray(tail?.content) ? tail.content.map((part: RecordValue) => part.text ?? "").join("") : undefined;
+    if (!["system", "developer"].includes(tail?.role) || text !== options.expectedRuntimeTail) {
+      throw new AppError("MODEL_ERROR", "Provider encoding did not preserve the current high-priority Runtime tail", 400,
+        { promptLayoutUnsupported: true });
+    }
+  }
+  return wire;
+}
 
 /** One attempt, one upstream response. Raw evidence is recorded before normalization. */
 export class ProviderTransport {
@@ -62,52 +117,12 @@ export class ProviderTransport {
   /** SDK uses this fetch; it neither owns retries nor receives an unbounded tee. */
   fetch = async (url: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     try {
-      const body = JSON.parse(String(init?.body)) as RecordValue;
-      const wire = { ...this.options.parameters, ...body };
-      // The registry owns these fields, even when the SDK omits an empty list.
-      wire.tools = (body.tools ?? []).map((encoded: RecordValue) => {
-        const fn = this.options.protocol === "responses" ? encoded : encoded.function;
-        const source = this.options.invocation.tools.find(tool => tool.name === fn.name);
-        if (!source) throw new AppError("MODEL_ERROR", "SDK encoded an undeclared model tool", 502);
-        // Treat external JSON Schema as opaque. OpenAI-specific schema rewriting
-        // is not valid for every Responses-compatible server.
-        const restored = { ...fn, parameters: source.inputSchema };
-        if (source.strict === undefined) delete restored.strict;
-        else restored.strict = source.strict;
-        return this.options.protocol === "responses" ? restored : { ...encoded, function: restored };
-      });
-      if (this.options.protocol === "responses") {
-        delete wire.temperature;
-        delete wire.top_p;
-        // Explicit server configuration is authoritative. The OpenAI catalog
-        // may otherwise remove an effort or add a default summary for a proxy.
-        if (!this.options.sdkReasoning) {
-          if (this.options.reasoning) wire.reasoning = this.options.reasoning;
-          else delete wire.reasoning;
-        }
-        wire.input = (body.input ?? []).map((item: RecordValue) => {
-          // A generic Responses server may require the opaque item itself.
-          // Replaying its original envelope does not change remote store policy.
-          if (item.type === "item_reference") return this.options.continuation?.find(saved => saved.id === item.id) ?? item;
-          if (!item.role) return item;
-          return { type: "message", ...item, content: typeof item.content === "string"
-            ? [{ type: item.role === "assistant" ? "output_text" : "input_text", text: item.content }] : item.content };
-        });
-      }
-      if (this.options.expectedRuntimeTail !== undefined) {
-        const items = this.options.protocol === "responses" ? wire.input : wire.messages;
-        const tail = Array.isArray(items) ? items.at(-1) : undefined;
-        const text = typeof tail?.content === "string" ? tail.content
-          : Array.isArray(tail?.content) ? tail.content.map((part: RecordValue) => part.text ?? "").join("") : undefined;
-        if (!["system", "developer"].includes(tail?.role) || text !== this.options.expectedRuntimeTail) {
-          throw new AppError("MODEL_ERROR", "Provider encoding did not preserve the current high-priority Runtime tail", 400,
-            { promptLayoutUnsupported: true });
-        }
-      }
+      const wire = encodeProviderInput(this.options, init);
       // Authority, exact evidence and encrypted continuation have all reached
       // their final SDK representation. Reject before HTTP, never truncate.
-      const inputBudget = this.options.invocation.phase === "planning" || this.options.invocation.phase === "assessment"
-        ? assertInputTokens(estimateProviderInputTokens(wire, this.options.protocol), this.options.limits, this.options.invocation, "provider_wire") : undefined;
+      const inputBudget = assertInputTokens(estimateProviderInputTokens(wire, this.options.protocol),
+        this.options.limits, this.options.invocation, "provider_wire");
+      init?.signal?.throwIfAborted();
       assertModelRequestCurrent(this.options.invocation);
       this.options.observeWire?.(wire, inputBudget);
       const headers = Object.fromEntries(new Headers(init?.headers).entries());

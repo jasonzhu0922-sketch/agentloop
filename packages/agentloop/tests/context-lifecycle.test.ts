@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
 import { ContextAssembler } from "../src/runtime/context-assembler.ts";
+import { renderPromptBlocks } from "../src/runtime/prompt-sections.ts";
 import { deriveCurrentDecisionView } from "../src/runtime/current-decision-view.ts";
 import { createRuntimeObservation } from "../src/runtime/observation-identity.ts";
 import { createRuntimeResult } from "../src/runtime/runtime-result.ts";
 import { createToolReceipt, defineToolOutput } from "../src/runtime/tool-output-protocol.ts";
-import { failureReportEvidence, reconstructRecoveryTranscript } from "../src/runtime/recovery-transcript.ts";
+import { failureReportEvidence } from "./historical-report-fixture.ts";
+import { reconstructRecoveryTranscript } from "../src/runtime/recovery-transcript.ts";
 import { validateDomainContextProjection, type DomainContextProjection } from "../src/runtime/domain-context.ts";
 import { createResultTool } from "../src/tools/result-tool.ts";
 import { OpenAICompatibleModel, ResponsesModel } from "../src/runtime/models.ts";
@@ -103,13 +106,13 @@ for (const Model of [OpenAICompatibleModel,ResponsesModel]) test(Model.name+" sp
   assert.equal(JSON.stringify(events),original);
 });
 
-test("terminal report transfers only verified contextual reads, never undelivered results or failures",()=>{
+test("terminal report prepares exact producer-selected results and preserves failures",()=>{
   const {results,restore}=fixture();
   const source=restore().messages;
   const report=failureReportEvidence(source,results);
-  assert.equal(report.observations.length,2);
-  assert.match(JSON.stringify(report),/RAW_b/);
-  assert.doesNotMatch(JSON.stringify(report),/RAW_a|RAW_c/);
+  assert.equal(report.observations.length,3);
+  assert.doesNotMatch(JSON.stringify(report),/RAW_a|RAW_b|RAW_c/);
+  assert.match(JSON.stringify(report.observations),/null,0,false/);
   assert.match(JSON.stringify(report.observations),/next-a/);
   const failed=source.map(m=>m.role==="tool"?{...m,isError:true}:m);
   assert.deepEqual(failureReportEvidence(failed,results).messages,failed);
@@ -153,4 +156,98 @@ test("only a matched failure receipt quarantines an unchanged operation immediat
       assert.equal(instance.beforeExecute({...call,args:{inputVersion:"v2"}}).decision,"continue");
     }
   }
+});
+
+test("report selection shares authenticated repeated inputs without merging distinct Results", () => {
+  const { results, restore } = fixture();
+  const source = restore().messages;
+  const repeated = [...source, ...structuredClone(source.slice(1))];
+  const report = failureReportEvidence(repeated, results);
+  assert.equal(report.observations.length, 3);
+  assert.ok(report.observations.every(entry => entry.occurrences === 2));
+  assert.equal(new Set(report.observations.map(entry => entry.result.resultId)).size, 3);
+  assert.doesNotMatch(JSON.stringify(report), /RAW_a|RAW_b|RAW_c/);
+  assert.match(JSON.stringify(report.observations), /null,0,false/);
+  assert.match(JSON.stringify(report.observations), /partial/);
+  assert.match(JSON.stringify(report.observations), /next-b/);
+  const conflict = repeated.map((message, index) => index > source.length && message.role === "tool"
+    && message.toolCallId === "b" ? { ...message, content: message.content + " conflicting bytes" } : message);
+  assert.match(JSON.stringify(failureReportEvidence(conflict, results).messages), /RAW_b/);
+  assert.equal(JSON.stringify(repeated), JSON.stringify([...source, ...structuredClone(source.slice(1))]));
+});
+
+test("report selection keeps pending, unknown, effectful and reasoning exchanges native", () => {
+  const { results, restore } = fixture();
+  const source = restore().messages;
+  for (const mode of ["pending", "unknown", "write", "reasoning", "arguments", "producer"] as const) {
+    const originals = mode === "arguments" ? [...structuredClone(source), ...structuredClone(source.slice(1))] : structuredClone(source);
+    const records = mode === "producer" ? results.map(record => ({ ...record, producer: { ...record.producer, stepId: "other" } })) : results;
+    const owner = mode === "arguments" ? originals.findLast(message => message.role === "assistant" && message.toolCalls?.length)
+      : originals.find(message => message.role === "assistant" && message.toolCalls?.length);
+    const messages: ModelMessage[] = originals.map(message => {
+      if (message.role === "assistant" && message === owner) {
+        if (mode === "write") return { ...message, executionHistoryBasis: { ...message.executionHistoryBasis!, toolEffects: { lookup: "write" } } };
+        if (mode === "reasoning") return { ...message, reasoningContent: "provider continuation" };
+        if (mode === "arguments") return { ...message, toolCalls: message.toolCalls!.map(call => ({ ...call, arguments: { changed: true } })) };
+      }
+      if (message.role === "tool") {
+        if (mode === "unknown") return { ...message, executionOutcome: { ...message.executionOutcome!, operationStatus: "unknown" } };
+        if (mode === "pending") return { ...message, toolReceipt: { ...message.toolReceipt!, output: { ...message.toolReceipt!.output!,
+          continuation: { state: "pending", actions: [] } } } };
+      }
+      return message;
+    });
+    assert.deepEqual(failureReportEvidence(messages, records).messages, messages, mode);
+  }
+});
+
+for (const Model of [OpenAICompatibleModel, ResponsesModel]) test(Model.name + " renders producer-selected report evidence without native tools", async t => {
+  const { results, restore } = fixture();
+  const report = failureReportEvidence(restore().messages, results);
+  const model = new Model({ ...limits, model: "fixture", apiKey: "test", baseUrl: "https://fixture.invalid/v1",
+    promptLayout: "history-prefix-v1" });
+  let wire: any;
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    wire = JSON.parse(String(init?.body));
+    return new Response(JSON.stringify(Model === ResponsesModel
+      ? { status: "completed", output_text: "Report" }
+      : { choices: [{ finish_reason: "stop", message: { role: "assistant", content: "Report" } }] }),
+      { headers: { "content-type": "application/json" } });
+  });
+  await model.complete({ runId, phase: "execution", systemPrompt: "Fixed rules", tools: [], messages: report.messages,
+    runtimeContext: { id: "report", phase: "execution",
+      ...renderPromptBlocks([{ key: "runtime.base", content: JSON.stringify({ observedResults: report.observations }) }]) } });
+  assert.equal(wire.tools?.length ?? 0, 0);
+  const items = wire.input ?? wire.messages;
+  assert.equal(items.some(item => item.role === "tool" || item.type === "function_call_output"), false);
+  const encoded = JSON.stringify(items);
+  assert.doesNotMatch(encoded, /RAW_a|RAW_b|RAW_c/);
+  assert.match(encoded, /null,0,false/);
+  assert.match(encoded, /partial/);
+  assert.match(encoded, /next-b/);
+  assert.ok(items.at(-1).role === "system" || items.at(-1).role === "developer");
+});
+
+test("report selections preserve lexical integers and explicitly decoded JSON without reinterpretation", () => {
+  const exact = '{"id":9007199254740993,"value":0,"flag":false,"nil":null}';
+  const value = { encoded: exact, extra: "UNSELECTED ".repeat(1000),
+    toolOutput: defineToolOutput({ operation: { status: "succeeded" }, content: { completeness: "complete", scope: { edition: "edition-A" } } }) };
+  const selection = { role: "value" as const, pointer: "/encoded", encoding: "json-string" as const, select: "" };
+  const runtimeObservation = createRuntimeObservation({ capability: "lookup", recipeVersion: "1", implementationVersion: "1",
+    arguments: {}, dependencies: [], sourceScope: scope }, value, [selection]);
+  const result = createRuntimeResult({ kind: "tool", producer: { runId, planId: scope.planId, stepId: scope.stepId,
+    actionId: "lexical", toolCallId: "lexical", toolName: "lookup" }, value: { ...value, runtimeObservation },
+    publication: { status: "committed" }, assessment: { kind: "result", selections: [selection] } });
+  const receipt = createToolReceipt({ toolCallId: "lexical", toolName: "lookup", invocationStatus: "completed",
+    operation: { status: "succeeded" }, execution: { actionId: "lexical", attempt: 1, fence: 1 }, value,
+    result: { ref: result.ref, sha256: result.payload.sha256, characters: result.payload.content.length } });
+  const messages: ModelMessage[] = [{ role: "assistant", content: "", toolCalls: [{ id: "lexical", name: "lookup", arguments: {} }],
+    executionHistoryBasis: { identity, toolEffects: { lookup: "read" } } },
+    { role: "tool", name: "lookup", toolCallId: "lexical", content: result.payload.content, toolReceipt: receipt, runtimeObservation,
+      isError: false, executionOutcome: { invocationStatus: "completed", operationStatus: "succeeded" } }];
+  const report = failureReportEvidence(messages, [result]);
+  assert.equal(report.observations.length, 1);
+  assert.equal(report.observations[0].selectedValues[0].text, exact);
+  assert.equal(report.messages.length, 0);
+  assert.equal(result.payload.sha256, createHash("sha256").update(result.payload.content).digest("hex"));
 });

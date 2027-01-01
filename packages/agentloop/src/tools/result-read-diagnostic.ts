@@ -78,6 +78,18 @@ export function resultReadDiagnosticFromContent(content: string): ResultReadDiag
   try { return boundedResultReadDiagnostic(JSON.parse(content)?.resultReadDiagnostic); } catch { return undefined; }
 }
 
+/** A corrected selection may be partial. It does not close a different
+ * source, a different window obligation, or prove full-source coverage. */
+export function correctsRead(diagnostic: ResultReadDiagnostic, value: unknown): boolean {
+  const result = record(value), source = record(result?.source);
+  if (result?.schema !== "agentloop.resultRead/v1" || result.pointerApplied === false
+    || !diagnostic.resultId || record(result.sourceResultRef)?.resultId !== diagnostic.resultId) return false;
+  if (diagnostic.reason === "source_unavailable") return true;
+  if (!diagnostic.version || source?.version !== diagnostic.version || source?.view !== diagnostic.view) return false;
+  const pointer = diagnostic.suggestedRead?.arguments.pointer;
+  return typeof pointer === "string" && result.pointer === pointer;
+}
+
 /** Ineffective array-limit edits retain the same failing original item. Other
  * windows remain distinct; permission and dependency scope is added by caller. */
 export function resultReadFailureSelection(diagnostic: ResultReadDiagnostic) {

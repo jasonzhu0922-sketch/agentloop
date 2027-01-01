@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { currentCanonicalGapsForStep } from "./current-canonical-context.ts";
 import { projectEvidenceDecisionForPrompt } from "./evidence-decision-projection.ts";
 import { remainingFileWork } from "./candidate-deliveries.ts";
-import { observationFact } from "./observation-identity.ts";
+import { observationBasis } from "./observation-identity.ts";
 import { deliverySurface, canonicalGapRepairAttempts, canonicalRunStateRef, type CanonicalRunState, type CanonicalRunStateRef, type CanonicalGoalGap } from "./canonical-run-state.ts";
 import type { ContentReference } from "./content-reference.ts";
 import type { AgentLoopToolEvidence } from "./contracts.ts";
@@ -252,7 +252,7 @@ export function deriveCurrentDecisionView(input: {
     plan: input.context?.canonicalState.plan,
     contract,
     evidence: evidenceBasis(input.evidence),
-    toolFacts: decisionToolFacts(input.toolEvidence),
+    toolFacts: observationBasis(input.toolEvidence ?? []),
     objects: objects.filter(object => object.role !== "unknown" || relevantPaths.has(object.path) || object.checks.length > 0
       || object.observedBy !== undefined && productWriters.has(object.observedBy))
       .map((object) => ({ path: object.path, presence: object.presence, currentVersionId: object.currentVersionId,
@@ -466,20 +466,6 @@ function evidenceBasis(evidence: RuntimeStepEvidenceState | undefined): unknown 
     pendingComputation: evidence.pendingComputation,
     workProduct: evidence.workProduct,
   };
-}
-
-/**
- * Reduce committed operations to their semantic outcome. Deliberately omit the
- * call id and retain unique normalized facts: retrying the exact same result
- * is not a decision-basis transition, while a new observed result is.
- */
-function decisionToolFacts(evidence: readonly AgentLoopToolEvidence[] | undefined): readonly Record<string, unknown>[] {
-  if (evidence === undefined) return [];
-  const facts = evidence.flatMap(item => { const fact = observationFact(item); return fact ? [fact] : []; });
-  const unique = new Map(facts.map((fact) => [JSON.stringify(fact), fact]));
-  return [...unique.entries()]
-    .sort(([left], [right]) => left.localeCompare(right, "en"))
-    .map(([, fact]) => fact);
 }
 
 function digest(value: unknown): string {

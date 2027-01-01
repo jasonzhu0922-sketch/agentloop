@@ -1142,7 +1142,7 @@ test("execution context asks acquisition steps to batch independent reads in one
   );
   assert.match(
     snapshot.promptSections!.sections.find(section => section.key === "runtime.execution-guidance")!.content,
-    /material expected benefit/i,
+    /independent available clues/i,
   );
 });
 

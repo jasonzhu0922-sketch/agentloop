@@ -330,13 +330,11 @@ export type {
   ModelFactory,
   RunDecisions,
   RecoveryDetail,
-  RecoveryPlannerFactory,
   RunRecord,
   StoredRunEvent,
   ToolArgumentsContent,
 } from "./runtime/run-service.ts";
-export { ModelRecoveryPlanner } from "./runtime/recovery-planning.ts";
-export type { RecoveryDecisionKind, RecoveryDecisionProposal, RecoveryPlanner } from "./runtime/recovery-planning.ts";
+export type { RecoveryDecisionKind, RecoveryDecisionProposal } from "./runtime/recovery-planning.ts";
 export { DEFAULT_MAX_STEPS, MAX_SUPPORTED_STEP_TURNS } from "./runtime/run-service.ts";
 export { RecoveryRepository } from "./runtime/recovery-repository.ts";
 export type { PlanRevisionAssessmentRecord, RecoveryDecisionRecord, RecoveryUserResponse, RunRecoveryState } from "./runtime/recovery-repository.ts";
@@ -505,7 +503,7 @@ export { registeredArtifactRef, workspaceArtifactRef, assessmentArtifactFacts } 
 export type { AssessmentArtifactFacts, AssessmentRegisteredArtifact } from "./runtime/artifact-reference.ts";
 export type { RuntimeObservation, ObservationSelector, ObservationSelection, ObservationDependency, ObservationRequest,
   ToolObservationAdapter, SkillObservationRecipe, ObservationInputReference } from "./runtime/observation-identity.ts";
-export { projectObservationResult } from "./runtime/observation-identity.ts";
+export { projectObservationResult, verifiedObservation } from "./runtime/observation-identity.ts";
 
 export { assertModelPromptSections, legacyModelInvocation, appendDynamicPromptSection } from "./runtime/prompt-sections.ts";
 export { assertPromptLayout, withPromptLayout } from "./runtime/prompt-configuration.ts";

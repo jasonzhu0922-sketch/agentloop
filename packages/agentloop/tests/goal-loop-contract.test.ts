@@ -18,7 +18,6 @@ import { understandTask } from "../src/runtime/task-intent.ts";
 import { runAgentLoop } from "../src/runtime/agent-loop.ts";
 import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
 import { ToolRegistry } from "../src/tools/tool-registry.ts";
-import { ModelRecoveryPlanner } from "../src/runtime/recovery-planning.ts";
 import { RunService } from "../src/runtime/run-service.ts";
 import { AppDatabase } from "../src/storage/database.ts";
 import { installAssessmentProfileSchema } from "../src/storage/assessment-profile-schema.ts";
@@ -189,15 +188,7 @@ test("safe model stream recovery resumes the interrupted Step from committed evi
       modelFactory: () => model,
       compiledPlan: singleStepTestPlanner,
       assessorFactory: () => approvingTestAssessor(),
-      recoveryPlannerFactory: () => ({
-        decide: async (input) => ({
-          actionId: input.action.id,
-          expectedActionRevision: input.action.revision,
-          decision: "resume_step" as const,
-          rationale: "The model turn has no committed external effect and can be replayed safely.",
-          evidenceRefs: [],
-        }),
-      }),
+
     });
     const paused = await runs.execute("owner", "Produce the requested result.");
     assert.equal(paused.status, "running");
@@ -641,7 +632,7 @@ test("a canonical synthesis gap allows a corrected answer from unchanged observa
           failedBoundary: { stepId: input.step.id, suggestedRepairShape: "repair_leaf" as const,
             missingEvidenceKinds: [], violatedSkillRequirements: [], reusableEvidenceRefs: [] } };
       } }),
-      recoveryPlannerFactory: () => ({ decide: async () => { throw new Error("A synthesis revision must not require new acquisition or a revised Plan"); } }),
+
     });
     const run = await runs.execute("owner", "The totals are 80 and 60. State their difference.");
     assert.equal(run.status, "completed");
@@ -723,7 +714,7 @@ test("an invalid Recovery response commits a stopped Outcome and retains the ope
         }
         return { content: "unverified candidate", finishReason: "stop", toolCalls: [] };
       } }),
-      recoveryPlannerFactory: () => ({ decide: async () => { throw new Error("invalid structured recovery response"); } }),
+
       assessorFactory: () => ({ assess: async (input) => ({ ...await approvingTestAssessor().assess(input), approved: false,
         criteria: input.step.successCriteria.map((criterion) => ({ criterionId: criterion.id, satisfied: false, rationale: "Result is incomplete", evidenceRefs: [] })),
         failedBoundary: { stepId: input.step.id, suggestedRepairShape: "repair_leaf", missingEvidenceKinds: [], violatedSkillRequirements: [], reusableEvidenceRefs: [] } }) }),
@@ -734,8 +725,8 @@ test("an invalid Recovery response commits a stopped Outcome and retains the ope
     assert.equal(row.status, "failed");
     assert.equal(row.delivery_receipt_json, null);
     assert.equal((await runs.events("owner", run.id)).some((event) => event.type === "terminal.delivery_committed"), false);
-    assert.match(run.output ?? "", /未完成/);
-    assert.equal(reports, 1);
+    assert.match(run.output ?? "", /STEP_NOT_COMPLETED/);
+    assert.equal(reports, 0);
   } finally { await database.close(); }
 });
 
@@ -864,43 +855,7 @@ test("a file receipt cannot bypass the application check for required HTML conte
   } finally { await database.close(); await rm(workspaceRoot, { recursive: true, force: true }); }
 });
 
-test("Recovery rebuilds v2 work from the current goal without inheriting old leaf criteria", async () => {
-  const userInput = "Compare the recorded totals and state their difference.";
-  const state = createCanonicalRunState({ runId: "recovery-projection", userInput, now: 1,
-    understanding: { ...understandTask({ objective: userInput }), deliverables: [{
-      targetId: "comparison", purpose: userInput, surface: "conversation", kind: "none", action: "none", expectedArtifactCount: 1,
-    }] } });
-  const basis = goalCriterionBasis(state, ["comparison"], "user_requirement", "The user requested the difference.");
-  const plan = admitPlan({ runId: state.runId, canonicalState: state, availableSkills: [], availableToolNames: new Set(), availableTools: registeredTestTools(new Set()),
-    proposal: { goal: userInput, selectedSkillIds: [], steps: [{ id: "answer", objective: userInput, targetIds: ["comparison"],
-      dependencies: [], skillIds: [], requiredCapabilities: ["conversation_delivery"],
-      successCriteria: [{ id: "difference", description: "State the difference", source: "task", basis, blocking: true }],
-    }] } });
-  const before = JSON.stringify(plan);
-  const decision = await new ModelRecoveryPlanner({ limits: TEST_MODEL_LIMITS, complete: async request => {
-    const context = JSON.parse(request.runtimeContext!.content);
-    assert.equal(context.currentPlan, undefined);
-    assert.deepEqual(context.completedWork, []);
-    assert.equal(context.deliveryScope.outstandingTargets[0].purpose, userInput);
-    assert.match(request.systemPrompt, /old criteria|copied old criteria/);
-    return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "replan", name: "submit_recovery_replan", arguments: {
-      rationale: "Reconstruct remaining work for the comparison", evidenceRefs: [],
-      plan: { schema: "agentloop.planDraft/v2", leaves: [{ key: "new-answer", objective: userInput,
-        targetIds: ["comparison"], execution: { kind: "conversation" } }] },
-    } }] };
-  } }).decide({ runId: state.runId, userInput, canonicalState: state, plan, events: [], userResponses: [],
-    compilePlan: draft => compilePlanDraft(draft, { runId: state.runId, canonicalState: state, availableSkills: [], availableToolNames: [], availableTools: registeredTestTools([]) }), action: {
-    id: "recovery-action", runId: state.runId, kind: "recovery_review", state: "recovery_required", attempt: 1, maxAttempts: 3,
-     fence: 1, revision: 1, metadata: {},  createdAt: 1, updatedAt: 1,
-  } });
-  assert.equal(JSON.stringify(plan), before, "the admitted Plan and provenance remain unchanged");
-  assert.equal(decision.planRevision!.replan, true);
-  assert.equal(decision.planRevision!.steps[0]!.id, "outcome.1");
-  assert.equal(decision.planRevision!.steps[0]!.successCriteria.some(criterion => criterion.id === "difference"), false);
-  const revised = admitPlan({ runId: state.runId, canonicalState: bindCanonicalPlan(state, plan, 2), currentPlan: plan,
-    proposal: decision.planRevision!, availableSkills: [], availableToolNames: new Set(), availableTools: registeredTestTools(new Set()) });
-  assert.equal(revised.steps[0]!.successCriteria.filter(criterion => criterion.id === "delivery_target:comparison").length, 1);
-});
+
 
 for (const changedPackage of ["unrelated", "selected"] as const) test(`planning retry refreshes a real directory package without invalidating unrelated work: ${changedPackage}`, async () => {
   const { mkdir, writeFile } = await import("node:fs/promises");

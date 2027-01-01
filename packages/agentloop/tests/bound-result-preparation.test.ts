@@ -10,13 +10,14 @@ import { createRuntimeResult, unreadRuntimeResultRefs } from "../src/runtime/run
 import { selectRecoveryResultInputs } from "../src/runtime/recovery-result-selection.ts";
 import type { ExecutionPlan, PlanStep } from "../src/planning/contracts.ts";
 import { createResultTool } from "../src/tools/result-tool.ts";
-import type { RuntimeResultRepository } from "../src/runtime/runtime-result-repository.ts";
+import { RuntimeResultRepository } from "../src/runtime/runtime-result-repository.ts";
 import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
 import { AppDatabase } from "../src/storage/database.ts";
 import { RunService } from "../src/runtime/run-service.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
+import { compilePlanDraft } from "../src/planning/plan-compiler.ts";
 import { PlanRepository } from "../src/planning/plan-repository.ts";
-import { approvingTestAssessor, singleStepTestPlanner, TEST_MODEL_LIMITS, replanTestRecovery } from "./runtime-test-helpers.ts";
+import { approvingTestAssessor, singleStepTestPlanner, TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
 
 const record = (value: unknown) => createRuntimeResult({ kind: "tool", producer: { runId: "r", planId: "p", stepId: "source", toolCallId: "source" }, value, publication: { status: "committed" } });
 const scope = (records: ReturnType<typeof record>[]) => {
@@ -96,16 +97,19 @@ test(`production-shaped repair publishes bounded authorized evidence (contradict
   let repairTurns = 0, assessmentCalls = 0, sourceCalls = 0;
   const base = singleStepTestPlanner();
   const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database, skills: new SkillService(database), maxSteps: 8,
-    compiledPlan: () => base,
+    compiledPlan: () => ({ plan: async task => {
+      if (sourceCalls < 2) return base.plan(task);
+      const plan = await new PlanRepository(database).getByRun(task.runId);
+      const results = await new RuntimeResultRepository(database).listPlanResults({ runId: task.runId, planId: plan.id, actorUserId: "owner" });
+      const selected = results.filter(result => result.producer.toolName === "source_probe").map(result => result.ref.resultId);
+      return compilePlanDraft({ schema: "agentloop.planDraft/v2", leaves: [{ key: "remaining", objective: task.canonicalState.intent.userInput,
+        role: "produce", targetIds: Object.values(task.canonicalState.targets).filter(target => target.status !== "accepted").map(target => target.targetId),
+        execution: { kind: "capabilities", capabilityIds: ["custom_tool_call"] }, inputs: selected.map(id => ({ kind: "result", id })) }] }, task);
+    } }),
     tools: [{ name: "source_probe", capabilities: builtinToolCapabilities("custom_tool_call"), description: "read neutral facts", effect: "read", assessmentResult: { kind: "result", selections: [{ role: "value", pointer: "" }] }, inputSchema: { type: "object" }, replaySafe: true, executionMode: "parallel", parse: v => v,
       execute: async () => ++sourceCalls === 1 ? "actual-source=42" : JSON.stringify({ value: 42, version: "current", retainedHistory: "x".repeat(90_000), scope: "confirmed" }) },
     { name: "inspect_probe", capabilities: builtinToolCapabilities("custom_tool_call"), description: "Inspect current object without rewriting", inputSchema: { type: "object" }, replaySafe: true, executionMode: "parallel", parse: v => v, execute: async () => ({ present: true }) }],
-    recoveryPlannerFactory: () => ({ decide: async input => {
-      const selected = input.availableResults!.filter(result => result.producer.toolName === "source_probe").map(result => result.result.resultId);
-      return replanTestRecovery(input, { schema: "agentloop.planDraft/v2", leaves: [{ key: "remaining", objective: input.userInput,
-        role: "produce", targetIds: Object.values(input.canonicalState.targets).filter(target => target.status !== "accepted").map(target => target.targetId),
-        execution: { kind: "capabilities", capabilityIds: ["custom_tool_call"] }, inputs: selected.map(id => ({ kind: "result", id })) }] }, selected);
-    } }),
+
     assessorFactory: () => ({ assess: async (input, signal, emit) => {
       const approved = await approvingTestAssessor().assess(input);
       if (input.step.id !== "test-step") {
@@ -148,7 +152,8 @@ test(`production-shaped repair publishes bounded authorized evidence (contradict
         return { content: contradictoryCandidate && repairTurns === 2 ? "fabricated=99" : assessmentReadsTail ? "grounded=42;scope=confirmed" : "grounded=42", finishReason: "stop", toolCalls: [] };
       }
       if (sourceCalls < 2) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `source-${sourceCalls}`, name: "source_probe", arguments: {} }] };
-      return { content: "unresolved", finishReason: "stop", toolCalls: [] };
+      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "handoff", name: "request_work_transition",
+        arguments: { kind: "replan", reason: "Assign the selected exact Results to their remaining interpretation and delivery work." } }] };
     } }),
   });
   try {

@@ -13,7 +13,7 @@ import { ToolRegistry } from "../src/tools/tool-registry.ts";
 import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
 import { modelInvocationComposition } from "../src/runtime/model-streaming.ts";
 import type { ModelAdapter, ModelMessage, RuntimeEvent } from "../src/runtime/contracts.ts";
-import type { ExecutionHistoryBasis } from "../src/runtime/execution-history-projection.ts";
+import type { ExecutionHistoryBasis } from "../src/runtime/context-compression/index.ts";
 import { committedEventsForMessages } from "./runtime-test-helpers.ts";
 import { OpenAICompatibleModel, ResponsesModel } from "../src/runtime/models.ts";
 import { withPromptLayout } from "../src/runtime/prompt-configuration.ts";
@@ -383,7 +383,7 @@ test("a same-argument lookup is navigation, only a matching Runtime synthesis re
   const second = committedEventsForMessages(pair(2, decision(), { value: 43 })).map(e => ({ ...e, data: { ...e.data, step: 2 } }));
   const events = [...first, ...second];
   const requested = (step: number): RuntimeEvent => ({ type: "runtime.observation_synthesis_requested",
-    data: { step, progressBasisDigest: "receipt" } });
+    data: { step, progressBasisDigests: ["receipt"] } });
   const state = (events: RuntimeEvent[]) => progressFor(events).view.progress?.state;
   assert.equal(progressFor(events).view.latestCommittedAction?.toolCalls.at(-1)?.priorMatchingInvocation?.count, 1);
   assert.equal(state(events), "ready_for_assessment");

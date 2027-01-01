@@ -15,11 +15,11 @@ AgentLoop 是一个 Plan-first 的单 Agent Runtime。它围绕用户目标按�
 |---|---|---|
 | 多层 Loop 驱动 | Goal Loop 按需推进 Round，依赖调度推进 Step，Step Agent Loop 逐回合执行与修复 | 支持先取证再交付，并根据新结果调整后续计划 |
 | 当前上下文对齐 | 从 CanonicalRunState、已提交 Action/Result 和产物版本派生 CurrentDecisionView 与决策工作集 | 让模型依据当前目标、缺口、事实和执行结果继续工作 |
-| 分层压缩 | 先做确定性证据投影和重复消除，再按完整交换边界生成有界摘要 | 减少重复输入，保留精确证据的回查入口 |
+| [独立上下文压缩引擎](#独立上下文压缩引擎) | 在当前授权和预算内比较完整请求，优先共享可逐项还原的重复值 | 为后续动作保留空间，保留来源、关键原值和工具回执 |
 | 前缀缓存布局 | Runtime 统一选择 legacy、稳定指令前缀或历史前缀布局 | 为稳定内容提供供应商缓存复用条件 |
 | Skill 生命周期 | 目录发现、按需加载精确正文、绑定版本与授权、更新或撤权后刷新 | 把工作方法与执行证据关联，避免摘要代替有效指令 |
 | 统一结果协议 | Tool、Step 和 Run 使用统一 Runtime Result 身份，通过授权的 `read_result` 消费 | 支持跨步骤、跨轮次和跨 Run 复用已提交成果 |
-| 可恢复执行 | 持久化 Action、checkpoint、评估、输入修订和人机交互，按效果与重放策略恢复 | 保留失败边界和未知副作用，避免盲目重做已执行操作 |
+| 可恢复执行 | 持久化 Action、checkpoint、评估、输入修订和人机交互，按正式回执与 checkpoint 续跑 | 保留失败边界和未知副作用，避免盲目重做已执行操作 |
 | 宿主与领域解耦 | Headless 内核、可插拔模型/工具/存储，独立 Desktop 与云端宿主 | 在不同业务应用中复用同一套执行契约 |
 
 下面按机制展开；[内核 README](packages/agentloop/README.md) 提供集成入口与具体配置。
@@ -97,7 +97,7 @@ Assessment 是状态提交前的结果集评估接口。新 Run 默认使用 `mo
 → Tool 返回 Canonical Evidence
 → 证据进入下一模型回合
 → Success Criteria + Skill Compliance Assessment
-→ 完成当前 Step / 注入反馈定向修复 / 进入 Recovery
+→ 完成当前工作 / 范围内自主修正 / 按需工作变更或技术暂停
 ```
 
 其中各层职责明确分离：
@@ -109,7 +109,7 @@ Assessment 是状态提交前的结果集评估接口。新 Run 默认使用 `mo
 5. **Tool / Action** 先经参数与授权校验，再持久化执行 Action；Tool 只返回结果、收据、诊断和副作用事实。
 6. **Canonical Evidence** 将每个 Tool 结果持久化并投影给下一回合；成功 `load_skill` 会记录该 Skill 的激活证据。
 7. **Assessment** 对完成候选核对 Success Criteria、证据契约、产物收据和已激活 Skill 的合规性；通过后才完成 Step。
-8. **Repair / Recovery** 评估不通过时，把失败边界和反馈注入当前 Step 做有界修复；仍无法满足时进入 Recovery 或 Plan Revision，而不是以模型文本或文件存在冒充成功。
+8. **执行自主修正与技术续跑。** Execution 消费正式结果，在当前范围修正参数、前提和候选；能力或依赖确需变化时使用 request_work_transition 与既有 Planner。独立 Recovery Planner 已退役，技术 checkpoint、HIL、授权、版本、预算与交付核验保留。见[验证与迁移记录](docs/verification/execution-owned-recovery/20261231/README.md)。
 
 ### Step Agent Loop 的两阶段推进
 
@@ -148,9 +148,22 @@ WorkProductContext：当前文件版本、诊断、检查与交付绑定
 - **当前事实与历史表述分开。** 模型执行前的“准备做”不能覆盖执行后已提交的回执；旧版本文件的检查不能证明当前文件合格。模型可通过可选 `_agentloopContext` 提议解释与决策，Runtime 校验其来源和作用域；解释不会升级为用户授权或已验收事实。
 - **精确值与导航分开。** 适合常驻的有界结果保留实际值；大型正文使用带 Result 身份、范围、完整性和续读位置的视图。预览、历史索引与 Result 摘要不能充当完整内容，跨 Step/Run 输入通过显式绑定和 `read_result` 消费。
 - **请求与观察身份统一。** 内核根据生产者声明的有效参数、真实依赖、来源和权限签发身份，供工作集、进展、压缩与评估共用。语义未知时明确保留未知；内核不靠 SQL、字段名或输出路径猜业务等价。重复发布回执或支持文件不自动构成新事实、新进展。
-- **修订保持连续性。** 用户原话、Run 参考时刻、已准入条件和结果来源保留各自身份。恢复可以引用原条件并提出显式修订，仍须准入与评估；重启不按新的当前日期重算旧 Run 的时间范围。
+- **修订保持连续性。** 用户原话、Run 参考时刻、已准入条件和结果来源保留各自身份。Execution 发现正式解释与证据冲突时返回原 Resolver；工作变更仍须准入与交付核验；重启不按新的当前日期重算旧 Run 的时间范围。
 
 契约与边界见[决策工作集](docs/KERNEL-DECISION-WORKING-SET.md)、[请求与观察治理](docs/kernel-context-observation-identity-20261204.md)、[契约连续性](docs/kernel-contract-continuity-results-20261204.md)。
+
+### 独立上下文压缩引擎
+
+[压缩引擎](packages/agentloop/src/runtime/context-compression/index.ts)是内核里的独立模块，随内核运行，无需单独部署或配置。它解决的是同一份已选证据怎样放进本轮模型请求。比如多份查询结果使用相同的范围说明时，可以只写一次说明，各份结果仍直接给出数据行，并分别保留来源和版本。
+
+1. **阶段选证，Runtime 核验。** 当前阶段决定需要哪些事实。Runtime 核验授权、版本、范围和回执，保留必要的精确值、未决失败与原生调用配对。历史何时能退出仍由既有规则决定。
+2. **策略只选表达方式。** 内置策略只看到本轮选项、依赖、冲突、预算及前缀信息。策略可以在包内替换，原样策略用于对照。引擎不持有独立历史，也不增加模型调用。
+3. **按完整请求比较。** 对可共享的值，内核先还原并逐项核对。内建适配器在本地通过 SDK 试编码，把工具、消息、引用说明和协议包装一起计入预算。在余量充足时优先保留稳定前缀。试算不发网络请求，也不更新缓存观测。
+4. **失败时保留证据。** 方案无收益、校验失败或策略超时时保留可用的原样表达。实际发送前仍检查协议和容量。必要内容放不下时，继续走受控摘要、分批或容量错误路径。
+
+宿主可在 `DomainContextProvider.project` 中用 `shareableValuePointers` 标明可共享的子树，在筛选完整结果前调用可选的 `measureProjection` 估算占用。宿主返回原始逻辑值和来源指针。请求内的局部引用只在对应 JSON 根里有效，不能用来读回 Result 或恢复权限。未接入的宿主沿用原有投影方式。
+
+详见[引擎设计](docs/context-compression-engine-design.md)、[实现与验证边界](docs/context-compression-engine-results.md)和[策略与协议回归](packages/agentloop/tests/context-compression-engine.test.ts)。
 
 ### 长上下文：先投影，再压缩，原始记录可回查
 
@@ -189,7 +202,7 @@ Skill 更新、撤权、用户纠正、历史释放和压缩立即生效，允�
 - **Capability-first 与工具扩展。** Planner 声明 `requiredCapabilities`，Admission 解析为 `StepExecutionBinding`，Runtime 在 Run 授权范围内物化工具。支持内建 Computer Tools、Skill 执行器和可选 MCP ToolSource；GUI/浏览器驱动由宿主接入。危险 Tool 默认开启，Run/Batch 可显式设置 `allowDangerousTools: false`。
 - **统一结果与交付。** Tool、Step 和 Run 使用 `agentloop.runtimeResult/v1`，关联生产者、输入、完整性和发布状态。产物检查绑定具体版本；检查证明其记录的范围，文件存在、工具成功或模型自述均不足以证明任务完成。详见[统一 Result 契约](docs/UNIFIED-RUNTIME-RESULT-CONTRACT.md)。
 - **评估与有界修复。** Assessment 对照目标、成功条件、有效 Skill 和实际证据判断；支持模型评估及宿主配置的批准策略。拒绝反馈、重复失败与无进展进入修复、恢复或明确停止，结构纠正不会自动批准业务结论。
-- **持久化与恢复。** Action、checkpoint、用户修订、HIL 和终态有独立提交边界；恢复根据已知效果和 replay policy 决定后续动作。执行状态支持 SQLite 或原生 Redis；长期历史与文件归档有独立接口，切换配置不自动迁移数据。详见[执行状态契约](docs/RUNTIME-NATIVE-RECORDS-STATUS.md)与[长期历史](docs/RUNTIME-HISTORY-STORAGE.md)。
+- **持久化与恢复。** Action、checkpoint、用户修订、HIL 和终态有独立提交边界；技术续跑根据正式 checkpoint 与执行器回执继续，业务修正仍由 Execution 决定。执行状态支持 SQLite 或原生 Redis；长期历史与文件归档有独立接口，切换配置不自动迁移数据。详见[执行状态契约](docs/RUNTIME-NATIVE-RECORDS-STATUS.md)与[长期历史](docs/RUNTIME-HISTORY-STORAGE.md)。
 - **模型协议与观测。** 适配器承担 Chat Completions / Responses 编码、流式事件和 reasoning continuation，保留原生调用配对与能力声明。请求用量、阶段预算、压缩尝试、当前决策和缓存诊断可关联审查，运行事件通过持久化 SSE 向宿主投影。
 - **可选扩展。** 内置 Skills 独立发布；记忆、连接器、模型和存储由宿主按需装配。账号认证、HTTP 路由和 Web UI 由应用拥有。
 

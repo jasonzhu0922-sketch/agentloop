@@ -40,6 +40,7 @@ export interface ExecutionFailureSummary {
   readonly stepId?: string;
   readonly state: ExecutionCircuitState;
   readonly totalFailures: number;
+  readonly blockedAttempts: number;
   readonly sameOperationFailures: number;
   readonly sameFailureFamilyCount: number;
   readonly successfulRecoveries: number;
@@ -79,6 +80,7 @@ interface ExecutionFailureScopeState {
   readonly stepId?: string;
   readonly state: ExecutionCircuitState;
   readonly totalFailures: number;
+  readonly blockedAttempts: number;
   readonly successfulRecoveries: number;
   readonly materialProgressCount: number;
   readonly compactionCountSinceLastProgress: number;
@@ -114,7 +116,7 @@ export function executionFailureGap(gaps: readonly CanonicalGoalGap[], stepId?: 
  */
 export function reconstructExecutionFailureGuardState(
   events: readonly ExecutionFailureGuardEvent[],
-  options: { readonly gapId?: string; readonly stepIds?: readonly string[] } = {},
+  options: { readonly gapId?: string; readonly stepIds?: readonly string[]; readonly scopeStepId?: string } = {},
 ): ExecutionFailureGuardState {
   const guard = new ExecutionFailureGuard();
   const lineageStepIds = new Set(options.stepIds ?? []);
@@ -124,7 +126,7 @@ export function reconstructExecutionFailureGuardState(
       receipts.set(event.data.toolCallId, event.data.toolReceipt as ToolReceipt);
     }
     if (event.data.schema !== "agentloop.executionFailure/v1") continue;
-    if (event.type !== "execution.failure_observed" && event.type !== "execution.failure_circuit_recovered") continue;
+    if (event.type !== "execution.failure_circuit_opened" && event.type !== "execution.failure_observed" && event.type !== "execution.failure_circuit_recovered") continue;
     const toolCallId = event.data.toolCallId;
     const fingerprint = event.data.operationFingerprint;
     const family = event.data.failureFamilyFingerprint;
@@ -133,12 +135,19 @@ export function reconstructExecutionFailureGuardState(
     const eventStepId = typeof event.data.stepId === "string" ? event.data.stepId : undefined;
     // Failures observed before the Gap existed carry only their Step identity;
     // attribute those in the active repair lineage to the stable Gap.
-    const gapId = typeof event.data.gapId === "string"
+    const gapId = eventStepId && lineageStepIds.has(eventStepId) && options.scopeStepId
+      ? options.gapId : typeof event.data.gapId === "string"
       ? event.data.gapId
       : options.gapId !== undefined && eventStepId !== undefined && (lineageStepIds.size === 0 || lineageStepIds.has(eventStepId))
         ? options.gapId : undefined;
+    const scopeStepId = options.scopeStepId && eventStepId && lineageStepIds.has(eventStepId) ? options.scopeStepId : eventStepId;
+    if (event.type === "execution.failure_circuit_opened") {
+      if (event.data.decision === "block_repeated_operation") guard.recordBlocked(toolCallId, gapId, scopeStepId, eventStepId);
+      continue;
+    }
     guard.restoreEvidence({
       toolCallId, toolReceipt: receipts.get(toolCallId),
+      repairedRead: typeof event.data.repairedRead === "string" ? event.data.repairedRead : undefined,
       toolName: typeof event.data.toolName === "string" ? event.data.toolName : "unknown",
       isError: event.type === "execution.failure_observed",
       failurePhase: event.data.failurePhase === "prepare" ? "prepare" : "operation",
@@ -152,7 +161,7 @@ export function reconstructExecutionFailureGuardState(
         state: "closed",
         materialProgress: event.type === "execution.failure_circuit_recovered" || event.data.materialProgress === true,
       },
-    }, eventStepId);
+    }, scopeStepId, eventStepId);
   }
   return guard.snapshot;
 }
@@ -200,6 +209,7 @@ export interface ExecutionGuardObservation extends ExecutionGuardCall {
   readonly result?: unknown;
   readonly resultRef?: string;
   readonly materialProgress?: boolean;
+  readonly repairedRead?: string;
   readonly userCancelled?: boolean;
   /** A correction exists, but repeated no-progress failures still consume the
    * existing repair budget. The first failure leaves room for normal repair. */
@@ -237,9 +247,9 @@ export function operationFingerprint(input: Omit<ExecutionGuardCall, "strategyCh
   });
 }
 
-export function failureFamilyFingerprint(failureClass: ExecutionFailureClass, input: Pick<ExecutionGuardObservation, "exitCode" | "signal" | "result">): string {
+export function failureFamilyFingerprint(failureClass: ExecutionFailureClass, input: Pick<ExecutionGuardObservation, "exitCode" | "signal" | "result" | "failurePhase"> & { toolName?: string }): string {
   return digest({
-    failureClass,
+    failureClass, toolName: input.toolName, phase: input.failurePhase,
     ...(failureClass === "input_rejected" ? { diagnostic: inputRejectionIdentity(input.result) } : {}),
     exitCode: typeof input.exitCode === "number" ? input.exitCode : input.exitCode === null ? null : undefined,
     signal: typeof input.signal === "string" ? input.signal : undefined,
@@ -292,6 +302,7 @@ export class ExecutionFailureGuard {
     readonly toolCallId: string;
     readonly toolName: string;
     readonly isError: boolean;
+    readonly repairedRead?: string;
     readonly toolReceipt?: ToolReceipt;
     readonly failurePhase?: "prepare" | "execute" | "operation" | "runtime";
     readonly operationStatus?: "succeeded" | "failed" | "unknown";
@@ -305,19 +316,16 @@ export class ExecutionFailureGuard {
       readonly state: ExecutionCircuitState;
       readonly materialProgress: boolean;
     };
-  }>, stepId?: string): void {
+  }>, stepId?: string, producerStepId = stepId): void {
     const identity = evidence.executionFailure;
     // Input rejections consume repair attempts without claiming execution.
     // Old evidence without the new class keeps its historical semantics.
     if (identity === undefined || evidence.failurePhase === "prepare" && identity.failureClass !== "input_rejected" || evidence.failurePhase === "runtime") return;
-    if (this.countedToolCallIds.has(evidence.toolCallId)) return;
+    if (!this.firstObservation(producerStepId, evidence.toolCallId)) return;
     const baseKey = scopeKeyFor({ gapId: identity.gapId, stepId });
-    const key = failureScopeKey(baseKey, evidence.toolName, evidence.isError ? identity.failureClass : undefined, identity.operationFingerprint);
+    const key = evidence.repairedRead ? baseKey + "/read:" + evidence.repairedRead : failureScopeKey(baseKey, evidence.toolName, evidence.isError ? identity.failureClass : undefined, identity.operationFingerprint);
     const prior = this.scopes.get(key) ?? emptyScope({ gapId: identity.gapId, stepId });
-    this.countedToolCallIds.add(evidence.toolCallId);
     if (identity.materialProgress) {
-      for (const [relatedKey, state] of this.scopes) if (relatedKey === baseKey || relatedKey.startsWith(`${baseKey}/read:`))
-        this.scopes.set(relatedKey, resetAfterProgress(state));
       this.scopes.set(key, resetAfterProgress(prior));
       return;
     }
@@ -331,6 +339,33 @@ export class ExecutionFailureGuard {
       ...(evidence.exitCode === undefined ? {} : { exitCode: evidence.exitCode }),
       ...(evidence.resultRef === undefined ? {} : { resultRef: evidence.resultRef.resultId }),
     }));
+  }
+
+  private firstObservation(stepId: string | undefined, toolCallId: string) {
+    const key = JSON.stringify([stepId, toolCallId]);
+    if (this.countedToolCallIds.has(key)) return false;
+    this.countedToolCallIds.add(key);
+    return true;
+  }
+
+  // Only a committed rejection consumes an attempt. Previewing a grant or an
+  // operation cannot spend budget, and no failed execution is invented.
+  recordBlocked(toolCallId: string, gapId?: string, stepId?: string, producerStepId = stepId) {
+    const key = scopeKeyFor({gapId, stepId});
+    const prior = this.scopes.get(key) ?? emptyScope({gapId, stepId});
+    const next = this.firstObservation(producerStepId, toolCallId)
+      ? { ...prior, blockedAttempts: prior.blockedAttempts + 1 } : prior;
+    this.scopes.set(key, next);
+    return { exhausted: this.exhausted(next), summary: summarize(next) };
+  }
+
+  private exhausted(scope: ExecutionFailureScopeState) {
+    return scope.totalFailures + scope.blockedAttempts > this.policy.gapOpenAfter;
+  }
+
+  exhaustedFor(gapId?: string, stepId?: string) {
+    const base = scopeKeyFor({gapId, stepId});
+    return [...this.scopes].some(([key, scope]) => (key === base || key.startsWith(base + "/read:")) && this.exhausted(scope));
   }
 
   beforeExecute(call: ExecutionGuardCall): ExecutionGuardResult {
@@ -366,18 +401,14 @@ export class ExecutionFailureGuard {
       ?? (!observation.userCancelled && observation.failurePhase === "prepare" && observation.invocationStatus === "rejected" ? "input_rejected" : undefined);
     const fingerprint = operationFingerprint(observation);
     const baseKey = scopeKeyFor(observation);
-    const scopeKey = failureScopeKey(baseKey, observation.toolName, failureClass, fingerprint);
-    const scopedPrior = this.scopes.get(scopeKey) ?? emptyScope(observation);
-    const relatedFailure = observation.materialProgress ? [...this.scopes.entries()].find(([key, state]) => key.startsWith(`${baseKey}/read:`) && state.totalFailures > 0)?.[1] : undefined;
-    const prior = relatedFailure && scopedPrior.failedToolCallIds.length === 0 ? { ...scopedPrior, failedToolCallIds: relatedFailure.failedToolCallIds } : scopedPrior;
-    if (this.countedToolCallIds.has(observation.toolCallId)) {
+    const scopeKey = observation.repairedRead ? baseKey + "/read:" + observation.repairedRead
+      : failureScopeKey(baseKey, observation.toolName, failureClass, fingerprint);
+    const prior = this.scopes.get(scopeKey) ?? emptyScope(observation);
+    if (!this.firstObservation(observation.stepId, observation.toolCallId)) {
       return this.result(prior, observation, "continue", "The ToolCall was already observed; its failure budget was not counted twice.", fingerprint, prior.lastFailureFamilyFingerprint ?? failureFamilyFingerprint("unknown", {}), "unknown", false);
     }
-    this.countedToolCallIds.add(observation.toolCallId);
     if (failureClass === undefined) {
       const materialProgress = observation.materialProgress === true;
-      if (materialProgress) for (const [key, state] of this.scopes)
-        if (key === baseKey || key.startsWith(`${baseKey}/read:`)) this.scopes.set(key, resetAfterProgress(state));
       const next = materialProgress
         ? resetAfterProgress(prior)
         // A probe that produced no verified progress does not close the
@@ -407,12 +438,13 @@ export class ExecutionFailureGuard {
       ...(observation.resultRef === undefined ? {} : { resultRef: observation.resultRef }),
     });
     this.scopes.set(scopeKey, next);
-    const decision: ExecutionGuardDecision = next.state === "open" ? "review_stalled_work"
+    const decision: ExecutionGuardDecision = this.exhausted(next) ? "stop"
+      : next.state === "open" ? "review_stalled_work"
       : unavailable && next.sameOperationFailures >= this.policy.sameOperationQuarantineAfter ? "require_strategy_change"
       : next.quarantinedOperationFingerprints.includes(fingerprint) ? "require_strategy_change"
         : next.sameFailureFamilyCount >= this.policy.sameFailureFamilyStrategyChangeAfter ? "require_strategy_change" : "continue";
     return this.result(next, observation, decision,
-      next.state === "open" ? "The Gap reached the execution failure limit; stop the failed path and enter review or Recovery."
+      next.state === "open" ? "The operation path reached its failure limit. Use one bounded different operation or stop with the remaining gap."
         : unavailable ? "The source is unavailable to this work. Use a valid input or revisit its binding."
         : error?.retry === "after_correction" || error?.retry === "never" ? "The producer rejected a direct retry. Use the committed diagnostic to correct the input or choose another operation."
         : next.quarantinedOperationFingerprints.includes(fingerprint) ? "The same operation failed repeatedly and is quarantined before another side effect."
@@ -435,7 +467,7 @@ export class ExecutionFailureGuard {
     // Never cache a negative authorization decision. Recheck on every read.
     const repeated = sameOperationFailures >= this.policy.sameOperationQuarantineAfter;
     const quarantine = failure.failureClass !== "result_unavailable" && (failure.retry === "after_correction" || failure.retry === "never" || repeated);
-    const state: ExecutionCircuitState = totalFailures >= this.policy.gapOpenAfter
+    const state: ExecutionCircuitState = totalFailures + prior.blockedAttempts >= this.policy.gapOpenAfter
       ? "open"
       : quarantine || repeated || sameFailureFamilyCount >= this.policy.sameFailureFamilyStrategyChangeAfter
         ? "suspect" : "closed";
@@ -481,7 +513,7 @@ function scopeKeyFor(input: Pick<ExecutionGuardCall, "gapId" | "stepId">): strin
 }
 
 function emptyScope(input: Pick<ExecutionGuardCall, "gapId" | "stepId">): ExecutionFailureScopeState {
-  return { gapId: input.gapId, stepId: input.stepId, state: "closed", totalFailures: 0, successfulRecoveries: 0, materialProgressCount: 0, compactionCountSinceLastProgress: 0, sameOperationFailures: 0, sameFailureFamilyCount: 0, repeatedCommandCount: 0, quarantinedOperationFingerprints: [], failedToolCallIds: [] };
+  return { gapId: input.gapId, stepId: input.stepId, state: "closed", totalFailures: 0, blockedAttempts: 0, successfulRecoveries: 0, materialProgressCount: 0, compactionCountSinceLastProgress: 0, sameOperationFailures: 0, sameFailureFamilyCount: 0, repeatedCommandCount: 0, quarantinedOperationFingerprints: [], failedToolCallIds: [] };
 }
 
 function resetAfterProgress(prior: ExecutionFailureScopeState): ExecutionFailureScopeState {
@@ -490,20 +522,20 @@ function resetAfterProgress(prior: ExecutionFailureScopeState): ExecutionFailure
     state: "closed",
     // A verified progress point starts a fresh repair budget while the
     // historical failure evidence remains available for audit.
-    totalFailures: 0,
+    totalFailures: 0, blockedAttempts: 0,
     successfulRecoveries: prior.state === "closed" ? prior.successfulRecoveries : prior.successfulRecoveries + 1,
     materialProgressCount: prior.materialProgressCount + 1,
     compactionCountSinceLastProgress: 0,
     sameOperationFailures: 0,
     sameFailureFamilyCount: 0,
     repeatedCommandCount: 0,
-    quarantinedOperationFingerprints: [],
+    quarantinedOperationFingerprints: prior.quarantinedOperationFingerprints,
     halfOpenOperationFingerprint: undefined,
   };
 }
 
 function summarize(scope: ExecutionFailureScopeState): ExecutionFailureSummary {
-  return { gapId: scope.gapId, stepId: scope.stepId, state: scope.state, totalFailures: scope.totalFailures, sameOperationFailures: scope.sameOperationFailures, sameFailureFamilyCount: scope.sameFailureFamilyCount, successfulRecoveries: scope.successfulRecoveries, materialProgressCount: scope.materialProgressCount, repeatedCommandCount: scope.repeatedCommandCount, compactionCountSinceLastProgress: scope.compactionCountSinceLastProgress, lastFailure: scope.lastFailure, failedToolCallIds: scope.failedToolCallIds, quarantinedOperationFingerprints: scope.quarantinedOperationFingerprints };
+  return { gapId: scope.gapId, stepId: scope.stepId, state: scope.state, totalFailures: scope.totalFailures, blockedAttempts: scope.blockedAttempts, sameOperationFailures: scope.sameOperationFailures, sameFailureFamilyCount: scope.sameFailureFamilyCount, successfulRecoveries: scope.successfulRecoveries, materialProgressCount: scope.materialProgressCount, repeatedCommandCount: scope.repeatedCommandCount, compactionCountSinceLastProgress: scope.compactionCountSinceLastProgress, lastFailure: scope.lastFailure, failedToolCallIds: scope.failedToolCallIds, quarantinedOperationFingerprints: scope.quarantinedOperationFingerprints };
 }
 
 function normalizeFingerprintValue(value: unknown): unknown {

@@ -20,7 +20,12 @@ const scopeConflict = z.strictObject({
   pointers: z.array(z.string().regex(/^\/inputs\/\d+\/scopes\/\d+$/)).min(1).refine(values => new Set(values).size === values.length).describe("Select the disputed content obligations together from offered canonical paths. Runtime binds their sources, versions and user clauses."),
   reason: z.string().trim().min(1).max(500).describe("Explain why this interpretation conflicts with the user request and observed work. Missing evidence alone is not a semantic conflict. Do not decide the correction."),
 });
-const conflict = z.union([sourceConflict, scopeConflict]);
+const temporalConflict = z.strictObject({
+  kind: z.literal("report_semantic_conflict"),
+  pointers: z.array(z.literal("/temporalScope")).length(1).describe("Return the adopted time interpretation to its original Resolver. Runtime binds its current version and user authority."),
+  reason: z.string().trim().min(1).max(500).describe("Explain the contradiction with the user requirement or authorized evidence. Empty results alone do not change the time scope. Do not propose new dates."),
+});
+const conflict = z.union([sourceConflict, scopeConflict, temporalConflict]);
 export const WORK_TRANSITION_SCHEMA = z.union([
   selectionSchema.extend({ kind: z.literal("select_methods") }),
   z.strictObject({ kind: z.literal("replan"), reason: z.string().trim().min(1).max(2000) }),
@@ -34,6 +39,7 @@ export interface WorkTransitionContext {
 }
 export interface WorkTransitionControl {
   readonly reviewUpload?: boolean;
+  readonly reviewTemporalScope?: boolean;
   readonly reviewUploadScopes?: readonly string[];
   readonly allowReplan?: boolean;
   /** Frozen for the model request. No version, authority or target copies are requested from the model. */
@@ -57,6 +63,7 @@ export function transitionTool(control: WorkTransitionControl, calls: readonly A
     conflicts.push(sourceConflict);
   if (control.reviewUploadScopes?.length && calls.some(c => c.operationStatus === "succeeded" && c.resultRef && !c.isError))
     conflicts.push(scopeConflict.extend({ pointers: z.array(z.enum(control.reviewUploadScopes as [string, ...string[]])).min(1).max(control.reviewUploadScopes.length) }));
+  if (control.reviewTemporalScope) conflicts.push(temporalConflict);
   if (!conflicts.length) return base;
   return { ...base, inputSchema: z.toJSONSchema(z.union([
     WORK_TRANSITION_SCHEMA.options[0], ...(control.allowReplan === false ? [] : [WORK_TRANSITION_SCHEMA.options[1]]), ...conflicts,

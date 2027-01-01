@@ -147,7 +147,7 @@ for (const producer of ["workspace_writer", "path_only_export"] as const) test(`
       compiledPlan: () => ({ plan: async () => producer === "workspace_writer" ? proposal : ({
         ...proposal, steps: proposal.steps.map(step => ({ ...step, requiredCapabilities: ["fixture.report_export"] })),
       }) }), assessorFactory: () => approvingTestAssessor(),
-      recoveryPlannerFactory: () => ({ decide: async () => { throw new Error("Ordinary delivery must not enter recovery"); } }),
+
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         const call = (name: string, args: unknown) => ({ content: "", finishReason: "tool_calls" as const,
           toolCalls: [{ id: name, name, arguments: args }] });

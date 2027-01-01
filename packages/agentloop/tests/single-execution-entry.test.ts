@@ -18,10 +18,10 @@ import { readLoopStepFrame } from "./fixtures/prompt-context.ts";
 
 const call = (name: string, arguments_: unknown) => ({ content: "", finishReason: "tool_calls", toolCalls: [{ id: name + Math.random(), name, arguments: arguments_ }] });
 
-for (const repair of [false, "resume", "replace", "redirect"]) test(`single default execution owns initial work and goal recovery (repair=${repair})`, async () => {
+for (const repair of [false, true]) test(`single default execution owns initial work and goal recovery (repair=${repair})`, async () => {
   const root = await mkdtemp(join(tmpdir(), "single-entry-"));
   const database = new AppDatabase(":memory:");
-  let reads = 0, replans = 0, initialPlannerCalls = 0, sourceResultId = "";
+  let reads = 0, replans = 0, initialPlannerCalls = 0, sourceResultId = "", corrected = false;
   try {
     const runs = new RunService({ decisions: testDecisions, database, skills: new SkillService(database), workspaceRoot: root, assessmentMode: "advisory",
       executionLimits: { maxRounds: 4, maxPlanningCalls: 6, maxStepExecutions: 8 },
@@ -32,7 +32,7 @@ for (const repair of [false, "resume", "replace", "redirect"]) test(`single defa
           evidenceReceipt: { schema: "agentloop.toolEvidenceReceipt/v1", evidenceKinds: { satisfied: ["source_summary"], caveated: [], failed: [] } } }) }],
       assessorFactory: () => ({ assess: async input => {
         const approved = await approvingTestAssessor().assess(input);
-        if (!repair || replans) return approved;
+        if (!repair || corrected) return approved;
         return { ...approved, approved: false, criteria: approved.criteria.map(c => ({ ...c, satisfied: false })),
           feedback: "The requested answer is missing; reuse the committed Result.", failedBoundary: { stepId: input.step.id,
             suggestedRepairShape: "revise_plan", missingEvidenceKinds: [], violatedSkillRequirements: [], reusableEvidenceRefs: [sourceResultId] } };
@@ -46,22 +46,8 @@ for (const repair of [false, "resume", "replace", "redirect"]) test(`single defa
         }));
         assert.ok(!request.tools.some(tool => tool.name === "submit_plan_revision_assessment"), "Admission must not schedule model plan QA");
         if (request.tools.some(tool => tool.name === "submit_outcome_plan")) { initialPlannerCalls++; throw Error("Unnecessary initial model Planner"); }
-        if (request.tools.some(tool => tool.name === "submit_recovery_replan")) {
-          replans++;
-          const context = JSON.parse(request.runtimeContext!.content);
-          const schema = request.tools.find(tool => tool.name === "submit_recovery_replan")!.inputSchema as any;
-          assert.equal(schema.properties.plan.properties.schema.const, "agentloop.planDraft/v2");
-          if (repair === "resume") {
-            const control = request.tools.find(tool => tool.name === "submit_recovery_decision")!.inputSchema as any;
-            assert.ok(control.properties.decision.enum.includes("resume_step"));
-            return call("submit_recovery_decision", { decision: "resume_step", rationale: "Use the committed amount to correct the answer." });
-          }
-          if (repair === "redirect") return call("replace_recovery_method", { execution: { kind: "conversation" }, inputs: [{ kind: "result", id: sourceResultId }] });
-          return call("submit_recovery_replan", {
-            rationale: "Answer using the selected committed finance Result.", evidenceRefs: [sourceResultId],
-            plan: { schema: "agentloop.planDraft/v2", shape: "single_leaf", leaves: [{ key: "answer", objective: "Report the committed amount 42.",
-              role: "deliver", targetIds: ["answer"], execution: { kind: "conversation" }, inputs: [{ kind: "result", id: sourceResultId }] }] } });
-        }
+        assert.equal(request.tools.some(tool => tool.name.startsWith("submit_recovery_")), false);
+        if (repair && JSON.stringify(request).includes("The requested answer is missing; reuse the committed Result.")) corrected = true;
         const source = request.messages.findLast(message => message.role === "tool" && message.name === "finance_read");
         if (source) sourceResultId = source.content.match(/"resultId":"(rr_[a-f0-9-]{36})"/)?.[1] ?? sourceResultId;
         const frame = readLoopStepFrame(request.runtimeContext?.content);
@@ -71,15 +57,15 @@ for (const repair of [false, "resume", "replace", "redirect"]) test(`single defa
         }
         const unread = frame?.currentDecisionView.currentGap.unreadResultRefs?.[0]?.resultId;
         if (unread) return call("read_result", { resultId: unread });
-        return { content: repair && !replans ? "待补充答案。" : "金额为 42。", finishReason: "stop", toolCalls: [] };
+        return { content: repair && !corrected ? "待补充答案。" : "金额为 42。", finishReason: "stop", toolCalls: [] };
       } }),
     });
     const run = await runs.executeConversation("owner", "读取 finance MCP 的金额并回答。");
     const events = await runs.events("owner", run.id);
     assert.equal(run.status, "completed", JSON.stringify(events.filter(event => /failed|rejected/.test(event.type))));
-    assert.equal(reads, 1); assert.equal(initialPlannerCalls, 0); assert.equal(replans, repair ? 1 : 0);
+    assert.equal(reads, 1); assert.equal(initialPlannerCalls, 0); assert.equal(replans, 0);
     assert.ok(events.some(event => event.type === "plan.step.started" && (event.data.executionBinding as any)?.schema === "agentloop.stepExecutionBinding/v2"));
-    assert.equal(events.filter(event => event.type === "recovery.plan_revision_applied").length, repair && repair !== "resume" ? 1 : 0);
+    assert.equal(events.filter(event => event.type === "recovery.plan_revision_applied").length, 0);
     assert.match(run.output!, /42/);
     await runs.closeRunEvents();
   } finally { await database.close(); await rm(root, { recursive: true, force: true }); }

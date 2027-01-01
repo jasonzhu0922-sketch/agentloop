@@ -121,9 +121,9 @@ export type ModelMessage =
       /** Provider reasoning content, also preserved when the provider needs it for continuation. */
       readonly reasoningContent?: string;
       /** Runtime checkpoint provenance; never supplied by the model. */
-      readonly executionHistoryBasis?: import("./execution-history-projection.ts").ExecutionHistoryBasis;
+      readonly executionHistoryBasis?: import("./context-compression/index.ts").ExecutionHistoryBasis;
       /** Derived model projection only; never written back into canonical history. */
-      readonly historyProjection?: import("./execution-history-projection.ts").ExecutionHistoryRecord;
+      readonly historyProjection?: import("./context-compression/index.ts").ExecutionHistoryRecord;
     }
   | {
       readonly role: "tool";
@@ -364,6 +364,11 @@ export interface ModelAdapter {
    * provider-neutral estimate.
    */
   estimateInputTokens?(invocation: ModelInvocation): number | undefined;
+  /** Optional side-effect-free SDK conversion. Does not dispatch, allocate
+   * attempts, record presentation or modify prefix observations. */
+  previewInput?(invocation: ModelInvocation, signal?: AbortSignal): Promise<{
+    tokens: number; matchingSections?: number; verified: boolean;
+  } | undefined>;
   /** Sanitized provider-bound request shape for Runtime observability. */
   requestLogContext?(invocation: ModelInvocation, stream: boolean): ModelRequestLogContext | undefined;
   complete(invocation: ModelInvocation, signal?: AbortSignal): Promise<ModelResponse>;

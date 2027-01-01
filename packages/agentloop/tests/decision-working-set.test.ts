@@ -21,10 +21,9 @@ import { AppDatabase } from "../src/storage/database.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
 import { approvingTestAssessor, committedEventsForMessages, singleStepTestPlanner } from "./runtime-test-helpers.ts";
 import { decisionContextToolDefinitions, toolCallWithoutDecisionContext } from "../src/runtime/decision-context-transport.ts";
-import { ModelRecoveryPlanner } from "../src/runtime/recovery-planning.ts";
 import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
 import { understandTask } from "../src/runtime/task-intent.ts";
-import type { ExecutionHistoryBasis } from "../src/runtime/execution-history-projection.ts";
+import type { ExecutionHistoryBasis } from "../src/runtime/context-compression/index.ts";
 import type { ModelAdapter, ModelMessage, RuntimeEvent } from "../src/runtime/contracts.ts";
 
 const ref = (n = 1) => ({ schema: "agentloop.resultRef/v1" as const, resultId: `rr_${n.toString(16).padStart(8, "0")}-1111-4111-8111-111111111111` });
@@ -292,31 +291,7 @@ test("compact native schemas keep typed required fields while durable bounds rej
   assert.equal(derived.archived.size,0);
 });
 
-test("recovery planning retains authority and operation failures without a parallel safety state", async () => {
-  const messages = [...pair("source1"), ...pair("source2",declaration(item("fact","source1")))];
-  const events = [{seq:1,type:"plan.step.started",data:{planId:"plan",stepId:"leaf"}}];
-  for(let n=0;n<messages.length;n+=2) {
-    const assistant=messages[n] as Extract<ModelMessage,{role:"assistant"}>;
-    const result=messages[n+1] as Extract<ModelMessage,{role:"tool"}>;
-    events.push({seq:events.length+1,type:"assistant.committed",data:{...assistant,finishReason:"tool_calls",step:n/2+1}} as never,
-      {seq:events.length+2,type:"tool.completed",data:{...result,toolName:result.name,result:result.content,invocationStatus:"completed",operationStatus:"succeeded"}} as never);
-  }
-  const restored = reconstructRecoveryTranscript({ events, stepId: "leaf", userInput: "HIL: inspect only A" });
-  assert.equal(deriveDecisionWorkingSet({ runId: identity.runId, messages: restored.messages }).items[0]?.id, "fact",
-    "The semantic item remains in durable execution history, even when the no-Plan control view omits it");
-  const canonicalState=createCanonicalRunState({runId:identity.runId,userInput:"HIL: inspect only A",understanding:understandTask({objective:"HIL: inspect only A"})});
-  await new ModelRecoveryPlanner({...model,complete:async request=>{
-    const context=JSON.parse(request.runtimeContext!.content);
-    assert.equal(context.decisionWorkingSet, undefined);
-    assert.equal(context.currentGoal.originalUserInput, undefined);
-      assert.ok(request.messages.some(message => message.role === "user" && message.content === "HIL: inspect only A"));
-    assert.equal(context.unresolvedActionEffects,undefined);
-    assert.equal(Object.hasOwn(context.recoveryAction,"replayPolicy"),false);
-    assert.match(context.instruction, /No admitted Plan/);
-    return {content:"",finishReason:"tool_calls",toolCalls:[{id:"decision",name:"submit_recovery_decision",arguments:{decision:"fail",rationale:"No admitted Plan is available.",evidenceRefs:[]}}]};
-  }}).decide({runId:identity.runId,userInput:"HIL: inspect only A",canonicalState,
-    action:{id:"unknown-action",revision:1,stepId:"leaf",kind:"tool_call",state:"failed",} as never,events,userResponses:[],});
-});
+
 
 test("RunService preserves provider release capability through action and interrupt wrappers for a non-file task", async () => {
   const database = new AppDatabase(":memory:");

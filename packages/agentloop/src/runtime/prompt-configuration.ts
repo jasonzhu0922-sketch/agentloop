@@ -1,5 +1,5 @@
 import type { ModelAdapter, ModelInvocation, PromptLayout } from "./contracts.ts";
-import { estimateModelInputTokens } from "./model-input-budget.ts";
+import { estimateModelInputTokens } from "./context-compression/index.ts";
 
 import { assertPromptLayout } from "./prompt-layout.ts";
 export { assertPromptLayout, isHistoryPromptLayout } from "./prompt-layout.ts";
@@ -17,6 +17,7 @@ export function withPromptLayout(model: ModelAdapter, layout: PromptLayout | und
     operationTimeoutMs: model.operationTimeoutMs,
     reasoningVisibility: model.reasoningVisibility,
     estimateInputTokens: (input: ModelInvocation) => estimateModelInputTokens(model, invocation(input)),
+    ...(model.previewInput && { previewInput: (input: ModelInvocation, signal?: AbortSignal) => model.previewInput!(invocation(input), signal) }),
     ...(model.requestLogContext === undefined ? {} : { requestLogContext: (input: ModelInvocation, stream: boolean) => model.requestLogContext!(invocation(input), stream) }),
     complete: (input, signal) => model.complete(invocation(input), signal),
     ...(model.streamComplete === undefined ? {} : { streamComplete: (input, sink, signal) => model.streamComplete!(invocation(input), sink, signal) } satisfies Pick<ModelAdapter, "streamComplete">),

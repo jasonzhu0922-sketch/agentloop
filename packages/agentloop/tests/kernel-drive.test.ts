@@ -171,7 +171,7 @@ test("round progress ignores Runtime receipt addresses but preserves domain iden
   assert.notDeepEqual(roundEvidenceFingerprints(domain("one")), roundEvidenceFingerprints(domain("two")));
 });
 
-test("Recovery asks for a value through a durable form and inherits the accepted answer without confirmation", async () => {
+test("Execution asks for a value after technical continuation and inherits the accepted answer once", async () => {
   const { withPlanFixture } = fromRoot("./packages/agentloop/tests/fixtures/compiled-plan.ts");
   const { testDecisions } = fromRoot("./packages/agentloop/tests/fixtures/in-memory-decisions.ts");
   const { singleStepTestPlanner, approvingTestAssessor, TEST_MODEL_LIMITS } = fromRoot("./packages/agentloop/tests/runtime-test-helpers.ts");
@@ -179,35 +179,33 @@ test("Recovery asks for a value through a durable form and inherits the accepted
   const { AppError } = fromRoot("./packages/agentloop/src/shared/errors.ts");
   const db = new AppDatabase(":memory:");
   let interrupted = false, decisions = 0;
+  const ask = { content: "", finishReason: "tool_calls", toolCalls: [{ id: "date-question", name: "request_human_loop", arguments: { kind: "input", title: "Date", prompt: "What date should be used?", rationale: "The current work needs a date.", evidenceRefs: [], resume: { mode: "continue_step" }, responseSchema: { type: "form", fields: [{ id: "answer", label: "Date", valueType: "text", required: true }] } } }] };
   try {
     const runs = withPlanFixture({ database: db, decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY },
       skills: new SkillService(db), compiledPlan: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => ({ content: "done", finishReason: "stop", toolCalls: [] }),
         streamComplete: async (_request, sink) => {
-          if (interrupted) return { content: "done", finishReason: "stop", toolCalls: [] };
+          if (interrupted) {
+            if (JSON.stringify(_request).includes("2030-04-12")) return { content: "done", finishReason: "stop", toolCalls: [] };
+            return ask;
+          }
           interrupted = true;
           await sink({ type: "text_delta", text: "partial" });
           throw new AppError("MODEL_ERROR", "interrupted", 502, { streamFailureStage: "read",
             streamReceipt: { sinkEmissionObserved: true, anomalyReasons: ["stream_consumption_failed"] } });
         } }),
-      recoveryPlannerFactory: () => ({ decide: async input => {
-        decisions++;
-        if (decisions === 2) assert.ok(input.userResponses.some(item => item.response.includes("2030-04-12")));
-        return { actionId: input.action.id, expectedActionRevision: input.action.revision,
-          decision: decisions === 1 ? "ask_user" : "resume_step", rationale: "Supply the missing date.",
-          question: "What date should be used?", evidenceRefs: [] };
-      } }),
+
     });
     const run = await runs.execute("owner", "Complete the current work.");
     await runs.advanceRecovery("owner", run.id);
+    await runs.resumeRecovery("owner", run.id);
     const request = await runs.currentHumanLoop("owner", run.id);
     assert.equal(request.kind, "input");
     assert.equal(request.responseSchema.type, "form");
     await assert.rejects(runs.respondHumanLoop("owner", run.id, request.id, true, request.revision));
     await runs.respondHumanLoop("owner", run.id, request.id, { answer: "2030-04-12" }, request.revision);
     await runs.whenRunIdle(run.id);
-    assert.equal((await runs.recoveryForRun("owner", run.id)).state.state, "ready_to_resume");
-    assert.equal((await runs.resumeRecovery("owner", run.id)).status, "completed");
+    assert.equal((await runs.get("owner", run.id)).status, "completed");
     const events = await runs.events("owner", run.id);
     assert.equal(events.filter(event => event.type === "human_loop.answered").length, 1);
     assert.equal(events.filter(event => event.type === "run.completed").length, 1);

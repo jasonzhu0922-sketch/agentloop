@@ -543,7 +543,7 @@ test("an Assessment with no repair path ends the loop without granting retry gra
       assessments += 1;
       return { approved: false, feedback: "No available path can obtain the required data.",
         failedBoundary: { stepId: "acquire", missingEvidenceKinds: ["record_counts"], violatedSkillRequirements: [],
-          reusableEvidenceRefs: [], suggestedRepairShape: "fail" } };
+          reusableEvidenceRefs: [], suggestedRepairShape: "fail", repairPrerequisite: "external_change" } };
     },
   }), (error: unknown) => error instanceof AppError && error.code === "STEP_NOT_COMPLETED" && error.details?.repairExhausted === true);
   assert.equal(modelCalls, 1);

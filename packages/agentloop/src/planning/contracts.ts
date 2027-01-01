@@ -588,7 +588,7 @@ export interface CriterionBasis {
   readonly kind: "user_requirement" | "necessary_condition" | "execution_method";
   readonly intentId: string;
   readonly targetIds: readonly string[];
-  /** Runtime-bound canonical intent.userInput; never authored by the model. */
+  /** Runtime-bound canonical effective goal; never authored by the model. */
   readonly requirement: string;
   readonly rationale: string;
 }
@@ -649,12 +649,12 @@ export interface PlanProposal {
   };
   readonly schema?: "agentloop.outcomePlan/v2";
   readonly shape?: OutcomePlanShape;
-  /** Recovery-only full replanning mode; set only by the Recovery decision compiler. */
+  /** Full remaining-work replanning mode; Runtime binds it at the work-transition boundary. */
   readonly replan?: boolean;
   readonly selectedSkillRoles?: readonly SelectedSkillRole[];
   readonly selectedSkillIds: readonly string[];
   readonly steps: readonly PlanStepProposal[];
-  /** Recovery-only references to persisted immutable Steps, never model-authored copies. */
+  /** References to persisted immutable Steps, never model-authored copies. */
   readonly retainedStepIds?: readonly string[];
   /** Explicit current-Round boundary; omission means the full requested target scope. */
   readonly roundScope?: RoundScope;

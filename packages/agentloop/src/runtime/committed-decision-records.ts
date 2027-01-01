@@ -1,5 +1,5 @@
 import type { AgentLoopToolEvidence, ModelToolCall, RuntimeEvent } from "./contracts.ts";
-import type { ExecutionHistoryBasis } from "./execution-history-projection.ts";
+import type { ExecutionHistoryBasis } from "./context-compression/index.ts";
 import { parseRuntimeResultRef, type RuntimeResultRef } from "./runtime-result.ts";
 import { parseRuntimeObservation, type RuntimeObservation } from "./observation-identity.ts";
 import { toolEventOutcome, toolEventReceipt } from './tool-event-outcome.ts';
@@ -49,7 +49,7 @@ export function committedDecisionRecords(events: readonly RuntimeEvent[]): Commi
     if (type === "runtime.observation_synthesis_requested") {
       const batch = checkpoints.at(-1);
       if (batch && batch.position === lastAssistant && Number.isSafeInteger(data.step)
-        && events[lastAssistant].data.step === data.step && typeof data.progressBasisDigest === "string"
+        && events[lastAssistant].data.step === data.step && Array.isArray(data.progressBasisDigests) && data.progressBasisDigests.length > 0
         && batch.toolCalls.every(call => {
           const result = observations.get(call.id);
           return result?.name === call.name && result.executionOutcome?.operationStatus === "succeeded"

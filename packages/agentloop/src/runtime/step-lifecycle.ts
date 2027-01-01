@@ -42,19 +42,16 @@ export function freezeStepReview(view: CurrentDecisionView, reason: string, inte
   })).digest("hex"), ...basis };
 }
 
-export function executionStallBoundary(snapshot: StepReviewSnapshot, refs: readonly string[],
-  rejectedCallIds: readonly string[] = []): FailedBoundary {
+export function executionStallBoundary(snapshot: StepReviewSnapshot, refs: readonly string[]): FailedBoundary {
   return {
     stepId: snapshot.identity.stepId, missingEvidenceKinds: snapshot.gap.receipts.missingToolEvidenceKinds,
     violatedSkillRequirements: [], reusableEvidenceRefs: [...new Set(refs)],
-    suggestedRepairShape: snapshot.reason === REPEATED_OBSERVATION ? "fail" : "repair_leaf",
+    suggestedRepairShape: "repair_leaf",
     repairPrerequisite: "existing_evidence",
-    unmetCriteria: [{ criterionId: snapshot.reason === "repeated_prepare_rejection" ? "valid_tool_invocation" : "execution_progress", status: "unverified",
-      evidenceRefs: snapshot.reason === "repeated_prepare_rejection" ? [...rejectedCallIds] : [...new Set(refs)],
+    unmetCriteria: [{ criterionId: "execution_progress", status: "unverified",
+      evidenceRefs: [...new Set(refs)],
       rationale: `Execution stalled (${snapshot.reason}). Review the current inputs, source binding and work before selecting a changed strategy.`,
-      contractIssue: snapshot.reason === "repeated_prepare_rejection"
-        ? "The required operation never executed because its arguments failed Tool schema validation."
-        : "Runtime execution diagnostic; no semantic assessment of the current deliverable was performed." }],
+      contractIssue: "Runtime execution diagnostic; no semantic assessment of the current deliverable was performed." }],
   };
 }
 

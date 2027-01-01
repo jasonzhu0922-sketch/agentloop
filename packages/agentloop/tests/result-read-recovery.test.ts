@@ -8,7 +8,7 @@ import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createResultTool } from "../src/tools/result-tool.ts";
-import { boundedResultReadDiagnostic, resultReadFailureSelection } from "../src/tools/result-read-diagnostic.ts";
+import { correctsRead, boundedResultReadDiagnostic, resultReadFailureSelection } from "../src/tools/result-read-diagnostic.ts";
 import { AppError } from "../src/shared/errors.ts";
 import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
 import { runAgentLoop } from "../src/runtime/agent-loop.ts";
@@ -25,7 +25,6 @@ import { createRuntimeObservation } from "../src/runtime/observation-identity.ts
 import { materialProgressFromToolEvidence } from "../src/runtime/execution-progress.ts";
 import { ContextAssembler } from "../src/runtime/context-assembler.ts";
 import { OpenAICompatibleModel, ResponsesModel } from "../src/runtime/models.ts";
-import { ModelRecoveryPlanner } from "../src/runtime/recovery-planning.ts";
 import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
 import { understandTask } from "../src/runtime/task-intent.ts";
 import { RunService } from "../src/runtime/run-service.ts";
@@ -225,18 +224,6 @@ for (const layout of ["stable-prefix-v1", "history-prefix-v1"] as const) test(`t
       assert.ok(encoded.includes("/content/0/text")); assert.ok(!encoded.includes("HOST_SECRET")); assert.equal(wire.promptLayout, undefined);
       if (layout === "history-prefix-v1") assert.ok(["system", "developer"].includes((wire.messages ?? wire.input).at(-1).role));
     }
-    const state = createCanonicalRunState({ runId: grant.runId, userInput: "Consume saved evidence", understanding: understandTask({ objective: "Consume saved evidence" }) });
-    let recoverySaw = false;
-    await new ModelRecoveryPlanner({ limits: TEST_MODEL_LIMITS, complete: async request => {
-      const payload = JSON.parse(request.runtimeContext!.content);
-      assert.equal(payload.decisionWorkingSet, undefined, "Read diagnostics remain in authorized execution history");
-      assert.equal(payload.currentGoal.originalUserInput, undefined);
-      assert.ok(request.messages.some(message => message.role === "user" && message.content === state.intent.userInput));
-      assert.match(payload.instruction, /No admitted Plan/);
-      recoverySaw = true;
-      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "stop", name: "submit_recovery_decision", arguments: { decision: "fail", rationale: "Read completeness does not establish task interpretation.", evidenceRefs: [] } }] };
-    } }).decide({ runId: grant.runId, userInput: state.intent.userInput, canonicalState: state, events, userResponses: [], action: { id: "repair", revision: 1, stepId: grant.stepId, metadata: {} } as any });
-    assert.equal(recoverySaw, true);
     // Authorization stays in the repository and file executor, before any diagnostic.
     for (const denied of [{ actorUserId: "other" }, { runId: "other" }, { stepId: "other" }]) {
       await assert.rejects(() => reader.execute({ grant: { ...grant, ...denied } }, reader.parse({ resultId: ref.resultId, pointer: "/content" })), /not found/);
@@ -299,8 +286,8 @@ for (const mode of ["repeat", "mixed", "version", "resume"] as const) test(`reco
     const result = await runAgentLoop(options); assert.equal(result.toolEvidence.filter((e: any) => e.failurePhase === "runtime").length, 0);
   } else {
     await assert.rejects(() => runAgentLoop(options), (error: any) => error.details?.reason === "execution_failure_circuit_open");
-    assert.ok(turns <= 7, `bounded existing recovery after ${turns} turns`); assert.equal(feedback, true);
-    assert.equal(events.filter(e => e.type === "execution.failure_observed").length, 6);
+    assert.ok(turns <= 8, `bounded existing recovery after ${turns} turns`); assert.equal(feedback, true);
+    assert.equal(events.filter(e => e.type === "execution.failure_observed").length, 7);
     const fingerprints = events.filter(e => e.type === "execution.failure_observed").map(e => e.data.operationFingerprint);
     assert.equal(new Set(fingerprints).size, 1, "ineffective limit edits cannot manufacture progress");
   }
@@ -341,12 +328,7 @@ test("RunService routes stalled reads into existing review/recovery with exact d
           criteria: assessment.criteria.map(c => ({ ...c, satisfied: false })),
           failedBoundary: { stepId: input.step.id, suggestedRepairShape: "revise_plan", missingEvidenceKinds: [], violatedSkillRequirements: [], reusableEvidenceRefs: [] } };
       } }),
-      recoveryPlannerFactory: () => ({ decide: async input => {
-        recoveries++;
-        assert.ok(JSON.stringify(input.events).includes("resultReadDiagnostic"));
-        assert.ok(JSON.stringify(input.events).includes("array_item_too_large"));
-        return { decision: "fail", rationale: "Content remains unread; no source reacquisition is authorized.", evidenceRefs: [] } as any;
-      } }),
+
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         calls++;
         if (!ref) {
@@ -361,9 +343,19 @@ test("RunService routes stalled reads into existing review/recovery with exact d
     });
     const run = await runs.execute("reader", "Consume all saved evidence before answering.");
     const events = await runs.events("reader", run.id);
-    assert.equal(run.status, "failed"); assert.equal(recoveries, 1);
-    assert.ok(events.some(e => e.type.startsWith("recovery.")));
+    assert.equal(run.status, "failed"); assert.equal(recoveries, 0);
+    assert.equal(events.some(e => e.type === "recovery.proposal_attempt_started"), false);
     assert.equal(events.filter(e => e.type === "execution.failure_observed").length, 6);
     assert.equal(events.filter(e => e.type === "tool.completed" && e.data.toolName === "produce_saved").length, 1);
   } finally { await database.close(); await fs.rm(root, { recursive: true, force: true }); }
+});
+
+test("a sibling selection or ignored pointer cannot settle a read diagnostic", () => {
+  const diagnostic = {schema:"agentloop.resultReadDiagnostic/v1", resultId, view:"result", version:"a".repeat(64),
+    suggestedRead:{name:"read_result", arguments:{resultId, pointer:"/items/0/value"}}} as const;
+  const result = {schema:"agentloop.resultRead/v1", sourceResultRef:{resultId}, source:{version:diagnostic.version,view:"result"},
+    pointer:"/items/0/value", characterOffset:30};
+  assert.equal(correctsRead(diagnostic,result),true);
+  for (const patch of [{pointer:"/items/1/value"},{pointerApplied:false},{source:{...result.source,view:"step_history"}},
+    {source:{...result.source,version:"b".repeat(64)}}]) assert.equal(correctsRead(diagnostic,{...result,...patch}),false);
 });

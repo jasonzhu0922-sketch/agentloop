@@ -5,7 +5,6 @@ import type { ArtifactTarget, PlanningDriver, StepAssessor, StepAssessmentInput 
 import { bindCanonicalPlan, startCanonicalStep } from "../src/runtime/canonical-run-state.ts";
 import type { ModelInvocation, ModelMessage, RuntimeEvent } from "../src/runtime/contracts.ts";
 import { runtimeStepToolProgressPolicy } from "../src/runtime/tool-progress-policy.ts";
-import { ModelRecoveryPlanner, type RecoveryPlannerInput } from "../src/runtime/recovery-planning.ts";
 import type { PlanDraftV2Input } from "../src/planning/plan-draft.ts";
 
 /** Model fixtures submit the control of the current phase. Both first
@@ -16,15 +15,6 @@ export function conversationDecisionToolName(request: Pick<ModelInvocation, "too
 }
 
 export { conversationDecisionArguments, conversationDecisionResponse } from "./fixtures/conversation-decision.ts";
-
-/** Exercise the same model replan parser/compiler boundary as production. */
-export async function replanTestRecovery(input: RecoveryPlannerInput, plan: PlanDraftV2Input, evidenceRefs: string[] = []) {
-  return new ModelRecoveryPlanner({ limits: TEST_MODEL_LIMITS, complete: async () => ({
-    content: "", finishReason: "tool_calls", toolCalls: [{ id: "reconstruct", name: "submit_recovery_replan", arguments: {
-      rationale: "Reconstruct the remaining work from the current goal and selected existing Results.", evidenceRefs, plan,
-    } }],
-  }) }).decide(input);
-}
 
 /** Low-level loop fixtures declare the same structured targets as an admitted Step.
  * No default kind/format inference or target-free artifact compatibility path.

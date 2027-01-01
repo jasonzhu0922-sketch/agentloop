@@ -6,7 +6,7 @@ import { resumeOpeningCorrection } from "./first-decision-checkpoint.ts";
 import { firstDecisionOptions, firstMethodInput, stoppedFirstDecision, firstSemanticTool, bindFirstMemory, type FirstDecision } from "./first-decision.ts";
 import { methodProgress } from "../planning/method-selection.ts";
 import { resolverToolView, capabilityInventoryView } from "../tools/tool-catalog-view.ts";
-import { encodeSelectedContext } from "./selected-context-encoding.ts";
+import { renderSelection } from "./context-compression/index.ts";
 import { assembleStageContext } from "./stage-context-assembly.ts";
 import { renderPromptBlocks } from "./prompt-sections.ts";
 import { bindNativeContextSources } from "./context-presentation.ts";
@@ -600,17 +600,16 @@ function formatConversationTurnContext(context: ConversationIntentExternalContex
   } };
   const assembled = assembleStageContext(stageInput);
   collectInput(assembled);
-  const render = (tag: string, view: Readonly<Record<string, unknown>>, primaryKeys: readonly string[]) => [
-    `<${tag} source="server">`, JSON.stringify(encodeSelectedContext(view, primaryKeys).view), `</${tag}>`,
-  ].join("\n");
-  const content = render("conversation_turn_context", assembled.view, assembled.primaryKeys);
+  const render = (tag: string, view: Readonly<Record<string, unknown>>, primaryKeys: readonly string[]) =>
+    renderSelection(view,primaryKeys,[],json => [`<${tag} source="server">`,json,`</${tag}>`].join("\n"));
+  const full = render("conversation_turn_context", assembled.view, assembled.primaryKeys);
   // These are the phase owner's selected descriptions, not a frozen catalog or
   // an execution grant. Live inventories, user clauses and corrections remain
   // dynamic. User-dependent names and revocation may rebuild this prefix.
   const catalogKeys = new Set(["availableSkills", "availableTools", "availableSkillOperations"]);
   const catalogInputs = stageInput.required.filter(item => catalogKeys.has(item.key));
   if (!catalogInputs.length) return renderPromptBlocks([
-    { key: "runtime.base", content, contextNeeds: assembled.needs, contextSources: assembled.sources },
+    { key: "runtime.base", ...full, contextNeeds: assembled.needs, contextSources: assembled.sources },
   ]);
   const catalogSourceIds = new Set(catalogInputs.map(item => item.sourceId));
   const select = (catalog: boolean) => Object.fromEntries(Object.entries(assembled.view)
@@ -618,10 +617,10 @@ function formatConversationTurnContext(context: ConversationIntentExternalContex
   // Partition before encoding: local JSON pointers cannot cross the two roots.
   const split = renderPromptBlocks([
     { key: "resolver.capability-catalog", stability: "stable",
-      content: render("resolver_capability_catalog", select(true), assembled.primaryKeys.filter(key => catalogKeys.has(key))),
+      ...render("resolver_capability_catalog", select(true), assembled.primaryKeys.filter(key => catalogKeys.has(key))),
       contextSources: assembled.sources.filter(source => catalogSourceIds.has(source.sourceId)) },
     { key: "runtime.base",
-      content: render("conversation_turn_context", select(false), assembled.primaryKeys.filter(key => !catalogKeys.has(key))),
+      ...render("conversation_turn_context", select(false), assembled.primaryKeys.filter(key => !catalogKeys.has(key))),
       contextSources: assembled.sources.filter(source => !catalogSourceIds.has(source.sourceId)),
       // Requirements and measurements describe the full phase selection,
       // independently of which section carries each exact value.
@@ -630,7 +629,7 @@ function formatConversationTurnContext(context: ConversationIntentExternalContex
   // Keep the complete legacy representation from the same typed selection.
   // Do not claim the old aggregate string digest as a split source witness;
   // exact per-input sources above cover both lossless representations.
-  return renderPromptBlocks([{ key: "runtime.base", content, sections: split.promptSections.sections }]);
+  return renderPromptBlocks([{ key: "runtime.base", ...full, directContent:full.directContent ?? full.content, sections: split.promptSections.sections }]);
 }
 
 export function usedResolverAttempts(events: readonly Pick<StoredRunEvent, "type" | "data">[]) {

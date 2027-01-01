@@ -6,11 +6,11 @@ import { createResultTool } from "../src/tools/result-tool.ts";
 import { reconstructRecoveryTranscript } from "../src/runtime/recovery-transcript.ts";
 import { OpenAICompatibleModel, ResponsesModel } from "../src/runtime/models.ts";
 import { renderPromptBlocks } from "../src/runtime/prompt-sections.ts";
-import { estimateModelInputTokens } from "../src/runtime/model-input-budget.ts";
+import { estimateModelInputTokens } from "../src/runtime/context-compression/index.ts";
 import { contextSourceKey, contextSourcesForSections } from "../src/runtime/context-presentation.ts";
 import { canonicalContextSource } from "../src/runtime/current-canonical-context.ts";
 import type { ModelAdapter, ModelMessage, RuntimeEvent } from "../src/runtime/contracts.ts";
-import type { ExecutionHistoryBasis } from "../src/runtime/execution-history-projection.ts";
+import type { ExecutionHistoryBasis } from "../src/runtime/context-compression/index.ts";
 
 const need: ContextProjectionNeed = { id: "need", sourceId: "source", version: "v1", scope: "run/step", precision: "exact", kind: "result_body" };
 const provision: ContextProjectionProvision = { ...need, carrier: "inline", target: "runtime.evidence" };

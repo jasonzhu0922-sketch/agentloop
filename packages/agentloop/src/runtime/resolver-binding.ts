@@ -306,7 +306,8 @@ function checkConversationChoice(submitted: Record<string, unknown>, context: Co
       const acceptedOffers = (workset?.resultCards ?? []).filter(card =>
         card.producer.runId === targetRunId && card.kind === "run" && !card.summaryTruncated).map(card => card.summary);
       delivery = resolveTaskIntent(argumentsRecord.taskIntent, execution, effectiveGoal,
-        { userTexts: requestTexts, prior: prior?.taskIntent, acceptedOffers, conditionalDelivery: context.conditionalDelivery });
+        { userTexts: requestTexts, prior: prior?.taskIntent, inheritOmitted: !!prior && execution === "execute" && relation !== "new_goal"
+          && workset?.priorRuns?.find(run => run.runId === targetRunId)?.status !== "completed", acceptedOffers, conditionalDelivery: context.conditionalDelivery });
       const declared = delivery.intent?.deliverables.filter(item => item.surface === "workspace_artifact")
         ?? (Array.isArray(files) ? files.map((file, index) => ({ ...file, targetId: file.targetId ?? "output-" + (index + 1) })) : []);
       const fileTargets = declared.flatMap((item, fileIndex) => item.action === "modify" || item.action === "transform"

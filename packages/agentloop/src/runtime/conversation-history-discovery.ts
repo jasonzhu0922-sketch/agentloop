@@ -137,6 +137,7 @@ export class ConversationHistoryDiscovery {
     // The exact native response remains in this resolution's transcript.
     // Remove only a complete same-version read, never a partial window.
     const results = (this.current.resultCards ?? []).flatMap((card, index) => {
+      if (card.kind === "tool") return []; // A committed read requires a selected and admitted consumer.
       const read = this.inspected.get(card.result.resultId);
       return read?.complete && read.version === card.payloadSha256 ? [] : [`result_candidate_${index + 1}`];
     });

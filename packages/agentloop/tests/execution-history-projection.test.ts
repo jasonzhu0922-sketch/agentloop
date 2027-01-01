@@ -6,7 +6,7 @@ import { runAgentLoop } from "../src/runtime/agent-loop.ts";
 import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
 import { ToolRegistry } from "../src/tools/tool-registry.ts";
 import { ContextAssembler } from "../src/runtime/context-assembler.ts";
-import { projectExecutionHistory, executionHistoryContext, type ExecutionHistoryBasis } from "../src/runtime/execution-history-projection.ts";
+import { projectExecutionHistory, executionHistoryContext, type ExecutionHistoryBasis } from "../src/runtime/context-compression/index.ts";
 import { deriveCurrentDecisionView } from "../src/runtime/current-decision-view.ts";
 import { reconstructRecoveryTranscript } from "../src/runtime/recovery-transcript.ts";
 import { OpenAICompatibleModel, ResponsesModel } from "../src/runtime/models.ts";

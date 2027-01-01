@@ -19,7 +19,6 @@ import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
 import { understandTask } from "../src/runtime/task-intent.ts";
 import { createHash } from "node:crypto";
 import { assessmentView } from "../src/planning/assessor.ts";
-import { ModelRecoveryPlanner } from "../src/runtime/recovery-planning.ts";
 const fixture = JSON.parse(readFileSync(new URL("./fixtures/runtime-evidence/chart-candidate-boundary.json", import.meta.url), "utf8"));
 const tools = ["computer_run_command", "computer_write_file", "verify_artifact_acceptance", "read_result"].map(name => ({name, description: name, inputSchema: {type: "object"}}));
 function replay(through = 159) {
@@ -109,20 +108,7 @@ test("assessment receives results while Recovery preserves recorded strategy and
   assert.equal(assessed.decisionWorkingSet, undefined);
   assert.equal(assessed.evidenceTimeline, undefined);
   assert.equal(assessed.resultContext.result.output, "Orders=7200");
-  const unknown = { actionId: "interrupted", stepId: fixture.step.id, kind: "tool_call", toolName: "publish_archive", };
-  await new ModelRecoveryPlanner({ limits: { contextWindowTokens: 1000000, maxOutputTokens: 8192 }, complete: async request => {
-    const context = JSON.parse(request.runtimeContext!.content);
-    assert.equal(context.currentPlan, undefined);
-    assert.equal(context.recoveryAction.stepId, fixture.step.id);
-    assert.equal(context.unresolvedActionEffects, undefined);
-    assert.equal(context.decisionWorkingSet, undefined, "the bounded replan view is not a second copy of execution history");
-    return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "recover", name: "submit_recovery_decision", arguments: {
-      decision: "fail", rationale: "Preserve the unknown effect without replay.", evidenceRefs: [],
-    } }] };
-  } }).decide({ runId: fixture.runId, userInput: fixture.step.objective, canonicalState: input.canonicalState, events,
-    plan: { id: view.identity.planId!, runId: fixture.runId, version: view.identity.planVersion!, steps: [fixture.step] } as any,
-    action: { id: "interrupted", revision: 1, stepId: fixture.step.id, kind: "tool_call", state: "failed", } as any,
-    userResponses: [] });
+
 });
 
 test("live loop prepares candidates early, permits a new read and independently rejects wrong values", async () => {

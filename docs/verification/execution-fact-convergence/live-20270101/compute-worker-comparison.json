@@ -1,0 +1,64 @@
+{
+  "runId": "1f185e8e-81c4-487a-bc8b-d5d2d8eae830",
+  "sourceSha256": "3bf9206cdbc21c9f38c367e4b79fc6081d3b69112bda66cd6f28bddd64a2aecb",
+  "operation": "descriptive_summary",
+  "fields": [
+    "value"
+  ],
+  "results": [
+    {
+      "test": "original",
+      "python": "Python 3.14.5",
+      "workerError": "Python worker stopped; execution was not replayed",
+      "fileExists": false,
+      "direct": "ModuleNotFoundError pymysql [('<string>', 5), ('python_worker.py', 49), ('database_connection.py', 5)]"
+    },
+    {
+      "test": "only_pymysql_added",
+      "python": "Python 3.14.5",
+      "exitCode": 0,
+      "summary": [
+        {
+          "field": "value",
+          "record_count": 3,
+          "non_null_count": 3,
+          "null_count": 0,
+          "zero_count": 0,
+          "sum": 80,
+          "min": 17,
+          "max": 43,
+          "avg": 26.666666666666668,
+          "median": 20
+        }
+      ],
+      "fileExists": true
+    },
+    {
+      "test": "app_python",
+      "python": "Python 3.12.8",
+      "exitCode": 0,
+      "summary": [
+        {
+          "field": "value",
+          "record_count": 3,
+          "non_null_count": 3,
+          "null_count": 0,
+          "zero_count": 0,
+          "sum": 80,
+          "min": 17,
+          "max": 43,
+          "avg": 26.666666666666668,
+          "median": 20
+        }
+      ],
+      "fileExists": true
+    },
+    {
+      "test": "original_again",
+      "python": "Python 3.14.5",
+      "workerError": "Python worker stopped; execution was not replayed",
+      "fileExists": false,
+      "direct": "ModuleNotFoundError pymysql [('<string>', 5), ('python_worker.py', 49), ('database_connection.py', 5)]"
+    }
+  ]
+}

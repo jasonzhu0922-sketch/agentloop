@@ -22,7 +22,7 @@ import { resolveTaskIntent } from "./conversation-task-intent.ts";
 import { assembleStageContext } from "./stage-context-assembly.ts";
 import { bindNativeContextSources } from "./context-presentation.ts";
 import { renderPromptBlocks } from "./prompt-sections.ts";
-import { encodeSelectedContext } from "./selected-context-encoding.ts";
+import { renderSelection } from "./context-compression/index.ts";
 
 export interface RunInputDecision {
   readonly kind: "answer" | "amend" | "clarify" | "cancel";
@@ -119,7 +119,7 @@ export async function decideRunInput(input: {
           phase: "planning",
           systemPrompt: steeringInstructions.content, systemPromptSections: steeringInstructions.promptSections,
           runtimeContext: { id: input.requestId ?? `${input.message.runId}:input:${input.message.seq}`, phase: "planning",
-            ...renderPromptBlocks([{ key: "runtime.base", content: JSON.stringify(encodeSelectedContext(selected, declarations.primaryKeys).view),
+            ...renderPromptBlocks([{ key: "runtime.base", ...renderSelection(selected, declarations.primaryKeys),
               contextNeeds: declarations.needs, contextSources: declarations.sources }]) },
           messages: [currentUserMessage],
           tools: [tool], toolChoice: { name: tool.name },

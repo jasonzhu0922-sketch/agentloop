@@ -16,7 +16,6 @@ import { compilePlanDraft, GraphDecisionRuntime } from "../src/planning/planner.
 import { OpenAICompatibleModel, ResponsesModel } from "../src/runtime/models.ts";
 import { applyPlanFieldEdits } from "../src/planning/plan-diagnostics.ts";
 import { InitialPlanning } from "../src/planning/initial-planning.ts";
-import { ModelRecoveryPlanner } from "../src/runtime/recovery-planning.ts";
 import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
 import { understandTask } from "../src/runtime/task-intent.ts";
 import { approvingTestAssessor, TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
@@ -211,25 +210,7 @@ test('an application v2 Planner retry after host reopen preserves protocol and u
   } finally { await db.close(); await fs.rm(root, { recursive: true, force: true }); }
 });
 
-test('no-Plan recovery schema offers no Plan revision or Step resume', async () => {
-  const input = 'Explain the supplied value'; const state = createCanonicalRunState({ runId: 'schema-run', userInput: input, understanding: understandTask({ objective: input }) });
-  const action: any = { id: 'recovery', revision: 1, kind: 'recovery_review',  state: 'recovery_required', metadata: {} };
-  const result = await new ModelRecoveryPlanner({ limits: TEST_MODEL_LIMITS, complete: async request => {
-    const tool = request.tools[0]; const serialized = JSON.stringify(tool.inputSchema);
-    assert.doesNotMatch(serialized, /revise_plan|resume_step|basePlanVersion|planRevision/);
-    return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'fail', name: 'submit_recovery_decision', arguments: {
-      decision: 'fail', rationale: 'Use the initial compiler path.', evidenceRefs: [],
-    } }] };
-  } }).decide({ runId: state.runId, userInput: input, action, canonicalState: state, events: [], userResponses: [] });
-  assert.equal(result.decision, 'fail');
-  await assert.rejects(new ModelRecoveryPlanner({ limits: TEST_MODEL_LIMITS, complete: async () => ({
-    content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'invalid', name: 'submit_recovery_replan', arguments: {
-      rationale: 'No admitted Plan', evidenceRefs: [],
-      plan: { schema: 'agentloop.planDraft/v2', leaves: [] },
-    } }],
-  }) }).decide({ runId: state.runId, userInput: input, action, canonicalState: state, events: [], userResponses: [] }),
-    (error: any) => error.code === 'PLANNING_ERROR' && /admitted Plan/.test(error.message));
-});
+
 
 test('application compiler diagnostics preserve the v2 target and regenerate only after a Host version change', async () => {
   const goal = 'Explain the supplied observations.';
@@ -260,25 +241,4 @@ test('application compiler diagnostics preserve the v2 target and regenerate onl
   const newer = new InitialPlanning({ identity: { id: 'application.compiler', version: '2', kind: 'model' },
     plan: async () => { generated++; return proposal; } }, events);
   await newer.propose(task); assert.equal(generated, 1);
-});
-
-for (const Model of [OpenAICompatibleModel, ResponsesModel]) test(`${Model.name}: no-Plan recovery exposes only legal actions on the actual wire`, async t => {
-  const sent: any[] = [];
-  let actionId = 'action-one';
-  t.mock.method(globalThis, 'fetch', async (_url: unknown, init: RequestInit) => {
-    const body = JSON.parse(String(init.body)); sent.push(body);
-    assert.doesNotMatch(JSON.stringify(body.tools), /revise_plan|resume_step|planRevision|basePlanVersion/);
-    const args = JSON.stringify({ decision: 'fail', rationale: 'Initial planning belongs to its original compiler.', evidenceRefs: [] });
-    return Response.json(Model === ResponsesModel ? { status: 'completed', output: [{ type: 'function_call', id: 'tool', call_id: 'tool', name: 'submit_recovery_decision', arguments: args }] }
-      : { choices: [{ finish_reason: 'tool_calls', message: { role: 'assistant', content: '', tool_calls: [{ id: 'tool', type: 'function', function: { name: 'submit_recovery_decision', arguments: args } }] } }] });
-  });
-  const model = new Model({ baseUrl: 'https://initial-boundary.example.test/v1', apiKey: 'fixture', model: 'fixture', contextWindowTokens: 128000,
-    maxOutputTokens: 4096, maxAttempts: 1, promptLayout: 'history-prefix-v1' });
-  const state = createCanonicalRunState({ runId: 'no-plan-wire', userInput: 'Explain the value', understanding: understandTask({ objective: 'Explain the value' }) });
-  for (actionId of ['action-one', 'action-two']) await new ModelRecoveryPlanner(model).decide({ runId: state.runId, userInput: state.intent.userInput,
-    canonicalState: state, events: [], userResponses: [], action: { id: actionId, revision: 1, state: 'recovery_required', kind: 'recovery_review',  metadata: {} } as any });
-  const head = (body: any) => Model === ResponsesModel ? body.instructions : body.messages[0].content;
-  assert.equal(head(sent[0]), head(sent[1])); assert.doesNotMatch(head(sent[0]), /action-one|action-two/);
-  const items = sent[1].input ?? sent[1].messages;
-  assert.ok(['system', 'developer'].includes(items.at(-1).role)); assert.match(JSON.stringify(items.at(-1)), /action-two/);
 });

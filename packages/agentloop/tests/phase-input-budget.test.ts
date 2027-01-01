@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { admitModelInput, assertInputTokens, estimateProviderInputTokens, inputBudget } from "../src/runtime/model-input-budget.ts";
+import { admitModelInput, assertInputTokens, estimateProviderInputTokens, inputBudget } from "../src/runtime/context-compression/index.ts";
 import { OpenAICompatibleModel, ResponsesModel, InMemoryResponsesReasoningContinuationStore } from "../src/runtime/models.ts";
-import { ModelRecoveryPlanner } from "../src/runtime/recovery-planning.ts";
 import { createRuntimeResult } from "../src/runtime/runtime-result.ts";
 import { prepareAssessmentResultSet } from "../src/runtime/result-assessment.ts";
 import { ModelResultReviewer } from "../src/planning/assessor.ts";
@@ -36,7 +35,7 @@ const assessment:any={runId:state.runId,planId:plan.id,attempt:1,step,canonicalS
   evidence:{candidateOutput:'Observed value: 42',toolCalls:[observedEvidence]}};
 const resultJudgment={findings:[]};
 
-function failDecision() { return { content: "", finishReason: "tool_calls" as const, toolCalls: [{ id: "decision", name: "submit_recovery_decision", arguments: { decision: "fail", rationale: "The requested prerequisite cannot be changed by the authorized actions.", evidenceRefs: [] } }] }; }
+
 
 test("cd3246ea: 129554 full input tokens cannot fit a declared 128000 window; output and safety also reserve capacity", () => {
   const budget = inputBudget(limits, request);
@@ -56,14 +55,13 @@ test("phase admission uses adapter estimate, includes protected inputs and never
   assert.doesNotMatch(JSON.stringify(events), /Use exact evidence|fixed rules/);
 });
 
-for (const phase of ["recovery", "assessment"] as const) test(`${phase}: sections and admission run on the real phase entry point without telemetry too`, async () => {
+for (const phase of ["assessment"] as const) test(`${phase}: sections and admission run on the real phase entry point without telemetry too`, async () => {
   const seen: ModelInvocation[] = []; let estimate = 100;
   const model = withPromptLayout({ limits, estimateInputTokens(invocation) { assertModelPromptSections(invocation); assert.equal(invocation.promptLayout, "history-prefix-v1"); return estimate; }, async complete(invocation) {
     seen.push(invocation); assertModelPromptSections(invocation); assert.ok(invocation.systemPromptSections); assert.ok(invocation.runtimeContext?.promptSections);
-    if (phase === "recovery") return failDecision();
     return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "assessment", name: "submit_review", arguments: resultJudgment }] };
   } } as ModelAdapter, "history-prefix-v1");
-  const invoke = () => phase === "recovery" ? new ModelRecoveryPlanner(model).decide(recovery) : new ModelResultReviewer(model).review(assessment, reviewRequest);
+  const invoke = () => new ModelResultReviewer(model).review(assessment, reviewRequest);
   await invoke(); assert.equal(seen.length, 1);
   estimate = 129554; await assert.rejects(invoke(), tooLarge); assert.equal(seen.length, 1, "over-limit phase cannot reach the model");
 });
@@ -100,12 +98,12 @@ test("final wire accounting includes native tail, tools, instructions and opaque
 });
 
 for (const Model of [OpenAICompatibleModel, ResponsesModel]) for (const layout of ["stable-prefix-v1", "history-prefix-v1"] as const) {
-  for (const phase of ["recovery", "assessment"] as const) test(`${Model.name} ${layout} ${phase}: actual phase → SDK body keeps current state privileged and selected result content once`, async t => {
+  for (const phase of ["assessment"] as const) test(`${Model.name} ${layout} ${phase}: actual phase → SDK body keeps current state privileged and selected result content once`, async t => {
     let wire: any; const isResponses = Model === ResponsesModel;
     t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
       wire = JSON.parse(String(init.body));
-      const name = phase === "recovery" ? "submit_recovery_decision" : "submit_review";
-      const args = phase === "recovery" ? failDecision().toolCalls[0].arguments : resultJudgment;
+      const name = "submit_review";
+      const args = resultJudgment;
       return Response.json(isResponses ? { status: "completed", output: [{ type: "function_call", id: "fc", call_id: "call", name, arguments: JSON.stringify(args) }] }
         : { choices: [{ finish_reason: "tool_calls", message: { content: "", tool_calls: [{ id: "call", type: "function", function: { name, arguments: JSON.stringify(args) } }] } }] });
     });
@@ -120,8 +118,7 @@ for (const Model of [OpenAICompatibleModel, ResponsesModel]) for (const layout o
     });
     const adapter = withPromptLayout(underlying, layout);
     let response: any;
-    if (phase === "recovery") response = await new ModelRecoveryPlanner(adapter).decide({ ...recovery, userResponses: [{ actionId: "amendment", response: "CURRENT_PERMISSION_READ_ONLY", createdAt: 1 }] });
-    else response = await new ModelResultReviewer(adapter).review({ ...assessment, evidence: { ...assessment.evidence, toolCalls: [{ toolCallId: "skill-load", toolName: "load_skill", arguments: { name: "current" }, result: "EXACT_CURRENT_SKILL_BODY", isError: false, invocationStatus: "completed", operationStatus: "succeeded" }] }, userAuthority: buildUserAuthorityContext({ userInput: state.intent.userInput, humanLoopAnswers: [{ responseId: "scope-response", requestId: "scope", requestRevision: 1, createdAt: 1, eventSeq: 1, origin: "tool", resumeMode: "continue_step", question: { kind: "input", title: "Scope", prompt: "What access is allowed?", responseType: "form" }, value: "CURRENT_PERMISSION_READ_ONLY" }] }), skills: [{ id: "skill", name: "current", instructions: "EXACT_CURRENT_SKILL_BODY", contentHash: "hash", version: 1, sourceKind: "inline", description: "Current", updatedAt: 1, ownerUserId: "owner" }] }, reviewRequest);
+    response = await new ModelResultReviewer(adapter).review({ ...assessment, evidence: { ...assessment.evidence, toolCalls: [{ toolCallId: "skill-load", toolName: "load_skill", arguments: { name: "current" }, result: "EXACT_CURRENT_SKILL_BODY", isError: false, invocationStatus: "completed", operationStatus: "succeeded" }] }, userAuthority: buildUserAuthorityContext({ userInput: state.intent.userInput, humanLoopAnswers: [{ responseId: "scope-response", requestId: "scope", requestRevision: 1, createdAt: 1, eventSeq: 1, origin: "tool", resumeMode: "continue_step", question: { kind: "input", title: "Scope", prompt: "What access is allowed?", responseType: "form" }, value: "CURRENT_PERMISSION_READ_ONLY" }] }), skills: [{ id: "skill", name: "current", instructions: "EXACT_CURRENT_SKILL_BODY", contentHash: "hash", version: 1, sourceKind: "inline", description: "Current", updatedAt: 1, ownerUserId: "owner" }] }, reviewRequest);
     assert.ok(response); assert.equal(wire.promptLayout, undefined);
     assert.ok(declarations.length > 0 && declarations.every(count => count > 0), "real phase producer supplies typed source declarations");
     const head = isResponses ? wire.instructions : wire.messages[0].content;
@@ -132,7 +129,6 @@ for (const Model of [OpenAICompatibleModel, ResponsesModel]) for (const layout o
     assert.doesNotMatch(all, /originalUserInput|currentUserInput/);
     const controls = wire.tools.map((tool: any) => tool.function?.name ?? tool.name);
     if (phase === "assessment") assert.deepEqual(controls, ["submit_review"]);
-    else assert.ok(controls.length && controls.every((name: string) => name.startsWith("submit_recovery_")));
     if (layout === "history-prefix-v1") {
       assert.doesNotMatch(head, /CURRENT_PERMISSION_READ_ONLY|phase-run:|capacity:/);
       assert.ok(["system", "developer"].includes(items.at(-1).role));
@@ -164,32 +160,4 @@ test("assessment: incomplete selected evidence cannot open another model or read
     contextReads: { definitions: [{ name: "read_result", description: "Selected result", inputSchema: { type: "object" } }], execute: async () => assert.fail("review cannot execute readers") } }, reviewRequest);
   assert.equal(review, undefined);
   assert.equal(calls, 1); assert.equal(readContent, undefined);
-});
-
-test("recovery v2 feedback stays dynamic and is budgeted before the next complete replan", async () => {
-  const feedback = { attempt: 1, stage: "parse", code: "PLANNING_ERROR", feedback: "Duplicate local keys: repair", evidenceRefs: [],
-    proposal: { plan: { schema: "agentloop.planDraft/v2", leaves: [{ key: "repair" }, { key: "repair" }] } },
-    correction: { invalidField: "plan.leaves[].key" } };
-  const seen: ModelInvocation[] = [];
-  let estimateCalls = 0;
-  const model = withPromptLayout({ limits, estimateInputTokens(invocation) {
-    estimateCalls++; assertModelPromptSections(invocation);
-    if (estimateCalls > 1) {
-      assert.match(invocation.runtimeContext!.content, /Duplicate local keys: repair/);
-      assert.match(invocation.runtimeContext!.content, /plan\.leaves\[\]\.key/);
-    }
-    return estimateCalls > 2 ? 129554 : 100;
-  }, async complete(invocation) {
-    assert.deepEqual(invocation.tools.map(tool => tool.name), ["submit_recovery_decision", "submit_recovery_replan"]);
-    seen.push(invocation);
-    return failDecision();
-  } } as ModelAdapter, "history-prefix-v1");
-  await new ModelRecoveryPlanner(model).decide(recovery);
-  await new ModelRecoveryPlanner(model).decide({ ...recovery, revisionFeedback: [feedback] });
-  assert.equal(seen[0].systemPrompt, seen[1].systemPrompt, "rejected-candidate feedback cannot rewrite the stable recovery prefix");
-  assert.deepEqual(seen[0].systemPromptSections, seen[1].systemPromptSections);
-  assert.doesNotMatch(seen[1].systemPrompt!, /Duplicate local keys/);
-  await assert.rejects(new ModelRecoveryPlanner(model).decide({ ...recovery, revisionFeedback: [feedback] }), tooLarge);
-  assert.equal(estimateCalls, 6, "capacity repair remains bounded while retaining protected feedback");
-  assert.equal(seen.length, 2, "over-limit replan feedback cannot reach the provider");
 });

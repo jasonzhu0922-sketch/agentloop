@@ -1,4 +1,5 @@
-import { resultReadDiagnosticFromContent, resultReadFailureSelection, type ResultReadDiagnostic } from "../tools/result-read-diagnostic.ts";
+import { omitTransferredCalls } from "./context-compression/index.ts";
+import { correctsRead, resultReadDiagnosticFromContent, resultReadFailureSelection, type ResultReadDiagnostic } from "../tools/result-read-diagnostic.ts";
 import { deriveJsonReadCoverage, deriveJsonReadSelections } from "./json-read-state.ts";
 import { createHash } from "node:crypto";
 import type { CommittedDecisionRecords } from "./committed-decision-records.ts";
@@ -64,7 +65,7 @@ export interface DecisionWorkingSet {
     readonly purpose: string;
     readonly disposition: "carry" | "retain";
     readonly evidence: readonly { readonly toolCallId: string; readonly result?: RuntimeResultRef }[];
-    readonly inputResults?: NonNullable<import("./execution-history-projection.ts").ExecutionHistoryBasis["contextInputResults"]>;
+    readonly inputResults?: NonNullable<import("./context-compression/index.ts").ExecutionHistoryBasis["contextInputResults"]>;
     readonly source: { readonly toolCallId: string; readonly toolName: string; readonly identity: CurrentDecisionView["identity"]; readonly result?: RuntimeResultRef };
     readonly outcome: { readonly invocationStatus: string; readonly operationStatus: string; readonly receipt: "committed" | "missing" };
     /** Matching arguments are a navigation hint, never permission to skip/retry effects. */
@@ -133,20 +134,6 @@ function exchanges(messages: readonly ModelMessage[]): Exchange[] {
   return output;
 }
 
-/** Omit only matched pairs in a request-local copy. The caller establishes
- * release eligibility from the original complete transcript, never a subset. */
-export function omitTransferredCalls(messages: readonly ModelMessage[], ids: ReadonlySet<string>): ModelMessage[] {
-  const kept: ModelMessage[] = [];
-  for (const message of messages) {
-    if (message.role === "tool" && ids.has(message.toolCallId)) continue;
-    if (message.role === "assistant" && message.toolCalls?.some(call => ids.has(call.id))) {
-      const toolCalls = message.toolCalls.filter(call => !ids.has(call.id));
-      if (toolCalls.length) kept.push({ ...message, toolCalls });
-    } else kept.push(message);
-  }
-  return kept;
-}
-
 export function deriveDecisionWorkingSet(input: {
   readonly runId: string;
   readonly messages: readonly ModelMessage[];
@@ -158,6 +145,9 @@ export function deriveDecisionWorkingSet(input: {
   readonly materializeObservations?: boolean;
   /** Native transport permission is separate from semantic evidence membership. */
   readonly releaseNativeExchanges?: boolean;
+  /** A tool-free decision cannot recover an omitted value later. Only
+   * independently verified inline coverage/replacement can remove its exchange. */
+  readonly requireInlineEvidence?: boolean;
   /** Omission conservatively preserves reasoning-bearing native exchanges. */
   readonly reasoningHistoryPolicy?: "retain" | "releasable";
   readonly evidenceBudgetCharacters?: number;
@@ -202,7 +192,7 @@ export function deriveDecisionWorkingSet(input: {
     if (!inScope(checkpoint.basis?.identity) || !checkpoint.basis || result.isError
       || result.executionOutcome?.invocationStatus !== "completed" || result.executionOutcome.operationStatus !== "succeeded") continue;
     const call = checkpoint.toolCalls.find(call => call.id === id)!;
-    const key = successfulObservation({ ...result, ...result.executionOutcome })?.requestKey;
+    const key = successfulObservation({ ...result, ...result.executionOutcome })?.signature;
     if (key === undefined) continue;
     const entries = priorSuccesses.get(key) ?? [];
     entries.push({ availableAt: Math.max(checkpoint.position, result.position), result });
@@ -257,7 +247,7 @@ export function deriveDecisionWorkingSet(input: {
       }
       unresolvedRejections.delete("action-decision");
       const sourceResult = byId.get(call.id)?.result;
-      const key = sourceResult ? successfulObservation({ ...sourceResult, ...sourceResult.executionOutcome })?.requestKey : undefined;
+      const key = sourceResult ? successfulObservation({ ...sourceResult, ...sourceResult.executionOutcome })?.signature : undefined;
       const matching = key === undefined ? [] : priorSuccesses.get(key) ?? [];
       let low = 0, high = matching.length;
       while (low < high) {
@@ -584,6 +574,15 @@ export function deriveDecisionWorkingSet(input: {
       required.add(id);
     }
   }
+  if (input.requireInlineEvidence) for (const batch of batches) for (const result of batch.results) {
+    const id = result.toolCallId;
+    if (domainCovered.has(id) || replaced.has(id)) continue;
+    nativeRequired.add(id);
+    absorbed.delete(id);
+    carriedDetail.delete(id);
+    resolvedEvidence.delete(id);
+    required.add(id);
+  }
   const exact = deriveCurrentEvidence({ records, currentView: input.currentView, candidates, carried: carriedDetail, resolved: resolvedEvidence, required,
     domainCovered: new Set([...domainCovered, ...replaced.keys()]), domainClaims, independentReads, capacityReads,
     releaseConsumedReads: input.releaseNativeExchanges ? input.releaseConsumedReads : false,
@@ -595,7 +594,7 @@ export function deriveDecisionWorkingSet(input: {
   const semanticallyAccounted = new Set([...absorbed, ...exact.current, ...exact.historical]);
   const releasable = batches.filter(batch => input.releaseNativeExchanges !== false && !requiresNativeReasoning(batch)
     && inScope(batch.assistant.executionHistoryBasis?.identity)
-    && batch.results.every(result => transferred.has(result.toolCallId)
+    && batch.results.every(result => transferred.has(result.toolCallId) && !nativeRequired.has(result.toolCallId)
       && result.name !== "load_skill"
       && ["read", "write"].includes(batch.assistant.executionHistoryBasis!.toolEffects[result.name])
       && result.executionOutcome?.invocationStatus === "completed"
@@ -816,10 +815,7 @@ export function deriveDecisionWorkingSet(input: {
     const corrected = records.observations.find(item => {
       if (item.position <= error.position || item.isError || item.name !== "read_result"
         || !inScope(byId.get(item.toolCallId)?.checkpoint.basis?.identity)) return false;
-      const result = json(item.content), source = record(result?.source), ref = record(result?.sourceResultRef);
-      return result?.schema === "agentloop.resultRead/v1" && ref?.resultId === entry.diagnostic.resultId
-        && source?.version === entry.diagnostic.version && source?.view === entry.diagnostic.view
-        && result?.pointer === entry.diagnostic.suggestedRead?.arguments.pointer;
+      return correctsRead(entry.diagnostic, json(item.content));
     });
     return { ...entry, ...(corrected ? { correctionObserved: { toolCallId: corrected.toolCallId, scope: "partial_selection_only" as const } } : {}) };
   });

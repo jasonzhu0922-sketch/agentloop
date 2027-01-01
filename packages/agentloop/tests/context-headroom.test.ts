@@ -5,7 +5,7 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ContextAssembler } from '../src/runtime/context-assembler.ts';
-import { estimateModelInputTokens } from '../src/runtime/model-input-budget.ts';
+import { estimateModelInputTokens } from '../src/runtime/context-compression/index.ts';
 import { ComputerExecutor } from '../src/computer/computer-executor.ts';
 import { createComputerTools } from '../src/tools/computer-tools.ts';
 import { createCapabilityGrant } from '../src/runtime/capability-grant.ts';

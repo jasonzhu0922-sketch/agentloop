@@ -46,7 +46,7 @@ export interface ToolObservationAdapter<T = unknown> {
   };
 }
 export interface RuntimeObservation {
-  readonly schema: "agentloop.observationIdentity/v1";
+  readonly schema: "agentloop.observationIdentity/v2";
   readonly integrity: "verified" | "unknown";
   readonly reason?: string;
   readonly requestKey?: string;
@@ -80,7 +80,7 @@ export function observationHash(value: unknown): string {
 export function verifiedObservation(value: unknown): RuntimeObservation | undefined {
   try {
     const item = record(value);
-    if (item?.schema !== "agentloop.observationIdentity/v1" || item.integrity !== "verified"
+    if (item?.schema !== "agentloop.observationIdentity/v2" || item.integrity !== "verified"
       || !hex(item.requestKey) || !hex(item.signature) || !Array.isArray(item.selections) || !record(item.request)
       || !Array.isArray(item.request.dependencies) || typeof item.request.capability !== "string"
       || typeof item.request.recipeVersion !== "string" || typeof item.request.implementationVersion !== "string"
@@ -89,13 +89,14 @@ export function verifiedObservation(value: unknown): RuntimeObservation | undefi
       || !roles.includes(String(entry.role)) || !validSelector(entry))) return undefined;
     assertSelections(item.selections);
     if (item.requestKey !== observationRequestKey(item.request as unknown as ObservationRequest)) return undefined;
-    if (item.signature !== observationHash([item.requestKey, item.selections])) return undefined;
+    const observation = value as RuntimeObservation;
+    if (item.signature !== scopedSignature(observation.request!, observation.selections!, observation.acquisition)) return undefined;
     return value as RuntimeObservation;
   } catch { return undefined; }
 }
 export function parseRuntimeObservation(value: unknown): RuntimeObservation | undefined {
   const item = record(value);
-  return verifiedObservation(value) ?? (item?.schema === "agentloop.observationIdentity/v1" && item.integrity === "unknown"
+  return verifiedObservation(value) ?? (item?.schema === "agentloop.observationIdentity/v2" && item.integrity === "unknown"
     && typeof item.reason === "string" ? value as RuntimeObservation : undefined);
 }
 export function successfulObservation(input: {
@@ -109,14 +110,14 @@ export function successfulObservation(input: {
 }
 
 export function unknownObservation(reason = "producer_semantics_unavailable"): RuntimeObservation {
-  return { schema: "agentloop.observationIdentity/v1", integrity: "unknown", reason };
+  return { schema: "agentloop.observationIdentity/v2", integrity: "unknown", reason };
 }
 
 /** The sole semantic fact representation. Unknown invocations remain exact
  * audit records, but cannot become observed facts by hashing their envelope. */
 export function observationFact(input: Parameters<typeof successfulObservation>[0]): Record<string, unknown> | undefined {
   const observation = successfulObservation(input);
-  return observation ? { schema: "agentloop.observationFact/v1", requestKey: observation.requestKey, signature: observation.signature } : undefined;
+  return observation ? { schema: "agentloop.observationFact/v1", signature: observation.signature } : undefined;
 }
 
 export function observationBasis(input: readonly Parameters<typeof successfulObservation>[0][]): string {
@@ -205,8 +206,8 @@ export function createRuntimeObservation(request: ObservationRequest, result: un
       ...(acquisitionRecipe.collectedAt ? { collectedAt: scalar(acquisitionRecipe.collectedAt) } : {}) };
   }
   const requestKey = observationRequestKey(request);
-  return { schema: "agentloop.observationIdentity/v1", integrity: "verified", requestKey,
-    signature: observationHash([requestKey, selections]), request, selections, acquisition,
+  return { schema: "agentloop.observationIdentity/v2", integrity: "verified", requestKey,
+    signature: scopedSignature(request, selections, acquisition), request, selections, acquisition,
     ...(request.publication === undefined ? {} : { publication: { signature: observationHash(request.publication), target: request.publication } }) };
 }
 
@@ -221,12 +222,32 @@ export function observationRequestKey(request: ObservationRequest): string {
   return observationHash(requestIdentity(request));
 }
 
+/** Invocation identity includes the submitted arguments. Once the producer
+ * attests to a collection, its source, version and actual selections own
+ * equivalence. A producer without a collection recipe still owns its declared
+ * deterministic input/dependency identity (e.g. a versioned file window). */
+function scopedSignature(request: ObservationRequest, selections: NonNullable<RuntimeObservation["selections"]>,
+  acquisition: RuntimeObservation["acquisition"]) {
+  if (!acquisition || acquisition.kind === "unknown") {
+    if (acquisition?.origin !== undefined) throw new Error("unverified_acquisition");
+    return observationHash([observationRequestKey(request), selections]);
+  }
+  if (!["fresh", "reuse"].includes(acquisition.kind) || typeof acquisition.origin !== "string" || !acquisition.origin.trim()
+    || acquisition.collectedAt !== undefined && (typeof acquisition.collectedAt !== "string" || !acquisition.collectedAt.trim()))
+    throw new Error("invalid_acquisition");
+  const { arguments: _, ...source } = requestIdentity(request);
+  // Without a selected actual scope the arguments may be the only
+  // distinction between windows of the same collection.
+  const scope = selections.some(entry => entry.role === "scope") ? source : requestIdentity(request);
+  return observationHash([scope, acquisition.origin, acquisition.collectedAt, selections]);
+}
+
 /** A status transition alone is not newly acquired content. The complete
  * observation still participates in facts/assessment; only progress ignores it. */
 export function observationProgressIdentity(input: Parameters<typeof successfulObservation>[0]): string | undefined {
   const observation = successfulObservation(input);
   const selections = observation?.selections?.filter(selection => selection.role !== 'status');
-  return observation && selections?.length ? observationHash([observation.requestKey, selections]) : undefined;
+  return observation && selections?.length ? scopedSignature(observation.request!, selections, observation.acquisition) : undefined;
 }
 
 /** Shared execution/compaction/assessment/recovery view of selected Result

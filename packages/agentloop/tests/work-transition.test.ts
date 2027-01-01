@@ -25,7 +25,6 @@ import { runAgentLoop } from '../src/runtime/agent-loop.ts';
 import { reconstructRecoveryTranscript } from '../src/runtime/recovery-transcript.ts';
 import { TEST_MODEL_LIMITS, approvingTestAssessor } from './runtime-test-helpers.ts';
 import type { RuntimeTool } from '../src/tools/tool-registry.ts';
-import { ModelRecoveryPlanner } from "../src/runtime/recovery-planning.ts";
 import type { ModelResponse } from '../src/runtime/contracts.ts';
 
 const goal = 'Use finance to report the amount for the current scope.';
@@ -103,29 +102,14 @@ for (const mode of ['skill', 'skill_twice', 'skill_pair', 'graph', 'graph_siblin
     }
     const runs = new RunService({ decisions: testDecisions, database: db, skills, executionLimits: options, assessmentMode: 'advisory', assessorFactory: () => ({ assess: async input => {
       const base = await approvingTestAssessor().assess(input);
-      if (!crossEntry || mode === 'cross_entry_detail' && recoveryCalls > 0) return base;
+      if (!crossEntry || mode === 'cross_entry_detail' && detailReads > 0) return base;
       return { ...base, approved: false, feedback: "The scoped source detail is still absent.",
         criteria: base.criteria.map(item => ({ ...item, satisfied: false })),
         failedBoundary: { stepId: input.step.id, missingEvidenceKinds: ["source_summary"], violatedSkillRequirements: [],
           reusableEvidenceRefs: input.evidence.toolCalls.flatMap(item => item.resultRef ? [item.resultRef.resultId] : []),
           suggestedRepairShape: repeated ? "revise_plan" as const : "repair_leaf" as const } };
     } }),
-      recoveryPlannerFactory: model => !crossEntry ? new ModelRecoveryPlanner(model) : new ModelRecoveryPlanner({
-        limits: TEST_MODEL_LIMITS, complete: async request => {
-          recoveryCalls++;
-          const inputs = [{ kind: 'result', id: priorRef }];
-          if (mode === 'cross_entry_detail') {
-            const [plan] = await new PlanRepository(db).listByRun(request.runId);
-            const results = await new RuntimeResultRepository(db).listPlanResults({ runId: request.runId, planId: plan!.id, actorUserId: 'owner' });
-            const detail = results.find(item => item.payload.content.includes('Confirmed scope for 42'));
-            assert.ok(detail && JSON.stringify(request).includes(detail.ref.resultId));
-            inputs.push({ kind: 'result', id: detail.ref.resultId });
-          }
-          return call('recover', 'submit_recovery_replan', { rationale: 'Try the same computation under a new label.', evidenceRefs: [],
-            plan: { schema: 'agentloop.planDraft/v2', leaves: [{ ...remaining, key: 'renamed', objective: 'Explain the amount for the same scope.',
-              inputs }] } });
-        },
-      }),
+
       tools: [mode !== 'cross_entry_detail' ? finance(() => reads++) : {
         ...finance(() => reads++),
         inputSchema: { type: 'object', properties: { detail: { type: 'boolean' } } },
@@ -246,23 +230,23 @@ for (const mode of ['skill', 'skill_twice', 'skill_pair', 'graph', 'graph_siblin
     if (mode === 'cross_entry_detail') {
       const rejected = events.find(e => e.type === 'work.transition.rejected' && typeof e.data.noProgressBasis === 'string');
       const detail = events.find(e => e.type === 'tool.result_committed' && e.data.toolCallId === 'detail');
-      const recovered = events.find(e => e.type === 'recovery.plan_revision_applied');
-      assert.ok(rejected && detail && recovered && rejected.seq < detail.seq && detail.seq < recovered.seq, JSON.stringify(errors));
-      assert.notEqual(recovered.data.revisionBasis, transitions[0]!.data.revisionBasis);
-      assert.equal(recoveryCalls, 1);
+      assert.ok(rejected && detail && rejected.seq < detail.seq, JSON.stringify(errors));
+      assert.equal(events.some(e => e.type === 'recovery.plan_revision_applied'), false);
+      assert.equal(recoveryCalls, 0);
       assert.equal(detailReads, 1);
-      assert.equal(plan.version, 3);
+      assert.equal(plan.version, 2);
       assert.equal((await runs.get('owner', start.id)).status, 'completed', JSON.stringify(errors.slice(-7)));
       assert.equal(events.filter(e => e.type === 'terminal.delivery_committed').length, 1);
     } else if (mode === 'cross_entry') {
       const candidate = events.find(e => e.type === 'candidate.rejected');
       const rejected = events.find(e => e.type === 'work.transition.rejected' && typeof e.data.noProgressBasis === 'string');
       const recovery = events.find(e => e.type === 'recovery.proposal_rejected' && e.data.noProgressBasis === rejected?.data.noProgressBasis);
-      assert.ok(candidate && rejected && recovery && candidate.seq < rejected.seq && rejected.seq < recovery.seq, JSON.stringify(errors));
+      assert.ok(candidate && rejected && candidate.seq < rejected.seq, JSON.stringify(errors));
+      assert.equal(recovery, undefined);
       assert.equal(transitions.length, 1);
       assert.equal(plan.version, 2);
-      assert.equal(recoveryCalls, 1);
-      assert.equal(events.filter(e => e.type === 'recovery.proposal_rejected').length, 1);
+      assert.equal(recoveryCalls, 0);
+      assert.equal(events.filter(e => e.type === 'recovery.proposal_rejected').length, 0);
       assert.equal((await runs.get('owner', start.id)).status, 'failed');
       assert.ok(!events.some(e => ['recovery.plan_revision_applied', 'human_loop.requested', 'terminal.delivery_committed'].includes(e.type)));
       const result = await new RuntimeResultRepository(db).listPlanResults({ runId: start.id, planId: plan.id, actorUserId: 'owner' });
@@ -299,7 +283,7 @@ for (const mode of ['skill', 'skill_twice', 'skill_pair', 'graph', 'graph_siblin
     if (crossEntry) {
       const gaps = (await canonical.get(start.id)).gaps.filter(gap => gap.origin === 'assessment');
       assert.equal(gaps.length, 1);
-      assert.equal(gaps[0]!.repairAttempts, mode === 'cross_entry_detail' ? 2 : 1);
+      assert.equal(gaps[0]!.repairAttempts, 1);
       assert.equal(gaps[0]!.status, mode === 'cross_entry_detail' ? 'resolved' : 'open');
       assert.ok(!events.some(event => event.type === 'round.next.started' || event.type === 'human_loop.requested'));
     }

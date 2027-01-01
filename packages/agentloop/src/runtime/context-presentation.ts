@@ -108,9 +108,11 @@ export function presentedNativeRead(messages: readonly ModelMessage[], response:
   }
 }
 
+export const responsesEmptyInputText = "Continue.";
+
 /** One invocation's complete temporary mapping. Persistent diagnostics are
  * bounded and cannot be used as a durable release receipt. */
-export function prepareContextPresentation(invocation: ModelInvocation, encoded: { messages: readonly Message[]; promptLayout: string }, protocol: Protocol = "chat-completions") {
+export function prepareContextPresentation(invocation: ModelInvocation, encoded: { messages: readonly Message[]; promptLayout: string }, protocol: Protocol = "chat-completions", insertedEmptyInputSentinel = false) {
   const started = performance.now();
   const needs: ContextProjectionNeed[] = [];
   const provisions: ContextProjectionProvision[] = [];
@@ -169,7 +171,8 @@ export function prepareContextPresentation(invocation: ModelInvocation, encoded:
     if (atomBytes.has(serialized)) repeatedAtomBytes += bytes;
     else atomBytes.set(serialized, bytes);
   }
-  const expected = JSON.stringify(encoded.messages.flatMap(message => messageAtoms(message, protocol)));
+  const expected = JSON.stringify(protocol === "responses" && insertedEmptyInputSentinel
+    ? [...encodedAtoms, ["text", "user", responsesEmptyInputText]] : encodedAtoms);
   const expectedTools = invocation.tools.map(tool => ({ name: tool.name, description: tool.description,
     parameters: tool.inputSchema, ...(tool.strict === undefined ? {} : { strict: tool.strict }) }));
   const preparationMs = performance.now() - started;

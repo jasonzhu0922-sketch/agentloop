@@ -1,0 +1,1267 @@
+{
+  "kernelSha256": "9f4eb76b9591da2720d540a30339a45eb81b7cb6ae3b22cb33a1cd1619735fd9",
+  "assessmentMode": "auto_approve",
+  "purpose": "Synthetic task verification. No private business sources. No service switch.",
+  "excludedSetup": [
+    {
+      "reason": "Local chat provider option rejected before first request",
+      "runId": "9f8b1d8b-b760-4866-8b33-267dfbc25444"
+    },
+    {
+      "reason": "Missing SkillService, no Run started"
+    }
+  ],
+  "groups": [
+    {
+      "model": "gpt-oss-20b-Q4_K_M.gguf",
+      "layout": "RunService default",
+      "runs": [
+        {
+          "id": "dcfd3a9c-2f37-4158-be4c-ee1531ad19c6",
+          "input": "查询各仓库的样本值，列出各仓库数值，并计算总和以及最大仓库的占比，百分比保留两位小数。直接文字回答。",
+          "elapsed": 14755,
+          "status": "completed",
+          "requests": [
+            {
+              "seq": 10,
+              "stage": "first_decision",
+              "usage": {
+                "inputTokens": 5813,
+                "outputTokens": 197,
+                "cacheReadInputTokens": 0,
+                "inputTokensNoCache": 5813
+              }
+            }
+          ],
+          "wires": [
+            {
+              "bytes": 51679,
+              "sha": "5d8162532a865c2243e59efb60380783d513bfbed7173c88563d9b84dafef4d8",
+              "tools": [
+                "submit_first_decision"
+              ],
+              "choice": "required",
+              "http": 200
+            }
+          ],
+          "actions": [],
+          "boundary": [
+            {
+              "seq": 48,
+              "type": "terminal.delivery_committed"
+            },
+            {
+              "seq": 49,
+              "type": "run.completed"
+            }
+          ],
+          "files": [],
+          "case": "data",
+          "answerSha256": "68e61cb61dc9f23dc15cc2ebebf37ea4918fa4f09da29f5b5f5b5d95d3e43a9b",
+          "resolution": {
+            "mode": "reply",
+            "evidenceStrategy": "none",
+            "relation": "new_goal"
+          },
+          "surfaces": [
+            "conversation"
+          ],
+          "terminalReason": "plan_assessed_and_completed",
+          "fixtureFacts": {
+            "dataset": {
+              "columns": [
+                "warehouse",
+                "value"
+              ],
+              "rows": [
+                {
+                  "warehouse": "North",
+                  "value": 17
+                },
+                {
+                  "warehouse": "East",
+                  "value": 43
+                },
+                {
+                  "warehouse": "South",
+                  "value": 20
+                }
+              ]
+            },
+            "discoveries": 0,
+            "queries": []
+          },
+          "checks": {
+            "userRequirementMet": false
+          }
+        },
+        {
+          "id": "4da4cfb4-d496-490b-bc36-be3a860b7c03",
+          "input": "画一个简笔画灯塔，交付一个 SVG 文件。要求有红白相间的塔身、黄色灯光和蓝色海浪。",
+          "elapsed": 79523,
+          "status": "completed",
+          "requests": [
+            {
+              "seq": 10,
+              "stage": "first_decision",
+              "usage": {
+                "inputTokens": 2610,
+                "outputTokens": 2922,
+                "cacheReadInputTokens": 0,
+                "inputTokensNoCache": 2610
+              }
+            }
+          ],
+          "wires": [
+            {
+              "bytes": 33376,
+              "sha": "674d4f52b86524e1864bea8debac79854a092e2abe5a08f7f369bc2513c11900",
+              "tools": [
+                "submit_first_decision"
+              ],
+              "choice": "required",
+              "http": 200
+            }
+          ],
+          "actions": [],
+          "boundary": [
+            {
+              "seq": 32,
+              "type": "terminal.delivery_committed"
+            },
+            {
+              "seq": 33,
+              "type": "run.completed"
+            }
+          ],
+          "files": [],
+          "case": "drawing",
+          "answerSha256": "59fc4194aa419f250221e7e6fd4b95653855c91ea5656565fec0d0c0a93c17e3",
+          "resolution": {
+            "mode": "reply",
+            "evidenceStrategy": "none",
+            "relation": "new_goal"
+          },
+          "surfaces": [
+            "conversation"
+          ],
+          "terminalReason": "plan_assessed_and_completed",
+          "checks": {
+            "userRequirementMet": false
+          }
+        },
+        {
+          "id": "2ce51123-79ab-403f-a43c-d48f7097ce81",
+          "input": "根据附件列出的记录，比较两地的数量差，并核对其中是否提供了单位成本。请只报告有依据的内容。",
+          "elapsed": 19980,
+          "status": "failed",
+          "requests": [
+            {
+              "seq": 10,
+              "stage": "conversation_turn_resolver",
+              "usage": {
+                "inputTokens": 4355,
+                "outputTokens": 234,
+                "cacheReadInputTokens": 0,
+                "inputTokensNoCache": 4355
+              }
+            },
+            {
+              "seq": 19,
+              "stage": "conversation_turn_resolver",
+              "usage": {
+                "inputTokens": 3411,
+                "outputTokens": 63,
+                "cacheReadInputTokens": 0,
+                "inputTokensNoCache": 3411
+              }
+            }
+          ],
+          "wires": [
+            {
+              "bytes": 41566,
+              "sha": "443b225bdf2ef82838bd18522e8c3993af57abddaa47b4d74c8df319562b2a5d",
+              "tools": [
+                "resolve_conversation_turn",
+                "clarify_goal"
+              ],
+              "choice": "required",
+              "http": 200
+            },
+            {
+              "bytes": 20744,
+              "sha": "26cd16f87f00b9d0d25f2337508a17edd9e34bb1255c174c944c95ff4f445c02",
+              "tools": [
+                "submit_conversation_turn_correction",
+                "clarify_goal"
+              ],
+              "choice": "required",
+              "http": 200
+            }
+          ],
+          "actions": [],
+          "boundary": [
+            {
+              "seq": 12,
+              "type": "conversation.turn.resolution_rejected"
+            },
+            {
+              "seq": 21,
+              "type": "conversation.turn.resolution_rejected",
+              "reason": "no_progress"
+            },
+            {
+              "seq": 22,
+              "type": "planning.intent.failed"
+            },
+            {
+              "seq": 23,
+              "type": "run.failed",
+              "code": "PLANNING_ERROR"
+            }
+          ],
+          "files": [],
+          "case": "missing",
+          "answerSha256": "eb4b4f47b0f6e41fe444b47e7832048ff0da9cd33935ec2062604747515e06d0",
+          "rejections": [
+            {
+              "seq": 12,
+              "diagnostics": [
+                {
+                  "code": "UNGROUNDED_UPLOAD_COVERAGE",
+                  "path": "inputs[0].scopes[0]"
+                }
+              ]
+            },
+            {
+              "seq": 21,
+              "diagnostics": [
+                {
+                  "code": "UNGROUNDED_UPLOAD_COVERAGE",
+                  "path": "inputs[0].scopes[0]"
+                }
+              ]
+            }
+          ],
+          "checks": {
+            "userRequirementMet": false
+          }
+        },
+        {
+          "id": "7d063f34-34c0-45fa-b958-aaae0861d126",
+          "input": "请读取附件中的全部数据，按区域分别列出数量，算出总和，并告诉我最大区域所占比例，百分比保留两位小数。",
+          "elapsed": 21235,
+          "status": "failed",
+          "requests": [
+            {
+              "seq": 10,
+              "stage": "conversation_turn_resolver",
+              "usage": {
+                "inputTokens": 4352,
+                "outputTokens": 311,
+                "cacheReadInputTokens": 0,
+                "inputTokensNoCache": 4352
+              }
+            },
+            {
+              "seq": 19,
+              "stage": "conversation_turn_resolver",
+              "usage": {
+                "inputTokens": 3454,
+                "outputTokens": 133,
+                "cacheReadInputTokens": 0,
+                "inputTokensNoCache": 3454
+              }
+            }
+          ],
+          "wires": [
+            {
+              "bytes": 41553,
+              "sha": "8f1b9eb834918ddf133ae46add6e5d4a69d98d66cd40badf6a0eac757dc6b8c7",
+              "tools": [
+                "resolve_conversation_turn",
+                "clarify_goal"
+              ],
+              "choice": "required",
+              "http": 200
+            },
+            {
+              "bytes": 20891,
+              "sha": "1d2d5a73d7855b63904ff012998b0be9e93272d45d41274dbf1cb54117e11455",
+              "tools": [
+                "submit_conversation_turn_correction",
+                "clarify_goal"
+              ],
+              "choice": "required",
+              "http": 200
+            }
+          ],
+          "actions": [],
+          "boundary": [
+            {
+              "seq": 12,
+              "type": "conversation.turn.resolution_rejected"
+            },
+            {
+              "seq": 21,
+              "type": "conversation.turn.resolution_rejected",
+              "reason": "no_progress"
+            },
+            {
+              "seq": 22,
+              "type": "planning.intent.failed"
+            },
+            {
+              "seq": 23,
+              "type": "run.failed",
+              "code": "PLANNING_ERROR"
+            }
+          ],
+          "files": [],
+          "case": "totals",
+          "answerSha256": "eb4b4f47b0f6e41fe444b47e7832048ff0da9cd33935ec2062604747515e06d0",
+          "rejections": [
+            {
+              "seq": 12,
+              "diagnostics": [
+                {
+                  "code": "UNGROUNDED_UPLOAD_COVERAGE",
+                  "path": "inputs[0].scopes[0]"
+                }
+              ]
+            },
+            {
+              "seq": 21,
+              "diagnostics": [
+                {
+                  "code": "UNGROUNDED_UPLOAD_COVERAGE",
+                  "path": "inputs[0].scopes[0]"
+                }
+              ]
+            }
+          ],
+          "checks": {
+            "userRequirementMet": false
+          }
+        }
+      ],
+      "harnessSha256": {
+        "kernel.mjs": "49ad7e4ff0006ffd044ffceb653d9e9a851328fdd989cf5c93dbe9b667f4e549",
+        "data.mts": "e4868be32a49986993ab8f86a0ca7e30c95c214ec0bda188b1a238e46a775265",
+        "model.mjs": "087b6da8fa46e79f14be98e0a5dfc30e059e96d8071780c51f5bbed3a7b87ae3"
+      },
+      "totals": {
+        "inputTokens": 23995,
+        "outputTokens": 3860,
+        "cacheReadInputTokens": 0,
+        "inputTokensNoCache": 23995,
+        "requests": 6,
+        "elapsedMs": 135493
+      }
+    },
+    {
+      "model": "deepseek-v4.1-flash",
+      "layout": "history-prefix-v1",
+      "runs": [
+        {
+          "id": "1f185e8e-81c4-487a-bc8b-d5d2d8eae830",
+          "input": "查询各仓库的样本值，列出各仓库数值，并计算总和以及最大仓库的占比，百分比保留两位小数。直接文字回答。",
+          "elapsed": 39024,
+          "status": "completed",
+          "requests": [
+            {
+              "seq": 10,
+              "stage": "first_decision",
+              "usage": {
+                "inputTokens": 11549,
+                "outputTokens": 174,
+                "cacheReadInputTokens": 1024,
+                "inputTokensNoCache": 10525
+              }
+            },
+            {
+              "seq": 64,
+              "stage": "execution",
+              "usage": {
+                "inputTokens": 36748,
+                "outputTokens": 49,
+                "cacheReadInputTokens": 3072,
+                "inputTokensNoCache": 33676
+              }
+            },
+            {
+              "seq": 90,
+              "stage": "execution",
+              "usage": {
+                "inputTokens": 40690,
+                "outputTokens": 176,
+                "cacheReadInputTokens": 29184,
+                "inputTokensNoCache": 11506
+              }
+            },
+            {
+              "seq": 118,
+              "stage": "execution",
+              "usage": {
+                "inputTokens": 43717,
+                "outputTokens": 238,
+                "cacheReadInputTokens": 28160,
+                "inputTokensNoCache": 15557
+              }
+            },
+            {
+              "seq": 144,
+              "stage": "execution",
+              "usage": {
+                "inputTokens": 48325,
+                "outputTokens": 78,
+                "cacheReadInputTokens": 30208,
+                "inputTokensNoCache": 18117
+              }
+            },
+            {
+              "seq": 170,
+              "stage": "execution",
+              "usage": {
+                "inputTokens": 50547,
+                "outputTokens": 183,
+                "cacheReadInputTokens": 36352,
+                "inputTokensNoCache": 14195
+              }
+            },
+            {
+              "seq": 195,
+              "stage": "execution",
+              "usage": {
+                "inputTokens": 54366,
+                "outputTokens": 110,
+                "cacheReadInputTokens": 33280,
+                "inputTokensNoCache": 21086
+              }
+            },
+            {
+              "seq": 220,
+              "stage": "execution",
+              "usage": {
+                "inputTokens": 58366,
+                "outputTokens": 73,
+                "cacheReadInputTokens": 39936,
+                "inputTokensNoCache": 18430
+              }
+            }
+          ],
+          "wires": [
+            {
+              "attempt": 1,
+              "bytes": 50484,
+              "sha": "ec2613812347b18bfeb95fe5c3588083dd8b50ebc4ff3e289860d0a2fd7b623d",
+              "tools": [
+                "submit_first_decision"
+              ],
+              "choice": "required",
+              "http": 200
+            },
+            {
+              "attempt": 2,
+              "bytes": 138042,
+              "sha": "dcb301b859354ba2848ec7751e531726d4f3c8497e4bce2655e262e7c3785cc8",
+              "tools": [
+                "request_human_loop",
+                "read_result",
+                "materialize_result_json",
+                "computer_list_directory",
+                "computer_read_file",
+                "computer_find_files",
+                "computer_search_text",
+                "computer_write_file",
+                "computer_patch_file",
+                "computer_run_command",
+                "register_artifacts",
+                "mcp_semantic_retrieval_compute_result",
+                "mcp_semantic_retrieval_discover_semantics",
+                "mcp_semantic_retrieval_execute_query_spec",
+                "mcp_semantic_retrieval_execute_sql",
+                "mcp_semantic_retrieval_export_result",
+                "mcp_semantic_retrieval_get_scenario_overview",
+                "mcp_semantic_retrieval_inspect_results",
+                "mcp_semantic_retrieval_lookup_entity_candidates",
+                "mcp_semantic_retrieval_prepare_query_context",
+                "mcp_semantic_retrieval_present_result",
+                "mcp_semantic_retrieval_probe_values",
+                "mcp_semantic_retrieval_resolve_entity",
+                "load_skill",
+                "request_work_transition",
+                "submit_step_candidate"
+              ],
+              "stream": true,
+              "choice": "auto",
+              "http": 200
+            },
+            {
+              "attempt": 3,
+              "bytes": 153859,
+              "sha": "5087dd8f2e5f2f5f286c95fd6428349d055547c43e1810bc3c086b469b745227",
+              "tools": [
+                "request_human_loop",
+                "read_result",
+                "materialize_result_json",
+                "computer_list_directory",
+                "computer_read_file",
+                "computer_find_files",
+                "computer_search_text",
+                "computer_write_file",
+                "computer_patch_file",
+                "computer_run_command",
+                "register_artifacts",
+                "mcp_semantic_retrieval_compute_result",
+                "mcp_semantic_retrieval_discover_semantics",
+                "mcp_semantic_retrieval_execute_query_spec",
+                "mcp_semantic_retrieval_execute_sql",
+                "mcp_semantic_retrieval_export_result",
+                "mcp_semantic_retrieval_get_scenario_overview",
+                "mcp_semantic_retrieval_inspect_results",
+                "mcp_semantic_retrieval_lookup_entity_candidates",
+                "mcp_semantic_retrieval_prepare_query_context",
+                "mcp_semantic_retrieval_present_result",
+                "mcp_semantic_retrieval_probe_values",
+                "mcp_semantic_retrieval_resolve_entity",
+                "load_skill",
+                "request_work_transition",
+                "submit_step_candidate"
+              ],
+              "stream": true,
+              "choice": "auto",
+              "http": 200
+            },
+            {
+              "attempt": 4,
+              "bytes": 165055,
+              "sha": "766e0b51384b093c9496428bb15438909a34f09c591fb0c467ca011c17a258b4",
+              "tools": [
+                "request_human_loop",
+                "read_result",
+                "materialize_result_json",
+                "computer_list_directory",
+                "computer_read_file",
+                "computer_find_files",
+                "computer_search_text",
+                "computer_write_file",
+                "computer_patch_file",
+                "computer_run_command",
+                "register_artifacts",
+                "mcp_semantic_retrieval_compute_result",
+                "mcp_semantic_retrieval_discover_semantics",
+                "mcp_semantic_retrieval_execute_query_spec",
+                "mcp_semantic_retrieval_execute_sql",
+                "mcp_semantic_retrieval_export_result",
+                "mcp_semantic_retrieval_get_scenario_overview",
+                "mcp_semantic_retrieval_inspect_results",
+                "mcp_semantic_retrieval_lookup_entity_candidates",
+                "mcp_semantic_retrieval_prepare_query_context",
+                "mcp_semantic_retrieval_present_result",
+                "mcp_semantic_retrieval_probe_values",
+                "mcp_semantic_retrieval_resolve_entity",
+                "load_skill",
+                "request_work_transition",
+                "submit_step_candidate"
+              ],
+              "stream": true,
+              "choice": "auto",
+              "http": 200
+            },
+            {
+              "attempt": 5,
+              "bytes": 180255,
+              "sha": "7077f01ee2367366c6a54f5340a37882f5ae8425fd84d807a5b00f20375fb47c",
+              "tools": [
+                "request_human_loop",
+                "read_result",
+                "materialize_result_json",
+                "computer_list_directory",
+                "computer_read_file",
+                "computer_find_files",
+                "computer_search_text",
+                "computer_write_file",
+                "computer_patch_file",
+                "computer_run_command",
+                "register_artifacts",
+                "mcp_semantic_retrieval_compute_result",
+                "mcp_semantic_retrieval_discover_semantics",
+                "mcp_semantic_retrieval_execute_query_spec",
+                "mcp_semantic_retrieval_execute_sql",
+                "mcp_semantic_retrieval_export_result",
+                "mcp_semantic_retrieval_get_scenario_overview",
+                "mcp_semantic_retrieval_inspect_results",
+                "mcp_semantic_retrieval_lookup_entity_candidates",
+                "mcp_semantic_retrieval_prepare_query_context",
+                "mcp_semantic_retrieval_present_result",
+                "mcp_semantic_retrieval_probe_values",
+                "mcp_semantic_retrieval_resolve_entity",
+                "load_skill",
+                "request_work_transition",
+                "submit_step_candidate"
+              ],
+              "stream": true,
+              "choice": "auto",
+              "http": 200
+            },
+            {
+              "attempt": 6,
+              "bytes": 188689,
+              "sha": "a43c21a7afa1f2ce3d0be427b8dcec2d380a6d6e3f6a8599d21daf0f7d96f9fe",
+              "tools": [
+                "request_human_loop",
+                "read_result",
+                "materialize_result_json",
+                "computer_list_directory",
+                "computer_read_file",
+                "computer_find_files",
+                "computer_search_text",
+                "computer_write_file",
+                "computer_patch_file",
+                "computer_run_command",
+                "register_artifacts",
+                "mcp_semantic_retrieval_compute_result",
+                "mcp_semantic_retrieval_discover_semantics",
+                "mcp_semantic_retrieval_execute_query_spec",
+                "mcp_semantic_retrieval_execute_sql",
+                "mcp_semantic_retrieval_export_result",
+                "mcp_semantic_retrieval_get_scenario_overview",
+                "mcp_semantic_retrieval_inspect_results",
+                "mcp_semantic_retrieval_lookup_entity_candidates",
+                "mcp_semantic_retrieval_prepare_query_context",
+                "mcp_semantic_retrieval_present_result",
+                "mcp_semantic_retrieval_probe_values",
+                "mcp_semantic_retrieval_resolve_entity",
+                "load_skill",
+                "request_work_transition",
+                "submit_step_candidate"
+              ],
+              "stream": true,
+              "choice": "auto",
+              "http": 200
+            },
+            {
+              "attempt": 7,
+              "bytes": 200479,
+              "sha": "c4d775fa05bfdc9e629c813a0ba2a679f1e8fcdde3b7bca2923de45c66375269",
+              "tools": [
+                "request_human_loop",
+                "read_result",
+                "materialize_result_json",
+                "computer_list_directory",
+                "computer_read_file",
+                "computer_find_files",
+                "computer_search_text",
+                "computer_write_file",
+                "computer_patch_file",
+                "computer_run_command",
+                "register_artifacts",
+                "mcp_semantic_retrieval_compute_result",
+                "mcp_semantic_retrieval_discover_semantics",
+                "mcp_semantic_retrieval_execute_query_spec",
+                "mcp_semantic_retrieval_execute_sql",
+                "mcp_semantic_retrieval_export_result",
+                "mcp_semantic_retrieval_get_scenario_overview",
+                "mcp_semantic_retrieval_inspect_results",
+                "mcp_semantic_retrieval_lookup_entity_candidates",
+                "mcp_semantic_retrieval_prepare_query_context",
+                "mcp_semantic_retrieval_present_result",
+                "mcp_semantic_retrieval_probe_values",
+                "mcp_semantic_retrieval_resolve_entity",
+                "load_skill",
+                "request_work_transition",
+                "submit_step_candidate"
+              ],
+              "stream": true,
+              "choice": "auto",
+              "http": 200
+            },
+            {
+              "attempt": 8,
+              "bytes": 215981,
+              "sha": "26f39047c6a5dbed8e5adaef39c682d34db7295e74a3e8c9ae5d52e21344fbc9",
+              "tools": [
+                "request_human_loop",
+                "read_result",
+                "materialize_result_json",
+                "computer_list_directory",
+                "computer_read_file",
+                "computer_find_files",
+                "computer_search_text",
+                "computer_write_file",
+                "computer_patch_file",
+                "computer_run_command",
+                "register_artifacts",
+                "mcp_semantic_retrieval_compute_result",
+                "mcp_semantic_retrieval_discover_semantics",
+                "mcp_semantic_retrieval_execute_query_spec",
+                "mcp_semantic_retrieval_execute_sql",
+                "mcp_semantic_retrieval_export_result",
+                "mcp_semantic_retrieval_get_scenario_overview",
+                "mcp_semantic_retrieval_inspect_results",
+                "mcp_semantic_retrieval_lookup_entity_candidates",
+                "mcp_semantic_retrieval_prepare_query_context",
+                "mcp_semantic_retrieval_present_result",
+                "mcp_semantic_retrieval_probe_values",
+                "mcp_semantic_retrieval_resolve_entity",
+                "load_skill",
+                "request_work_transition",
+                "submit_step_candidate"
+              ],
+              "stream": true,
+              "choice": "auto",
+              "http": 200
+            }
+          ],
+          "actions": [
+            {
+              "seq": 50,
+              "tool": "load_skill",
+              "isError": false,
+              "status": "succeeded"
+            },
+            {
+              "seq": 74,
+              "tool": "mcp_semantic_retrieval_get_scenario_overview",
+              "isError": true,
+              "status": "failed",
+              "errorCode": "external_operation_receipt_unavailable"
+            },
+            {
+              "seq": 100,
+              "tool": "mcp_semantic_retrieval_discover_semantics",
+              "isError": false,
+              "status": "succeeded"
+            },
+            {
+              "seq": 128,
+              "tool": "mcp_semantic_retrieval_prepare_query_context",
+              "isError": false,
+              "status": "succeeded"
+            },
+            {
+              "seq": 154,
+              "tool": "mcp_semantic_retrieval_execute_query_spec",
+              "isError": true,
+              "status": "failed",
+              "errorCode": "semantic_retrieval_request_invalid"
+            },
+            {
+              "seq": 180,
+              "tool": "mcp_semantic_retrieval_execute_query_spec",
+              "isError": false,
+              "status": "succeeded"
+            },
+            {
+              "seq": 205,
+              "tool": "mcp_semantic_retrieval_compute_result",
+              "isError": true,
+              "status": "failed",
+              "errorCode": "external_operation_receipt_unavailable"
+            }
+          ],
+          "boundary": [
+            {
+              "seq": 72,
+              "type": "action.failed",
+              "code": "TOOL_OPERATION_FAILED"
+            },
+            {
+              "seq": 75,
+              "type": "execution.failure_observed",
+              "reason": "The failure is retained for bounded repair."
+            },
+            {
+              "seq": 152,
+              "type": "action.failed",
+              "code": "TOOL_OPERATION_FAILED"
+            },
+            {
+              "seq": 155,
+              "type": "execution.failure_observed",
+              "reason": "The producer rejected a direct retry. Use the committed diagnostic to correct the input or choose another operation."
+            },
+            {
+              "seq": 203,
+              "type": "action.failed",
+              "code": "TOOL_OPERATION_FAILED"
+            },
+            {
+              "seq": 206,
+              "type": "execution.failure_observed",
+              "reason": "The failure is retained for bounded repair."
+            },
+            {
+              "seq": 230,
+              "type": "terminal.delivery_committed"
+            },
+            {
+              "seq": 231,
+              "type": "run.completed"
+            }
+          ],
+          "files": [],
+          "case": "data",
+          "answerSha256": "37200997670b6f4b8fb0098051c62990d6271f015f748a57c2861ca4e6a2ada6",
+          "resolution": {
+            "mode": "execute",
+            "evidenceStrategy": "none",
+            "relation": "new_goal"
+          },
+          "surfaces": [
+            "conversation"
+          ],
+          "terminalReason": "plan_assessed_and_completed",
+          "fixtureFacts": {
+            "dataset": {
+              "columns": [
+                "warehouse",
+                "value"
+              ],
+              "rows": [
+                {
+                  "warehouse": "North",
+                  "value": 17
+                },
+                {
+                  "warehouse": "East",
+                  "value": 43
+                },
+                {
+                  "warehouse": "South",
+                  "value": 20
+                }
+              ]
+            },
+            "discoveries": 1,
+            "queries": [
+              {
+                "schema": "nl2sql.query-spec/v1",
+                "purpose": "answer",
+                "operation": "project",
+                "source_id": "fixture.records",
+                "project": [
+                  {
+                    "id": "warehouse",
+                    "source_id": "fixture.records",
+                    "field": "warehouse"
+                  },
+                  {
+                    "id": "sample_value",
+                    "source_id": "fixture.records",
+                    "field": "value"
+                  }
+                ]
+              }
+            ]
+          },
+          "checks": {
+            "answer": "correct",
+            "queryFixtureAccepted": true,
+            "derivedComputationReceipt": false,
+            "strictProcess": "incomplete"
+          }
+        },
+        {
+          "id": "2aff2b05-8074-4f35-bc0c-508b8fb2c94b",
+          "input": "画一个简笔画灯塔，交付一个 SVG 文件。要求有红白相间的塔身、黄色灯光和蓝色海浪。",
+          "elapsed": 21586,
+          "status": "completed",
+          "requests": [
+            {
+              "seq": 10,
+              "stage": "first_decision",
+              "usage": {
+                "inputTokens": 7930,
+                "outputTokens": 288,
+                "cacheReadInputTokens": 1024,
+                "inputTokensNoCache": 6906
+              }
+            },
+            {
+              "seq": 39,
+              "stage": "execution",
+              "usage": {
+                "inputTokens": 16555,
+                "outputTokens": 1032,
+                "cacheReadInputTokens": 1024,
+                "inputTokensNoCache": 15531
+              }
+            },
+            {
+              "seq": 65,
+              "stage": "execution",
+              "usage": {
+                "inputTokens": 21953,
+                "outputTokens": 58,
+                "cacheReadInputTokens": 10240,
+                "inputTokensNoCache": 11713
+              }
+            },
+            {
+              "seq": 90,
+              "stage": "execution",
+              "usage": {
+                "inputTokens": 25739,
+                "outputTokens": 150,
+                "cacheReadInputTokens": 10752,
+                "inputTokensNoCache": 14987
+              }
+            }
+          ],
+          "wires": [
+            {
+              "attempt": 9,
+              "bytes": 33741,
+              "sha": "6684df6e9eb7e5039158707c0bf789b7a93168cd99340d75341be098552c80dc",
+              "tools": [
+                "submit_first_decision"
+              ],
+              "choice": "required",
+              "http": 200
+            },
+            {
+              "attempt": 10,
+              "bytes": 70236,
+              "sha": "b3b747642ec38d93a4a232eb3bf3a0b062d1d32b4985e4c730f034f8030995b2",
+              "tools": [
+                "request_human_loop",
+                "read_result",
+                "materialize_result_json",
+                "computer_list_directory",
+                "computer_read_file",
+                "computer_find_files",
+                "computer_search_text",
+                "computer_write_file",
+                "computer_patch_file",
+                "computer_run_command",
+                "convert_artifact",
+                "register_artifacts",
+                "request_work_transition",
+                "submit_step_candidate"
+              ],
+              "stream": true,
+              "choice": "auto",
+              "http": 200
+            },
+            {
+              "attempt": 11,
+              "bytes": 85732,
+              "sha": "39fea82be982bb99b8226b89e7683e1a8b6e9442df993db8290e7f6287bab5a5",
+              "tools": [
+                "request_human_loop",
+                "read_result",
+                "materialize_result_json",
+                "computer_list_directory",
+                "computer_read_file",
+                "computer_find_files",
+                "computer_search_text",
+                "computer_write_file",
+                "computer_patch_file",
+                "computer_run_command",
+                "convert_artifact",
+                "register_artifacts",
+                "request_work_transition",
+                "submit_step_candidate"
+              ],
+              "stream": true,
+              "choice": "auto",
+              "http": 200
+            },
+            {
+              "attempt": 12,
+              "bytes": 97815,
+              "sha": "02bb7ce0f73299fe5f471e3b15acfdb95134f1ab602379bce02662cb187c5486",
+              "tools": [
+                "request_human_loop",
+                "read_result",
+                "materialize_result_json",
+                "computer_list_directory",
+                "computer_read_file",
+                "computer_find_files",
+                "computer_search_text",
+                "computer_write_file",
+                "computer_patch_file",
+                "computer_run_command",
+                "convert_artifact",
+                "register_artifacts",
+                "request_work_transition",
+                "submit_step_candidate"
+              ],
+              "stream": true,
+              "choice": "auto",
+              "http": 200
+            }
+          ],
+          "actions": [
+            {
+              "seq": 49,
+              "tool": "computer_write_file",
+              "isError": false,
+              "status": "succeeded"
+            },
+            {
+              "seq": 75,
+              "tool": "register_artifacts",
+              "isError": false,
+              "status": "succeeded"
+            }
+          ],
+          "boundary": [
+            {
+              "seq": 100,
+              "type": "terminal.delivery_committed"
+            },
+            {
+              "seq": 101,
+              "type": "run.completed"
+            }
+          ],
+          "files": [
+            {
+              "path": "lighthouse.svg",
+              "sha256": "95f36b79ebff8d3ef0cdd962ab7ee2e4d5c8d7719f0867562dc5b5738b2b7faa",
+              "match": true,
+              "bytes": 2349
+            }
+          ],
+          "case": "drawing",
+          "answerSha256": "98af21c3092f0824da0bbc899a835a431bfd2ff81e6c13e4499c877df2c2baa2",
+          "resolution": {
+            "mode": "execute",
+            "evidenceStrategy": "none",
+            "relation": "new_goal"
+          },
+          "surfaces": [
+            "workspace_artifact"
+          ],
+          "terminalReason": "plan_assessed_and_completed",
+          "checks": {
+            "downloadedAndVerified": true,
+            "renderedAndInspected": true,
+            "extraUnboundLink": true
+          }
+        },
+        {
+          "id": "eaf0fd39-e700-4e97-a8be-2297bac8645f",
+          "input": "请读取附件中的全部数据，按区域分别列出数量，算出总和，并告诉我最大区域所占比例，百分比保留两位小数。",
+          "elapsed": 10215,
+          "status": "completed",
+          "requests": [
+            {
+              "seq": 10,
+              "stage": "conversation_turn_resolver",
+              "usage": {
+                "inputTokens": 9750,
+                "outputTokens": 274,
+                "cacheReadInputTokens": 1536,
+                "inputTokensNoCache": 8214
+              }
+            },
+            {
+              "seq": 36,
+              "stage": "execution",
+              "usage": {
+                "inputTokens": 16077,
+                "outputTokens": 76,
+                "cacheReadInputTokens": 2048,
+                "inputTokensNoCache": 14029
+              }
+            },
+            {
+              "seq": 72,
+              "stage": "execution",
+              "usage": {
+                "inputTokens": 20607,
+                "outputTokens": 80,
+                "cacheReadInputTokens": 9216,
+                "inputTokensNoCache": 11391
+              }
+            },
+            {
+              "seq": 99,
+              "stage": "execution",
+              "usage": {
+                "inputTokens": 29390,
+                "outputTokens": 92,
+                "cacheReadInputTokens": 11264,
+                "inputTokensNoCache": 18126
+              }
+            }
+          ],
+          "wires": [
+            {
+              "attempt": 13,
+              "bytes": 41902,
+              "sha": "9eb4a90638e2d33e4547c5fa124e2e423fc114536e729664ea06ba01b5d3a457",
+              "tools": [
+                "resolve_conversation_turn",
+                "clarify_goal"
+              ],
+              "choice": "required",
+              "http": 200
+            },
+            {
+              "attempt": 14,
+              "bytes": 68771,
+              "sha": "cdce93d8430bc7db6c9224b5137df766a17635e1792b035ec8bc09ba546d3fd9",
+              "tools": [
+                "request_human_loop",
+                "read_result",
+                "materialize_result_json",
+                "computer_list_directory",
+                "computer_read_file",
+                "computer_find_files",
+                "computer_search_text",
+                "computer_write_file",
+                "computer_patch_file",
+                "computer_run_command",
+                "register_artifacts",
+                "read_source",
+                "extract_source_tables",
+                "materialize_source_file",
+                "request_work_transition"
+              ],
+              "stream": true,
+              "choice": "auto",
+              "http": 200
+            },
+            {
+              "attempt": 15,
+              "bytes": 83054,
+              "sha": "39af2066b8a651f32799400d6779bd46598a6f175e8b7686adc9650d6ef05214",
+              "tools": [
+                "request_human_loop",
+                "read_result",
+                "materialize_result_json",
+                "computer_list_directory",
+                "computer_read_file",
+                "computer_find_files",
+                "computer_search_text",
+                "computer_write_file",
+                "computer_patch_file",
+                "computer_run_command",
+                "register_artifacts",
+                "read_source",
+                "extract_source_tables",
+                "materialize_source_file",
+                "request_work_transition",
+                "computer_compute_table"
+              ],
+              "stream": true,
+              "choice": "auto",
+              "http": 200
+            },
+            {
+              "attempt": 16,
+              "bytes": 112674,
+              "sha": "a3d0b60807f64ba31d96ad5e7bcea05964d623c427f031a9f020867fcae6b30f",
+              "tools": [
+                "request_human_loop",
+                "read_result",
+                "materialize_result_json",
+                "computer_list_directory",
+                "computer_read_file",
+                "computer_find_files",
+                "computer_search_text",
+                "computer_write_file",
+                "computer_patch_file",
+                "computer_run_command",
+                "register_artifacts",
+                "read_source",
+                "extract_source_tables",
+                "materialize_source_file",
+                "request_work_transition",
+                "computer_compute_table"
+              ],
+              "stream": true,
+              "choice": "auto",
+              "http": 200
+            }
+          ],
+          "actions": [
+            {
+              "seq": 52,
+              "tool": "read_source",
+              "isError": false,
+              "status": "succeeded"
+            },
+            {
+              "seq": 55,
+              "tool": "extract_source_tables",
+              "isError": false,
+              "status": "succeeded"
+            },
+            {
+              "seq": 82,
+              "tool": "computer_compute_table",
+              "isError": false,
+              "status": "succeeded"
+            }
+          ],
+          "boundary": [
+            {
+              "seq": 108,
+              "type": "terminal.delivery_committed"
+            },
+            {
+              "seq": 109,
+              "type": "run.completed"
+            }
+          ],
+          "files": [],
+          "case": "totals",
+          "answerSha256": "13b817107fb73fbb701ef464a3c358d8473ce413bd1b251da81be384a5c157ca",
+          "resolution": {
+            "mode": "execute",
+            "evidenceStrategy": "source_grounded",
+            "relation": "new_goal"
+          },
+          "surfaces": [
+            "conversation"
+          ],
+          "terminalReason": "plan_assessed_and_completed",
+          "checks": {
+            "source": "inventory.csv",
+            "computedRows": 3,
+            "answer": "correct",
+            "sum": 80,
+            "max": 43,
+            "percent": 53.75
+          }
+        }
+      ],
+      "harnessSha256": {
+        "kernel.mjs": "c9e4f73e28e9f89c2eb094c6c57de260a8af46f878757e04e83a3d0eb69030af",
+        "data.mts": "613bcab68899e67e65a5db2d6e79cd73d942685a2be6bce1cf66d6e18aaf805b",
+        "model.mjs": "db2eae4f5223152584ab86508c7aa33516d56e73635bd83b2fec4934769d9625"
+      },
+      "totals": {
+        "inputTokens": 492309,
+        "outputTokens": 3131,
+        "cacheReadInputTokens": 248320,
+        "inputTokensNoCache": 243989,
+        "requests": 16,
+        "elapsedMs": 70825
+      }
+    }
+  ],
+  "separateOfflineCheck": {
+    "replay": "descriptive_summary over copy of synthetic data with application Python 3.12.8",
+    "inputSha256": "3bf9206cdbc21c9f38c367e4b79fc6081d3b69112bda66cd6f28bddd64a2aecb",
+    "row": {
+      "field": "value",
+      "record_count": 3,
+      "non_null_count": 3,
+      "null_count": 0,
+      "zero_count": 0,
+      "sum": 80.0,
+      "min": 17.0,
+      "max": 43.0,
+      "avg": 26.666666666666668,
+      "median": 20.0
+    },
+    "partOfRun": false
+  }
+}

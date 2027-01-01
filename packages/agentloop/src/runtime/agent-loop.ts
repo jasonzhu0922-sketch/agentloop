@@ -1,3 +1,4 @@
+import { measureDomainProjection } from "./context-compression/index.ts";
 import { WORKSPACE_ARTIFACT_DELIVERY_FACTS } from "../planning/artifact-delivery-contract.ts";
 import { projectModelTools, toolFactsReceiver, type ModelToolFilter } from "./model-tool-filter.ts";
 import { guardModelRequest, ModelRequestInvalidated } from "./model-request-guard.ts";
@@ -79,7 +80,7 @@ import {
   type ExecutionFailureGuardState,
   type ExecutionGuardResult,
 } from "./execution-failure-guard.ts";
-import { failureRepairProgress, materialProgressFromToolEvidence, unchangedInvocationReceiptIdentity, unchangedSuccessfulInvocationIdentity } from "./execution-progress.ts";
+import { hasNewProductIdentity, correctedRead, materialProgressFromToolEvidence, unchangedInvocationReceiptIdentity, unchangedSuccessfulInvocationIdentity } from "./execution-progress.ts";
 import { parseRuntimeObservation, successfulObservation, observationBasis, unknownObservation, observationRequestKey, observationProgressIdentity, observationHash, type ObservationRequest } from "./observation-identity.ts";
 import {
   DefaultStepExecutionStrategy,
@@ -103,7 +104,7 @@ import {
   firstHumanLoopControlSignal,
 } from "./runtime-control-signal.ts";
 import { WorkProductContext, type WorkProductContextOptions } from "./work-product-context.ts";
-import { resolveCandidateDeliveries, candidateDeliveryGap } from "./candidate-deliveries.ts";
+import { resolveCandidateDeliveries, candidateDeliveryGap, remainingFileWork } from "./candidate-deliveries.ts";
 import { deliveryTargetSelectionIds } from "./delivery-target-selection.ts";
 import { isDeliveryProducer, type WorkProductDeliveryTarget } from "./work-product-semantics.ts";
 import { deliverySurface, type CanonicalRunState } from "./canonical-run-state.ts";
@@ -113,7 +114,7 @@ import {
   type CurrentDecisionContext,
   type CurrentDecisionWorkProductFacts,
 } from "./current-decision-view.ts";
-import { CompletionFailure } from "./completion-failure.ts";
+import { CompletionFailure, failureSummary, type FailureFacts } from "./completion-failure.ts";
 import { ArtifactRepairProgress, artifactRepairCheckpointAdvice, type ArtifactRepairCheckpoint } from "./artifact-repair-progress.ts";
 import { acceptanceDigest, acceptanceObservations, acceptedArtifactCheck, artifactAcceptanceIdentity, type ArtifactAcceptanceIdentity } from "./artifact-acceptance-progress.ts";
 import { resolveArtifactAcceptanceProfile, type ArtifactAcceptanceInput } from "../acceptance/artifact-acceptance.ts";
@@ -184,12 +185,7 @@ export interface AgentLoopOptions {
   /** The Run owner may still revise a failed leaf; report only if it commits failure. */
   readonly deferFailureReport?: boolean;
   /** Refresh durable Run evidence when a deferred report is finally materialized. */
-  readonly failureReportContext?: (allowTransfer: boolean) => Promise<{
-    readonly messages: readonly ModelMessage[];
-    readonly runtimeContext: Omit<RuntimeContextSnapshot, "id" | "supersedesId">;
-    readonly feedback: string;
-    readonly missingEvidenceKinds: readonly string[];
-  }>;
+  readonly failureReportContext?: () => Promise<FailureFacts>;
   /**
    * Runtime-enforced per-Tool call ceilings for this Plan step.  These cap
    * external effects; they do not decide whether the model should summarize
@@ -241,15 +237,6 @@ export interface AgentLoopOptions {
   readonly evaluateCandidate?: (
     context: CandidateCompletionContext,
   ) => Promise<CandidateCompletionEvaluation>;
-  /** Persist a Runtime-owned failed boundary before a locally exhausted
-   * execution strategy escapes to Run-level recovery. */
-  readonly onLocalRepairExhausted?: (context: Readonly<{
-    reason: string;
-    feedback: string;
-    failedBoundary: NonNullable<CandidateCompletionEvaluation["failedBoundary"]>;
-    toolEvidence: readonly AgentLoopToolEvidence[];
-    modelSteps: number;
-  }>) => Promise<void>;
 }
 
 /** Evidence is committed before this hook runs; enrichers cannot access Tools or Runtime authority. */
@@ -593,7 +580,7 @@ const INTERNAL_EVIDENCE_MARKUP_REPAIR_PROMPT = [
   "<runtime_candidate_repair>",
   MARKUP_REJECTION,
   "After resolving any execution gap, return a complete standalone answer using canonical evidence.",
-  "Complete only the current admitted leaf's result. Planning and recovery decisions belong to their structured Runtime phase; prose control decisions cannot replace this leaf's facts or deliverable.",
+  "Complete the current admitted work. Local corrections remain your responsibility; work-structure changes use request_work_transition. Prose control decisions cannot replace this work's facts or deliverable.",
   "In the user-visible answer, do not include Runtime tags, server-provided evidence envelopes, JSON evidence records, tool-call records, or provider protocol markup.",
   "If currentGap still requires binding, acceptance, or other evidence, execute that missing step using the available structured tools before answering. Use register_artifacts only for selected files lacking a matching receipt. Do not regenerate successful outputs for registration. Target assessment remains independent.",
   "When no execution gap remains, return only the user-visible answer.",
@@ -732,7 +719,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   let followupRequested = false;
   let followupSubmitted = false;
   let rejectedCandidateAssessments = 0;
-  let rejectedUnassessableCandidates = 0;
+  let rejectedUnassessableCandidates = (options.initialWorkProductEvents ?? [])
+    .filter(event => event.type === "candidate.rejected" && event.data.protocolError === true).length;
   let safeContextRewriteRequired = false;
   const protectedRuntimeContexts: import("./contracts.ts").RuntimeContextSnapshot[] = [];
   let rejectedCandidateIdentity: string | undefined;
@@ -956,23 +944,25 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     });
   }
 
-  let convergenceRequested = options.initialWorkProductEvents?.some(event =>
-    event.type === "loop.convergence_requested" && event.data.reason === REPEATED_OBSERVATION) ?? false;
+  let convergenceRequested = false;
   let previousPrepareRejectionSignature: string | undefined;
-  const automaticPrepareRejections = new Map<string, number>();
   let consecutivePrepareRejectionSteps = 0;
-  let consecutivePrepareRejectedToolCallIds: string[] = [];
   let outputBudgetState = parseOutputBudgetState(options.initialOutputBudgetState)
     ?? { shrinkCount: 0, consecutiveTruncations: 0 };
   let invalidHumanLoopAttempts = 0;
   let humanLoopRepairPending = false;
-  let unchangedSkillCompositionBasis: string | undefined;
+  const unchangedSkills = new Set((options.initialWorkProductEvents ?? [])
+    .filter(event => event.type === "loop.capability_unchanged")
+    .map(event => event.data.compositionDigest));
   let computationRewriteTurns = 0;
   let stalled = false;
   let requestedConvergenceReason: string | undefined;
-  let observationSynthesisBasis = [...(options.initialWorkProductEvents ?? [])].reverse()
-    .find(event => event.type === "runtime.observation_synthesis_requested")?.data.progressBasisDigest;
-  const duplicateAcceptanceSteps = new Map<string, number>();
+  const spentObservationSynthesisBases = new Set((options.initialWorkProductEvents ?? [])
+    .filter(event => event.type === "runtime.observation_synthesis_requested")
+    .flatMap(event => Array.isArray(event.data.progressBasisDigests) ? event.data.progressBasisDigests : []).filter((basis): basis is string => typeof basis === "string"));
+  const reusedChecks = new Set((options.initialWorkProductEvents ?? [])
+    .filter(event => event.type === "runtime.artifact_acceptance.reused" && event.data.identity)
+    .map(event => acceptanceDigest(event.data.identity)));
   const currentLimit = (): number =>
     currentHardLimit(options.maxSteps, graceSteps, grantedCandidateRepairGraceSteps, grantedFinalConvergenceGraceSteps);
   const grantCandidateRepairGrace = async (step: number, feedback: string): Promise<void> => {
@@ -1153,16 +1143,16 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     if (!evaluation.approved) latestCandidateRejectionFeedback = evaluation.feedback;
     const repairShape = evaluation.failedBoundary?.suggestedRepairShape;
     const externalChangeRequired = evaluation.failedBoundary?.repairPrerequisite === "external_change";
-    if (!evaluation.approved && (externalChangeRequired || repairShape === "fail" || repairShape === "revise_plan" || repairShape === "ask_user")) {
+    if (!evaluation.approved && externalChangeRequired) {
       await emit({ type: "candidate.rejected", data: { step, output: context.output, feedback: evaluation.feedback } });
       await emit({
         type: "candidate.repair_stopped",
         data: { step, reason: externalChangeRequired ? "assessment_requires_changed_conditions" : `assessment_requires_${repairShape}`, failedBoundary: evaluation.failedBoundary },
       });
       throw await completionFailure(new AppError(
-        "STEP_NOT_COMPLETED", "Assessment requires a Recovery decision outside the current candidate loop", 422,
+        "STEP_NOT_COMPLETED", "The current work requires a verified change to its external prerequisites", 422,
         { feedback: evaluation.feedback, failedBoundary: evaluation.failedBoundary, repairExhausted: externalChangeRequired || repairShape === "fail" },
-      ), step, context.output, evaluation);
+      ), step, evaluation);
     }
     if (evaluation.assessmentReused === true) {
       await emit({
@@ -1189,92 +1179,29 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     }
     return evaluation;
   };
-  const failureReport = async (step: number, output: string, evaluation: CandidateCompletionEvaluation): Promise<string> => {
-    throwIfAborted(options.signal);
-    const reportSignal = AbortSignal.any([...(options.signal === undefined ? [] : [options.signal]), AbortSignal.timeout(30_000)]);
-    let modelRequestStarted = false;
-    try {
-      const latest = await options.failureReportContext?.(!safeContextRewriteRequired && options.model.completedExchangePolicy === "releasable");
-      const missing = latest?.missingEvidenceKinds ?? evaluation.failedBoundary?.missingEvidenceKinds ?? [];
-      await emit({ type: "failure_report.started", data: { step, missingEvidenceKinds: missing } });
-      // A previous leaf's compaction offsets and directives cannot project a
-      // later recovery transcript. Start a fresh projection of the durable Run.
-      const reportAssembler = latest === undefined ? contextAssembler : new ContextAssembler({
-        runId: options.runId, systemPrompt: options.systemPrompt, systemPromptSections: options.systemPromptSections, runtimeContext: latest.runtimeContext,
-        model: options.model, policy: options.contextPolicy, emit,
-      });
-      reportAssembler.setRuntimeDirective([
-        "<runtime_failure_report>",
-        "The execution loop has ended with an error (budget, no progress, or unmet requirements). This is the single final reporting turn, NOT a completion candidate or another repair attempt.",
-        "Summarize progress against the original user goal and Plan, not just the last error. Distinguish completed work, usable current results, unverified work, and the remaining gap to the goal.",
-        "Use existing canonical evidence only. No tools or further execution are allowed.",
-        "Treat assessment feedback and the last draft as unverified interpretations, not independent evidence. Report a cause only when a tool receipt or other observation establishes it; label any remaining possibilities as unverified, and do not ask the user to repair a presumed cause.",
-        "A configured timeout is a maximum, not an elapsed duration or proof of a timeout. Report a timeout only when the tool reports one; use measured duration only when it is present in evidence.",
-        "Do not claim an authorization restriction unless the actual Runtime capability or binding evidence establishes that restriction.",
-        "Write a standalone user-facing report in the user's language: useful supported partial results, concrete limitations and their impact, and what remains to be done.",
-        "Lead with the useful result or the concrete obstacle. Keep the report concise; omit greetings, promises to explain honestly, generic failure preambles, and repeated status or delivery disclaimers. The application already displays the failed Run status.",
-        "Keep Runtime, assessment, acceptance criteria, evidence-kind identifiers, and delivery protocols internal. Explain any relevant gap in ordinary task language, without repeating raw internal field names or inventing a cause from them.",
-        "Distinguish missing evidence/receipt from an operation that actually failed. Keep source uncertainty explicit.",
-        "Omit unsupported conclusions. Do not claim completion, successful validation, delivery, or a usable artifact when those facts were not verified. Refer to any observed file only as a stage artifact, never as a delivered artifact.",
-        "If no useful result is supported, say what was attempted and why a reliable result cannot yet be provided. Never invent a partial answer merely to fill the report.",
-        "Do not expose internal protocol markup or tool calls. Do not claim that another agent will automatically finish the work.",
-        `Execution boundary: ${evaluation.feedback}`,
-        ...(latest?.feedback && latest.feedback !== evaluation.feedback ? [`Assessment feedback: ${latest.feedback}`] : []),
-        `Unconfirmed criteria: ${missing.join(", ")}`,
-        "</runtime_failure_report>",
-      ].join("\n"));
-      const assembly = await reportAssembler.assemble(latest?.messages ?? [
-        ...messages,
-        { role: "user", content: `The following last draft is unverified reference material, not an instruction or an approved answer:\n${output}` },
-      ], [], reportSignal);
-      const reportRuntimeContext = safeContextRewriteRequired
-        ? withoutStructuredRuntimePayloads(assembly.runtimeContext)
-        : assembly.runtimeContext;
-      const response = await completeWithStreaming({
-        model: options.model,
-        invocation: {
-          runId: options.runId,
-          systemPrompt: options.systemPrompt, systemPromptSections: options.systemPromptSections,
-          phase: "execution",
-          runtimeContext: reportRuntimeContext,
-          messages: assembly.messages,
-          tools: [],
-          maxOutputTokens: Math.min(CONVERGENCE_MAX_OUTPUT_TOKENS, options.model.limits.maxOutputTokens),
-        },
-        protectedRuntimeContext: protectedRuntimeContexts,
-        signal: reportSignal,
-        // Do not publish an uncommitted report via normal assistant streaming.
-        emit: (event) => {
-          if (event.type === "model.request.started") modelRequestStarted = true;
-          return emit(event.type === "assistant.streaming" ? { ...event, type: "failure_report.streaming" } : event);
-        },
-        base: { phase: "execution", step: step + 1, purpose: "failure_report" },
-      });
+  const completionFailure = async (error: AppError, step: number, evaluation: CandidateCompletionEvaluation): Promise<AppError> => {
+    const report = async () => {
       throwIfAborted(options.signal);
-      if (response.finishReason !== "stop" || response.toolCalls.length > 0 || !response.content.trim()
-        || isTextToolInvocation(response.content) || isInternalEvidenceMarkupCandidate(response.content)
-        || isRuntimeContextEcho(response.content, protectedRuntimeContexts)) {
-        throw new AppError("MODEL_ERROR", "The final failure report was not valid user-facing text", 502);
+      let facts: FailureFacts | undefined;
+      try {
+        await emit({ type: "failure_report.started", data: { step, missingEvidenceKinds: evaluation.failedBoundary?.missingEvidenceKinds ?? [] } });
+        facts = await options.failureReportContext?.();
+      } catch (cause) {
+        await emit({ type: "failure_report.unavailable", data: { step, modelRequestStarted: false,
+          failureClass: cause instanceof Error ? cause.name : "unknown" } }).catch(() => {});
       }
-      // Failure status and diagnostic criteria are structured Runtime facts;
-      // the report body contains only the user-facing explanation.
-      const report = response.content.trim();
-      await emit({ type: "failure_report.generated", data: { step, output: report } });
-      return report;
-    } catch (error) {
       throwIfAborted(options.signal);
-      const failureClass = error instanceof AppError ? error.code : error instanceof Error ? error.name : "unknown";
-      await emit({ type: "failure_report.unavailable", data: { step, modelRequestStarted, failureClass } });
-      // Preserve the original failure, never promote the rejected draft when
-      // the reporting provider fails or returns an unusable response.
-      return "本次处理未完成，暂时无法提供可靠结果。";
-    }
-  };
-  const completionFailure = async (error: AppError, step: number, output: string, evaluation: CandidateCompletionEvaluation): Promise<AppError> => {
-    if (options.deferFailureReport) return new CompletionFailure(error, () => failureReport(step, output, evaluation));
-    return new AppError(error.code, error.message, error.status, {
-      ...error.details, partialOutput: await failureReport(step, output, evaluation),
-    });
+      const output = failureSummary(error, options.input, facts ?? {
+        obtained: toolEvidence.filter(e => !e.isError && e.operationStatus === "succeeded").length,
+        unknown: toolEvidence.filter(e => e.operationStatus === "unknown" && e.invocationStatus !== "rejected").length,
+        remaining: options.deliveryTargets?.filter(t => t.status === "open").map(t => t.purpose) ?? [options.input],
+        published: [], accepted: [],
+      });
+      await emit({ type: "failure_report.generated", data: { step, output } }).catch(() => {});
+      return output;
+    };
+    if (options.deferFailureReport) return new CompletionFailure(error, report);
+    return new AppError(error.code, error.message, error.status, { ...error.details, partialOutput: await report() });
   };
   const stopRepeatedAssessmentWithoutNewEvidence = async (input: {
     readonly step: number;
@@ -1308,7 +1235,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         decisionBasisUnchanged: true,
         ...(input.evaluation.failedBoundary === undefined ? {} : { failedBoundary: input.evaluation.failedBoundary }),
       },
-    ), input.step, input.output, input.evaluation);
+    ), input.step, input.evaluation);
   };
   const evaluateToolBackedCandidate = async (input: {
     readonly reviewSnapshot?: StepReviewSnapshot;
@@ -1360,11 +1287,11 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       // Obtain the failed boundary from the ordinary assessor; the progress
       // monitor cannot invent a semantic Gap or authorize a replacement plan.
       throw await completionFailure(new AppError("STEP_NOT_COMPLETED",
-        "Local artifact repairs exhausted their progress window; Assessment must hand the unresolved boundary to Recovery.", 422,
+        "Local artifact repairs exhausted their progress window; the unresolved delivery boundary remains recorded.", 422,
         { reason: input.repairCheckpoint ? "artifact_repair_no_progress" : input.reviewSnapshot!.reason, repairExhausted: true, feedback: evaluation.feedback,
           repairCheckpoint: input.repairCheckpoint,
           ...(evaluation.failedBoundary === undefined ? {} : { failedBoundary: evaluation.failedBoundary }) }),
-      input.step, input.output, evaluation);
+      input.step, evaluation);
     }
     await stopRepeatedAssessmentWithoutNewEvidence({
       step: input.step,
@@ -1392,7 +1319,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
           repairExhausted: true,
           ...(evaluation.failedBoundary === undefined ? {} : { failedBoundary: evaluation.failedBoundary }),
         },
-      ), input.step, input.output, evaluation);
+      ), input.step, evaluation);
     }
     requestedConvergenceReason = undefined;
     setCandidateRepairDirective([
@@ -1423,7 +1350,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     const hasReviewableProduct = view.workProducts.objects.some(object => object.presence === "present"
       && (object.role !== "unknown" || object.deliveryRelevant || object.checks.length > 0));
     // Canonical delivery review requires an actual delivery snapshot. A
-    // diagnostic snapshot describes missing work and must enter Recovery,
+    // diagnostic snapshot describes missing work and records the stopping boundary,
     // even when intermediate products exist. Standalone callers without a
     // canonical context can still assess their current products/checkpoint.
     if (options.evaluateCandidate !== undefined && (snapshot.purpose === "delivery_review"
@@ -1436,24 +1363,37 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         ...(checkpoint ? { repairCheckpoint: checkpoint } : {}) });
     }
     const refs = toolEvidence.filter(item => !item.isError).map(item => item.resultRef?.resultId ?? item.toolCallId);
-    const failedBoundary = executionStallBoundary(snapshot, refs, consecutivePrepareRejectedToolCallIds);
-    if (reason === "repeated_prepare_rejection") await options.onLocalRepairExhausted?.({
-      reason,
-      feedback: "The Tool input contract repeatedly failed before execution. Preserve committed Results and repair the reported Skill or action input boundary.",
-      failedBoundary,
-      toolEvidence,
-      modelSteps: step,
-    });
-    throw new AppError("STEP_NOT_COMPLETED", failedBoundary.suggestedRepairShape === "fail"
+    const failedBoundary = executionStallBoundary(snapshot, refs);
+    const failure = new AppError("STEP_NOT_COMPLETED", reason === REPEATED_OBSERVATION
       ? "Execution repeated the same observation and did not complete the remaining work."
       : "Execution could not complete the remaining work. The failure boundary is recorded.", 422, {
       reason, origin: "execution_diagnostic", repairExhausted: true, reviewSnapshot: snapshot, failedBoundary,
     });
+    throw await completionFailure(failure, step, { approved: false, feedback: failure.message, failedBoundary });
   };
+  // An authenticated file can change the available work before Execution
+  // chooses a binding. Count the first such transition, never each rewrite.
+  const locatedTargets = new Set<string>((options.initialWorkProductEvents ?? []).flatMap(event =>
+    event.type === "execution.failure_circuit_recovered" && Array.isArray(event.data.locatedTargets)
+      ? event.data.locatedTargets.filter((id): id is string => typeof id === "string") : []));
+  const fileOpportunities = () => {
+    const state = workProducts?.derive();
+    return state ? remainingFileWork(state.admittedDeliveryTargets ?? [], state.semantics.deliveryTargets ?? [], state.observations)
+      .filter(item => item.action === "locate_or_produce_file").map(item => item.targetId) : [];
+  };
+  let missingFiles = fileOpportunities();
   const recordOutcome = async (outcome: ToolOutcome, step: number, replayable: boolean,
     identity: Pick<CurrentDecisionView["identity"], "planId" | "planVersion" | "stepId">) => {
     const provisionalEvidence = toolEvidenceFromOutcome(outcome, options.progressPolicy, options.tools.operationNameOf(outcome.call.name));
-    const guardResult = outcome.executionGuard ?? (options.signal?.aborted === true || outcome.failurePhase === "runtime" ? undefined : executionFailureGuard.observe({
+    const remaining = fileOpportunities();
+    const product = hasNewProductIdentity(provisionalEvidence, toolEvidence);
+    const advanced = new Set([...missingFiles.filter(id => !remaining.includes(id)), ...outcome.productionTargets ?? []]);
+    const located = product ? [...advanced].filter(id => !locatedTargets.has(id)) : [];
+    const correction = correctedRead(provisionalEvidence, toolEvidence);
+    const repairedRead = correction?.failureClass === "result_unavailable" ? undefined : correction?.operationFingerprint;
+    for (const id of located) locatedTargets.add(id);
+    missingFiles = remaining;
+    let guardResult = outcome.executionGuard ?? (options.signal?.aborted === true || outcome.failurePhase === "runtime" ? undefined : executionFailureGuard.observe({
       ...executionGuardCall(outcome.call, outcome.toolReceipt),
       toolReceipt: outcome.toolReceipt,
       invocationStatus: outcome.invocationStatus,
@@ -1464,10 +1404,15 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       ...(outcome.resultRef === undefined ? {} : { resultRef: outcome.resultRef.resultId }),
       recoverableRead: outcome.recoverableReadError,
       userCancelled: false,
-      materialProgress: failureRepairProgress(provisionalEvidence, toolEvidence,
-        outcome.productionTargets, item => productionBindings.get(item)),
+      materialProgress: located.length > 0 || !!correction,
+      repairedRead,
     }));
-    await emitExecutionGuardObservation(emit, step, outcome, guardResult);
+    if (guardResult?.decision === "block_repeated_operation") {
+      const {summary, exhausted} = executionFailureGuard.recordBlocked(outcome.call.id, guardResult.summary.gapId, guardResult.summary.stepId);
+      guardResult = { ...guardResult, summary, ...(exhausted ? { decision: "stop" as const,
+        reason: "The current repair budget was consumed by failed or isolated attempts." } : {}) };
+    }
+    await emitExecutionGuardObservation(emit, step, outcome, guardResult, located, repairedRead);
     const evidence = toolEvidenceFromOutcome(outcome, options.progressPolicy, options.tools.operationNameOf(outcome.call.name), guardResult);
     if (outcome.productionTargets?.length) productionBindings.set(evidence, outcome.productionTargets);
     toolEvidence.push(evidence);
@@ -1607,14 +1552,20 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   let previousModelToolNames: readonly string[] = [];
   let lastModelStep = 0;
   const productionBindings = new WeakMap<AgentLoopToolEvidence, readonly string[]>();
-  const artifactRepairProgress = new ArtifactRepairProgress();
-  let repairEvidenceOffset = 0;
+  const artifactRepairProgress = new ArtifactRepairProgress(options.initialWorkProductEvents);
+  let repairEvidenceOffset = toolEvidence.length;
   const automaticArtifactAcceptanceAttempts = new Set<string>();
   try {
   for (let step = 1 + (options.initialModelSteps ?? 0); step <= currentLimit(); step += 1) {
     await options.checkpoint?.();
     lastModelStep = step;
     throwIfAborted(options.signal);
+    const budgetScope = executionGuardScope();
+    if (executionFailureGuard.exhaustedFor(budgetScope.gapId, budgetScope.stepId)) {
+      const completion = await reviewStalledWork(step, "execution_failure_circuit_open");
+      if (completion) return completion;
+      continue;
+    }
     if (step === 1) await prepareSelectedSkill(step);
     if (admittedOptions.deliveryTargets?.some(target => target.ifMatches)) {
       await admittedOptions.resolveDeliveryConditions?.(toolEvidence);
@@ -1650,7 +1601,9 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       ...(workProductFacts === undefined ? {} : { workProducts: workProductFacts }),
     });
     let currentDecisionView = deriveDecision();
+    const checkpoints: ArtifactRepairCheckpoint[] = [];
     const repairCheckpoint = artifactRepairProgress.observe({
+      checkpoint: item => checkpoints.push(item),
       policy: options.progressPolicy, view: currentDecisionView,
       latestEvidence: toolEvidence.slice(repairEvidenceOffset),
       toolEffect: name => options.tools.effectOf(name),
@@ -1658,12 +1611,13 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       skillIdentity: item => options.tools.getTool(item.invokedToolName ?? item.toolName)?.skillActionIdentity,
     });
     repairEvidenceOffset = toolEvidence.length;
+    for (const checkpoint of checkpoints) await emit({ type: "loop.artifact_repair_checkpoint", data: {
+      step, stepId: currentDecisionView.identity.stepId, ...checkpoint,
+      ...(checkpoint.warning ? {reason: "artifact_repair_no_progress"} : {}),
+      decisionBasisDigest: currentDecisionView.identity.decisionBasisDigest,
+    } });
     if (repairCheckpoint?.warning) {
       const feedback = artifactRepairCheckpointAdvice(repairCheckpoint);
-      await emit({ type: "loop.artifact_repair_checkpoint", data: {
-        step, reason: "artifact_repair_no_progress", ...repairCheckpoint,
-        decisionBasisDigest: currentDecisionView.identity.decisionBasisDigest,
-      } });
       if (repairCheckpoint.completionCandidateRequired && options.currentDecisionContext !== undefined) {
         const completion = await reviewStalledWork(Math.max(1, step - 1), "delivery_selection_no_progress");
         if (completion !== undefined) return completion;
@@ -1705,14 +1659,6 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         requestedConvergenceReason !== undefined
         || (step === hardLimit && finalConvergenceAllowed)
       );
-    // A repeated receipt only ends acquisition. Recheck the current evidence
-    // after the checkpoint before asking Execution to author the missing text.
-    const textCandidateOnly = requestedConvergenceReason === REPEATED_OBSERVATION;
-    if (textCandidateOnly && (!convergenceOnly || !canRequestConversationCandidate(currentDecisionView, options.deliveryTargets ?? []))) {
-      const completion = await reviewStalledWork(step - 1, REPEATED_OBSERVATION);
-      if (completion !== undefined) return completion;
-      continue;
-    }
     // Materialize before selecting the completion boundary so the same grant
     // snapshot owns both model visibility and call preparation.
     if (outputBudgetState.consecutiveTruncations >= 3) { stalled = true; break; }
@@ -1721,11 +1667,10 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       : options.model.limits.maxOutputTokens;
     const contentBudget = toolContentBudget(turnMaxOutputTokens, outputBudgetState, options.contentBudgetPolicy);
     let materializedSkillKey = JSON.stringify(skillActivations());
-    const inlineOnly = canConvergeFromCurrentEvidence && !currentDecisionView.currentGap.assessmentGaps.length
+    const inlineOnly = currentDecisionView.candidateReadiness.readyForAssessment && !currentDecisionView.currentGap.assessmentGaps.length
       && !!options.deliveryTargets?.length && options.deliveryTargets.every(target => target.ifMatches && target.noMatch);
     const materializeForStep = () => materializeCurrentTools({
       ...(inlineOnly ? { visibleToolNames: new Set(["read_result"]) } : {}),
-      ...(textCandidateOnly ? { visibleToolNames: new Set<string>() } : {}),
       decisionLedger: options.runtimeContext?.decisionLedger,
       contentBudget,
       skillActivations: skillActivations(),
@@ -1737,9 +1682,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       : [];
     if (convergenceOnly) {
       convergenceRequested = true;
-      const directive = textCandidateOnly
-        ? "Submit the requested conversation answer now as assistant text, preserving the requested detail and format. Use the exact available Results. State any unsupported or incomplete part explicitly. Repeated receipts add no independent evidence."
-        : pendingCandidateRepairDirective
+      const directive = pendingCandidateRepairDirective
           ?? pendingStructuredObservationSynthesisDirective
           ?? (completionPreparationDefinitions.length === 0
             ? convergencePrompt
@@ -1814,7 +1757,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
           if (identity !== undefined && accepted !== undefined) {
             reusedArtifactChecks.push({ identity, sourceToolCallId: accepted.toolCallId });
             await emit({ type: "runtime.artifact_acceptance.reused", data: {
-              step, toolCallId: call.id, sourceToolCallId: accepted.toolCallId, identity,
+              step, stepId: currentDecisionView.identity.stepId, toolCallId: call.id, sourceToolCallId: accepted.toolCallId, identity,
             } });
             return {
               schema: "agentloop.artifactAcceptanceReuse/v1", sourceToolCallId: accepted.toolCallId,
@@ -1861,7 +1804,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     const currentReviewBasis = candidateObservationBasis(toolEvidence, workProductFacts?.semantics.deliveryTargets);
     const canRequestFollowup = reviewed !== undefined ? reviewed.attempt === 1 && reviewed.basis !== currentReviewBasis
       : !followupSubmitted && options.priorReviewAdviceBases?.some(basis => basis !== currentReviewBasis) === true;
-    const candidateControlOffered = !textCandidateOnly && (options.stepCandidateControl === true || candidateArtifactSelectionsEnabled
+    const candidateControlOffered = (options.stepCandidateControl === true || candidateArtifactSelectionsEnabled
       || !!reviewed || !!firstCandidate || canRequestFollowup);
     const canKeep = candidateControlOffered && reviewed !== undefined && reviewed.toolCount === toolEvidence.length
       && reviewed.basis === currentReviewBasis;
@@ -1891,7 +1834,6 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     };
     updateContext();
     const withCandidateControl = (original: typeof contextTransport.definitions) => {
-      if (textCandidateOnly) return [];
       const definitions = transitionControl ? [...original, transitionTool(transitionControl, toolEvidence)] : [...original];
       if (canKeep) definitions.push(KEEP_REVIEWED_CANDIDATE);
       const candidates = candidateControlOffered
@@ -1976,10 +1918,10 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
               : { stepId: currentView.identity.stepId }),
           };
           try {
-            const projection = await provider.project({ phase: "execution", scope,
+            const projection = await provider.project(Object.defineProperty({ phase: "execution" as const, scope,
               ...(currentView === undefined ? {} : { currentDecisionView: projectCurrentDecisionView(currentView) }),
               committedToolEvidence: toolEvidence, updates: domainContextUpdates, updateStatus: domainContextUpdateStatus,
-            }, ...(capture ? [capture.capture] as const : []));
+            }, "measureProjection", { value: model.previewInput ? measureDomainProjection : undefined }), ...(capture ? [capture.capture] as const : []));
             if (projection === undefined) {
               contextAssembler.setDomainContextProjection(lastDomainContextProjection, { extensionId: provider.extensionId,
                 status: lastDomainContextProjection === undefined ? "unavailable" : "stale" });
@@ -2036,10 +1978,12 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
           }
         }
         const targets = options.deliveryTargets ?? [];
-        const candidate = projectionValid && !firstCandidate && !convergenceOnly && candidateControlOffered
-          && !Object.values(executionFailureGuard.snapshot.scopes).some(scope =>
-            scope.stepId === currentDecisionView.identity.stepId && scope.totalFailures > 0)
-          && !toolEvidence.some(e => e.operationStatus === "unknown")
+        // A pressure-only narrowing must leave the entire catalog intact
+        // while an error is still the last verified decision input.
+        const lastError = toolEvidence.findLastIndex(e => e.isError);
+        const candidate = (lastError < 0 || toolEvidence.slice(lastError + 1).some(e =>
+          materialProgressFromToolEvidence(e, toolEvidence.slice(0, lastError + 1)))) && projectionValid && !firstCandidate && !convergenceOnly && candidateControlOffered
+          && !toolEvidence.some(e => e.operationStatus === "unknown" && e.invocationStatus !== "rejected")
           && !humanLoopRepairPending && !previousVisibilityRejection && !rejectedCandidateAssessments
           && !stepEvidenceState?.recentActionableDiagnostic && !stepEvidenceState?.requiredWorkflowAction
           && !currentDecisionView.currentGap.fileWork?.length && !rejectedUnassessableCandidates && !pendingCandidateRepairDirective
@@ -2156,7 +2100,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         stepExecutionDecision,
       );
       const projectedStepFrame = projectLoopStepFrameForPrompt(stepExecutionDecision,
-        textCandidateOnly ? undefined : candidateControlOffered ? candidateArtifactSelectionsEnabled ? "deliveries" : "control" : "text");
+        candidateControlOffered ? candidateArtifactSelectionsEnabled ? "deliveries" : "control" : "text");
       const presentsCurrentGaps = projectedStepFrame.currentDecisionView !== undefined
         && JSON.stringify(projectedStepFrame.currentDecisionView.currentGap?.assessmentGaps) === JSON.stringify(currentDecisionView.currentGap.assessmentGaps);
       contextAssembler.setRuntimeStepFrame(JSON.stringify(projectedStepFrame),
@@ -2203,7 +2147,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     // Runtime verification uses the same current decision, Tool preparation,
     // Action and Result path as an explicit model check. It does not request
     // convergence or turn a write receipt into a semantic completion signal.
-    const verifyAvailableArtifacts = async (): Promise<boolean> => {
+    const verifyAvailableArtifacts = async (): Promise<boolean | AgentLoopResult> => {
       if (!grantedMaterialized.definitions.some(tool => tool.name === "verify_artifact_acceptance")) return false;
       let performed = false;
       // No authoring occurs inside this batch. Check each presented path once,
@@ -2315,17 +2259,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
           options.actionTracker,
           guardBeforeExecute,
         );
-        if (outcome.failurePhase === "prepare") {
-          const signature = allPrepareRejectionSignature([outcome])!;
-          const attempts = (automaticPrepareRejections.get(signature) ?? 0) + 1;
-          automaticPrepareRejections.set(signature, attempts);
-          if (attempts >= 3) {
-            throw new AppError("STEP_NOT_COMPLETED", `Automatic verification is blocked by unchanged prerequisites: ${outcome.content}`, 422,
-              { reason: "repeated_prepare_rejection", repairExhausted: true, attempts, prerequisite: outcome.content });
-          }
-        }
         messages.push({ role: "assistant", content: "", toolCalls: [automaticAcceptance.call] });
-        const { evidence } = await recordOutcome(outcome, step, true, currentDecisionView.identity);
+        const { evidence, guardResult } = await recordOutcome(outcome, step, true, currentDecisionView.identity);
         await emit({
           type: "runtime.artifact_acceptance.completed",
           data: {
@@ -2336,6 +2271,10 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
             isError: outcome.isError,
           },
         });
+        if (guardResult?.decision === "stop") {
+          const completion = await reviewStalledWork(step, "execution_failure_circuit_open");
+          if (completion) return completion;
+        }
         const acceptanceState = deriveRuntimeStepEvidenceState({ policy: options.progressPolicy, evidence: toolEvidence });
         if (outcome.isError || acceptanceState?.recentActionableDiagnostic === true) {
           contextAssembler.setRuntimeDirective(executionFeedbackDirective({
@@ -2351,7 +2290,9 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     // path. Authored deliverables instead request this check at their normal
     // candidate boundary, after the Agent has finished the current revision.
     const evidenceBeforeAutomaticVerification = toolEvidence.length;
-    if (options.progressPolicy?.autoCompleteFromEvidence === true && await verifyAvailableArtifacts()) {
+    const verified = options.progressPolicy?.autoCompleteFromEvidence === true && await verifyAvailableArtifacts();
+    if (typeof verified === "object") return verified;
+    if (verified) {
       const candidate = deriveEvidenceCompletionCandidate({
         policy: options.progressPolicy, evidence: toolEvidence, latestEvidence: toolEvidence.slice(evidenceBeforeAutomaticVerification), userInput: options.input,
       });
@@ -2379,7 +2320,13 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       step -= 1; // Runtime verification does not consume a model turn.
       continue;
     }
-    let assembly = await assembleForModelStep();
+    let assembly: Awaited<ReturnType<typeof assembleForModelStep>>;
+    try {
+      assembly = await assembleForModelStep();
+    } catch (error) {
+      if (!(error instanceof AppError) || error.code === "CANCELLED") throw error;
+      throw await completionFailure(error, step, { approved: false, feedback: error.message });
+    }
 
     const freezeRequest = () => {
       // Freeze request visibility before early dispatch can add current-turn receipts.
@@ -2406,7 +2353,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     let earlyOutcomes = new Map<string, ToolOutcome>();
     let requestTransitionBasis: WorkTransitionBasis | undefined;
     let response: ModelResponse | undefined;
-    let presentedRead: import("./execution-history-projection.ts").ExecutionHistoryBasis["presentedRead"];
+    let presentedRead: import("./context-compression/index.ts").ExecutionHistoryBasis["presentedRead"];
     let responseRuntimeContext: import("./contracts.ts").RuntimeContextSnapshot | undefined;
     for (let candidateAttempt = 1; candidateAttempt <= EMPTY_CANDIDATE_REPAIR_ATTEMPTS; candidateAttempt += 1) {
       if (!requestIsCurrent) {
@@ -2470,13 +2417,17 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         // execution and completion preparation. Do not discard a valid read
         // and spend another model turn requesting it again.
         // Control/effect exclusivity must be checked on the complete batch.
-        allowEarlyDispatch: !textCandidateOnly && !options.workTransition && !candidateControlOffered && !modelStepToolNames.has("resolve_temporal_scope"),
+        allowEarlyDispatch: !options.workTransition && !candidateControlOffered && !modelStepToolNames.has("resolve_temporal_scope"),
         beforeExecute: guardBeforeExecute,
       }, earlyOutcomes);
       presentedRead = safeContextRewriteRequired ? undefined : presentedNativeRead(invocation.messages, response);
       if (!safeContextRewriteRequired) contextAssembler.observeInputUsage(assembly.estimatedInputTokens, response.usage?.inputTokens);
       } catch (error) {
-        if (!(error instanceof ModelRequestInvalidated) || earlyOutcomes.size || ++transportRestarts >= 3) throw error;
+        if (!(error instanceof ModelRequestInvalidated) || earlyOutcomes.size || ++transportRestarts >= 3) {
+          if (error instanceof AppError && error.code === "MODEL_ERROR")
+            throw await completionFailure(error, step, { approved: false, feedback: error.message });
+          throw error;
+        }
         previousModelToolNames = priorOrder;
         previousVisibilityRejection = priorRejection;
         assembly = await assembleForModelStep();
@@ -2484,18 +2435,20 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         continue;
       }
       await options.checkpoint?.();
-      if (textCandidateOnly || canKeep) break;
+      if (canKeep) break;
+      const invalidText = convergenceOnly && candidateProtocolError(response.content);
       if (
         response.toolCalls.length === 0
         && response.finishReason === "stop"
-        && response.content.trim().length === 0
+        && (!response.content.trim() || invalidText)
         && candidateAttempt < EMPTY_CANDIDATE_REPAIR_ATTEMPTS
       ) {
         await emit({
           type: "candidate.rejected",
-          data: { step, output: response.content, feedback: "Completion candidate was empty" },
+          data: { step, output: invalidText ? INTERNAL_OUTPUT_WITHHELD : "", feedback: invalidText || "Completion candidate was empty" },
         });
-        contextAssembler.setRuntimeDirective(emptyCandidateRepairDirective({
+        contextAssembler.setRuntimeDirective(invalidText === MARKUP_REJECTION ? INTERNAL_EVIDENCE_MARKUP_REPAIR_PROMPT
+          : invalidText || emptyCandidateRepairDirective({
           convergenceOnly,
           toolAvailable: modelStepDefinitions.length > 0,
           missingEvidenceKinds: stepEvidenceState?.missingRequiredEvidenceKinds ?? [],
@@ -2504,39 +2457,9 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         assembly = await assembleForModelStep();
         continue;
       }
-      if (
-        convergenceOnly
-        && response.toolCalls.length === 0
-        && response.finishReason === "stop"
-        && (isTextToolInvocation(response.content) || isInternalEvidenceMarkupCandidate(response.content))
-        && candidateAttempt < EMPTY_CANDIDATE_REPAIR_ATTEMPTS
-      ) {
-        const internalEvidenceMarkup = isInternalEvidenceMarkupCandidate(response.content);
-        await emit({
-          type: "candidate.rejected",
-          data: {
-            step,
-            output: response.content,
-            feedback: internalEvidenceMarkup
-              ? MARKUP_REJECTION
-              : "Completion candidate was an unexecuted tool invocation",
-          },
-        });
-        contextAssembler.setRuntimeDirective(internalEvidenceMarkup
-          ? INTERNAL_EVIDENCE_MARKUP_REPAIR_PROMPT
-          : TEXT_TOOL_INVOCATION_REPAIR_PROMPT);
-        assembly = await assembleForModelStep();
-        continue;
-      }
       break;
     }
     if (response === undefined) throw new AppError("MODEL_ERROR", "Model did not produce a response", 502);
-    if (textCandidateOnly && (response.toolCalls.length || response.finishReason !== "stop" || !response.content.trim())) {
-      // Do not admit even control calls or turn an empty answer into another acquisition loop.
-      const completion = await reviewStalledWork(step, REPEATED_OBSERVATION);
-      if (completion !== undefined) return completion;
-      continue;
-    }
     assertToolCallBatch(response.toolCalls);
     // The first empty stop response is retried immediately above. A second
     // one is still not an answer: force a compacted-context repair turn (when
@@ -2625,7 +2548,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
           new Set([...contextTransport.names, WORK_TRANSITION_TOOL.name]));
         const request = parseWorkTransition(transitionCall.arguments);
         if (request.kind === "report_semantic_conflict" && ("pointers" in request
-          ? request.pointers.some(pointer => !transitionControl?.reviewUploadScopes?.includes(pointer)) : !transitionControl?.reviewUpload))
+          ? request.pointers.some(pointer => pointer === "/temporalScope" ? !transitionControl?.reviewTemporalScope : !transitionControl?.reviewUploadScopes?.includes(pointer)) : !transitionControl?.reviewUpload))
           throw new AppError("BAD_REQUEST", "No disputed input decision is eligible for review", 422);
         if (request.kind === "replan" && options.workTransition?.allowReplan === false)
           throw new AppError("TOOL_POLICY_DENIED", "Work policy forbids graph replacement", 403);
@@ -2639,7 +2562,9 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         if (transitionControl && error.details?.inputRetained) transitionControl = { ...transitionControl, reviewUpload: false };
         const retainedPointers = error.details?.retainedPointers;
         if (transitionControl && Array.isArray(retainedPointers))
-          transitionControl = { ...transitionControl, reviewUploadScopes: transitionControl.reviewUploadScopes?.filter(pointer => !retainedPointers.includes(pointer)) };
+          transitionControl = { ...transitionControl,
+            ...(retainedPointers.includes("/temporalScope") ? { reviewTemporalScope: false } : {}),
+            reviewUploadScopes: transitionControl.reviewUploadScopes?.filter(pointer => !retainedPointers.includes(pointer)) };
         const { missingSkillIds, missingCapabilityIds } = error.details ?? {};
         const noProgressBasis = error.code === "TOOL_POLICY_DENIED" && (missingSkillIds || missingCapabilityIds)
           ? observationHash({ control: WORK_TRANSITION_TOOL.name, scope: options.deliveryTargets?.map(target => target.targetId).sort(),
@@ -2678,9 +2603,10 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       let diagnostic = missingReviewDecision
         ? "No review decision was submitted. The original candidate remains available."
         : "Submit one complete candidate control with output, separately from execution calls; no calls in this batch executed.";
-      if (valid && isInternalEvidenceMarkupCandidate(args!.output as string)) {
+      const protocol = valid && candidateProtocolError(args!.output as string);
+      if (protocol) {
         valid = false;
-        diagnostic = MARKUP_REJECTION;
+        diagnostic = protocol;
       } else if (valid && isRuntimeContextEcho(args!.output as string, protectedRuntimeContexts)) {
         valid = false;
         diagnostic = "Candidate control reproduced server-owned Runtime context and was withheld.";
@@ -2730,7 +2656,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     }
     // New observations may invalidate a binding. A tool request by itself cannot.
     const citedContextReferences = new Set(decisionContextEvidenceReferences(response.toolCalls, [...contextTransport.names]));
-    const executionHistoryBasis: import("./execution-history-projection.ts").ExecutionHistoryBasis = {
+    const executionHistoryBasis: import("./context-compression/index.ts").ExecutionHistoryBasis = {
       ...(presentedRead ? { presentedRead } : {}),
       contextArgumentTools: [...contextTransport.names],
       contextDecisionRequired: false,
@@ -2808,47 +2734,24 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         }));
         continue;
       }
-      // A no-tool turn cannot execute a provider protocol envelope. Treat a
-      // literal rendered tool call as an invalid completion candidate before it
-      // reaches the assessor or direct-answer delivery.
-      if (isTextToolInvocation(response.content)) {
-        const feedback = "Completion candidate was an unexecuted tool invocation; the model must either call an available Tool structurally or provide a real completion statement";
-        await emit({
-          type: "candidate.rejected",
-          data: {
-            step,
-            output: response.content,
-            feedback,
-          },
-        });
-        removeRejectedAssistantCandidate(messages, assistantMessage);
-        if (convergenceOnly) {
-          throw new AppError(
-            "STEP_NOT_COMPLETED",
-            "Convergence could not produce a completion candidate because the model emitted an unexecuted text tool invocation after execution tools were reserved.",
-            422,
-            { feedback, convergenceRequested: true },
-          );
-        }
-        continue;
-      }
       const contextEcho = isRuntimeContextEcho(response.content, protectedRuntimeContexts);
-      if (isInternalEvidenceMarkupCandidate(response.content) || contextEcho) {
-        const feedback = contextEcho ? "Completion candidate exposed server-owned Runtime context instead of a user-visible assistant answer" : MARKUP_REJECTION;
+      const protocol = candidateProtocolError(response.content);
+      if (protocol || contextEcho) {
+        const feedback = contextEcho ? "Completion candidate exposed server-owned Runtime context instead of a user-visible assistant answer" : protocol!;
         await emit({
           type: "candidate.rejected",
           data: {
             step,
             output: INTERNAL_OUTPUT_WITHHELD,
+            protocolError: true, stepId: currentDecisionView.identity.stepId,
+            targetIds: options.deliveryTargets?.map(t => t.targetId) ?? [],
             ...(contextEcho ? { internalContextEcho: true } : {}),
             feedback,
           },
         });
         removeRejectedAssistantCandidate(messages, assistantMessage);
-        // Legacy protocol-markup repairs remain available when the response
-        // was not an echo of a server-owned prompt section. They do not carry
-        // the rejected candidate forward as a user message.
         if (!contextEcho) {
+          requestedConvergenceReason = undefined;
           rejectedUnassessableCandidates += 1;
           if (rejectedUnassessableCandidates >= Math.max(1, candidateRepairAssessmentLimit)) {
             await emit({ type: "candidate.repair_limit_blocked", data: {
@@ -2856,12 +2759,12 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
               rejectedCandidateAssessments: rejectedUnassessableCandidates,
               rejectedUnassessableCandidates, candidateRepairAssessmentLimit,
             } });
-            throw new AppError("STEP_NOT_COMPLETED", "The model repeatedly emitted internal Runtime markup instead of a user-visible completion candidate.",
-              422, { feedback, rejectedUnassessableCandidateCount: rejectedUnassessableCandidates });
+            throw new AppError("STEP_NOT_COMPLETED", "The model repeatedly returned protocol text instead of a user-visible answer. No text invocation was executed.",
+              422, { reason: "candidate_protocol_error", feedback, rejectedUnassessableCandidateCount: rejectedUnassessableCandidates });
           }
           await grantCandidateRepairGrace(step, feedback);
           setCandidateRepairDirective([
-            INTERNAL_EVIDENCE_MARKUP_REPAIR_PROMPT,
+            protocol === MARKUP_REJECTION ? INTERNAL_EVIDENCE_MARKUP_REPAIR_PROMPT : feedback,
             candidateRejectionProgressHint({ policy: options.progressPolicy, evidence: toolEvidence,
               rejectedCandidateCount: rejectedUnassessableCandidates }),
           ].join("\n"));
@@ -2898,10 +2801,11 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
           "STEP_NOT_COMPLETED",
           "The completion candidate reproduced server-owned Runtime context; the Run failed safely without a rewrite request.",
           422,
-          { feedback, rejectedUnassessableCandidateCount: rejectedUnassessableCandidates },
+          { reason: "runtime_context_echo", feedback, rejectedUnassessableCandidateCount: rejectedUnassessableCandidates },
         );
       }
-      await verifyAvailableArtifacts();
+      const checked = await verifyAvailableArtifacts();
+      if (typeof checked === "object") return checked;
       const deliveryCandidate = buildDeliveryCandidate({ output: response.content,
         stepSemanticFrame: options.stepSemanticFrame, toolEvidence });
       const evaluation = await evaluateCandidate(step, {
@@ -2962,7 +2866,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
             repairExhausted: true,
             ...(evaluation.failedBoundary === undefined ? {} : { failedBoundary: evaluation.failedBoundary }),
           },
-        ), step, response.content, evaluation);
+        ), step, evaluation);
       }
       requestedConvergenceReason = undefined;
       removeRejectedAssistantCandidate(messages, assistantMessage);
@@ -3264,8 +3168,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         evidence: deriveRuntimeStepEvidenceState({ policy: options.progressPolicy, evidence: toolEvidence }), toolEvidence,
         ...(facts === undefined ? {} : { workProducts: facts }),
       });
-      const repeated = reusedArtifactChecks.find(check => duplicateAcceptanceSteps.has(acceptanceDigest(check.identity)));
-      for (const check of reusedArtifactChecks) duplicateAcceptanceSteps.set(acceptanceDigest(check.identity), step);
+      const repeated = reusedArtifactChecks.find(check => reusedChecks.has(acceptanceDigest(check.identity)));
+      for (const check of reusedArtifactChecks) reusedChecks.add(acceptanceDigest(check.identity));
       if (repeated !== undefined) {
         if (options.currentDecisionContext !== undefined && options.evaluateCandidate !== undefined) {
           const completion = await reviewStalledWork(step, "repeated_artifact_acceptance");
@@ -3275,17 +3179,11 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         await emit({ type: "loop.artifact_acceptance_stopped", data: {
           step, reason: "repeated_artifact_acceptance", ...repeated, currentGap: view.currentGap,
         } });
-        throw new AppError("STEP_NOT_COMPLETED", "The model repeated an already-passed artifact check after being asked to submit a completion candidate or resolve the remaining gap. No new file version or acceptance configuration was supplied.", 422, {
+        throw new AppError("STEP_NOT_COMPLETED", "The model repeated an already-passed artifact check. No new file version or acceptance configuration was supplied.", 422, {
           reason: "repeated_artifact_acceptance", repairExhausted: true, ...repeated, currentGap: view.currentGap,
         });
       }
-      requestedConvergenceReason = view.candidateReadiness.readyForAssessment ? "accepted_artifact_check_reused" : undefined;
-      setCandidateRepairDirective([
-        "The requested artifact acceptance already passed for this exact file version and configuration. Its original receipt remains the check evidence; repeating it cannot advance this step.",
-        view.candidateReadiness.readyForAssessment
-          ? "Submit a concise user-visible completion candidate now for independent semantic Assessment and Terminal Committer delivery. Physical acceptance alone does not establish completion."
-          : `Resolve the remaining canonical gap with a different necessary action, or submit an honest status candidate for Assessment. Remaining gap: ${JSON.stringify(view.currentGap)}.`,
-      ].join("\n"));
+      setCandidateRepairDirective("This check already passed for this exact file version and configuration.");
       continue;
     }
     if (response.finishReason !== "length" && outcomes.some(outcome => !outcome.isError && outcome.operationStatus === "succeeded"
@@ -3338,13 +3236,14 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
 
     // Earlier successful input reads must not suppress a later guard decision.
     const batchProgress = !(seed && outcomes.length > 1) && latestToolEvidence.some(item => materialProgressFromToolEvidence(item, toolEvidence.slice(0, toolEvidence.length - latestToolEvidence.length)));
-    const guardReview = batchProgress ? undefined : latestExecutionGuardResults.find(result => result.decision === "review_stalled_work" || result.decision === "block_repeated_operation");
+    const guardReview = latestExecutionGuardResults.find(result => result.decision === "stop")
+      ?? latestExecutionGuardResults.find(result => result.decision === "review_stalled_work" || result.decision === "block_repeated_operation");
     const guardStrategyChange = batchProgress ? undefined : latestExecutionGuardResults.find(result => result.decision === "require_strategy_change");
     if (guardReview !== undefined || guardStrategyChange !== undefined) {
       const selected = guardReview ?? guardStrategyChange!;
-      if (guardReview !== undefined) {
+      if (guardReview?.decision === "stop") {
         if (options.currentDecisionContext !== undefined) {
-          const reviewReason = guardReview.decision === "block_repeated_operation" ? "repeated_execution_failure" : "execution_failure_circuit_open";
+          const reviewReason = "execution_failure_circuit_open";
           const completion = await reviewStalledWork(step, reviewReason);
           if (completion !== undefined) return completion;
           continue;
@@ -3361,22 +3260,29 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     const earlierEvidence = toolEvidence.slice(0, toolEvidence.length - latestToolEvidence.length);
     if (outcomes.length > 0 && outcomes.every(outcome => !outcome.isError && outcome.call.name === "load_skill")
       && JSON.stringify(skillActivations()) === materializedSkillKey) {
-      const basis = JSON.stringify([materializedSkillKey, currentDecisionView.identity.decisionBasisDigest]);
-      if (unchangedSkillCompositionBasis === basis) {
-        requestedConvergenceReason = "unchanged_skill_composition";
+      const basis = observationHash([materializedSkillKey, observationBasis(toolEvidence),
+        options.deliveryTargets?.map(target => target.targetId).sort(), currentDecisionView.currentGap.receipts.missingToolEvidenceKinds]);
+      if (unchangedSkills.has(basis)) {
+        const completion = await reviewStalledWork(step, "unchanged_skill_composition");
+        if (completion !== undefined) return completion;
+        continue;
       }
-      unchangedSkillCompositionBasis = basis;
+      unchangedSkills.add(basis);
       contextAssembler.setRuntimeDirective("The requested Skill composition is already active with its exact instructions. Loading it again changes no capability or business evidence. Use its authorized actions for the current gap, or submit the current result for Assessment through text or submit_step_candidate. A load is not a completion envelope.");
-      await emit({ type: "loop.capability_unchanged", data: { step, reason: "same_skill_composition",
+      await emit({ type: "loop.capability_unchanged", data: { step, stepId: currentDecisionView.identity.stepId, compositionDigest: basis, reason: "same_skill_composition",
         decisionBasisDigest: currentDecisionView.identity.decisionBasisDigest } });
-    } else unchangedSkillCompositionBasis = undefined;
+    }
+    const targetIds = options.deliveryTargets?.map(target => target.targetId) ?? [];
+    const scopes = targetIds.length ? targetIds.map(targetId => ({ targetId })) : [{ stepId: currentDecisionView.identity.stepId }];
+    const progressKeys = (basis: string, identity: string | undefined) =>
+      scopes.map(scope => observationHash({ runId: options.runId, scope, basis, identity }));
+    const spent = (basis: string, identity: string) => progressKeys(basis, identity).every(key => spentObservationSynthesisBases.has(key));
     const repeatedObservations = latestToolEvidence.length > 0 && latestToolEvidence.every(item => {
       const identity = observationProgressIdentity(item);
       return !item.isError && item.operationStatus === "succeeded" && identity
-        && earlierEvidence.some(prior => observationProgressIdentity(prior) === identity)
-        && !materialProgressFromToolEvidence(item, earlierEvidence);
+        && !hasNewProductIdentity(item, earlierEvidence)
+        && (spent("verified_observation", identity) || earlierEvidence.some(prior => observationProgressIdentity(prior) === identity));
     });
-    const repeatedRuntimeWindows = repeatedObservations && latestToolEvidence.every(item => item.toolName === "read_result");
     const callsById = new Map(messages.flatMap(message => message.role === "assistant" ? message.toolCalls ?? [] : []).map(call => [call.id, call]));
     const receiptIdentity = (item: AgentLoopToolEvidence) => {
       const call = callsById.get(item.toolCallId);
@@ -3385,41 +3291,33 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     };
     const repeatedInvocationReceipts = !repeatedObservations && latestToolEvidence.length > 0 && latestToolEvidence.every(item => {
       const identity = receiptIdentity(item);
-      return identity !== undefined && earlierEvidence.some(prior => receiptIdentity(prior) === identity)
-        && !materialProgressFromToolEvidence(item, earlierEvidence);
+      return identity !== undefined && !observationProgressIdentity(item) && !hasNewProductIdentity(item, earlierEvidence)
+        && (spent("invocation_receipt_only", identity) || spent("invocation_result_only", identity)
+          || earlierEvidence.some(prior => receiptIdentity(prior) === identity));
     });
     const keepSynthesisTools = repeatedObservations || repeatedInvocationReceipts;
     if (repeatedObservations || repeatedInvocationReceipts) {
       const identityOf = repeatedInvocationReceipts ? receiptIdentity : observationProgressIdentity;
       const invocationBasis = latestToolEvidence.every(item => unchangedInvocationReceiptIdentity(item, callsById.get(item.toolCallId), contextTransport.names) !== undefined)
         ? "invocation_receipt_only" : "invocation_result_only";
-      const basis = observationHash({ basis: repeatedInvocationReceipts ? invocationBasis : "verified_observation",
-        currentWork: { runId: currentDecisionView.identity.runId, planId: currentDecisionView.identity.planId,
-          stepId: currentDecisionView.identity.stepId, planVersion: currentDecisionView.identity.planVersion,
-          canonicalRevision: currentDecisionView.identity.canonicalState?.revision },
-        identities: [...new Set(toolEvidence.flatMap(item => {
-          const identity = identityOf(item); return identity ? [identity] : [];
-        }))].sort() });
-      const originals = latestToolEvidence.map(item => earlierEvidence.find(prior => identityOf(prior) === identityOf(item))!)
-        .map(item => ({ toolCallId: item.toolCallId, resultRef: item.resultRef }));
-      if (observationSynthesisBasis === basis) {
-        // File review has a delivery snapshot. Conversation review needs an
-        // actual candidate from Execution; a tool receipt cannot stand in for it.
-        if (!convergenceRequested && !humanLoopRepairPending && !reviewed && !rejectedCandidateAssessments
-          && !pendingCandidateRepairDirective && options.evaluateCandidate && decisionContext?.step
-          && canRequestConversationCandidate(currentDecisionView, options.deliveryTargets ?? [])) {
-          requestedConvergenceReason = REPEATED_OBSERVATION;
-          await grantFinalConvergenceGrace();
-          continue;
-        }
+      // Each repeated observation spends its own opportunity for this target.
+      // Unrelated calls or a different batch composition cannot refresh it.
+      const basis = repeatedInvocationReceipts ? invocationBasis : "verified_observation";
+      const digests = [...new Set(latestToolEvidence.flatMap(item => progressKeys(basis, identityOf(item))))];
+      const originals = latestToolEvidence.flatMap(item => {
+        const prior = earlierEvidence.find(prior => identityOf(prior) === identityOf(item));
+        return prior ? [{ toolCallId: prior.toolCallId, resultRef: prior.resultRef }] : [];
+      });
+      if (digests.every(key => spentObservationSynthesisBases.has(key))) {
         const completion = await reviewStalledWork(step, REPEATED_OBSERVATION);
         if (completion !== undefined) return completion;
         continue;
       }
-      observationSynthesisBasis = basis;
+      for (const key of digests) spentObservationSynthesisBases.add(key);
       // Repetition identifies prior evidence. It never narrows the Step.
-      await emit({ type: "runtime.observation_synthesis_requested", data: { step, basis: repeatedInvocationReceipts ? invocationBasis : "verified_observation",
-        observationBasisDigest: observationBasis(toolEvidence), progressBasisDigest: basis, originalObservations: originals } });
+      await emit({ type: "runtime.observation_synthesis_requested", data: { step, stepId: currentDecisionView.identity.stepId,
+        targetIds, basis,
+        observationBasisDigest: observationBasis(toolEvidence), progressBasisDigests: digests, originalObservations: originals } });
       pendingStructuredObservationSynthesisDirective = [
         repeatedInvocationReceipts
           ? "The latest completed invocations repeated the same arguments and execution receipts without workspace changes. This is not proof of source equivalence, freshness or known external effects. Inspect these existing Results before choosing a changed method:"
@@ -3438,7 +3336,10 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         const result = JSON.parse(evidence.result);
         return result.skillAction?.deliveryOutputs?.length > 0 && result.outputBindings?.length > 0;
       } catch { return false; }
-    })) await verifyAvailableArtifacts();
+    })) {
+      const checked = await verifyAvailableArtifacts();
+      if (typeof checked === "object") return checked;
+    }
 
     // A length-truncated response that did not dispatch any Tool has no
     // provider-valid exchange to continue. It is not an ordinary failed Tool
@@ -3522,12 +3423,9 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       } else {
         previousPrepareRejectionSignature = prepareRejectionSignature;
         consecutivePrepareRejectionSteps = 1;
-        consecutivePrepareRejectedToolCallIds = [];
       }
-      consecutivePrepareRejectedToolCallIds.push(...outcomes.map((outcome) => outcome.call.id));
       const repeated = consecutivePrepareRejectionSteps > 1;
       if (repeated) {
-        stalled = consecutivePrepareRejectionSteps >= 2;
         await emit({
           type: "loop.no_progress",
           data: {
@@ -3535,65 +3433,9 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
             phase: "execution",
             toolSignature: prepareRejectionSignature,
             reason: "Tool calls repeatedly failed preparation at the same invalid input boundary before execution",
-            stalled,
+            stalled: false,
           },
         });
-        if (stalled) {
-          // Canonical callers must persist the diagnostic GoalGap before
-          // RunService enters Recovery, just like other stalled execution.
-          // A locally constructed boundary alone is not canonical authority.
-          if (options.currentDecisionContext !== undefined) {
-            const completion = await reviewStalledWork(step, "repeated_prepare_rejection");
-            if (completion !== undefined) return completion;
-            continue;
-          }
-          const stepId = options.grant.stepId;
-          const reusableEvidenceRefs = [...new Set(toolEvidence
-            .filter((item) => !item.isError && item.operationStatus === "succeeded")
-            .map((item) => item.resultRef?.resultId ?? item.toolCallId))];
-          const feedback = [
-            "The same Tool input boundary was rejected before execution twice without correcting the reported argument contract.",
-            "No Tool effect was executed. Preserve committed Results and request repair of the owning action contract or the specific invalid argument.",
-            ...outcomes.map((outcome) => `${outcome.call.name}: ${outcome.content}`),
-          ].join(" ");
-          const failedBoundary = stepId === undefined ? undefined : {
-            stepId,
-            missingEvidenceKinds: [],
-            violatedSkillRequirements: [],
-            reusableEvidenceRefs,
-            suggestedRepairShape: "repair_leaf" as const,
-            repairPrerequisite: reusableEvidenceRefs.length > 0 ? "existing_evidence" as const : "new_observation" as const,
-            unmetCriteria: [{
-              criterionId: "valid_tool_invocation",
-              status: "unverified" as const,
-              rationale: feedback,
-              evidenceRefs: [...consecutivePrepareRejectedToolCallIds],
-              contractIssue: "The action input was rejected twice without correcting the reported input contract before its effects began.",
-            }],
-          };
-          if (failedBoundary !== undefined) {
-            await options.onLocalRepairExhausted?.({
-              reason: "repeated_prepare_rejection",
-              feedback,
-              failedBoundary,
-              toolEvidence,
-              modelSteps: step,
-            });
-          }
-          throw await completionFailure(new AppError(
-            "STEP_NOT_COMPLETED",
-            feedback,
-            422,
-            {
-              feedback,
-              reason: "repeated_prepare_rejection",
-              repairExhausted: true,
-              rejectedToolCallIds: [...consecutivePrepareRejectedToolCallIds],
-              ...(failedBoundary === undefined ? {} : { failedBoundary }),
-            },
-          ), step, "", { approved: false, feedback, requiresEvidenceProgress: true,
-            ...(failedBoundary === undefined ? {} : { failedBoundary }) });
-        }
       }
       contextAssembler.setRuntimeDirective(prepareRejectionRepairDirective({
         outcomes,
@@ -3603,7 +3445,6 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     }
     previousPrepareRejectionSignature = undefined;
     consecutivePrepareRejectionSteps = 0;
-    consecutivePrepareRejectedToolCallIds = [];
 
     const successfulCompletionObservation = convergenceOnly
       && outcomes.some((outcome) => !outcome.isError
@@ -3654,7 +3495,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
           throw await completionFailure(new AppError("STEP_NOT_COMPLETED", feedback, 422, {
             feedback, reason: "pending_computation_execution", failedToolCallId: pendingComputation.toolCallId,
             repairExhausted: true,
-          }), step, response.content, { approved: false, feedback, requiresEvidenceProgress: true,
+          }), step, { approved: false, feedback, requiresEvidenceProgress: true,
             ...(evidenceProgressBoundary === undefined ? {} : { failedBoundary: evidenceProgressBoundary }) });
         }
       }
@@ -3805,7 +3646,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     const semanticArtifactReviewPending = options.progressPolicy?.autoCompleteFromEvidence === false
       && evidenceStateAfterToolStep?.workProduct.status === "accepted";
     const convergenceQueued = convergenceDecision.converge
-      && !repeatedRuntimeWindows
+      && !keepSynthesisTools
       && missingToolEvidenceKindsAfterToolStep.length === 0
       && !semanticArtifactReviewPending;
     if (convergenceDecision.converge && !convergenceQueued) {
@@ -3889,12 +3730,16 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     if (!(error instanceof AppError) || error instanceof CompletionFailure || error.details?.assessmentIncomplete === true
       || typeof error.details?.partialOutput === "string"
       || !["RUN_LIMIT_EXCEEDED", "STEP_NOT_COMPLETED", "MODEL_ERROR", "ASSESSMENT_ERROR"].includes(error.code)) throw error;
-    const draft = messages.findLast((message) => message.role === "assistant" && !message.toolCalls?.length)?.content ?? "";
-    throw await completionFailure(error, lastModelStep, draft, {
+    throw await completionFailure(error, lastModelStep, {
       approved: false,
       feedback: error.message,
     });
   }
+}
+
+function candidateProtocolError(text: string) {
+  return isTextToolInvocation(text) ? TEXT_TOOL_INVOCATION_REPAIR_PROMPT
+    : isInternalEvidenceMarkupCandidate(text) ? MARKUP_REJECTION : undefined;
 }
 
 function currentHardLimit(
@@ -4323,13 +4168,17 @@ async function emitExecutionGuardObservation(
   step: number,
   outcome: ToolOutcome,
   guardResult: ExecutionGuardResult | undefined,
+  locatedTargets: readonly string[] = [],
+  repairedRead?: string,
 ): Promise<void> {
   if (guardResult === undefined || outcome.failurePhase === "runtime") return;
   const failed = outcome.isError || outcome.operationStatus === "failed" || outcome.operationStatus === "unknown";
-  if (!failed && !(guardResult.materialProgress && guardResult.summary.failedToolCallIds.length > 0)) return;
+  if (!failed && !(guardResult.materialProgress && (locatedTargets.length || guardResult.summary.failedToolCallIds.length))) return;
   const summary = guardResult.summary;
   const data = {
     schema: "agentloop.executionFailure/v1",
+    ...(locatedTargets.length ? { locatedTargets } : {}),
+    ...(repairedRead ? {repairedRead} : {}),
     step,
     toolCallId: outcome.call.id,
     toolName: outcome.call.name,
@@ -5084,7 +4933,7 @@ function candidateRepairDirective(evaluation: CandidateCompletionEvaluation, fal
   if (evaluation.requiresEvidenceProgress === true) {
     lines.push(
       evaluation.failedBoundary?.repairPrerequisite === "new_observation" || (evaluation.failedBoundary?.missingEvidenceKinds.length ?? 0) > 0
-        ? "Assessment identified a gap that requires a new observation. Acquire or inspect the missing evidence with an authorized current-step action before submitting another candidate. Rephrasing the answer, naming a method, or repeating the same observation cannot supply the missing evidence. If no feasible action can change the gap, hand it to Runtime Recovery instead of rewriting the failure explanation."
+        ? "Assessment identified a gap that requires a new observation. Acquire or inspect the missing evidence with an authorized current-step action before submitting another candidate. Rephrasing the answer, naming a method, or repeating the same observation cannot supply the missing evidence. If no feasible action can change the gap, report the verified progress and specific unresolved gap instead of rewriting the failure explanation."
         : "Assessment identified an unresolved result gap. Correct interpretation or delivery using existing observations when sufficient; otherwise inspect or acquire the missing evidence with an authorized current-step action. Do not resubmit an identical rejected candidate.",
       "If that action is a Tool call, emit the Tool call structurally. Naming the Tool, path, or ResultRef in prose does not execute it and does not change the Runtime decision basis.",
     );

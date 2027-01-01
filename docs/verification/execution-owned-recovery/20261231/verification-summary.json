@@ -1,0 +1,289 @@
+{
+  "checks": {
+    "unit-temporal": {
+      "log": "unit-temporal.log",
+      "groups": [
+        {
+          "tests": 762,
+          "passed": 762,
+          "failed": 0,
+          "cancelled": 0,
+          "skipped": 0
+        }
+      ],
+      "total": {
+        "tests": 762,
+        "passed": 762,
+        "failed": 0,
+        "cancelled": 0,
+        "skipped": 0
+      }
+    },
+    "kernel-temporal-final": {
+      "log": "kernel-temporal-final.log",
+      "groups": [
+        {
+          "tests": 1970,
+          "passed": 1968,
+          "failed": 0,
+          "cancelled": 0,
+          "skipped": 2
+        }
+      ],
+      "total": {
+        "tests": 1970,
+        "passed": 1968,
+        "failed": 0,
+        "cancelled": 0,
+        "skipped": 2
+      }
+    },
+    "resolver-temporal": {
+      "log": "resolver-temporal.log",
+      "groups": [
+        {
+          "tests": 4,
+          "passed": 4,
+          "failed": 0,
+          "cancelled": 0,
+          "skipped": 0
+        }
+      ],
+      "total": {
+        "tests": 4,
+        "passed": 4,
+        "failed": 0,
+        "cancelled": 0,
+        "skipped": 0
+      }
+    },
+    "planner": {
+      "log": "planner.log",
+      "groups": [
+        {
+          "tests": 2,
+          "passed": 2,
+          "failed": 0,
+          "cancelled": 0,
+          "skipped": 0
+        }
+      ],
+      "total": {
+        "tests": 2,
+        "passed": 2,
+        "failed": 0,
+        "cancelled": 0,
+        "skipped": 0
+      }
+    },
+    "local-runtime-temporal": {
+      "log": "local-runtime-temporal.log",
+      "groups": [
+        {
+          "tests": 143,
+          "passed": 143,
+          "failed": 0,
+          "cancelled": 0,
+          "skipped": 0
+        }
+      ],
+      "total": {
+        "tests": 143,
+        "passed": 143,
+        "failed": 0,
+        "cancelled": 0,
+        "skipped": 0
+      }
+    },
+    "multi-runtime-temporal": {
+      "log": "multi-runtime-temporal.log",
+      "groups": [
+        {
+          "tests": 10,
+          "passed": 10,
+          "failed": 0,
+          "cancelled": 0,
+          "skipped": 0
+        },
+        {
+          "tests": 5,
+          "passed": 5,
+          "failed": 0,
+          "cancelled": 0,
+          "skipped": 0
+        },
+        {
+          "tests": 2,
+          "passed": 2,
+          "failed": 0,
+          "cancelled": 0,
+          "skipped": 0
+        },
+        {
+          "tests": 47,
+          "passed": 47,
+          "failed": 0,
+          "cancelled": 0,
+          "skipped": 0
+        },
+        {
+          "tests": 9,
+          "passed": 9,
+          "failed": 0,
+          "cancelled": 0,
+          "skipped": 0
+        }
+      ],
+      "total": {
+        "tests": 73,
+        "passed": 73,
+        "failed": 0,
+        "cancelled": 0,
+        "skipped": 0
+      }
+    },
+    "desktop-temporal": {
+      "log": "desktop-temporal.log",
+      "groups": [
+        {
+          "tests": 269,
+          "passed": 262,
+          "failed": 0,
+          "cancelled": 0,
+          "skipped": 7
+        }
+      ],
+      "total": {
+        "tests": 269,
+        "passed": 262,
+        "failed": 0,
+        "cancelled": 0,
+        "skipped": 7
+      }
+    },
+    "temporal-conflict-contracts": {
+      "log": "temporal-conflict-contracts.log",
+      "groups": [
+        {
+          "tests": 79,
+          "passed": 79,
+          "failed": 0,
+          "cancelled": 0,
+          "skipped": 0
+        }
+      ],
+      "total": {
+        "tests": 79,
+        "passed": 79,
+        "failed": 0,
+        "cancelled": 0,
+        "skipped": 0
+      }
+    },
+    "hil-waiting-final": {
+      "log": "hil-waiting-final.log",
+      "groups": [
+        {
+          "tests": 46,
+          "passed": 46,
+          "failed": 0,
+          "cancelled": 0,
+          "skipped": 0
+        }
+      ],
+      "total": {
+        "tests": 46,
+        "passed": 46,
+        "failed": 0,
+        "cancelled": 0,
+        "skipped": 0
+      }
+    },
+    "data-agent-tests-temporal": {
+      "log": "data-agent-tests-temporal.log",
+      "groups": [
+        {
+          "tests": 617,
+          "passed": 617,
+          "failed": 0,
+          "cancelled": 0,
+          "skipped": 0
+        }
+      ],
+      "total": {
+        "tests": 617,
+        "passed": 617,
+        "failed": 0,
+        "cancelled": 0,
+        "skipped": 0
+      }
+    }
+  },
+  "build": {
+    "all_workspaces": "passed",
+    "log": "build-all-temporal.log",
+    "final_kernel": "passed",
+    "final_kernel_log": "build-kernel-temporal-final.log"
+  },
+  "typecheck": {
+    "all_workspaces": "passed",
+    "log": "types-temporal-final.log",
+    "data_agent": "passed",
+    "data_agent_log": "data-agent-types-temporal.log"
+  },
+  "candidate": {
+    "candidate_tgz": "/Users/zhujun/coding/agentloop/docs/verification/execution-owned-recovery/20261231/zhujun-agentloop-0.1.0.tgz",
+    "sha256": "3da5cc938b91f40415d53ee19fc3a90ebb73182f4e927ac2cd99bffe17e86554",
+    "packages": [
+      {
+        "name": "@zhujun/agentloop",
+        "path": "/Users/zhujun/coding/agentloop/docs/verification/execution-owned-recovery/20261231/zhujun-agentloop-0.1.0.tgz",
+        "sha256": "3da5cc938b91f40415d53ee19fc3a90ebb73182f4e927ac2cd99bffe17e86554"
+      },
+      {
+        "name": "@zhujun/agentloop-resolver-default",
+        "path": "/Users/zhujun/coding/agentloop/docs/verification/execution-owned-recovery/20261231/zhujun-agentloop-resolver-default-0.1.0.tgz",
+        "sha256": "be18be89b42e81b2f9f601965e4812ba34b049c4a23a1aff4ccf8fb0c390aaa2"
+      }
+    ],
+    "isolated_workspace": "/tmp/data-agent-execution-owned-recovery",
+    "original_install_untouched": true,
+    "private_data_live_models": false
+  },
+  "boundaries": {
+    "external_model_calls": 0,
+    "private_business_live_runs": 0,
+    "installed_in_original_service": false,
+    "restarted": false,
+    "deployed": false,
+    "committed": false,
+    "production_migration": false,
+    "live_browser_acceptance": false,
+    "multi_host_fault_injection": false
+  },
+  "environment_failures_retained": [
+    {
+      "log": "data-agent-tests-temporal-python-missing.log",
+      "failed": 44,
+      "cause": "system Python missing installed project dependencies"
+    },
+    {
+      "log": "data-agent-tests-temporal-python-path.log",
+      "failed": 18,
+      "cause": "tests invoking python3 directly bypassed DATA_AGENT_PYTHON"
+    }
+  ],
+  "original_lock_files": [
+    {
+      "repository": "agentloop",
+      "unchanged": true,
+      "sha256": "245c5d47cad732d6875d73298a0a5f7a479770525d3cdf3c3f00251b382c3e25"
+    },
+    {
+      "repository": "data-agent",
+      "unchanged": true,
+      "sha256": "eb8bac4475e5bf1f414e257ec3dc421fb91e072bb8786ad9df4fc6bdb5c2e3de"
+    }
+  ],
+  "final_synthetic_run_log": "synthetic-candidate-final.log"
+}

@@ -4,7 +4,6 @@ import { bindNativeContextSources, contextSourcesForSections, contextValueSource
 import { appendDynamicPromptSection, legacyModelInvocation, renderPromptBlocks } from "../src/runtime/prompt-sections.ts";
 import { encodeOpenAICompatiblePrompt } from "../src/runtime/prompt-protocol.ts";
 import { OpenAICompatibleModel, ResponsesModel } from "../src/runtime/models.ts";
-import { RecoveryContext } from "../src/runtime/recovery-context.ts";
 import { projectAssessmentContext } from "../src/planning/assessment-context-projection.ts";
 import { withBoundResultContext } from "../src/runtime/bound-result-preparation.ts";
 import type { ModelInvocation } from "../src/runtime/contracts.ts";
@@ -51,8 +50,7 @@ test(`canonical owner scope survives stage handoff and final ${Model.name}/${lay
     const userSource = contextValueSource("current-user", user.content, { runId: "run" });
     bindNativeContextSources(user, [userSource]);
     const selected = { canonicalState: { ...canonical, userInput: "Current exact scope; zero=0; unknown=null", openGap: "still unresolved" } };
-    const context = stage === "planning" ? new RecoveryContext("recovery", stage, selected, [declared], { needs: [declared, userSource], sources: [] }).snapshot()
-      : { id: "assessment", phase: stage, ...renderPromptBlocks([{ key: "runtime.base", content: JSON.stringify(selected), contextNeeds: [declared, userSource], contextSources: [declared] }]) };
+    const context = { id: "assessment", phase: stage, ...renderPromptBlocks([{ key: "runtime.base", content: JSON.stringify(selected), contextNeeds: [declared, userSource], contextSources: [declared] }]) };
     const sources = contextSourcesForSections(context.promptSections?.sections);
     assert.ok(sources.some(item => item.sourceId === canonical.stateId && item.scope === declared.scope && item.version === "7"));
     const response = await model.complete({ ...base, messages: [user], phase: stage, runtimeContext: context });
@@ -77,16 +75,11 @@ test("assessment lossless identities and paged recovery do not turn previews int
   const projected = projectAssessmentContext(view);
   assert.equal(projected.sources[0].sourceId, ref.resultId);
   assert.equal(projected.sources[0].selection, "selected_result_text");
-  const recovery = new RecoveryContext("run:recover:1", "planning", { ...view,
-    events: [{ data: { resultRef: ref, toolCallId: "read-1", result } }] });
-  const before = contextSourcesForSections(recovery.snapshot().promptSections?.sections);
-  assert.ok(before.some(item => item.sourceId === ref.resultId));
-  recovery.repair();
-  const after = contextSourcesForSections(recovery.snapshot().promptSections?.sections);
-  assert.ok(after.some(item => item.sourceId === "recovery:selected-view"));
-  // Original events are paged, while the independently selected evidence is
-  // retained exact. Reader availability is not inferred by the matcher.
-  assert.equal(after.filter(item => item.sourceId === ref.resultId).length, 1);
+  // The stage projector must preserve exact source identity; merely knowing a
+  // reader exists never supplies original values.
+  assert.ok(JSON.stringify(projected.view).includes("精确值"));
+  assert.equal(projected.sources[0].version !== undefined, true);
+
 });
 
 test("final wire mismatch does not produce presentation proof", () => {

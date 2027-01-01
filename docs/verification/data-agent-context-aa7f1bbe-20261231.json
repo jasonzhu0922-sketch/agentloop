@@ -1,0 +1,418 @@
+{
+  "schema": "diagnostic.dataAgentContextAnalysis/v1",
+  "runId": "aa7f1bbe-afa0-427e-8188-c59c3c501dfa",
+  "events": 696,
+  "checks": {
+    "eventSequence": true,
+    "archiveChecksum": true,
+    "sourceHash": "157d2c2ef29390569f9c6a3713670d4d9b6279d02f425613c5cac165d575ded2",
+    "protectedRuntimeHash": "971e9abc8633ae9bb51ae059ac83c318f3372fd90e9437fd1326f94b74f83343",
+    "retainedHash": "12c5fbe5fc8c18c2058a66b92be0921f2eac86b8a0e3466e28a9778db509b4f0"
+  },
+  "execution": {
+    "usage": {
+      "inputTokens": 100904,
+      "outputTokens": 554,
+      "cacheReadInputTokens": 53248,
+      "inputTokensNoCache": 47656
+    },
+    "components": {
+      "instructions": {
+        "bytes": 30490
+      },
+      "runtimeState": {
+        "bytes": 181333
+      },
+      "history": {
+        "bytes": 69271
+      },
+      "tools": {
+        "bytes": 71973
+      }
+    },
+    "runtimeSectionSizes": {
+      "accounting": "typed_section_content_bytes_before_wire_wrapping;not_provider_tokens",
+      "count": 12,
+      "omitted": 0,
+      "sections": [
+        {
+          "keySha256": "d6f46126ffc59ce14853e50a5ffd3c52d06c935ad8c48d971ac07cc36ca32a67",
+          "stability": "dynamic",
+          "bytes": 81174
+        },
+        {
+          "keySha256": "65f260329800036fff473fde7c3f230b330ff1ccd36580c10914579a2043d542",
+          "stability": "stable",
+          "bytes": 1443
+        },
+        {
+          "keySha256": "050e140d9895d373a24a8507825ddac1b79a57725c0bc83981fedfcb9c815797",
+          "stability": "stable",
+          "bytes": 961
+        },
+        {
+          "keySha256": "b61b231774ce08d152310364f4c1746bfe6c2486f1a9f00e3d6f4b022862c886",
+          "stability": "dynamic",
+          "bytes": 815
+        },
+        {
+          "keySha256": "67a359ec23b35b47af593a011d241541025c361dfac2e77f6ff82152e8635b4c",
+          "stability": "dynamic",
+          "bytes": 26654
+        },
+        {
+          "keySha256": "f80a677efaecfef584a648e817b469ec4e68dee2b86e2e88a0584a700e73d2d5",
+          "stability": "stable",
+          "bytes": 1699
+        },
+        {
+          "keySha256": "42b271b3c3416d0966636e4b172ee99fdbcbc0d7939d9554f93fec0c73b17dc6",
+          "stability": "stable",
+          "bytes": 1181
+        },
+        {
+          "keySha256": "85e916fe09c043ba2bad18a0e033ee0fd18dd5def55f837e2305d63388a3e881",
+          "stability": "stable",
+          "bytes": 3899
+        },
+        {
+          "keySha256": "c4507eb91715929a8852296d07e53eb6f28f0c25af7465a87160358683e3f4e4",
+          "stability": "stable",
+          "bytes": 5434
+        },
+        {
+          "keySha256": "5e49d0486020e3b00ec3fdd4d5378de235400c32442cbcd49bd34bf7b1938ce0",
+          "stability": "dynamic",
+          "bytes": 724
+        },
+        {
+          "keySha256": "a6d489c9d48f41de3cb7c93e54f173cbd056b619d9dc47d9d92b267b76002a6c",
+          "stability": "dynamic",
+          "bytes": 5375
+        },
+        {
+          "keySha256": "6b1e01a8684b34f63a21100edca35afbd21cec7ab9b4503209754811e7012e05",
+          "stability": "dynamic",
+          "bytes": 21478
+        }
+      ]
+    },
+    "assembly": {
+      "contextEpoch": 0,
+      "contextRevision": 35,
+      "runtimePromptAugmentationIds": [
+        "memory:read-state",
+        "runtime:work-transitions:2"
+      ],
+      "compression": {
+        "engine": "builtin",
+        "version": "1",
+        "groups": 2,
+        "options": 4,
+        "proposed": 3,
+        "evaluated": 4,
+        "rejected": {
+          "no_gain": 1
+        },
+        "exhausted": false,
+        "baselineInputTokens": 102282,
+        "selectedInputTokens": 100038,
+        "firstChangedSection": 0,
+        "targetInputTokens": 107520,
+        "usableInputTokens": 107520,
+        "capacity": "within_target",
+        "cpuMicros": 47647,
+        "elapsedMs": 46.958499999993364,
+        "heapDeltaBytes": -20214712,
+        "sharedValues": 22,
+        "mappedSelections": 16
+      },
+      "canonicalMessageCount": 19,
+      "projectedMessageCount": 10,
+      "estimatedInputTokens": 99930,
+      "uncalibratedInputTokens": 91240,
+      "inputUsageScale": 1.0952362164219096,
+      "remainingInputTokens": 7590,
+      "fixedInputTokens": 79772,
+      "projectedHistoryTokens": 20158,
+      "recoveryHeadroomAtRisk": true,
+      "usableInputTokens": 107520,
+      "prunedToolResultCount": 5,
+      "hasSummary": false,
+      "skillInstructions": [
+        {
+          "activation": {
+            "activationId": "b6572827-a369-4152-87cd-6b491b2a9d4c",
+            "skillId": "discovered:data-analysis",
+            "contentHash": "b9f1a03166fb49f837f172955d1ebbe3b89026971ad446214919a5b27957dcca",
+            "packageHash": "b9f1a03166fb49f837f172955d1ebbe3b89026971ad446214919a5b27957dcca",
+            "actorUserId": "data-agent-user:admin:scenario:procurement",
+            "runId": "aa7f1bbe-afa0-427e-8188-c59c3c501dfa",
+            "planId": "da1eb041-8a3d-4fd5-aaa9-859eaa56aa38",
+            "stepId": "work-5515ff61-96b6-4138-9619-1eccf1f69edb"
+          },
+          "name": "data-analysis",
+          "sourceToolCallId": "b6572827-a369-4152-87cd-6b491b2a9d4c",
+          "bodySha256": "2fb0eb2140a8cfeac033375d70a0f1dab0fde93270dfa291696eb41f295b692a",
+          "characters": 3373,
+          "residency": "protected_runtime_context",
+          "contextEpoch": 0
+        }
+      ],
+      "skillReloadRequired": [],
+      "executionHistoryPolicy": "agentloop.executionHistory/v2",
+      "mergedExchangeCount": 0,
+      "sourceToolCallIds": [],
+      "decisionWorkingSet": {
+        "semanticSource": "committed_events",
+        "progressState": "repeated_observation",
+        "observationCount": 10,
+        "reconciledObservationCount": 0,
+        "pendingObservationCount": 3,
+        "projectionMs": 18.330291999998735,
+        "transport": {
+          "retainedMembers": {
+            "ineligible": 3,
+            "uncovered_selection": 1
+          },
+          "capacityReleasedReads": 0,
+          "domainDecisions": [
+            {
+              "callHash": "f775970ba458579f29fe953aed03552a3c6861d28b5de9e0721f236dde7f6cf8",
+              "reason": "uncovered_selection"
+            },
+            {
+              "callHash": "8073ecc6e3e14a250220886fe20f57edc766db7203535a58850e27dcc3014598",
+              "reason": "exact_transfer"
+            },
+            {
+              "callHash": "38e4ccf18acd0cf1e7d86aa8d41290a379d837ebc91f01b6da8b1ddbea2893ce",
+              "reason": "exact_transfer"
+            },
+            {
+              "callHash": "eb8a3568e6f9502263093c31e987b1eab2038733cb20f0941c96f75ae8140840",
+              "reason": "exact_transfer"
+            },
+            {
+              "callHash": "472cc83dae74dc0383a7405a868975e9bdf0fcda4b487244c090f6fc2af54b92",
+              "reason": "exact_transfer"
+            }
+          ],
+          "omittedDomainDecisions": 0,
+          "contextReplaced": 0,
+          "domainTransferred": 4,
+          "splitMembers": 0,
+          "retainedReasons": {
+            "ineligible_exchange": 3,
+            "evidence_not_transferred": 1
+          },
+          "nativeReasoningCharacters": 0,
+          "nativeToolResultCharacters": 62506,
+          "materializedResultCharacters": 25316
+        },
+        "itemCount": 0,
+        "historicalItemCount": 0,
+        "absorbedExchangeCount": 3,
+        "retainedExchangeCount": 4,
+        "currentEvidenceCount": 2,
+        "materializedObservationCount": 6,
+        "historicalObservationCount": 0,
+        "rejectionCount": 0,
+        "gapCount": 0,
+        "currentDecisionPresent": false,
+        "actionDecisionCount": 0,
+        "currentDecisionEvidenceCount": 0,
+        "priorMatchingSuccessCount": 0,
+        "priorMatchingInvocationCount": 2
+      }
+    }
+  },
+  "report": {
+    "compaction": {
+      "contextEpoch": 1,
+      "estimatedTokensBefore": 126648,
+      "summarizeFromMessageIndex": 0,
+      "summarizeToMessageIndexExclusive": 45,
+      "firstKeptMessageIndex": 45,
+      "summaryTargetTokens": 798,
+      "summaryMaxTokens": 798,
+      "retainedTokens": 106466,
+      "sourceMessagesSha256": "157d2c2ef29390569f9c6a3713670d4d9b6279d02f425613c5cac165d575ded2",
+      "protectedContextSha256": "971e9abc8633ae9bb51ae059ac83c318f3372fd90e9437fd1326f94b74f83343",
+      "retainedMessagesSha256": "12c5fbe5fc8c18c2058a66b92be0921f2eac86b8a0e3466e28a9778db509b4f0",
+      "compactionAttempt": 1
+    },
+    "summary": {
+      "phase": "compaction",
+      "contextEpoch": 1,
+      "requestId": "aa7f1bbe-afa0-427e-8188-c59c3c501dfa:context-compaction:1:1:1:1",
+      "stage": "generation",
+      "chunk": 1,
+      "chunkCount": 1,
+      "attempt": 1,
+      "targetTokens": 798,
+      "maxTokens": 798,
+      "finishReason": "length",
+      "contentLength": 1911,
+      "estimatedSummaryTokens": 868,
+      "summarySha256": "2834f841ad58b92498fadf80324000cbd183b4a442bb822a10b4c9b21e21c00d",
+      "toolCallCount": 0,
+      "usage": {
+        "inputTokens": 18070,
+        "outputTokens": 998,
+        "cacheReadInputTokens": 0,
+        "inputTokensNoCache": 18070
+      },
+      "compactionAttempt": 1,
+      "diagnosticRef": {
+        "schema": "agentloop.contextCompactionDiagnosticRef/v1",
+        "path": ".agentloop/diagnostics/context-compactions/2a/2a272c4dfa555de188e2cf411a9878ea104e920711869ad636427b3377e33c20.json",
+        "sha256": "2a272c4dfa555de188e2cf411a9878ea104e920711869ad636427b3377e33c20",
+        "bytes": 8430,
+        "characters": 7390
+      }
+    },
+    "unavailable": {
+      "step": 5,
+      "modelRequestStarted": false,
+      "failureClass": "MODEL_ERROR"
+    },
+    "retainedMessages": 33,
+    "retainedToolResults": 18,
+    "fixedEstimatedTokensAnchored": 45572,
+    "historyEstimatedTokens": 60894,
+    "historyGroups": [
+      {
+        "key": "overview",
+        "messages": 2,
+        "characters": 42468,
+        "tokens": 12598
+      },
+      {
+        "key": "successful_sql",
+        "messages": 8,
+        "characters": 127869,
+        "tokens": 38745
+      },
+      {
+        "key": "failed_sql_or_prepare",
+        "messages": 7,
+        "characters": 16391,
+        "tokens": 5020
+      },
+      {
+        "key": "read_error",
+        "messages": 1,
+        "characters": 1913,
+        "tokens": 575
+      },
+      {
+        "key": "calls_and_user",
+        "messages": 15,
+        "bodyCharacters": 994,
+        "tokens": 3956
+      }
+    ],
+    "observedContext": [
+      {
+        "call": "call_00_h9AUjSCPys93niiZmcqf8770",
+        "name": "mcp_semantic_retrieval_discover_semantics",
+        "bytes": 2438,
+        "selectionRoles": [
+          {
+            "role": "value",
+            "pointer": "/raw/structuredContent/artifact/sha256",
+            "chars": 66
+          },
+          {
+            "role": "scope",
+            "pointer": "/raw/structuredContent/catalog_revision",
+            "chars": 66
+          },
+          {
+            "role": "completeness",
+            "pointer": "/raw/structuredContent/coverage",
+            "chars": 98
+          },
+          {
+            "role": "status",
+            "pointer": "/raw/structuredContent/toolOutput/operation/status",
+            "chars": 11
+          }
+        ]
+      },
+      {
+        "call": "call_00_FMqwYnyqhvX0fPMpMKca5728",
+        "name": "mcp_semantic_retrieval_prepare_query_context",
+        "bytes": 27983,
+        "selectionRoles": [
+          {
+            "role": "value",
+            "pointer": "/raw/structuredContent",
+            "chars": 20877
+          },
+          {
+            "role": "status",
+            "pointer": "/isError",
+            "chars": 5
+          }
+        ]
+      },
+      {
+        "call": "call_00_5imjjAQg53TwIopaYZPm1713",
+        "name": "mcp_semantic_retrieval_discover_semantics",
+        "bytes": 2438,
+        "selectionRoles": [
+          {
+            "role": "value",
+            "pointer": "/raw/structuredContent/artifact/sha256",
+            "chars": 66
+          },
+          {
+            "role": "scope",
+            "pointer": "/raw/structuredContent/catalog_revision",
+            "chars": 66
+          },
+          {
+            "role": "completeness",
+            "pointer": "/raw/structuredContent/coverage",
+            "chars": 98
+          },
+          {
+            "role": "status",
+            "pointer": "/raw/structuredContent/toolOutput/operation/status",
+            "chars": 11
+          }
+        ]
+      },
+      {
+        "call": "call_00_a8EK9gSKLwRVG37V40Ns7448",
+        "name": "mcp_semantic_retrieval_prepare_query_context",
+        "bytes": 40825,
+        "selectionRoles": [
+          {
+            "role": "value",
+            "pointer": "/raw/structuredContent",
+            "chars": 29135
+          },
+          {
+            "role": "status",
+            "pointer": "/isError",
+            "chars": 5
+          }
+        ]
+      }
+    ],
+    "duplicates": [
+      [
+        "call_00_EOSwtVHqs28soZlI5ppJ4783",
+        2
+      ],
+      [
+        "0c68c8f8-723c-4816-81a6-277819513a1b",
+        3
+      ]
+    ]
+  },
+  "method": "Read-only durable records; exact source/runtime/retained SHA matches; group token costs are offline encoder estimates, fixed cost anchored to original event total; no model or SQL replay"
+}

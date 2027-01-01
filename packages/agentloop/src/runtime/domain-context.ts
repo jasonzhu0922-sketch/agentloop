@@ -33,6 +33,9 @@ export interface DomainContextProjection {
   /** JSON Pointers in content keyed by covered source id. Default: the source
    * selection itself. Explicit locations are required for scoped partial pages. */
   readonly coveredResultPointers?: Readonly<Record<string, string>>;
+  /** Optional logical JSON roots eligible for same-block exact sharing.
+   * Omitted roots remain direct. This is neither coverage nor a read grant. */
+  readonly shareableValuePointers?: readonly string[];
   /** Current provenance source IDs whose entire producer-declared purpose is
    * served by directly bound, exactly presented later Results. No publication authority. */
   readonly replacedContextSourceIds?: readonly string[];
@@ -41,6 +44,8 @@ export interface DomainContextProjection {
 /** Input supplied to the host projector at a current Runtime decision boundary. */
 export interface DomainContextProjectionInput {
   readonly phase: DomainContextPhase;
+  /** Pure preflight before host-side capacity selection. Never changes content. */
+  readonly measureProjection?: (projection: DomainContextProjection) => { contentCharacters: number; serializedCharacters: number };
   readonly scope: DomainContextScope;
   readonly currentDecisionView?: CurrentDecisionViewProjection;
   /** Runtime committed receipts only; model prose is not included. */
@@ -146,6 +151,10 @@ export function validateDomainContextProjection(value: DomainContextProjection, 
       && source.selection?.startsWith("/") && !source.unresolved)))) {
     throw new TypeError("Invalid replaced context source");
   }
+  const paths = value.shareableValuePointers;
+  if (paths !== undefined && (!Array.isArray(paths) || paths.length > MAX_DOMAIN_CONTEXT_ITEMS
+    || new Set(paths).size !== paths.length || paths.some(path => typeof path !== "string" || !path.startsWith("/")
+      || path.length > 2048 || /~(?:[^01]|$)/u.test(path)))) throw new TypeError("Invalid domain sharing paths");
   const pointers = value.coveredResultPointers;
   if (pointers !== undefined && (!pointers || typeof pointers !== "object" || Array.isArray(pointers)
     || Object.entries(pointers).some(([id, pointer]) => !covered?.includes(id)

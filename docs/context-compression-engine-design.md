@@ -1,6 +1,6 @@
 # AgentLoop 上下文压缩引擎设计
 
-**状态**　待实施。分支 `codex/context-compression-engine`，起点 `d93ad1cd`。本文定义目标结构、迁移顺序和验收方法。当前分支的设计提交不改变运行行为。
+**状态**　首期内核与宿主接入已实现，验证范围见[实施记录](context-compression-engine-results.md)。分支 `codex/context-compression-engine`，起点 `d93ad1cd`。下文保留原设计、基线与验收目标。
 
 ## 1. 决策摘要
 

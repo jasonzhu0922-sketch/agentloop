@@ -1,7 +1,6 @@
 import { projectExecutionContractBinding } from "./execution-contract-projection.ts";
-import { encodeSelectedContext } from "./selected-context-encoding.ts";
+import { encodeSelectedContext, USER_AUTHORITY_COPIES } from "./context-compression/index.ts";
 import { assembleStageContext, bindStageContextSection } from "./stage-context-assembly.ts";
-import { USER_AUTHORITY_COPIES } from "./stage-context-sharing.ts";
 import { renderPromptBlocks } from "./prompt-sections.ts";
 import { contextValueSource } from "./context-presentation.ts";
 import { projectUserAuthorityForPrompt } from "./user-authority.ts";
@@ -27,7 +26,7 @@ import type { RuntimeUserAuthorityContext } from "./user-authority.ts";
 // These instructions describe invariant execution rules. Current grants, accepted
 // choices, Result scopes and work boundaries remain in the dynamic projection.
 const EXECUTION_GUIDANCE = [
-  "Choose actions with material expected benefit for unmet requirements. Submit a candidate when supported, preserving limitations.",
+  "You remain responsible for current work. Use actual receipts to distinguish established facts from unverified premises. When an outcome differs from expectations, check the basis for applying existing facts to that operation. Preserve valid constraints and use independent available clues to distinguish explanations or supply missing evidence. Changing words, tools or sources with the same unverified premise is not independent verification. Correct local methods directly; request_work_transition is for necessary changes to the method set or work structure. Never widen the user scope. Submit a supported candidate, or report verified progress and the specific missing evidence when no feasible action remains.",
   "Before writing a script or custom code to create, convert, inspect, or verify an artifact, check whether an exposed purpose-built Tool or loaded Skill workflow already handles that operation.",
   "Reuse existing satisfied receipts and prepared inputs. Read only readableResultIds. Historical summaries do not establish coverage. Prefer scope-matched current-stage evidence for this stage and retain conflicting provenance.",
   "Source observations must match the required source identity, current version and observed coverage. A kernel upload read can contribute those neutral observations across a changed execution method. Explicit Skill/workflow obligations still require their admitted producer; a similar evidence-kind label cannot replace that action.",
@@ -200,8 +199,8 @@ export function buildStepRuntimeContextSnapshot(input: {
   const selected = stageInputs.view;
   const suffix = formatDynamicPromptContext(input.taskProfile, input.systemProfileGuidanceProvided === true);
   const renderExecutionContext = (view: Readonly<Record<string, unknown>>, primaryKeys: readonly string[],
-    copies: readonly import("./stage-context-sharing.ts").StageContextCopy[], root = "execution_context") => {
-    const encoded: Readonly<Record<string, unknown>> = encodeSelectedContext(view, primaryKeys, [...USER_AUTHORITY_COPIES,
+    copies: readonly import("./context-compression/index.ts").StageContextCopy[], root = "execution_context", direct = false) => {
+    const encoded: Readonly<Record<string, unknown>> = direct ? view : encodeSelectedContext(view, primaryKeys, [...USER_AUTHORITY_COPIES,
       { primary: ["currentPlanStep", "evidenceContract"], duplicate: ["planStepHandoffFrame", "currentStep", "evidenceContract"] },
       { primary: ["stepSemanticFrame", "completionBoundary"], duplicate: ["planStepHandoffFrame", "currentStep", "evidenceContract", "requiredKinds"] },
       ...(input.step.executionBinding.evaluationContract?.requirements ?? []).flatMap((requirement, index) => {
@@ -226,8 +225,9 @@ export function buildStepRuntimeContextSnapshot(input: {
       `</${root}>`,
     ].join("\n");
   };
-  const render: Parameters<typeof bindStageContextSection>[2] = renderExecutionContext;
-  const renderWorkSplit: NonNullable<Parameters<typeof bindStageContextSection>[3]> = (view, primaryKeys, copies) => {
+  const render: Parameters<typeof bindStageContextSection>[2] = (view, keys, copies, direct) =>
+    renderExecutionContext(view,keys,copies,"execution_context",direct);
+  const renderWorkSplit: NonNullable<Parameters<typeof bindStageContextSection>[3]> = (view, primaryKeys, copies, direct) => {
     const { guidance, state } = splitExecutionGuidance(view);
     const { currentPlanStep: _combined, ...current } = state;
     const { executionBinding, ...work } = view.currentPlanStep as {
@@ -239,11 +239,11 @@ export function buildStepRuntimeContextSnapshot(input: {
     const admitted = { currentPlanStep: { ...work,
       ...(evaluationContract === undefined ? {} : { executionBinding: { evaluationContract } }) } };
     return {
-      stableContent: [renderExecutionContext(guidance, [], [], "execution_guidance"),
-        renderExecutionContext(admitted, ["currentPlanStep"], [])].join("\n"),
+      stableContent: [renderExecutionContext(guidance, [], [], "execution_guidance", direct),
+        renderExecutionContext(admitted, ["currentPlanStep"], [], "execution_context", direct)].join("\n"),
       dynamicContent: renderExecutionContext({ currentExecutionBinding, ...current },
         primaryKeys.filter(key => key !== "currentPlanStep"),
-        copies.filter(copy => copy.primary[0] !== "currentPlanStep" && copy.duplicate[0] !== "currentPlanStep"), "execution_state"),
+        copies.filter(copy => copy.primary[0] !== "currentPlanStep" && copy.duplicate[0] !== "currentPlanStep"), "execution_state", direct),
     };
   };
   const blocks = renderPromptBlocks([{ key: "runtime.base", contextNeeds: stageInputs.needs,

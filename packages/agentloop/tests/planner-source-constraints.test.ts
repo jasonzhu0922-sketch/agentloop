@@ -13,7 +13,6 @@ import { understandTask } from "../src/runtime/task-intent.ts";
 import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
 import type { PrivateSkill } from "../src/skills/skill-service.ts";
 import { planningCapabilitiesFromTools, planningCapabilitiesFromSkills, skillOperationCapabilityId } from "../src/planning/step-execution-binding.ts";
-import { ModelRecoveryPlanner } from "../src/runtime/recovery-planning.ts";
 import { TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
 import { AppError } from "../src/shared/errors.ts";
 
@@ -503,17 +502,4 @@ test("v2 prior Result selection feeds production without reacquiring the origina
   assert.equal(plan.steps[0]!.executionBinding.requiredToolSourceIds?.length ?? 0, 0);
   draft.leaves[0]!.inputs = [{ kind: "result", id: "rr_11111111-1111-4111-8111-111111111111" }];
   assert.throws(() => admitDraft(task, draft), /Result|input/i);
-});
-test("Recovery control cannot submit the retired partial plan revision protocol", async () => {
-  const task = sourceTask();
-  const plan = admitDraft(task, sourceDraft(task));
-  await assert.rejects(new ModelRecoveryPlanner({ limits: TEST_MODEL_LIMITS, async complete() {
-    return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "legacy", name: "submit_recovery_decision", arguments: {
-      decision: "revise_plan", rationale: "Old partial revision", evidenceRefs: [],
-      planRevision: { retainedStepIds: [], steps: [] },
-    } }] };
-  } }).decide({ runId: task.runId, userInput: task.canonicalState.intent.userInput, canonicalState: task.canonicalState, plan,
-    events: [], userResponses: [], action: { id: "recovery", runId: task.runId, kind: "recovery_review", state: "recovery_required",
-      revision: 1, fence: 1, attempt: 1, maxAttempts: 3,   metadata: {}, createdAt: 1, updatedAt: 1 } }),
-    /current control fields|planDraft\/v2|Invalid recovery control/);
 });

@@ -10,7 +10,6 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AppDatabase } from "../src/storage/database.ts";
-import { ModelRecoveryPlanner } from "../src/runtime/recovery-planning.ts";
 import { RunService } from "../src/runtime/run-service.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
 import { PlanRepository } from "../src/planning/plan-repository.ts";
@@ -121,7 +120,7 @@ for (const { repair, sequential } of [
   test(`Run delivery persists every target and repairs only the unresolved surface (${sequential ? "separate sequential producers" : `${repair ?? "no repair"}`})`, async () => {
     const root = await mkdtemp(join(tmpdir(), "agentloop-delivery-lifecycle-"));
     const database = new AppDatabase(":memory:");
-    let recoveries = 0;
+    let recoveries = 0, corrected = false, rejected = false;
     let writes = 0;
     const writtenSteps = new Set<string>();
     let acceptedBefore: CanonicalDeliveryTarget | undefined;
@@ -140,7 +139,8 @@ for (const { repair, sequential } of [
         assessorFactory: () => ({ assess: async input => {
           const base = await approvingTestAssessor().assess(input);
           assert.deepEqual(input.evidence.deliveryCandidate?.deliveryClaims.map((claim) => claim.targetId), input.step.executionBinding.targetIds, JSON.stringify({step:input.step.id,candidate:input.evidence.deliveryCandidate}));
-          if (repair === undefined || input.step.id !== "mixed") return base;
+          if (repair === undefined || input.step.id !== "mixed" || corrected) return base;
+          rejected = true;
           return { ...base, approved: false, criteria: base.criteria.map((criterion) => criterion.targetId === repair
             ? { ...criterion, satisfied: false, rationale: "The requested meaning is incomplete." } : criterion),
             feedback: "Repair only the unresolved result, keeping the independently accepted delivery.",
@@ -148,29 +148,7 @@ for (const { repair, sequential } of [
               suggestedRepairShape: "revise_plan" as const, unmetCriteria: [{ criterionId: `delivery_target:${repair}`, targetId: repair,
                 status: "unverified" as const, rationale: "The requested meaning is incomplete.", evidenceRefs: [] }] } };
         } }),
-        recoveryPlannerFactory: () => ({ decide: async input => {
-          recoveries += 1;
-          const scope = canonicalDeliveryPlanScope(input.canonicalState);
-          assert.deepEqual(scope.outstandingTargets.map((target) => target.targetId), [repair]);
-          assert.equal(scope.acceptedTargets.length, 1);
-          acceptedBefore = scope.acceptedTargets[0];
-          assert.ok(acceptedCanonicalDelivery(acceptedBefore));
-          const proposal = { shape: "recovery_patch" as const, goal, selectedSkillIds: [], retainedStepIds: [], steps: [{
-            id: "repair", objective: "Complete the outstanding result using existing accepted deliveries.", dependencies: [], skillIds: [],
-            requiredCapabilities: repair === "figure" ? fileCapabilities : ["conversation_delivery"], targetIds: [repair!],
-            successCriteria: [{ id: "remaining-result", description: "Fulfill the remaining requirement.", source: "task" as const }],
-          }] };
-          // Missing open targets and reassigning accepted ones remain forbidden.
-          for (const targetIds of [[], ["figure", "answer"]]) assert.throws(() => admitPlan({ runId: input.runId,
-            canonicalState: input.canonicalState, currentPlan: input.plan, availableSkills: [],
-            availableToolNames: new Set(["computer_write_file", "verify_artifact_acceptance"]), availableTools: registeredTestTools(new Set(["computer_write_file", "verify_artifact_acceptance"])),
-            proposal: { ...proposal, steps: [{ ...proposal.steps[0], targetIds }] } }), /missing|already has an assessed realization/);
-          return new ModelRecoveryPlanner({ limits: TEST_MODEL_LIMITS, complete: async () => ({ content: "", finishReason: "tool_calls", toolCalls: [{
-            id: "replan", name: "submit_recovery_replan", arguments: { rationale: "Complete the outstanding target while preserving accepted deliveries.", evidenceRefs: [],
-              plan: { schema: "agentloop.planDraft/v2", leaves: [{ key: "remaining", objective: "Complete the outstanding result using existing accepted deliveries.",
-                role: "produce", targetIds: [repair!], execution: { kind: "capabilities", capabilityIds: repair === "figure" ? fileCapabilities : ["conversation_delivery"] } }] } },
-          }] }) }).decide(input);
-        } }),
+
         modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
           if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{
             id: "resolve", name: "resolve_conversation_turn", arguments: { mode: "execute", relation: "new_goal", inputs: [],
@@ -178,6 +156,17 @@ for (const { repair, sequential } of [
                 fileRequests: [{ targetId: "figure", purpose: deliverables[0].purpose, requestQuote: userRequestQuote(request), kind: "html", format: "html" }], conversationOutputs: [deliverables[1].purpose],
               } },
           }] };
+          if (rejected && !corrected) {
+            assert.match(JSON.stringify(request), /Repair only the unresolved result/);
+            const state = await new CanonicalRunStateRepository(database).get(request.runId);
+            acceptedBefore ??= state.targets[repair === "figure" ? "answer" : "figure"];
+            corrected = true;
+            if (repair === "figure") {
+              writes++;
+              return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "correct-figure", name: "computer_write_file",
+                arguments: { path: "mixed.html", mode: "overwrite", content: html.replace("First: 1; second: 3.", "First: 1; second: 3. Difference: 2."), deliveryTargetId: "figure" } }] };
+            }
+          }
           const frame = readLoopStepFrame(request.runtimeContext?.content)!;
           const stepId = frame.currentDecisionView.identity.stepId;
           if (stepId === "findings-producer" && !request.messages.some(message => message.role === "tool" && message.name === "read_result")) {
@@ -195,7 +184,7 @@ for (const { repair, sequential } of [
           if (needsFile && !request.messages.some(message => message.role === "tool" && message.name === "register_artifacts" && message.content.includes(`${stepId}.html`))) {
             return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `register-${stepId}`, name: "register_artifacts", arguments: { files: [{ path: `${stepId}.html` }] } }] };
           }
-          return { content: stepId === "mixed" ? originalAnswer : repair === "figure" ? "The corrected figure is ready." : "The difference is 2; both observations are supplied by the user.",
+          return { content: stepId === "mixed" ? repair === "answer" && corrected ? "The difference is 2; both observations are supplied by the user." : originalAnswer : repair === "figure" ? "The corrected figure is ready." : "The difference is 2; both observations are supplied by the user.",
             finishReason: "stop", toolCalls: [] };
         } }),
       });
@@ -206,7 +195,7 @@ for (const { repair, sequential } of [
       });
       const events = await runs.events("owner", run.id);
       assert.equal(run.status, "completed", JSON.stringify(events.filter((event) => /failed|rejected/.test(event.type))));
-      assert.equal(recoveries, repair === undefined ? 0 : 1);
+      assert.equal(recoveries, 0);
       assert.equal(writes, repair === "figure" ? 2 : 1, "accepted files are not regenerated");
       const state = await new CanonicalRunStateRepository(database).get(run.id);
       assert.equal(state.phase, "completed");
@@ -216,11 +205,11 @@ for (const { repair, sequential } of [
       if (repair === "answer") assert.match(run.output!, /mixed\.html/);
       if (repair === "figure") assert.ok(run.output!.includes(originalAnswer), "the retired Step's accepted conversation delivery remains visible");
       const plan = await new PlanRepository(database).getByRun(run.id);
-      if (repair !== undefined) assert.ok(plan.steps.find((step) => step.id === "mixed")?.retiredAt);
+      if (repair !== undefined) assert.equal(plan.version, 1);
       const target = state.targets.figure;
       assert.deepEqual((await runs.processArtifacts("owner", run.id)).filter(artifact => artifact.role === "final").map(artifact => artifact.path),
         [target.artifactBinding!.path], "recovery retirement preserves the exact accepted file in the download projection");
-      assert.equal(await readFile(join(String(events.find((event) => event.type === "run.started")!.data.workspaceRoot), target.artifactBinding!.path), "utf8"), html);
+      assert.equal(await readFile(join(String(events.find((event) => event.type === "run.started")!.data.workspaceRoot), target.artifactBinding!.path), "utf8"), repair === "figure" ? html.replace("First: 1; second: 3.", "First: 1; second: 3. Difference: 2.") : html);
     } finally { database.close(); await rm(root, { recursive: true, force: true }); }
   });
 }

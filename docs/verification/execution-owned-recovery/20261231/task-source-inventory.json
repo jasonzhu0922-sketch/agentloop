@@ -1,0 +1,246 @@
+[
+  {
+    "path": "packages/agentloop/src/index.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/src/runtime/agent-loop.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/src/runtime/canonical-run-state.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/src/runtime/context-assembler.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/src/runtime/decision-working-set.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/src/runtime/execution-context-policy.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/src/runtime/execution-failure-guard.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/src/runtime/recovery-context.ts",
+    "change": "deleted"
+  },
+  {
+    "path": "packages/agentloop/src/runtime/recovery-planning.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/src/runtime/recovery-transcript.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/src/runtime/run-service.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/src/runtime/step-lifecycle.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/tests/artifact-admission-boundary.test.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/tests/bound-result-preparation.test.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/tests/calculation-recovery.test.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/tests/candidate-preparation.test.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/tests/candidate-recovery-chain.test.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/tests/capability-unavailable.test.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/tests/context-decision-uses.test.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/tests/context-lifecycle.test.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/tests/context-presentation.test.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/tests/convergence-continuity.test.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/tests/decision-working-set.test.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/tests/delivery-target-lifecycle.test.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/tests/execution-checkpoint.test.ts",
+    "change": "added"
+  },
+  {
+    "path": "packages/agentloop/tests/execution-context-policy.test.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/tests/execution-failure-command.test.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/tests/execution-failure-guard.test.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/tests/execution-lifecycle.test.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/tests/failure-report.test.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/tests/final-plan-output.test.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/tests/goal-loop-contract.test.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/tests/human-loop.test.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/tests/initial-planning-boundary.test.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/tests/kernel-drive.test.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/tests/light-artifact-delivery.test.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/tests/literal-temporal-replan.test.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/tests/minimal-stage-views.test.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/tests/phase-input-budget.test.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/tests/planner-source-constraints.test.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/tests/read-state-continuity.test.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/tests/recovery-context-budget.test.ts",
+    "change": "deleted"
+  },
+  {
+    "path": "packages/agentloop/tests/recovery-method-boundary.test.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/tests/recovery-read-failure-boundary.test.ts",
+    "change": "deleted"
+  },
+  {
+    "path": "packages/agentloop/tests/recovery-read-navigation.test.ts",
+    "change": "deleted"
+  },
+  {
+    "path": "packages/agentloop/tests/recovery-replan-paradigm.test.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/tests/result-read-recovery.test.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/tests/run-9f15bb4f-kernel.test.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/tests/runtime-test-helpers.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/tests/single-execution-entry.test.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/tests/source-evidence-recovery.test.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/tests/tool-output-protocol.test.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/tests/tool-repair-contract.test.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/tests/work-transition.test.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/scripts/replay-stage-report.mjs",
+    "change": "added"
+  },
+  {
+    "path": "packages/agentloop/scripts/run-test-suite.mjs",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/tests/execution-owned-recovery.test.ts",
+    "change": "added"
+  },
+  {
+    "path": "packages/agentloop/src/runtime/input-conflict.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/src/planning/work-transition.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop/src/planning/contracts.ts",
+    "change": "modified"
+  },
+  {
+    "path": "packages/agentloop-resolver-default/src/index.ts",
+    "change": "modified"
+  }
+]

@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { encodeSelectedContext } from "../src/runtime/selected-context-encoding.ts";
-import { shareStageContextValues, USER_AUTHORITY_COPIES } from "../src/runtime/stage-context-sharing.ts";
+import { encodeSelectedContext, shareStageContextValues, USER_AUTHORITY_COPIES } from "../src/runtime/context-compression/index.ts";
 
 function expand(view: Record<string, unknown>): any {
   const visit = (value: any): any => {

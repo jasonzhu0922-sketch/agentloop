@@ -1,8 +1,7 @@
-import { projectEvidenceContext } from "../runtime/evidence-context-projection.ts";
+import { projectEvidenceContext, shareStageContextValues } from "../runtime/context-compression/index.ts";
 import { projectCommandResult } from "../runtime/command-result-projection.ts";
 import { parseRuntimeResultRef } from "../runtime/runtime-result.ts";
-import { shareStageContextValues } from "../runtime/stage-context-sharing.ts";
-export { EVIDENCE_CONTEXT_ENCODING_INSTRUCTION as ASSESSMENT_CONTEXT_ENCODING_INSTRUCTION } from "../runtime/evidence-context-projection.ts";
+export { EVIDENCE_CONTEXT_ENCODING_INSTRUCTION as ASSESSMENT_CONTEXT_ENCODING_INSTRUCTION } from "../runtime/context-compression/index.ts";
 
 /** Keep literal canonicalIntent as the registered citable source. Its exact
  * nested copy uses the existing same-block encoding, not a new intent model.

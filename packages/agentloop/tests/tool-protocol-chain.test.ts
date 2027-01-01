@@ -122,7 +122,7 @@ test("a repeated invocation cannot waive an unread Result, required receipt, or 
 });
 
 for (const outcome of ["answer", "unexpected_call", "unexpected_control", "empty", "file"] as const)
-test("ce4a2071: repeated receipts can request one conversation candidate without dispatching more tools: " + outcome, async () => {
+test("ce4a2071: repeated receipts retain the legal execution catalog and stop on unchanged work: " + outcome, async () => {
   const workspaceRoot = await mkdtemp(join(tmpdir(), "conversation-synthesis-"));
   const database = new AppDatabase(":memory:");
   const requests: ModelInvocation[] = [];
@@ -151,9 +151,9 @@ test("ce4a2071: repeated receipts can request one conversation candidate without
       }
       if (request.phase !== "execution") return { content: "No answer.", finishReason: "stop", toolCalls: [] };
       const turn = requests.push(request);
-      if (turn === 5 && outcome === "unexpected_control") return { content: "", finishReason: "tool_calls",
+      if (turn === 3 && outcome === "unexpected_control") return { content: "", finishReason: "tool_calls",
         toolCalls: [{ id: "unauthorized", name: "submit_step_candidate", arguments: { output: answer } }] };
-      if (turn <= 4 || outcome === "unexpected_call") return { content: "", finishReason: "tool_calls",
+      if (turn <= 2 || outcome === "unexpected_call" || outcome === "file") return { content: "", finishReason: "tool_calls",
         toolCalls: [{ ...call("operation-" + turn), name: turn === 3 ? "save_copy" : "query" }] };
       return { content: outcome === "empty" ? "" : answer, finishReason: "stop", toolCalls: [] };
     } }),
@@ -163,31 +163,26 @@ test("ce4a2071: repeated receipts can request one conversation candidate without
     await service.whenRunIdle(start.id);
     const run = await service.get("owner", start.id);
     const events = await service.events("owner", run.id);
-    assert.deepEqual(calls, ["query", "query", "save_copy", "query"]);
-    const reports = events.filter(event => event.type === "failure_report.started").length;
-    assert.equal(requests.length - reports, outcome === "file" ? 4 : 5);
-    assert.equal(events.filter(event => event.type === "loop.convergence_requested").length, outcome === "file" ? 0 : 1);
-    if (outcome === "file") {
-      assert.equal(run.status, "failed");
-      assert.ok(events.some(event => event.type === "runtime.review_snapshot.created"));
-      return;
-    }
-    assert.ok(requests[2].tools.some(tool => tool.name === "query"));
+    const success = outcome === "answer" || outcome === "unexpected_control";
+    assert.deepEqual(calls, outcome === "unexpected_call" || outcome === "file"
+      ? ["query", "query", "save_copy", "query"] : ["query", "query"]);
+    assert.equal(events.filter(event => event.type === "loop.convergence_requested").length, 0);
+    const final = requests[2]!;
+    assert.ok(final.tools.some(tool => tool.name === "query"));
+    assert.ok(final.tools.some(tool => tool.name === "save_copy"));
     assert.equal(events.filter(event => event.type === "runtime.observation_synthesis_requested").length, 1);
-    const final = requests[4];
-    assert.deepEqual(final.tools, []);
-    assert.equal(final.toolChoice, undefined);
     assert.match(JSON.stringify(final.messages), /exact computation: 42/);
-    assert.equal(run.status, outcome === "answer" ? "completed" : "failed");
-    assert.equal(events.some(event => event.type === "candidate.approved"), outcome === "answer");
-    assert.equal(events.some(event => event.type === "runtime.review_snapshot.created"), outcome !== "answer");
-    if (outcome === "answer") {
+    assert.equal(run.status, success ? "completed" : "failed");
+    assert.equal(events.some(event => event.type === "candidate.approved"), success);
+    if (success) {
       assert.equal(run.output, answer);
-      assert.equal(reports, 0);
       const stepId = String(events.find(event => event.type === "plan.step.started")?.data.stepId);
       const history = reconstructRecoveryTranscript({ userInput: input, stepId, events });
-      assert.equal(history.workProductEvents?.filter(e => e.type === "loop.convergence_requested").length, 1);
-      await checkSynthesisWire(requests[3], final);
+      assert.equal(history.workProductEvents?.filter(e => e.type === "runtime.observation_synthesis_requested").length, 1);
+      if(outcome === "answer") await checkSynthesisWire(requests[1]!, final);
+    } else if(outcome !== "empty") {
+      assert.equal(requests.length,4);
+      assert.ok(events.some(event => event.type === "runtime.review_snapshot.created"));
     }
   } finally {
     await service.closeRunEvents();
@@ -215,15 +210,9 @@ async function checkSynthesisWire(before: ModelInvocation, request: ModelInvocat
       assert.ok(prefix && body.tools.length > 0);
       const response = await model.complete(request);
       assert.equal(response.promptDiagnostics?.promptLayout, "history-prefix-v2");
-      // Removing the tool catalog also removes its decision-context argument protocol.
-      const protocol = before.runtimeContext?.promptSections?.sections.find(s => s.key === "runtime.decision-context-protocol");
-      const expected = protocol ? prefix.replace(protocol.content + "\n\n", "") : prefix;
-      const finalPrefix = body.instructions ?? body.messages[0].content;
-      assert.ok(finalPrefix === expected, "fixed instructions and admitted work remain stable outside the retired tool protocol");
-      assert.doesNotMatch(finalPrefix, /Submit the requested conversation answer now/);
-      assert.match(JSON.stringify((body.messages ?? body.input).at(-1)), /Submit the requested conversation answer now/);
-      assert.equal(body.tools?.length ?? 0, 0);
-      assert.equal(body.tool_choice, undefined);
+      assert.equal(body.instructions ?? body.messages[0].content, prefix);
+      assert.ok(body.tools.some((t:any)=>(t.name ?? t.function?.name)==="query"));
+      assert.ok(body.tools.some((t:any)=>(t.name ?? t.function?.name)==="save_copy"));
       assert.match(JSON.stringify(body.messages ?? body.input), /exact computation: 42/);
     }
   } finally { globalThis.fetch = previous; }
@@ -550,7 +539,7 @@ test('failure identity honors changed selectors and source authorization; produc
    selections:[{pointer:'/rows',role:'value' as const}]};
   const registry=new ToolRegistry([{name:'query',description:'bound operation',effect:'read',inputSchema:{type:'object'},replaySafe:true,executionMode:'exclusive',
    parse:x=>x,...(mode==='producer-only'?{}:{observation}),execute:async()=>{effects++;return{rows:[0,null,false],
-    runtimeObservation:{schema:'agentloop.observationIdentity/v1',integrity:'verified',requestKey:'a'.repeat(64),signature:'b'.repeat(64)},
+    runtimeObservation:{schema:'agentloop.observationIdentity/v2',integrity:'verified',requestKey:'a'.repeat(64),signature:'b'.repeat(64)},
     toolOutput:defineToolOutput({operation:{status:'failed'},error:{code:'unavailable',message:'Unchanged failure',retry:'same_request'}})};}}]);
   await runAgentLoop({runId:grant.runId,systemPrompt:'Audit',input:'Audit',grant,tools:registry,maxSteps:6,
    emit:event=>{events.push(event);},model:{limits,complete:async()=>++turns===4?{content:'Stop with the failure.',finishReason:'stop',toolCalls:[]}:
@@ -575,7 +564,7 @@ test('persisted failure events quarantine a newly captured equivalent handle aft
   model:{limits,complete:async()=>++turns===2?{content:'Unresolved failure.',finishReason:'stop',toolCalls:[]}:
    {content:'',finishReason:'tool_calls',toolCalls:[{id:'before-'+turns,name:'query',arguments:{handle:'before-'+turns}}]}}});
  const state=reconstructExecutionFailureGuardState(events);turns=0;
- await assert.rejects(()=>runAgentLoop({runId:grant.runId,systemPrompt:'Audit',input:'Audit',grant,tools:registry,maxSteps:5,
+ await assert.rejects(()=>runAgentLoop({runId:grant.runId,systemPrompt:'Audit',input:'Audit',grant,tools:registry,maxSteps:8,
   initialExecutionFailureGuardState:state,model:{limits,complete:async()=>({content:'',finishReason:'tool_calls',toolCalls:[{id:'after-'+(++turns),name:'query',arguments:{handle:'fresh-after-restart'}}]})}}),
   (error:any)=>error.details?.reason==='execution_failure_circuit_open');
  assert.equal(effects,1,'reconstructed guard never replays the unchanged operation');

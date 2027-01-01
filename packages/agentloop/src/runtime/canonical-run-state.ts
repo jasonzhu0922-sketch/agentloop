@@ -479,7 +479,7 @@ export function adoptInitialTemporalScope(state: CanonicalRunState, input: {
     ...(temporalObligations.length ? { decisionObligations: (turn.decisionObligations ?? []).filter(item => item.kind !== "temporal_scope") } : {}) } } };
 }
 
-/** Recovery candidate only; the ordinary canonical transaction adopts it with
+/** Resolver correction candidate; the ordinary canonical transaction adopts it with
  * the revised Plan. Prior Results/claims and the immutable clock stay intact. */
 export function proposeTemporalScopeRevision(state: CanonicalRunState, revision: NonNullable<import("../planning/contracts.ts").PlanProposal["temporalScopeRevision"]>): CanonicalRunState {
   assertMutable(state);
@@ -628,6 +628,10 @@ export function recordCanonicalAssessment(
     )));
   const targets = Object.fromEntries(Object.entries(state.targets).map(([targetId, target]) => {
     if (!acceptedTargetIds.has(targetId)) return [targetId, target];
+    // An unchanged accepted realization is inherited. A candidate correction
+    // for another target must not append a new claim or replace its output.
+    // Binding reconciliation above independently reopens changed versions.
+    if (acceptedCanonicalDelivery(target)) return [targetId, target];
     const claim = evidence.deliveryCandidate?.deliveryClaims.find((candidate) => candidate.targetId === targetId);
     const scope = state.intent.turnResolution?.temporalScope;
     const scopeVersion = !scope || scope.targetIds && !scope.targetIds.includes(targetId) ? {}

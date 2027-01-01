@@ -3,6 +3,12 @@ import { ascending, runtimePersistence, type RuntimePersistence, type RuntimePer
 import { parseRuntimeResult, parseRuntimeResultBinding, parseRuntimeResultJson, parseRuntimeResultRef, type RuntimeResultRecord } from "./runtime-result.ts";
 import type { RuntimeDeliveryReceipt } from "./contracts.ts";
 
+interface ReadMethod {
+  readonly toolName: string;
+  readonly operationToolName: string;
+  readonly toolSourceId?: string;
+}
+
 interface ActionResultRow {
   readonly id: string;
   readonly metadata_json: string;
@@ -25,7 +31,10 @@ interface StepResultRow {
 export class RuntimeResultRepository {
   private readonly database: RuntimePersistence;
 
-  constructor(database: RuntimePersistenceInput) {
+  private readonly authorizeRead?: (owner: string, runId: string, binding: ReadMethod) => Promise<boolean>;
+
+  constructor(database: RuntimePersistenceInput, authorizeRead?: RuntimeResultRepository["authorizeRead"]) {
+    this.authorizeRead = authorizeRead;
     this.database = runtimePersistence(database);
   }
 
@@ -335,7 +344,46 @@ export class RuntimeResultRepository {
     }
     if (input.actorUserId === undefined || input.conversationId === undefined) return undefined;
     const published = await this.findPublishedConversationResult({ ...input, actorUserId: input.actorUserId, conversationId: input.conversationId });
-    return planBound.payloadSha256 && published?.payload.sha256 !== planBound.payloadSha256 ? undefined : published;
+    if (published) return planBound.payloadSha256 && published.payload.sha256 !== planBound.payloadSha256 ? undefined : published;
+    if (!planBound.payloadSha256 || !this.authorizeRead) return;
+    const [actionRow] = await this.database.records.find("runtime_actions", { result_ref: input.resultId });
+    if (!actionRow || actionRow.run_id === input.runId) return;
+    const [entry] = await this.intermediateReads(input.actorUserId, input.conversationId, actionRow.run_id, input.resultId);
+    if (!entry || entry.result.payload.sha256 !== planBound.payloadSha256) return;
+    if (await this.authorizeRead(input.actorUserId, input.runId, entry.binding)) return entry.result;
+  }
+
+  /** A failed leaf can own successful reads. A navigation card grants neither
+   * publication nor access. Revalidate the Action and producer on every use. */
+  async intermediateReads(actorUserId: string, conversationId: string, runId: string, onlyResultId?: string) {
+    const entries: { result: RuntimeResultRecord; title: string; binding: ReadMethod }[] = [];
+    const [run] = await this.database.records.find("runs", { id: runId, owner_user_id: actorUserId, conversation_id: conversationId, status: "failed" });
+    if (!run || run.parent_run_id !== null) return entries;
+    for (const plan of await this.database.records.find("plans", { run_id: runId })) {
+      const retired = new Set((await this.database.records.find("plan_step_retirements", { plan_id: plan.id })).map(s => s.step_id));
+      const steps = await this.database.records.find("plan_steps", { plan_id: plan.id, status: "failed" });
+      for (const step of steps) {
+        if (retired.has(step.step_id)) continue;
+        for (const action of await this.database.records.find("runtime_actions", { run_id: runId, plan_id: plan.id,
+          step_id: step.step_id, state: "succeeded", ...(onlyResultId && { result_ref: onlyResultId }) })) {
+          const metadata = parseRecord(action.metadata_json);
+          const method = parseRecord(metadata?.methodBinding);
+          const result = resultFromMetadata(action.metadata_json);
+          if (!result || result.kind !== "tool" || result.publication.status !== "committed" || result.inputs.length
+            || result.ref.resultId !== action.result_ref || result.producer.actionId !== action.id
+            || result.producer.runId !== runId || result.producer.planId !== plan.id || result.producer.stepId !== step.step_id
+            || !result.producer.toolCallId || result.producer.toolCallId !== metadata?.toolCallId
+            || parseRecord(metadata?.toolOperationOutcome)?.status !== "succeeded"
+            || method?.schema !== "agentloop.actionMethodBinding/v1" || method.effect !== "read"
+            || !result.producer.toolName || method.toolName !== result.producer.toolName || method.toolName !== metadata.toolName
+            || typeof method.operationToolName !== "string" || typeof method.toolSourceId !== "string"
+            || !method.toolSourceId.trim() || method.operationToolName !== method.toolName) continue;
+          entries.push({ result, title: step.objective, binding: { toolName: method.toolName,
+            operationToolName: method.operationToolName, toolSourceId: method.toolSourceId } });
+        }
+      }
+    }
+    return entries;
   }
 
   /** Initial intent has a real consumer Run but no fabricated Plan/Step. Only

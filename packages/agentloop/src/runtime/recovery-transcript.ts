@@ -1,4 +1,3 @@
-import { REPEATED_OBSERVATION } from "./step-lifecycle.ts";
 import { toolEventOutcome, toolEventReceipt } from './tool-event-outcome.ts';
 import { createToolReceipt, projectToolReceipt, type ToolReceipt } from "./tool-output-protocol.ts";
 import { boundedResultReadDiagnostic, resultReadDiagnosticFromContent } from "../tools/result-read-diagnostic.ts";
@@ -6,7 +5,7 @@ import { toolRejectionEvidenceMessage } from "./tool-rejection-evidence.ts";
 import { boundedInvocationDiagnostic, type ToolInvocationDiagnostic } from "../tools/tool-invocation-diagnostic.ts";
 import type { AgentLoopToolEvidence, ModelMessage, ModelToolCall, RuntimeEvent } from "./contracts.ts";
 import { isSkillLifecycleEvent } from "./skill-activation.ts";
-import type { ExecutionHistoryBasis } from "./execution-history-projection.ts";
+import type { ExecutionHistoryBasis } from "./context-compression/index.ts";
 import { parseRuntimeResultRef, type RuntimeResultRef } from "./runtime-result.ts";
 import { decisionCommitsFromEvents, type RuntimeDecisionCommit } from "./decision-ledger.ts";
 import { parseOutputBudgetState, type OutputBudgetState } from "./tool-content-budget.ts";
@@ -15,58 +14,8 @@ import {
   type ToolOperationStatus,
 } from "./tool-operation-outcome.ts";
 import { isFailureClass, type ExecutionCircuitState, type ExecutionGuardDecision } from "./execution-failure-guard.ts";
-import { parseRuntimeObservation, selectObservationText, verifiedObservation } from "./observation-identity.ts";
+import { parseRuntimeObservation } from "./observation-identity.ts";
 import { createHash } from "node:crypto";
-import type { RuntimeResultRecord } from "./runtime-result.ts";
-import { omitTransferredCalls } from "./decision-working-set.ts";
-
-/** Reporting needs evidence of work, not the execution search space. The
- * producer owns the distinction between context and a potential deliverable.
- * Only use this on an already authorized transcript for the same Run. */
-export function failureReportEvidence(messages: readonly ModelMessage[], results: readonly RuntimeResultRecord[]) {
-  const omitted = new Set<string>();
-  const observations: unknown[] = [];
-  const byResult = new Map(results.map(record => [record.ref.resultId, record]));
-  const duplicates = new Set<string>();
-  const owners = new Map<string, Extract<ModelMessage,{role:"assistant"}>>();
-  for (const message of messages) if (message.role === "assistant") for (const call of message.toolCalls ?? []) {
-    if (owners.has(call.id)) duplicates.add(call.id);
-    owners.set(call.id, message);
-  }
-  for (const message of messages) {
-    if (message.role !== "tool" || message.isError || duplicates.has(message.toolCallId)) continue;
-    const owner = owners.get(message.toolCallId);
-    const basis = owner?.executionHistoryBasis;
-    const receipt = message.toolReceipt;
-    const identity = verifiedObservation(message.runtimeObservation);
-    const result = receipt?.result && byResult.get(receipt.result.ref.resultId);
-    if (!basis || basis.toolEffects[message.name] !== "read" || owner?.content || owner?.reasoningContent !== undefined
-      || !identity || result?.kind !== "tool" || result.assessment?.kind !== "context"
-      || result.publication.status !== "committed" || result.producer.toolCallId !== message.toolCallId
-      || result.producer.toolName !== message.name || receipt?.invocation.toolName !== message.name
-      || receipt.invocation.toolCallId !== message.toolCallId
-      || result.producer.runId !== basis.identity.runId || result.producer.planId !== basis.identity.planId
-      || result.producer.stepId !== basis.identity.stepId || result.producer.actionId !== receipt?.execution?.actionId
-      || receipt?.protocolStatus !== "valid" || receipt.operation.status !== "succeeded" || receipt.invocation.status !== "completed"
-      || receipt.statusConflicts?.length || receipt.output?.error || receipt.output?.operation.status !== "succeeded"
-      || result.payload.sha256 !== receipt.result?.sha256 || result.payload.contentFormat !== "json"
-      || createHash("sha256").update(result.payload.content).digest("hex") !== result.payload.sha256) continue;
-    try {
-      const selections = identity.selections!.map(selection => {
-        const text = selectObservationText(result.payload.content, selection);
-        if (text === undefined || createHash("sha256").update(text).digest("hex") !== selection.sha256) throw Error("selection mismatch");
-        const { role, pointer, encoding, select } = selection;
-        return { role, pointer, encoding, select, text };
-      });
-      const fact = { receipt, selectedContextOnly: selections };
-      if (JSON.stringify(fact).length >= message.content.length) continue;
-      observations.push(fact);
-      omitted.add(message.toolCallId);
-    } catch { /* Incomplete or ambiguous evidence stays in its original carrier. */ }
-  }
-  return { messages: omitTransferredCalls(messages, omitted), observations };
-}
-
 export interface RecoveryEvent {
   readonly seq: number;
   readonly type: string;
@@ -485,9 +434,9 @@ export function reconstructRecoveryTranscript(input: {
     workProductEvents: scope.flatMap(event => event.type === "recovery.work_products_carried" && Array.isArray(event.data.events)
       ? event.data.events as RuntimeEvent[] : [event]).filter(event => [
         "assistant.committed", "tool.result_committed", "tool.completed", "tool.failed", "tool.rejected",
-        "recovery.work_product_observed", "runtime.observation_synthesis_requested",
-      ].includes(event.type) || isSkillLifecycleEvent(event)
-        || (event.type === "loop.convergence_requested" && event.data.reason === REPEATED_OBSERVATION)),
+        "recovery.work_product_observed", "runtime.observation_synthesis_requested", "loop.artifact_repair_checkpoint",
+        "runtime.artifact_acceptance.reused", "loop.capability_unchanged", "execution.failure_circuit_recovered",
+      ].includes(event.type) || isSkillLifecycleEvent(event)),
     facts: {
       stepId: input.stepId,
       ...(checkpointEventSeq === undefined ? {} : { checkpointEventSeq }),

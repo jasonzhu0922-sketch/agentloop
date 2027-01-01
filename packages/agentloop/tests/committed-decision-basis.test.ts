@@ -12,7 +12,7 @@ import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
 import { ToolRegistry } from "../src/tools/tool-registry.ts";
 import { createResultTool } from "../src/tools/result-tool.ts";
 import type { ModelAdapter, RuntimeEvent } from "../src/runtime/contracts.ts";
-import type { ExecutionHistoryBasis } from "../src/runtime/execution-history-projection.ts";
+import type { ExecutionHistoryBasis } from "../src/runtime/context-compression/index.ts";
 
 const runId = "committed-context";
 const basis: ExecutionHistoryBasis = { identity: { runId, planId: "plan", stepId: "leaf", eventWatermark: 0,

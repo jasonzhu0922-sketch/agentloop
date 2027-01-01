@@ -1,4 +1,4 @@
-import type { CanonicalRunState } from "../runtime/canonical-run-state.ts";
+import { canonicalTaskGoal, type CanonicalRunState } from "../runtime/canonical-run-state.ts";
 import { badRequest } from "../shared/errors.ts";
 import { requireRecord, requireString, requireStringArray } from "../shared/validation.ts";
 import type { CriterionBasis, SuccessCriterion } from "./contracts.ts";
@@ -30,7 +30,7 @@ export function parseModelCriterionBasis(value: unknown, name: string, state: Ca
   return {
     kind, intentId: state.intent.id,
     targetIds: requireStringArray(record.targetIds, `${name}.targetIds`, 100),
-    requirement: state.intent.userInput,
+    requirement: canonicalTaskGoal(state.intent),
     rationale: requireString(record.rationale, `${name}.rationale`, { max: 4_000 }),
   };
 }
@@ -39,13 +39,13 @@ export function parseModelCriterionBasis(value: unknown, name: string, state: Ca
 export function goalCriterionBasis(
   state: CanonicalRunState, targetIds: readonly string[], kind: CriterionBasis["kind"], rationale: string,
 ): CriterionBasis {
-  return { kind, intentId: state.intent.id, targetIds, requirement: state.intent.userInput, rationale };
+  return { kind, intentId: state.intent.id, targetIds, requirement: canonicalTaskGoal(state.intent), rationale };
 }
 
 export function assertCriterionBasis(basis: CriterionBasis, state: CanonicalRunState, ownedTargetIds: readonly string[]): void {
   if (basis.intentId !== state.intent.id) throw badRequest("Criterion basis must reference this canonical intent");
-  if (basis.requirement !== state.intent.userInput) {
-    throw badRequest("Criterion basis requirement is Runtime-owned and must equal the original user input");
+  if (basis.requirement !== canonicalTaskGoal(state.intent)) {
+    throw badRequest("Criterion basis requirement is Runtime-owned and must equal the effective user goal");
   }
   if (!basis.rationale.trim()) throw badRequest("Criterion basis must explain its relation to the user goal");
   if (new Set(basis.targetIds).size !== basis.targetIds.length

@@ -10,7 +10,6 @@ import { AppDatabase } from "../src/storage/database.ts";
 import { RunService } from "../src/runtime/run-service.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
 import { RuntimeActionRepository } from "../src/runtime/runtime-action-repository.ts";
-import { ModelRecoveryPlanner } from "../src/runtime/recovery-planning.ts";
 import { approvingTestAssessor, singleStepTestPlanner, TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
 
 const cases = JSON.parse(await readFile(new URL("./fixtures/calculation-recovery-cases.json", import.meta.url), "utf8"));
@@ -23,7 +22,7 @@ for (const sample of cases) {
     assert.match(sample.stderr, sample.runPrefix === "f737f253" ? /ZeroDivisionError/ : /ValueError: min/);
   });
   for (const boundary of ["recorded-unbounded", "accounted-workspace", "not-started"] as const) {
-    test(`${sample.runPrefix}: ${boundary} calculation failure preserves Results through independent business assessment and formal delivery`, async t => {
+    test(`${sample.runPrefix}: ${boundary} calculation failure preserves Results through current execution and formal delivery`, async t => {
       const root = await mkdtemp(join(tmpdir(), "calculation-recovery-"));
       t.after(() => rm(root, { recursive: true, force: true }));
       const database = new AppDatabase(":memory:");
@@ -49,7 +48,7 @@ for (const sample of cases) {
         assessorFactory: () => ({ assess: async input => {
           assessments++;
           const accepted = await approvingTestAssessor().assess(input);
-          if (recoveries) {
+          if (calculations) {
             assert.equal(reads, 1);
             assert.equal(calculations, 1);
             assert.ok(JSON.stringify(input).includes(selectedResultId));
@@ -61,51 +60,36 @@ for (const sample of cases) {
             failedBoundary: { stepId: input.step.id, missingEvidenceKinds: [], violatedSkillRequirements: [], reusableEvidenceRefs: [],
               suggestedRepairShape: "repair_leaf" as const } };
         } }),
-        recoveryPlannerFactory: () => ({ decide: async input => {
-          recoveries++;
-          const result = input.availableResults!.find(result => result.producer.toolName === "observe_totals")!;
-          assert.ok(result);
-          assert.equal(input.availableResults!.some(result => result.producer.toolName === "calculate_probe"), false);
-          const failed = input.actions!.find(action => action.metadata.toolName === "calculate_probe")!;
-          assert.equal(failed.state, "failed");
-          assert.equal((failed.metadata.toolOperationOutcome as any).status, "failed");
-          selectedResultId = result.result.resultId;
-          return new ModelRecoveryPlanner({ limits: TEST_MODEL_LIMITS, complete: async () => ({ content: "", finishReason: "tool_calls", toolCalls: [{
-            id: "replan", name: "submit_recovery_replan", arguments: { rationale: "Use the committed observation to explain the difference without repeating the failed calculation.", evidenceRefs: [selectedResultId],
-              plan: { schema: "agentloop.planDraft/v2", leaves: [{ key: "explain", objective: goal, role: "produce",
-                targetIds: Object.values(input.canonicalState.targets).map(target => target.targetId), execution: { kind: "conversation" },
-                inputs: [{ kind: "result", id: selectedResultId }] }] } },
-          }] }) }).decide(input);
-        } }),
+
         modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
           if ((request.runtimeContext?.content ?? "").includes("<runtime_failure_report>")) return { content: "Calculation failed.", finishReason: "stop", toolCalls: [] };
           if (!reads) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "read", name: "observe_totals", arguments: {} }] };
           if (!calculations) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "calc", name: "calculate_probe", arguments: {} }] };
-          if (recoveries) {
-            assert.ok(request.runtimeContext?.resultBindings?.some(binding => binding.result.resultId === selectedResultId));
-            assert.match(request.runtimeContext!.content, /difference[\\"\s:]+20/);
+          if (calculations) {
+            assert.match(JSON.stringify(request), /difference/);
+            assert.match(JSON.stringify(request), /20/);
           }
-          return { content: recoveries ? "Group A is 80 and group B is 60; the difference is 20." : "The calculation failed; no comparison yet.", finishReason: "stop", toolCalls: [] };
+          return { content: calculations ? "Group A is 80 and group B is 60; the difference is 20." : "The calculation failed; no comparison yet.", finishReason: "stop", toolCalls: [] };
         } }),
       });
       const run = await runs.execute("owner", goal, { allowDangerousTools: true });
       const events = await runs.events("owner", run.id);
       assert.equal(run.status, "completed", JSON.stringify(events.filter(event => /failed|rejected/.test(event.type)).slice(-4)));
       assert.equal(reads, 1); assert.equal(calculations, 1);
-      assert.equal(recoveries, 1);
-      assert.equal(assessments, 2);
+      assert.equal(recoveries, 0);
+      assert.equal(assessments, 1);
       assert.equal(events.filter(event => event.type === "terminal.delivery_committed").length, 1);
       const action = (await new RuntimeActionRepository(database).list(run.id)).find(action => action.metadata.toolName === "calculate_probe")!;
       assert.equal(action.state, "failed");
       assert.equal((action.metadata.toolOperationOutcome as any)?.status, "failed", "a failed calculation is never successful business evidence");
-      assert.equal(events.filter(event => event.type === "recovery.proposal_attempt_started").length, 1);
+      assert.equal(events.filter(event => event.type === "recovery.proposal_attempt_started").length, 0);
       assert.equal(events.some(event => event.type === "recovery.proposal_rejected"), false);
 
     });
   }
 }
 
-for (const sample of cases) test(`${sample.runPrefix}: missing business inputs stop Recovery once with an actionable gap`, async t => {
+for (const sample of cases) test(`${sample.runPrefix}: missing business inputs stop current execution once with an actionable gap`, async t => {
   const root = await mkdtemp(join(tmpdir(), "calculation-gap-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const database = new AppDatabase(":memory:"); t.after(() => database.close());
@@ -126,12 +110,7 @@ for (const sample of cases) test(`${sample.runPrefix}: missing business inputs s
         criteria: assessment.criteria.map(criterion => ({ ...criterion, satisfied: false })),
         failedBoundary: { stepId: input.step.id, missingEvidenceKinds: [], violatedSkillRequirements: [], reusableEvidenceRefs: [], suggestedRepairShape: "repair_leaf" as const } };
     } }),
-    recoveryPlannerFactory: () => ({ decide: async input => {
-      recoveries++;
-      assert.equal(input.availableResults!.some(result => result.producer.toolName === "subgroup_calculation"), false);
-      assert.ok(input.actions!.some(action => action.metadata.toolName === "subgroup_calculation" && action.state === "failed"));
-      return { actionId: input.action.id, expectedActionRevision: input.action.revision, decision: "fail", rationale: missing, evidenceRefs: [] };
-    } }),
+
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => calculations === 0
       ? { content: "", finishReason: "tool_calls", toolCalls: [{ id: "calculate", name: "subgroup_calculation", arguments: {} }] }
       : { content: missing, finishReason: "stop", toolCalls: [] } }),
@@ -139,9 +118,10 @@ for (const sample of cases) test(`${sample.runPrefix}: missing business inputs s
   const run = await runs.execute("owner", "Report the exact minimum for the requested subgroup; report missing observations instead of inventing values.", { allowDangerousTools: true });
   const events = await runs.events("owner", run.id);
   assert.equal(run.status, "failed");
-  assert.equal(calculations, 1); assert.equal(assessments, 1); assert.equal(recoveries, 1);
-  assert.equal(events.filter(event => event.type === "recovery.proposal_attempt_started").length, 1);
+  assert.equal(calculations, 1); assert.equal(assessments, 1); assert.equal(recoveries, 0);
+  assert.equal(events.filter(event => event.type === "recovery.proposal_attempt_started").length, 0);
   assert.equal(events.filter(event => event.type === "recovery.decision_submitted" && event.data.decision === "revise_plan").length, 0);
   assert.equal(events.filter(event => event.type === "terminal.delivery_committed").length, 0);
-  assert.ok(events.some(event => event.type === "run.failed" && event.data.message === missing));
+  assert.match(run.output!, /STEP_NOT_COMPLETED/);
+  assert.doesNotMatch(run.output!, /no numeric observations/);
 });

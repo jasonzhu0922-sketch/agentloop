@@ -30,6 +30,7 @@ export function shareStageContextValues(input: Readonly<Record<string, unknown>>
     if (primary && typeof primary === "object" && (primary as Record<string, unknown>).schema === "agentloop.assessmentEvidenceReference/v1") continue;
     const serialized = JSON.stringify(primary);
     const reference = { schema: "agentloop.assessmentEvidenceReference/v1", ref: "#/" + copy.primary.map(key => key.replaceAll("~", "~0").replaceAll("/", "~1")).join("/") };
+    if (references >= 512 || reference.ref.length > 2048 || serialized.includes("agentloop.assessmentEvidenceReference/v1")) continue;
     if (serialized !== JSON.stringify(duplicate) || serialized.length <= JSON.stringify(reference).length) continue;
     view = replaceAt(view, copy.duplicate, reference);
     primaryPaths.push([...copy.primary]);

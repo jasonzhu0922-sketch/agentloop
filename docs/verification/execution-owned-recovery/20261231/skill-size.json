@@ -1,0 +1,22 @@
+{
+  "before": {
+    "SKILL.md": 1287,
+    "references/analysis-methodology.md": 528,
+    "references/extended-workflow.md": 801,
+    "references/input-contract.md": 572,
+    "references/planning.md": 955,
+    "references/recovery-cases.md": 573,
+    "references/retrieval-contract.md": 629
+  },
+  "after": {
+    "SKILL.md": 1342,
+    "references/analysis-methodology.md": 528,
+    "references/extended-workflow.md": 801,
+    "references/input-contract.md": 572,
+    "references/planning.md": 955,
+    "references/recovery-cases.md": 697,
+    "references/retrieval-contract.md": 629
+  },
+  "total_before": 5345,
+  "total_after": 5524
+}

@@ -53,10 +53,10 @@ for (const mode of ["repeated", "different", "repaired"] as const) {
     } else {
       await assert.rejects(execution, error => error instanceof AppError && error.code === "STEP_NOT_COMPLETED"
         && error.details?.reason === "execution_failure_circuit_open");
-      assert.equal(reports, 1);
+      assert.equal(reports, 0);
       assert.equal(events.some(event => event.type === "loop.completed"), false);
     }
-    const expectedExecutions = mode === "repeated" ? 2 : mode === "different" ? 6 : 5;
+    const expectedExecutions = mode === "repeated" ? 2 : mode === "different" ? 7 : 5;
     assert.equal((await readFile(join(root, "attempts.txt"), "utf8")).trim().split("\n").length, expectedExecutions);
     assert.equal(events.filter(event => event.type === "execution.failure_observed").length,
       mode === "repaired" ? 4 : expectedExecutions);

@@ -2,15 +2,17 @@ import { projectMcpTransportAliases, projectToolReceipt } from "./tool-output-pr
 import { appendDynamicPromptSection, assertPromptSections, renderPromptBlocks, type PromptBlock } from "./prompt-sections.ts";
 import { jsonQueryReadState, retainedJsonQueryValues } from "./json-read-state.ts";
 import { projectJsonQueryNavigation } from "./json-read-continuation.ts";
-import { defaultInputSafetyMarginTokens, estimateModelInputTokens, inputBudget } from "./model-input-budget.ts";
+import {
+  defaultInputSafetyMarginTokens, estimateModelInputTokens, inputBudget, projectEvidenceContext,
+  EVIDENCE_CONTEXT_ENCODING_INSTRUCTION, EXECUTION_HISTORY_POLICY, executionHistoryContext, projectExecutionHistory,
+  evidenceContextSources, selectSummaryBoundary, selectExecutionCarrier, type ContextCompressionEngine, omitTransferredCalls,
+} from "./context-compression/index.ts";
 import { projectDecisionEvidence } from "./decision-evidence-projection.ts";
 import type { ActiveSkillInstructions, SkillReloadRequirement } from "./skill-activation.ts";
-import { projectEvidenceContext, EVIDENCE_CONTEXT_ENCODING_INSTRUCTION } from "./evidence-context-projection.ts";
 import { committedDecisionRecords } from "./committed-decision-records.ts";
-import { deriveDecisionWorkingSet, omitTransferredCalls, projectDecisionWorkingSetForPrompt, DECISION_WORKING_SET_INSTRUCTION, ACTION_DECISION_INSTRUCTION, type DecisionWorkingSet } from "./decision-working-set.ts";
+import { deriveDecisionWorkingSet, projectDecisionWorkingSetForPrompt, DECISION_WORKING_SET_INSTRUCTION, ACTION_DECISION_INSTRUCTION, type DecisionWorkingSet } from "./decision-working-set.ts";
 import { CURRENT_DECISION_VIEW_INSTRUCTION, type CurrentDecisionView } from "./current-decision-view.ts";
 import { createHash } from "node:crypto";
-import { EXECUTION_HISTORY_POLICY, executionHistoryContext, projectExecutionHistory } from "./execution-history-projection.ts";
 import { AppError } from "../shared/errors.ts";
 import { validResultAssessment, type ResultAssessmentDefinition } from "./result-assessment.ts";
 import { inspectToolOutput, successfulToolCommit, type ToolReceipt } from "./tool-output-protocol.ts";
@@ -35,7 +37,6 @@ import { completeWithRequestTelemetry } from "./model-streaming.ts";
 import { isRuntimeResultId, parseRuntimeResultRef, type RuntimeResultContextEntry, type RuntimeResultRef } from "./runtime-result.ts";
 import { decideContextProjection, type ContextProjectionNeed, type ContextProjectionProvision } from "./context-projection.ts";
 import { bindContextSources, contextSourceKey, contextValueSource, scopeContextSources } from "./context-presentation.ts";
-import { evidenceContextSources } from "./evidence-context-projection.ts";
 import { stageContextForSection } from "./stage-context-assembly.ts";
 import type { DomainContextProjection } from "./domain-context.ts";
 
@@ -247,6 +248,9 @@ export class ContextAssembler {
   private runtimeDirective?: string;
   private authoringContext?: string;
   private readonly runtimePromptAugmentations = new Map<string, RuntimePromptAugmentation>();
+  private readonly compressionEngine?: ContextCompressionEngine;
+  private domainCarrier?: string;
+  private directStage = false;
   private domainContextProjection?: DomainContextProjection;
   private domainContextExtensionId?: string;
   private domainContextStatus: "current" | "stale" | "unavailable" = "current";
@@ -278,6 +282,7 @@ export class ContextAssembler {
     systemPromptSections?: import("./contracts.ts").RuntimePromptSections;
     runtimeContext: Omit<RuntimeContextSnapshot, "id" | "supersedesId">;
     model: ModelAdapter;
+    compressionEngine?: ContextCompressionEngine;
     policy?: ContextPolicy;
     emit?: RuntimeEventSink;
     /** Same-leaf acknowledged events; unavailable for legacy transcript-only callers. */
@@ -300,6 +305,7 @@ export class ContextAssembler {
     this.currentSkillInstructions = options.currentSkillInstructions;
     this.currentSkillReloads = options.currentSkillReloads;
     this.onCompactionCommitted = options.onCompactionCommitted;
+    this.compressionEngine = options.compressionEngine;
     this.policyInput = options.policy;
     this.policy = resolvePolicy(options.model, options.policy);
   }
@@ -584,7 +590,9 @@ export class ContextAssembler {
     const records = events === undefined ? undefined : committedDecisionRecords(events);
     const readable = tools.some(tool => tool.name === "read_result"
       && JSON.stringify(tool.inputSchema).includes("producer_exchange") && JSON.stringify(tool.inputSchema).includes("step_history"));
-    const releaseNativeExchanges = records !== undefined && this.model.completedExchangePolicy === "releasable" && readable;
+    // An inline exact handoff is usable even when the next stage offers no
+    // tools. History-only retirement still needs a callable reader below.
+    const releaseNativeExchanges = records !== undefined && this.model.completedExchangePolicy === "releasable";
     const exactReader = (pressure || this.capacityReads.size > 0) && releaseNativeExchanges && tools.some(tool => {
       if (tool.name !== "read_result") return false;
       const fields = recordValue(tool.inputSchema.properties);
@@ -604,6 +612,7 @@ export class ContextAssembler {
           && !entry.domainSelections && !entry.replacedBy && this.absorbedToolCallIds.has(entry.toolCallId))
           .map(entry => entry.toolCallId))),
       releaseNativeExchanges,
+      requireInlineEvidence: !readable,
       reasoningHistoryPolicy: this.model.reasoningHistoryPolicy,
       // An effectful committed result must be consumed once beside its actual call.
       // Otherwise old retained loads become the native conversation frontier
@@ -628,7 +637,7 @@ export class ContextAssembler {
     this.unsafeEffectToolCallIds = new Set(derived.unsafeEffectToolCallIds);
     this.historicalToolCallIds = new Set(derived.historicalToolCallIds);
     const released = derived.view.semanticSource === "committed_events"
-      && this.model.completedExchangePolicy === "releasable" && readable && derived.history !== undefined;
+      && releaseNativeExchanges && derived.history !== undefined;
     const gaps = [...derived.view.gaps];
     this.absorbedToolCallIds = released ? new Set(derived.archived) : new Set();
     this.protectedNativeReads = derived.protectedNativeReads;
@@ -663,7 +672,7 @@ export class ContextAssembler {
         }
       }
     }
-    if (derived.archived.size && !released) gaps.push("History remains native: an authorized Result history reader and explicit provider release support are required.");
+    if (derived.archived.size && !released) gaps.push("History remains native: explicit provider release support and exact inline coverage or an authorized history reader are required.");
     const projection = this.domainContextProjection;
     const selected = new Set(projection?.coveredResultSourceIds);
     const evidenceInventory = derived.view.evidenceInventory.map(entry => {
@@ -762,6 +771,7 @@ export class ContextAssembler {
     const extensionId = value?.extensionId ?? input.extensionId;
     if (JSON.stringify(this.domainContextProjection) === JSON.stringify(value)
       && this.domainContextStatus === status && this.domainContextExtensionId === extensionId) return;
+    this.domainCarrier = undefined;
     this.domainContextProjection = value === undefined ? undefined : structuredClone(value);
     this.domainContextStatus = status;
     this.domainContextExtensionId = extensionId;
@@ -846,6 +856,26 @@ export class ContextAssembler {
     const usableInputTokens = this.policy.contextWindowTokens
       - this.policy.outputReserveTokens
       - this.policy.safetyMarginTokens;
+    // Trial rendering must not allocate a real snapshot or update supersedesId.
+    const revision = this.contextRevision;
+    const typedStage = !!this.model.previewInput && !!this.runtimeContextBase.promptSections?.sections.some(section =>
+      stageContextForSection(section) !== undefined);
+    const projected = typedStage || this.domainContextProjection?.shareableValuePointers?.length
+      ? this.buildProjection(canonicalMessages) : [];
+    const compression = await selectExecutionCarrier({
+      engine: this.compressionEngine, projection: this.domainContextStatus === "current" ? this.domainContextProjection : undefined,
+      signal, current: () => revision === this.contextRevision, model: this.model, scale: this.inputScale,
+      usableInputTokens, targetInputTokens: Math.min(this.policy.proactiveCompactionTokens,
+        usableInputTokens - this.growthTokens - this.summaryReserveTokens),
+      typedStage, prepare: (domainContent,directStage) => this.invocation(tools,
+        this.currentRuntimeContext({ epoch:this.contextEpoch, domainContent, directStage }), projected),
+    });
+    if (compression.content !== this.domainCarrier || this.directStage !== compression.directStage) {
+      this.directStage = compression.directStage;
+      this.domainCarrier = compression.content;
+      this.contextRevision++;
+      this.invalidateSnapshot();
+    }
     let runtimeContext = this.currentRuntimeContext();
     const candidateSupported = () => candidate?.targetIds.length && candidate.targetIds.every(id => this.candidateTargets.has(id));
     if (candidate && !candidate.narrow && !candidateSupported()) {
@@ -999,6 +1029,7 @@ export class ContextAssembler {
         runtimeContextSha256: digest(runtimeContext.content),
         phase: runtimeContext.phase,
         firstKeptMessageIndex: this.firstKeptMessageIndex,
+        compression: compression.diagnostics,
         reason: "no_feasible_retention_boundary", nextAction: "batch_required_input_or_increase_capacity",
       });
     }
@@ -1019,6 +1050,7 @@ export class ContextAssembler {
         contextEpoch: this.contextEpoch,
         contextRevision: this.contextRevision,
         runtimePromptAugmentationIds: this.runtimePromptAugmentationIds(),
+        compression: compression.diagnostics,
         canonicalMessageCount: canonicalMessages.length,
         projectedMessageCount: projection.length,
         estimatedInputTokens,
@@ -1761,26 +1793,11 @@ export class ContextAssembler {
     // A second exchange is an optimization, never an admission condition.
     // Legacy has no forecast. Its explicit proactive threshold still applies.
     const preferred = Math.min(this.policy.proactiveCompactionTokens, usable - 2 * this.growthTokens - this.summaryReserveTokens);
-    let ordinary: number | undefined;
-    let feasible: number | undefined;
-    let smallestRetained = Infinity;
-    for (const index of candidates) {
-      const tail = this.buildProjectionFrom(canonicalMessages, index);
-      const retained = this.estimateInvocationTokens(tools, replacementContext, tail);
-      const capacity = this.replacementSummaryCapacity(usable, retained);
-      if (capacity < minimum) continue;
-      // On equal retained size keep the earlier boundary. A protected
-      // exchange already in the suffix need not also enter the summary.
-      if (retained < smallestRetained) {
-        smallestRetained = retained;
-        feasible = index;
-      }
-      const tailTokens = retained - baseInputTokens;
-      if (capacity < target || tailTokens > tailBudget || tailTokens + target + 256 >= originalTokens) continue;
-      ordinary ??= index;
-      if (retained + target <= preferred) return index;
-    }
-    return ordinary ?? feasible;
+    return selectSummaryBoundary({ boundaries: candidates, originalTokens, target, minimum, preferred, tailBudget, baseInputTokens,
+      measure: index => {
+        const retained = this.estimateInvocationTokens(tools, replacementContext, this.buildProjectionFrom(canonicalMessages, index));
+        return { retained, capacity: this.replacementSummaryCapacity(usable, retained) };
+      } });
   }
 
   private async generateSummary(
@@ -1986,13 +2003,13 @@ export class ContextAssembler {
       : event);
   }
 
-  private estimateInvocationTokens(
+  private invocation(
     tools: readonly ModelToolDefinition[],
     runtimeContext: RuntimeContextSnapshot,
     messages: readonly ModelMessage[],
-  ): number {
+  ): ModelInvocation {
     runtimeContext = this.withHistoryContext(runtimeContext, messages);
-    const invocation: ModelInvocation = {
+    return {
       runId: this.runId,
       systemPrompt: this.systemPrompt,
       systemPromptSections: this.systemPromptSections,
@@ -2002,6 +2019,14 @@ export class ContextAssembler {
       tools,
       ...(tools.length ? { toolChoice: executionToolChoice(tools) } : {}),
     };
+  }
+
+  private estimateInvocationTokens(
+    tools: readonly ModelToolDefinition[],
+    runtimeContext: RuntimeContextSnapshot,
+    messages: readonly ModelMessage[],
+  ): number {
+    const invocation = this.invocation(tools, runtimeContext, messages);
     const providerEstimate = this.model.estimateInputTokens?.(invocation);
     if (providerEstimate !== undefined) {
       if (!Number.isSafeInteger(providerEstimate) || providerEstimate < 1) {
@@ -2101,7 +2126,7 @@ export class ContextAssembler {
         `<execution_history source="server" encoding="json">\n${content}\n</execution_history>`) };
   }
 
-  private currentRuntimeContext(proposal?: { summary: string; epoch: number }): RuntimeContextSnapshot {
+  private currentRuntimeContext(proposal?: { summary?: string; epoch: number; domainContent?: string; directStage?: boolean }): RuntimeContextSnapshot {
     if (proposal === undefined && this.snapshot !== undefined) return this.snapshot;
     const summary = proposal?.summary ?? this.summary;
     const id = `${this.runId}:${this.runtimeContextBase.phase}:context:${proposal?.epoch ?? this.contextEpoch}:${this.contextRevision}`;
@@ -2219,11 +2244,12 @@ export class ContextAssembler {
         { primary: ["stepSemanticFrame", "completionBoundary"], duplicate: ["loopStepFrame", "currentDecisionView", "contract", "completionBoundary"] },
         { primary: ["stepSemanticFrame", "completionBoundary"], duplicate: ["loopStepFrame", "currentPlanStepBoundary", "completionBoundary"] },
       ];
-      const content = typedBase.render(view, primaryKeys, copies);
+      const direct = proposal?.directStage ?? this.directStage;
+      const content = typedBase.render(view, primaryKeys, copies, direct);
       // Keep appended host sections and their individual provenance; rebuild
       // only the typed section from the same selected values as its mappings.
       const replacement = renderPromptBlocks([{ key: typedSection.key, content,
-        historyPrefixV2: typedBase.renderWorkSplit?.(view, primaryKeys, copies),
+        historyPrefixV2: typedBase.renderWorkSplit?.(view, primaryKeys, copies, direct),
         contextNeeds: typedBase.assembly.needs, contextSources: [...typedBase.assembly.sources, ...workingSetSources,
           ...(combineFrame ? this.runtimeStepFrameSources : [])] }]);
       const sections = this.runtimeContextBase.promptSections!.sections.map(section => section === typedSection
@@ -2258,7 +2284,7 @@ export class ContextAssembler {
       key: "runtime.domain-context",
       content: this.domainContextProjection === undefined
         ? `<runtime_domain_context source="${escapeXmlAttribute(this.domainContextExtensionId ?? "unknown")}" status="unavailable">The current domain context could not be loaded. Use committed Run facts and preserve unknowns; do not assume prior domain state is current.</runtime_domain_context>`
-        : `<runtime_domain_context source="${escapeXmlAttribute(this.domainContextProjection.extensionId)}" revision="${escapeXmlAttribute(this.domainContextProjection.revision)}" status="${this.domainContextStatus}" encoding="escaped-text">\n${this.domainContextStatus === "stale" ? "The host update is stale. Reconcile it against committed Runtime receipts before relying on affected state.\n" : ""}${this.domainContextProjection.content.replaceAll("<", "\\u003c").replaceAll(">", "\\u003e").replaceAll("&", "\\u0026")}\n</runtime_domain_context>`,
+        : `<runtime_domain_context source="${escapeXmlAttribute(this.domainContextProjection.extensionId)}" revision="${escapeXmlAttribute(this.domainContextProjection.revision)}" status="${this.domainContextStatus}" encoding="escaped-text">\n${this.domainContextStatus === "stale" ? "The host update is stale. Reconcile it against committed Runtime receipts before relying on affected state.\n" : ""}${(proposal?.domainContent ?? this.domainCarrier ?? this.domainContextProjection.content).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e").replaceAll("&", "\\u0026")}\n</runtime_domain_context>`,
       ...(this.domainContextProjection === undefined ? {} : {
         contextSources: this.domainContextProjection.sources,
         contextNeeds: this.domainContextProjection.needs,

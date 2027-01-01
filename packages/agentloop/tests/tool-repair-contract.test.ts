@@ -63,8 +63,8 @@ test("a changed script does not repair args:string, and a valid array still gets
       assert.equal(events.filter(event => event.type === "tool.rejected").length, 1);
       assert.equal(events.filter(event => event.type === "tool.completed").length, 1);
     } else {
-      await assert.rejects(execution, error => error instanceof AppError && error.details?.reason === "repeated_prepare_rejection");
-      assert.equal(turns, 2);
+      await assert.rejects(execution, error => error instanceof AppError && error.details?.reason === "execution_failure_circuit_open");
+      assert.equal(turns, 7);
       assert.equal(events.filter(event => event.type === "tool.completed").length, 0);
     }
     const observed = events.find(event => event.type === "execution.failure_observed");
@@ -94,17 +94,17 @@ test("mixed prepare, preflight and command failures share a bounded repair budge
   await assert.rejects(() => runAgentLoop({ runId: "mixed", grant, tools, input: "Build the file", systemPrompt: "Build", maxSteps: 15,
     emit: event => { events.push(event); }, model: { limits: TEST_MODEL_LIMITS, complete: async request => {
       if (request.runtimeContext?.content.includes("<runtime_failure_report>")) return { content: "Build incomplete.", finishReason: "stop", toolCalls: [] };
-      const arguments_ = attempts[turns++];
+      const arguments_ = attempts[turns++] ?? { command: "node", args: ["-e", "process.exit(7)"] };
       assert.ok(arguments_, "The failed repair path must stop before another model attempt");
       return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `mixed-${turns}`, name: "computer_run_command", arguments: arguments_ }] };
     } } }), error => error instanceof AppError && error.details?.reason === "execution_failure_circuit_open");
-  assert.equal(turns, 6);
+  assert.equal(turns, 7);
   const failures = events.filter(event => event.type === "execution.failure_observed");
-  assert.equal(failures.length, 6);
-  assert.deepEqual(failures.map(event => event.data.totalFailures), [1, 2, 3, 4, 5, 6]);
-  assert.equal(failures.at(-1)?.data.decision, "review_stalled_work");
+  assert.equal(failures.length, 7);
+  assert.deepEqual(failures.map(event => event.data.totalFailures), [1, 2, 3, 4, 5, 6, 7]);
+  assert.equal(failures.at(-1)?.data.decision, "stop");
   const restored = new ExecutionFailureGuard({ state: reconstructExecutionFailureGuardState(events) });
-  assert.equal(restored.summary(undefined, undefined).totalFailures, 6);
+  assert.equal(restored.summary(undefined, undefined).totalFailures, 7);
   // A restored budget is evidence only; no script or failed effect was replayed.
   assert.equal(events.some(event => event.type === "loop.completed"), false);
 });

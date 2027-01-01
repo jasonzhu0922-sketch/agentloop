@@ -1,6 +1,6 @@
 # @zhujun/agentloop (kernel)
 
-Plan-first single-agent runtime kernel for professional AI agents. This package
+Goal-driven single-agent runtime kernel for professional AI agents. This package
 is a **headless library**: it ships the planning/runtime/storage/tool
 engine and exposes it through the `@zhujun/agentloop` entry point only.
 
@@ -9,6 +9,16 @@ engine and exposes it through the `@zhujun/agentloop` entry point only.
 - HTTP application routing is host-owned; `streamRuntimeRun` supplies the shared durable SSE transport. See `apps/agentloop-desktop` for the Desktop host and
   `apps/agentloop-multi-runtime` for the multi-runtime application.
 - Bundled Skills live in `@zhujun/agentloop-skills`.
+
+Execution owns local correction from committed receipts, including empty results,
+input rejection and quarantined operations. Use `request_work_transition` for
+method-set changes or graph changes through the regular v2 Planner. The independent
+`ModelRecoveryPlanner`, `RecoveryPlanner` and `RecoveryPlannerFactory` APIs and
+`RunService.recoveryPlannerFactory` option have retired; old JavaScript options
+fail explicitly. `recoveryForRun`, `advanceRecovery` and `resumeRecovery` remain
+technical checkpoint APIs and never authorize blind tool replay. Historical
+records remain readable; uncommitted old business proposals are rejected.
+See [migration and verification](../../docs/verification/execution-owned-recovery/20261231/README.md).
 
 Tools may opt into the versioned output protocol without changing their existing
 payload fields. Import `defineToolOutput` and add `toolOutput` alongside those
@@ -70,8 +80,8 @@ Optional `TaskSpec.executionContexts` carries scoped, versioned host constraints
 or advisory references into persisted step bindings and the read-only
 `ToolExecutionContext.grant.executionContexts`. This adds no tool or data authority;
 domain tools must enforce their own current authorization and semantic contracts.
-Technical recovery may explicitly add `additionalInputResultRefs` while inheriting
-the original business contract; Result handoff authorization remains leaf-specific.
+Work changes bind selected Result inputs through the regular v2 Planner while inheriting
+the effective user requirements; Result handoff authorization remains leaf-specific.
 See the repository's `docs/data-agent-planning-recovery-adaptation-20261206.md`
 and `docs/kernel-planning-recovery-implementation-results-20261206.md` for migration
 and verification boundaries.
@@ -130,6 +140,27 @@ HTTP routing and UI around these contracts.
 See the source repository's [technical overview](../../README.md#内核技术概览),
 [decision working set](../../docs/KERNEL-DECISION-WORKING-SET.md) and
 [observation identity contract](../../docs/kernel-context-observation-identity-20261204.md).
+
+## Independent context compression engine
+
+The [compression engine](src/runtime/context-compression/index.ts) runs inside
+the kernel. It requires no separate service or configuration. Each phase selects
+its evidence. The Runtime retains authority over grants, versions, retention,
+summary commits and delivery. An internal strategy chooses among request-local
+options. An identity strategy lets tests compare the original representation.
+
+For eligible values the Runtime verifies exact reconstruction and compares
+complete requests, including native messages and tools. Built-in adapters can
+preview SDK conversion locally without a network call or a cache observation.
+A failed or unhelpful trial retains the original representation, subject to
+normal capacity checks.
+
+A domain provider may nominate repeated metadata with `shareableValuePointers`
+and call the optional `measureProjection` before deciding how many complete
+results fit. Return the full logical projection. Local references have no
+meaning outside the encoded block and confer no Result read access.
+
+See the [implementation and verification notes](../../docs/context-compression-engine-results.md).
 
 ## Context projection and compaction
 

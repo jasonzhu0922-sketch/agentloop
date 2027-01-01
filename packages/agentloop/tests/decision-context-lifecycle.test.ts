@@ -16,7 +16,7 @@ import { decisionContextToolDefinitions, decisionContextReferenceBindings, decis
 import { AppDatabase } from "../src/storage/database.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
 import { approvingTestAssessor, singleStepTestPlanner } from "./runtime-test-helpers.ts";
-import type { ExecutionHistoryBasis } from "../src/runtime/execution-history-projection.ts";
+import type { ExecutionHistoryBasis } from "../src/runtime/context-compression/index.ts";
 import type { RuntimeEvent } from "../src/runtime/contracts.ts";
 
 const runId = "context-lifecycle";

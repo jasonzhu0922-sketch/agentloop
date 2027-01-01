@@ -186,7 +186,23 @@ export function resolveTaskIntent(value: unknown, mode: unknown, effectiveGoal: 
   readonly acceptedOffers?: readonly string[];
   readonly inheritOmitted?: boolean;
 }) {
-  if (value === undefined && authority?.inheritOmitted && authority.prior)
+  // On a continuation the prior inventory is already authoritative. A
+  // regenerated name, paraphrase or omitted encoding is not a delivery edit.
+  const retained = authority?.inheritOmitted && authority.prior;
+  const priorFiles = retained && retained.deliverables.filter(item => item.surface === "workspace_artifact");
+  const restatement = priorFiles && priorFiles.length > 0 && isRecord(value) && Array.isArray(value.fileRequests)
+    && (value.conversationOutputs === undefined || Array.isArray(value.conversationOutputs) && !value.conversationOutputs.length) && !value.deliveryChangeQuote
+    && (!value.fileRequests.length || value.fileRequests.length === priorFiles.length
+      && value.fileRequests.every((item: unknown, index: number) => {
+        const previous = priorFiles[index]!;
+        return isRecord(item) && !item.acceptedOfferQuote && !item.ifMatches
+          && (!item.action || item.action === previous.action)
+          && (item.expectedArtifactCount === undefined || item.expectedArtifactCount === previous.expectedArtifactCount)
+          && (item.kind === undefined || item.kind === previous.kind)
+          && (item.format == null || typeof item.format === "string" && previous.format !== undefined
+            && canonicalArtifactFormatFamily(item.format) === canonicalArtifactFormatFamily(previous.format));
+      }));
+  if ((value === undefined || restatement) && authority?.inheritOmitted && authority.prior)
     return { intent: parseConversationTaskIntent({
       ...authority.prior, requiresExecution: mode === "execute" || authority.prior.requiresExecution,
     }), diagnostics: [] };
@@ -282,7 +298,8 @@ export function resolveTaskIntent(value: unknown, mode: unknown, effectiveGoal: 
         .filter(issue => !requests.some(other => other.pointer === issue.pointer)));
       const weakened = normalized.deliverables.some(item => item.ifMatches && authority.prior?.deliverables.some(old =>
         old.targetId === item.targetId && old.surface === "workspace_artifact" && !old.ifMatches));
-      const removedFiles = weakened || authority.inheritOmitted && authority.prior?.deliverables.some(old =>
+      const removedFiles = weakened || authority.inheritOmitted && !(filesDeclared && files.every((_: unknown, index: number) =>
+        !!requestQuote(value, index, authority.userTexts))) && authority.prior?.deliverables.some(old =>
         old.surface === "workspace_artifact" && !normalized!.deliverables.some(item => item.targetId === old.targetId));
       const deliveryQuote = value.deliveryChangeQuote;
       if (removedFiles && !(typeof deliveryQuote === "string" && deliveryQuote.trim() && deliveryQuote.length <= 500

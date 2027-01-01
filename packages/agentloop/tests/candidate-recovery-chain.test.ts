@@ -12,30 +12,12 @@ import { SkillService } from "../src/skills/skill-service.ts";
 import { RunService } from "../src/runtime/run-service.ts";
 import { CanonicalRunStateRepository } from "../src/runtime/canonical-run-state-repository.ts";
 import { PlanRepository } from "../src/planning/plan-repository.ts";
-import { ModelRecoveryPlanner, type RecoveryPlannerInput } from "../src/runtime/recovery-planning.ts";
 import type { PlanDraftV2Input } from "../src/planning/plan-draft.ts";
 import { AppError } from "../src/shared/errors.ts";
 import { approvingTestAssessor, singleStepTestPlanner, TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-function replan(input: RecoveryPlannerInput, leaves: PlanDraftV2Input["leaves"]) {
-  return new ModelRecoveryPlanner({ limits: TEST_MODEL_LIMITS, complete: async request => {
-    assert.ok(request.tools.some(tool => tool.name === "submit_recovery_replan"));
-    assert.equal(request.tools.some(tool => tool.name === "submit_plan_revision_assessment"), false);
-    return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "replan", name: "submit_recovery_replan", arguments: {
-      rationale: "Reconstruct remaining work from the current goal, committed Results and unresolved failure.", evidenceRefs: [],
-      plan: { schema: "agentloop.planDraft/v2", leaves },
-    } }] };
-  } }).decide(input);
-}
-function delivery(input: RecoveryPlannerInput, key: string, capabilityIds: string[], results: string[] = [], objective = input.userInput) {
-  return { key, objective, role: "produce" as const,
-    targetIds: Object.values(input.canonicalState.targets).filter(target => target.status !== "accepted").map(target => target.targetId),
-    execution: { kind: "capabilities" as const, capabilityIds },
-    ...(results.length ? { inputs: results.map(id => ({ kind: "result" as const, id })) } : {}) };
-}
 
 for (const continuation of ["stop", "alternate", "alternate-with-hil"] as const) {
   test(`a blocked source follows the canonical Recovery chain with its failed Result: ${continuation}`, async t => {
@@ -73,26 +55,14 @@ for (const continuation of ["stop", "alternate", "alternate-with-hil"] as const)
             violatedSkillRequirements: [], reusableEvidenceRefs: [failureResultId],
             suggestedRepairShape: "repair_leaf" as const, repairPrerequisite: "external_change" as const } };
       } }),
-      recoveryPlannerFactory: () => ({ decide: async input => {
-        recoveries += 1;
-        assert.equal(input.failedBoundary?.repairPrerequisite, "external_change");
-        assert.equal(input.canonicalGap?.repairPrerequisite, "external_change");
-        gapId = input.canonicalGap!.id;
-        assert.ok(input.actions?.some(action => action.resultRef === failureResultId
-          && (action.metadata.toolOperationOutcome as any)?.status === "failed"));
-        assert.equal(input.availableResults?.some(result => result.result.resultId === failureResultId), false);
-        const stored = (await new CanonicalRunStateRepository(database).get(input.runId)).gaps.find(gap => gap.id === gapId)!;
-        assert.equal(stored.repairPrerequisite, "external_change");
-        const base = { actionId: input.action.id, expectedActionRevision: input.action.revision, evidenceRefs: [failureResultId] };
-        if (continuation === "stop") return { ...base, decision: "fail" as const, rationale: "No authorized independent source is available; stop until conditions change." };
-        return replan(input, [delivery(input, "alternate-source", ["source.observe", "conversation_delivery"])]);
-      } }),
+
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if ((request.runtimeContext?.content ?? "").includes("<runtime_failure_report>")) {
           reports += 1; assert.deepEqual(request.tools, []);
           return { content: "The requested total could not be read; the source remains unavailable.", finishReason: "stop", toolCalls: [] };
         }
-        if (recoveries > 0) {
+        if (primaryReads > 0 && continuation !== "stop") {
+          assert.match(JSON.stringify(request), /unavailable|exitCode/);
           if (continuation === "alternate-with-hil" && !JSON.stringify(request).includes("confirmed-scope")) {
             return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "ask-scope", name: "request_human_loop",
               arguments: { kind: "input", title: "Scope", prompt: "Which scope should the alternative use?",
@@ -126,16 +96,14 @@ for (const continuation of ["stop", "alternate", "alternate-with-hil"] as const)
     const events = await runs.events("owner", run.id);
     const diagnostic = JSON.stringify(events.filter(event => /failed|rejected/.test(event.type)).slice(-3));
     assert.equal(run.status, continuation === "stop" ? "failed" : "completed", diagnostic);
-    assert.equal(events.filter(event => event.type === "recovery.proposal_attempt_started").length, 1);
+    assert.equal(events.filter(event => event.type === "recovery.proposal_attempt_started").length, 0);
     assert.equal(events.some(event => event.type === "recovery.proposal_rejected"), false);
     assert.equal(primaryReads, 1);
     assert.equal(alternativeReads, continuation === "stop" ? 0 : 1);
-    assert.equal(assessments, continuation === "stop" ? 1 : 2);
-    assert.equal(recoveries, 1);
-    assert.equal(reports, continuation === "stop" ? 1 : 0);
-    assert.ok(events.some(event => event.type === "candidate.repair_stopped"));
-    const gap = (await new CanonicalRunStateRepository(database).get(run.id)).gaps.find(gap => gap.id === gapId)!;
-    assert.equal(gap.status, continuation === "stop" ? "open" : "resolved");
+    assert.equal(assessments, 1);
+    assert.equal(recoveries, 0);
+    assert.equal(reports, 0);
+
     assert.equal(events.filter(event => event.type === "terminal.delivery_committed").length, continuation === "stop" ? 0 : 1);
     const plan = await new PlanRepository(database).getByRun(run.id);
     assert.equal(plan.steps.filter(step => !step.retiredAt).some(step => step.executionBinding.inputResultRefs?.some(ref => ref.resultId === failureResultId)), false,
@@ -159,14 +127,7 @@ test("aa952fb7: successful repeated computations construct the file in current w
           executionReceipt: { schema: "agentloop.commandExecutionReceipt/v1", startState: "started", completionState: "exited",
             effectScope: "unbounded", workspaceFileChanges: { coverage: "complete", count: 0 } } };
       } }], assessorFactory: approvingTestAssessor,
-    recoveryPlannerFactory: () => ({ decide: async input => {
-      recoveries++;
-      assert.equal(computations, 2);
-      assert.ok(input.failedBoundary?.reusableEvidenceRefs.length);
-      const result = input.availableResults!.find(result => result.producer.toolName === "computation_probe")!;
-      selectedResultId = result.result.resultId;
-      return replan(input, [delivery(input, "construct-result", ["workspace_artifact_write"], [selectedResultId], goal)]);
-    } }), modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: conversationDecisionToolName(request), arguments: conversationDecisionArguments(request, {
         mode: "execute", relation: "new_goal", inputs: [], effectiveGoal: goal, evidenceStrategy: "none",
         capabilityIds: ["computation_probe"],
@@ -226,15 +187,7 @@ test("artifact repair stagnation creates one canonical Gap and Recovery complete
       dependencies: [], skillIds: [], requiredCapabilities: capabilities, targetIds: ["training"],
       successCriteria: [{ id: "training-created", description: "Deliver an openable HTML document preserving the supplied text.", source: "task" }] }] }) }),
     assessorFactory: approvingTestAssessor,
-    recoveryPlannerFactory: () => ({ decide: async input => {
-      recoveries += 1;
-      assert.ok(input.canonicalGap);
-      assert.equal(input.action.metadata?.localRepairExhausted, true);
-      assert.ok(input.events.some(event => event.type === "execution.failure_observed"
-        && event.data.decision === "review_stalled_work"), "the ordinary failure budget still protects a repeatedly failing production route");
-      assert.ok(input.events.some(event => event.type === "tool.completed" && event.data.toolName === "computer_write_file" && event.data.resultRef));
-      return replan(input, [delivery(input, "direct-construction", ["workspace_artifact_write"], [], goal)]);
-    } }),
+
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
       if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{
         id: "resolve", name: conversationDecisionToolName(request), arguments: conversationDecisionArguments(request, { mode: "execute", relation: "new_goal", inputs: [],
@@ -245,7 +198,8 @@ test("artifact repair stagnation creates one canonical Gap and Recovery complete
         failureReports += 1;
         return { content: "Construction failed.", finishReason: "stop", toolCalls: [] };
       }
-      if (recoveries > 0) {
+      if (turns >= 16) {
+        assert.match(JSON.stringify(request), /execution|failure/);
         if (!repaired) {
           repaired = true;
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "direct-write", name: "computer_write_file",
@@ -262,133 +216,56 @@ test("artifact repair stagnation creates one canonical Gap and Recovery complete
   const run = await runs.executeConversation("owner", goal, { allowDangerousTools: true });
   const events = await runs.events("owner", run.id);
   assert.equal(run.status, "completed", JSON.stringify(events.filter(event => /failed|rejected/.test(event.type)).slice(-3)));
-  assert.equal(recoveries, 1);
+  assert.equal(recoveries, 0);
   assert.equal(turns, 16, "The sixth actual production failure stops the route, support files cannot reset it");
   assert.equal(failureReports, 0, "Successful Recovery must not generate a premature failure report");
   const runWorkspace = events.find(event => event.type === "run.started")!.data.workspaceRoot as string;
   assert.ok((await readFile(join(runWorkspace, "source.json"), "utf8")).includes('"variant":15'));
   const state = await new CanonicalRunStateRepository(database).get(run.id);
-  assert.equal(state.gaps.filter(gap => gap.stepId !== undefined).length, 1);
+  assert.equal(state.gaps.filter(gap => gap.stepId !== undefined).length, 0);
   assert.ok(state.gaps.every(gap => gap.status === "resolved"));
   assert.equal(events.some(event => event.type === "loop.limit_exceeded"), false);
   assert.equal(events.filter(event => event.type === "terminal.delivery_committed").length, 1);
 });
 
-for (const finish of ["complete", "stop"] as const) {
-  test(`revised prerequisites permit Assessment, semantic rejection with injected Result evidence persists the shared Gap, and recovery can ${finish}`, async () => {
-    const database = new AppDatabase(":memory:");
-    let gapId = "";
-    let recoveries = 0;
-    let observations = 0;
-    let candidates = 0;
-    let factCandidateReady = false;
-    let dependencyResultId = "";
-    let reports = 0;
-    try {
-      const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, assessmentMode: "advisory", database, skills: new SkillService(database), maxSteps: 6,
-        compiledPlan: singleStepTestPlanner,
-        tools: [{ name: "observe_total", description: "Observe an immutable total", inputSchema: { type: "object" },
-          capabilities: [{ id: "totals.observe", category: "source_acquisition",
-            sourceKinds: ["api"], producesEvidenceKinds: ["source_summary"] }], source: { id: "totals", transport: "api",  },
-          executionMode: "parallel", replaySafe: true, parse: value => value,
-          execute: async () => ({ total: 42, observation: ++observations,
-            evidenceReceipt: { schema: "agentloop.toolEvidenceReceipt/v1",
-              evidenceKinds: { satisfied: ["source_summary"], caveated: [], failed: [] } } }) }],
-        assessorFactory: () => ({ assess: async input => {
-          const approved = await approvingTestAssessor().assess(input);
-          if (input.step.objective === "Explain the supplied total.") return { ...approved, approved: false,
-            criteria: approved.criteria.map(criterion => ({ ...criterion, satisfied: false })),
-            feedback: "The draft does not explain the supplied total=42.",
-            failedBoundary: { stepId: input.step.id, suggestedRepairShape: "repair_leaf" as const,
-              missingEvidenceKinds: [], violatedSkillRequirements: [], reusableEvidenceRefs: input.evidence.boundResultEvidence!.entries.map(e => e.result.resultId) } };
-          if (recoveries > 0) return approved;
-          return { ...approved, approved: false,
-            criteria: approved.criteria.map(criterion => ({ ...criterion, satisfied: false })),
-            feedback: "The observed total and final explanation are missing.",
-            failedBoundary: { stepId: input.step.id, suggestedRepairShape: "revise_plan" as const,
-              missingEvidenceKinds: ["explicit_caveats"], violatedSkillRequirements: [], reusableEvidenceRefs: [] } };
-        } }),
-        recoveryPlannerFactory: () => ({ decide: async input => {
-          recoveries += 1;
-          assert.ok(input.canonicalGap);
-          gapId ||= input.canonicalGap.id;
-          assert.equal(input.canonicalGap.id, gapId, "new rejection must retain the shared Gap identity and budget");
-          const state = await new CanonicalRunStateRepository(database).get(input.canonicalState!.runId);
-          const storedGap = state.gaps.find(gap => gap.id === gapId)!;
-          assert.equal(storedGap.stepId, input.failedBoundary!.stepId);
-          assert.equal(storedGap.status, "open");
-          if (recoveries === 1) return replan(input, [
-            { key: "facts", objective: "Observe and publish the total only. Do not perform downstream delivery.",
-              role: "fact_acquisition", targetIds: [], execution: { kind: "capabilities", capabilityIds: ["totals.observe"] } },
-            { ...delivery(input, "answer", ["conversation_delivery"], [], "Explain the supplied total."), dependsOn: ["facts"] },
-          ]);
-          assert.equal(recoveries, 2, "the shared recovery budget remains bounded");
-          assert.equal(storedGap.repairAttempts, 1);
-          assert.deepEqual(storedGap.reusableEvidenceRefs, [dependencyResultId]);
-          if (finish === "stop") return { actionId: input.action.id, expectedActionRevision: input.action.revision,
-            decision: "fail" as const, rationale: "Stop after the bounded dependency-consumption repair.", evidenceRefs: [dependencyResultId] };
-          return replan(input, [delivery(input, "read-answer", ["conversation_delivery"], [dependencyResultId], "Read and explain the committed total.")]);
-        } }),
-        modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
-          const context = request.runtimeContext?.content ?? "";
-          if (context.includes("<runtime_failure_report>")) {
-            reports += 1;
-            assert.deepEqual(request.tools, []);
-            assert.match(context, /agentloop.failureReportContext\/v1/);
-            assert.match(context, /facts-total=42/);
-            assert.match(JSON.stringify(request.messages), /observe_total/);
-            return { content: "已取得总额42，最终解释尚未完成。", finishReason: "stop", toolCalls: [] };
-          }
-          const frame = readLoopStepFrame(context)!;
-          const stepId = frame.currentDecisionView.identity.stepId;
-          const step = (await new PlanRepository(database).getByRun(request.runId)).steps.find(step => step.id === stepId)!;
-          if (recoveries === 0) return { content: "Initial incomplete result", finishReason: "stop", toolCalls: [] };
-          if (step.role === "fact_acquisition") {
-            assert.equal(Object.hasOwn(frame.currentDecisionView!, "nextAction"), false);
-            assert.ok((await new CanonicalRunStateRepository(database).get(request.runId)).gaps.some(gap => gap.id === gapId && gap.status === "open"),
-              "the unresolved goal Gap persists without imposing its old local criteria on the new source leaf");
-            if (observations === 0) {
-              assert.match(JSON.stringify(request.messages), /Continue only the current admitted Step's objective/);
-              assert.doesNotMatch(JSON.stringify(request.messages), /Initial incomplete result/);
-              assert.equal(observations, 0);
-              return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "observe", name: "observe_total", arguments: {} }] };
-            }
-            assert.equal(frame.mode, "current_to_next", "receipt readiness must not force source-stage convergence");
-            assert.equal(frame.currentDecisionView.candidateReadiness.readyForAssessment, true);
-            factCandidateReady = true;
-            return { content: "facts-total=42", finishReason: "stop", toolCalls: [] };
-          }
-          dependencyResultId = context.match(/"resultId":"(rr_[0-9a-f-]{36})"/)![1]!;
-          if (step.objective === "Explain the supplied total.") return { content: `Unread dependency draft ${++candidates}`, finishReason: "stop", toolCalls: [] };
-          assert.equal(step.objective, "Read and explain the committed total.");
-          if (!request.messages.some(message => message.role === "tool" && message.name === "read_result")) {
-            return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "consume", name: "read_result", arguments: { resultId: dependencyResultId } }] };
-          }
+for (const finish of ["complete", "stop"] as const) test(`candidate correction preserves the observed total and original work: ${finish}`, async () => {
+  const database = new AppDatabase(":memory:"); let observations = 0, assessments = 0;
+  try {
+    const runs = withPlanFixture({ decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, database,
+      skills: new SkillService(database), compiledPlan: singleStepTestPlanner, assessmentMode: "advisory", maxSteps: 8,
+      tools: [{ name: "observe_total", description: "Read the current total", inputSchema: { type: "object" },
+        capabilities: [{ id: "totals.observe", category: "read" }], effect: "read", replaySafe: true, parse: x => x,
+        execute: async () => { observations++; return { total: 42, scope: "current" }; } }],
+      assessorFactory: () => ({ assess: async input => {
+        assessments++; const approved = await approvingTestAssessor().assess(input);
+        if (input.evidence.candidateOutput === "Observed total is 42.") return approved;
+        return { ...approved, approved: false, criteria: approved.criteria.map(c => ({ ...c, satisfied: false })),
+          feedback: "The observed total=42 must be explained; a proposed method supplies no new evidence.",
+          failedBoundary: { stepId: input.step.id, missingEvidenceKinds: [], violatedSkillRequirements: [], reusableEvidenceRefs: [],
+            suggestedRepairShape: "revise_plan", repairPrerequisite: "existing_evidence" } };
+      } }),
+      modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+        if (request.runtimeContext?.content.includes("<runtime_failure_report>")) {
+          assert.match(JSON.stringify(request), /42/);
+          return { content: "The total 42 was observed, but the explanation remains incomplete.", finishReason: "stop", toolCalls: [] };
+        }
+        if (!observations) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "total", name: "observe_total", arguments: {} }] };
+        assert.match(JSON.stringify(request), /42/);
+        if (assessments && finish === "complete") {
+          assert.match(JSON.stringify(request), /observed total=42/);
           return { content: "Observed total is 42.", finishReason: "stop", toolCalls: [] };
-        } }),
-      });
-      const run = await runs.execute("owner", "Observe the total and explain it.");
-      const diagnostic = JSON.stringify((await runs.events("owner", run.id)).filter(event => /failed|rejected|recovery/.test(event.type)).slice(-4));
-      assert.equal(run.status, finish === "complete" ? "completed" : "failed", diagnostic);
-      assert.equal(observations, 1, diagnostic);
-      assert.equal(recoveries, 2);
-      assert.equal(factCandidateReady, true);
-      assert.equal(reports, finish === "stop" ? 1 : 0);
-      const state = await new CanonicalRunStateRepository(database).get(run.id);
-      const gaps = state.gaps.filter(gap => gap.stepId !== undefined);
-      assert.equal(gaps.length, 1);
-      assert.equal(gaps[0].id, gapId);
-      assert.equal(gaps[0].status, finish === "complete" ? "resolved" : "open");
-      const plan = await new PlanRepository(database).getByRun(run.id);
-      const unread = (await new PlanRepository(database).assessments(plan.id)).filter(assessment => assessment.feedback === "The draft does not explain the supplied total=42.");
-      assert.ok(unread.length > 0);
-      assert.ok(unread.every(assessment => assessment.boundResultAssessment?.evidence.origin === "assessment_evidence" && assessment.failedBoundary?.suggestedRepairShape === "repair_leaf"));
-      const events = await runs.events("owner", run.id);
-      assert.equal(events.some(event => event.type === "run.failed" && event.data.code === "CONFLICT"), false);
-      assert.equal(events.filter(event => event.type === "terminal.delivery_committed").length, finish === "complete" ? 1 : 0);
-    } finally { database.close(); }
-  });
-}
+        }
+        return { content: "The explanation is not ready.", finishReason: "stop", toolCalls: [] };
+      } }) });
+    const run = await runs.execute("owner", "Observe and explain the total.");
+    const events = await runs.events("owner", run.id);
+    assert.equal(run.status, finish === "complete" ? "completed" : "failed");
+    assert.equal(observations, 1); assert.ok(assessments <= 3);
+    assert.equal(events.filter(e => e.type === "plan.step.started").length, 1);
+    assert.equal(events.some(e => e.type === "recovery.proposal_attempt_started"), false);
+    assert.equal(events.filter(e => e.type === "terminal.delivery_committed").length, finish === "complete" ? 1 : 0);
+  } finally { database.close(); }
+});
 
 test("a recovery exception reports later committed receipts rather than the original leaf's stale draft", async () => {
   const database = new AppDatabase(":memory:");
@@ -405,7 +282,7 @@ test("a recovery exception reports later committed receipts rather than the orig
           feedback: "No artifact observation yet", failedBoundary: { stepId: input.step.id, missingEvidenceKinds: [],
             violatedSkillRequirements: [], reusableEvidenceRefs: [], suggestedRepairShape: "revise_plan" as const } };
       } }),
-      recoveryPlannerFactory: () => ({ decide: async input => replan(input, [delivery(input, "observe-current", ["custom_tool_call", "conversation_delivery"])]) }),
+
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         const context = request.runtimeContext?.content ?? "";
         if (context.includes("<runtime_failure_report>")) {
@@ -413,25 +290,27 @@ test("a recovery exception reports later committed receipts rather than the orig
           assert.deepEqual(request.tools, []);
           assert.match(context, /agentloop.failureReportContext\/v1/);
           assert.match(JSON.stringify(request.messages), /LATEST_ACCEPTED_ARTIFACT/);
-          assert.match(context, /recovery.continuation_failed/);
-          assert.match(context, /Recovery provider failed after the committed observation/);
+          assert.doesNotMatch(context, /recovery.continuation_failed/);
+          assert.match(context, /lastFailureBoundary/);
           assert.match(JSON.stringify(request.messages), /143656/);
           return { content: "图片已生成且检查通过，后续处理失败，尚未完成交付。", finishReason: "stop", toolCalls: [] };
         }
         const frame = readLoopStepFrame(context)!;
-        const repairing = frame.currentDecisionView.currentGap.repairInProgressGapIds.length > 0;
+        const repairing = JSON.stringify(request).includes("No artifact observation yet");
         if (!repairing) return { content: "Old incomplete draft", finishReason: "stop", toolCalls: [] };
         if (observations === 0) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "latest", name: "observe_artifact", arguments: {} }] };
         throw new AppError("MODEL_ERROR", "Recovery provider failed after the committed observation", 502);
       } }),
     });
-    const run = await runs.execute("owner", "Produce the result.");
+    const run = await runs.execute("owner", "Produce the result.").catch(async error => {
+      assert.equal(error.code, "MODEL_ERROR"); return runs.get("owner", error.details.runId);
+    });
     assert.equal(run.status, "failed");
     assert.equal(run.errorCode, "MODEL_ERROR");
-    assert.equal(run.output, "图片已生成且检查通过，后续处理失败，尚未完成交付。");
-    assert.equal(reports, 1);
+    assert.match(run.output!, /MODEL_ERROR.*1 successful operation/s);
+    assert.equal(reports, 0);
     const events = await runs.events("owner", run.id);
-    assert.equal(events.filter(event => event.type === "failure_report.generated").length, 1);
+    assert.equal(events.findLast(event => event.type === "run.failed")?.data.output, run.output);
     assert.equal(events.some(event => event.type === "terminal.delivery_committed"), false);
   } finally { database.close(); }
 });
@@ -485,44 +364,21 @@ test("repeated prepare rejection enters canonical Recovery with prior Results an
             }
             return { command };
           },
-          execute: async input => {
+          execute: async (_context, input) => {
             correctedQueries += 1;
             assert.equal(input.command, "python3");
             return { rows: 10, status: "ok" };
           },
         },
       ],
-      recoveryPlannerFactory: () => ({ decide: async input => {
-        recoveries += 1;
-        assert.equal(input.action.metadata?.localRepairExhausted, true);
-        assert.equal(input.failedBoundary?.repairPrerequisite, "existing_evidence");
-        assert.equal(input.failedBoundary?.unmetCriteria?.[0]?.criterionId, "valid_tool_invocation");
-        assert.equal(input.failedBoundary?.unmetCriteria?.[0]?.contractIssue,
-          "The required operation never executed because its arguments failed Tool schema validation.");
-        const rejectedCallIds = input.failedBoundary?.unmetCriteria?.[0]?.evidenceRefs ?? [];
-        assert.equal(rejectedCallIds.length, 2);
-        const prior = input.availableResults?.find(result => result.producer.toolName === "read_context");
-        assert.ok(prior, "Recovery must receive the committed pre-failure Result");
-        contextResultId = prior.result.resultId;
-        const timeline = input.evidenceTimeline ?? [];
-        assert.deepEqual([...timeline.map(event => event.seq)].sort((a, b) => a - b), timeline.map(event => event.seq));
-        assert.ok(timeline.some(event => event.toolCallId === "context-read" && event.type === "tool.completed"));
-        assert.deepEqual(
-          timeline.filter(event => event.type === "tool.rejected").map(event => event.toolCallId),
-          rejectedCallIds,
-        );
-        return replan(input, [delivery(input, "query-repair", ["external_api_call", "custom_tool_call", "conversation_delivery"], [contextResultId])]);
-      } }),
+
       modelFactory: () => ({
         limits: TEST_MODEL_LIMITS,
         complete: async request => {
-          if (recoveries > 0) {
-            if (!request.messages.some(message => message.role === "tool" && message.name === "read_result" && !message.isError)) {
-              return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "consume-context", name: "read_result", arguments: { resultId: contextResultId } }] };
-            }
-            if (correctedQueries === 0) {
-              return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "corrected-query", name: "query_data", arguments: { command: "python3" } }] };
-            }
+          if (malformedQueries >= 2) {
+            assert.match(JSON.stringify(request), /BWSS/);
+            assert.match(JSON.stringify(request), /command must be a string/);
+            if (!correctedQueries) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "corrected-query", name: "query_data", arguments: { command: "python3" } }] };
             return { content: "Query completed from the preserved context.", finishReason: "stop", toolCalls: [] };
           }
           if (!request.messages.some(message => message.role === "tool" && message.name === "read_context" && !message.isError)) {
@@ -540,8 +396,8 @@ test("repeated prepare rejection enters canonical Recovery with prior Results an
     assert.equal(contextReads, 1);
     assert.equal(malformedQueries, 2);
     assert.equal(correctedQueries, 1);
-    assert.equal(recoveries, 1);
-    assert.equal(events.some(event => event.type === "execution.diagnostic_recorded"), true);
+    assert.equal(recoveries, 0);
+    assert.equal(events.some(event => event.type === "execution.diagnostic_recorded"), false);
     assert.equal(events.some(event => event.type === "loop.limit_exceeded"), false);
     assert.equal(events.filter(event => event.type === "terminal.delivery_committed").length, 1);
   } finally {

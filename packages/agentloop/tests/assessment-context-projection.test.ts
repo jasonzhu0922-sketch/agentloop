@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { projectAssessmentContext } from "../src/planning/assessment-context-projection.ts";
-import { projectEvidenceContext } from "../src/runtime/evidence-context-projection.ts";
+import { projectEvidenceContext } from "../src/runtime/context-compression/index.ts";
 
 test('assessment command views retain exact Result routes and effects without re-expanding large streams', () => {
   const resultRef = { schema: 'agentloop.resultRef/v1', resultId: 'rr_00000000-0000-4000-8000-000000000001' };

@@ -1,0 +1,1455 @@
+{
+  "schema": "agentloop.stageHandoffVerification/v1",
+  "scope": "local kernel and isolated consumers; no service install/restart/model calls/business replay",
+  "reportReplay": {
+    "before": {
+      "runId": "aa7f1bbe-afa0-427e-8188-c59c3c501dfa",
+      "throughSeq": 681,
+      "canonicalRevision": 10,
+      "originalEventsUnchanged": "d7fab08206791ffc3d46d50f3d8334a04cb21542b01067efdfe6ca6c55ae25d0",
+      "reportMessageCount": 45,
+      "reportContextBytes": 90275,
+      "projectedMessageCount": 45,
+      "fullInputEstimatedTokens": 121597,
+      "minimumRetainedEstimatedTokens": 101414,
+      "fixedEstimatedTokens": 40520,
+      "necessaryHistoryEstimatedTokens": 60894,
+      "nativeResults": 18,
+      "nativeResultCharacters": 188641,
+      "nativeNames": [
+        {
+          "name": "mcp_semantic_retrieval_get_scenario_overview",
+          "isError": false,
+          "operation": "succeeded"
+        },
+        {
+          "name": "mcp_semantic_retrieval_execute_sql",
+          "isError": false,
+          "operation": "succeeded"
+        },
+        {
+          "name": "mcp_semantic_retrieval_execute_sql",
+          "isError": true,
+          "operation": "failed"
+        },
+        {
+          "name": "mcp_semantic_retrieval_execute_sql",
+          "isError": true,
+          "operation": "failed"
+        },
+        {
+          "name": "mcp_semantic_retrieval_execute_sql",
+          "isError": true,
+          "operation": "failed"
+        },
+        {
+          "name": "mcp_semantic_retrieval_execute_sql",
+          "isError": true,
+          "operation": "failed"
+        },
+        {
+          "name": "mcp_semantic_retrieval_get_scenario_overview",
+          "isError": false,
+          "operation": "succeeded"
+        },
+        {
+          "name": "read_result",
+          "isError": true,
+          "operation": "unknown"
+        },
+        {
+          "name": "mcp_semantic_retrieval_prepare_query_context",
+          "isError": true,
+          "operation": "failed"
+        },
+        {
+          "name": "mcp_semantic_retrieval_execute_sql",
+          "isError": false,
+          "operation": "succeeded"
+        },
+        {
+          "name": "mcp_semantic_retrieval_execute_sql",
+          "isError": true,
+          "operation": "failed"
+        },
+        {
+          "name": "mcp_semantic_retrieval_execute_sql",
+          "isError": true,
+          "operation": "failed"
+        },
+        {
+          "name": "mcp_semantic_retrieval_execute_sql",
+          "isError": false,
+          "operation": "succeeded"
+        },
+        {
+          "name": "mcp_semantic_retrieval_execute_sql",
+          "isError": false,
+          "operation": "succeeded"
+        },
+        {
+          "name": "mcp_semantic_retrieval_execute_sql",
+          "isError": false,
+          "operation": "succeeded"
+        },
+        {
+          "name": "mcp_semantic_retrieval_execute_sql",
+          "isError": false,
+          "operation": "succeeded"
+        },
+        {
+          "name": "mcp_semantic_retrieval_execute_sql",
+          "isError": false,
+          "operation": "succeeded"
+        },
+        {
+          "name": "mcp_semantic_retrieval_execute_sql",
+          "isError": false,
+          "operation": "succeeded"
+        }
+      ],
+      "selectedEvidence": [
+        {
+          "toolName": "mcp_semantic_retrieval_discover_semantics",
+          "selections": [
+            {
+              "role": "value",
+              "pointer": "/raw/structuredContent/artifact/sha256",
+              "characters": 66,
+              "sha256": "3a1b7bec9567e1997488df8f79b46cc203204e0f574c54d0511a8dee566b90e3"
+            },
+            {
+              "role": "scope",
+              "pointer": "/raw/structuredContent/catalog_revision",
+              "characters": 66,
+              "sha256": "7b845647478efba045dc9bf14513bbb2529ccad17fbd838ff49f2b38ec5a2f05"
+            },
+            {
+              "role": "completeness",
+              "pointer": "/raw/structuredContent/coverage",
+              "characters": 98,
+              "sha256": "80e0b4ac2cf69bae985c66ccdd161f38b8e9815ca1d2cc77db205faf2db54684"
+            },
+            {
+              "role": "status",
+              "pointer": "/raw/structuredContent/toolOutput/operation/status",
+              "characters": 11,
+              "sha256": "b96b3eb9f8f68bef1e5e08ed887d878f7cc9b095a6b734851b578dd1003b3623"
+            }
+          ]
+        },
+        {
+          "toolName": "mcp_semantic_retrieval_prepare_query_context",
+          "selections": [
+            {
+              "role": "value",
+              "pointer": "/raw/structuredContent",
+              "characters": 20877,
+              "sha256": "bb5e8456f963a01b2bc677909ad54b5afcc8078cda5125ea837611cd6c46b5d6"
+            },
+            {
+              "role": "status",
+              "pointer": "/isError",
+              "characters": 5,
+              "sha256": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa"
+            }
+          ]
+        },
+        {
+          "toolName": "mcp_semantic_retrieval_discover_semantics",
+          "selections": [
+            {
+              "role": "value",
+              "pointer": "/raw/structuredContent/artifact/sha256",
+              "characters": 66,
+              "sha256": "6d282e2b014eea49b0f88720f0906ad9c25571b39a511c798006354e4db2de38"
+            },
+            {
+              "role": "scope",
+              "pointer": "/raw/structuredContent/catalog_revision",
+              "characters": 66,
+              "sha256": "7b845647478efba045dc9bf14513bbb2529ccad17fbd838ff49f2b38ec5a2f05"
+            },
+            {
+              "role": "completeness",
+              "pointer": "/raw/structuredContent/coverage",
+              "characters": 98,
+              "sha256": "80e0b4ac2cf69bae985c66ccdd161f38b8e9815ca1d2cc77db205faf2db54684"
+            },
+            {
+              "role": "status",
+              "pointer": "/raw/structuredContent/toolOutput/operation/status",
+              "characters": 11,
+              "sha256": "b96b3eb9f8f68bef1e5e08ed887d878f7cc9b095a6b734851b578dd1003b3623"
+            }
+          ]
+        },
+        {
+          "toolName": "mcp_semantic_retrieval_prepare_query_context",
+          "selections": [
+            {
+              "role": "value",
+              "pointer": "/raw/structuredContent",
+              "characters": 29135,
+              "sha256": "a8038753713de303558d96c658787af5cb32657f81e34056bfd572cc1c21d263"
+            },
+            {
+              "role": "status",
+              "pointer": "/isError",
+              "characters": 5,
+              "sha256": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa"
+            }
+          ]
+        }
+      ],
+      "method": "Same archived events and owner; shared offline system placeholder/layout/limits; no model or business replay, no production request reconstruction"
+    },
+    "after": {
+      "runId": "aa7f1bbe-afa0-427e-8188-c59c3c501dfa",
+      "throughSeq": 681,
+      "canonicalRevision": 10,
+      "originalEventsUnchanged": "d7fab08206791ffc3d46d50f3d8334a04cb21542b01067efdfe6ca6c55ae25d0",
+      "reportMessageCount": 33,
+      "reportContextBytes": 122810,
+      "projectedMessageCount": 33,
+      "fullInputEstimatedTokens": 98241,
+      "minimumRetainedEstimatedTokens": 69838,
+      "fixedEstimatedTokens": 50382,
+      "necessaryHistoryEstimatedTokens": 19456,
+      "nativeResults": 9,
+      "nativeResultCharacters": 49629,
+      "nativeNames": [
+        {
+          "name": "mcp_semantic_retrieval_execute_sql",
+          "isError": true,
+          "operation": "failed"
+        },
+        {
+          "name": "mcp_semantic_retrieval_execute_sql",
+          "isError": true,
+          "operation": "failed"
+        },
+        {
+          "name": "mcp_semantic_retrieval_execute_sql",
+          "isError": true,
+          "operation": "failed"
+        },
+        {
+          "name": "mcp_semantic_retrieval_execute_sql",
+          "isError": true,
+          "operation": "failed"
+        },
+        {
+          "name": "read_result",
+          "isError": true,
+          "operation": "unknown"
+        },
+        {
+          "name": "mcp_semantic_retrieval_prepare_query_context",
+          "isError": true,
+          "operation": "failed"
+        },
+        {
+          "name": "mcp_semantic_retrieval_prepare_query_context",
+          "isError": false,
+          "operation": "succeeded"
+        },
+        {
+          "name": "mcp_semantic_retrieval_execute_sql",
+          "isError": true,
+          "operation": "failed"
+        },
+        {
+          "name": "mcp_semantic_retrieval_execute_sql",
+          "isError": true,
+          "operation": "failed"
+        }
+      ],
+      "selectedEvidence": [
+        {
+          "result": {
+            "schema": "agentloop.resultRef/v1",
+            "resultId": "rr_bed05dbe-5dc1-42c0-9955-973095747ce2"
+          },
+          "version": "70023e24462cfef5ca04be0175d9ce4a8889387bd15fa7af7a32414605122bdd",
+          "occurrences": 1,
+          "toolName": "mcp_semantic_retrieval_get_scenario_overview",
+          "selections": [
+            {
+              "role": "value",
+              "pointer": "/evidenceReceipt/facts/0/tables",
+              "characters": 7582,
+              "sha256": "78a7c912a9ae9c81f10ffbf11d0c42d0ef16dd9c14e235bcc9d17615b093c68b"
+            },
+            {
+              "role": "scope",
+              "pointer": "/evidenceReceipt/facts/0/scenario_id",
+              "characters": 13,
+              "sha256": "0f98044cf3678864ef35ad3d6e1c0844324ad0cf0da44a158dfe22039f17e7ab"
+            },
+            {
+              "role": "scope",
+              "pointer": "/evidenceReceipt/facts/0/catalog_revision",
+              "characters": 66,
+              "sha256": "7b845647478efba045dc9bf14513bbb2529ccad17fbd838ff49f2b38ec5a2f05"
+            },
+            {
+              "role": "scope",
+              "pointer": "/evidenceReceipt/facts/0/overview_revision",
+              "characters": 66,
+              "sha256": "ad282dd12d47dc83d4512526a2654c154ce1253a77c59d7448a72ad015d85974"
+            },
+            {
+              "role": "scope",
+              "pointer": "/evidenceReceipt/facts/0/table_count",
+              "characters": 2,
+              "sha256": "35135aaa6cc23891b40cb3f378c53a17a1127210ce60e125ccf03efcfdaec458"
+            },
+            {
+              "role": "completeness",
+              "pointer": "/evidenceReceipt/facts/0/coverage",
+              "characters": 139,
+              "sha256": "fc3dc7ca8db0b32c9bdc6019cdf3f13a8fda818959eed28ac38a914730e8c7d7"
+            },
+            {
+              "role": "completeness",
+              "pointer": "/evidenceReceipt/facts/0/next_page",
+              "characters": 4,
+              "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
+            },
+            {
+              "role": "caveats",
+              "pointer": "/evidenceReceipt/facts/0/metadata_basis",
+              "characters": 62,
+              "sha256": "e7c0f4da949d03124c8778423a148602ace18cdd6c16458535cffdd2b434305f"
+            },
+            {
+              "role": "caveats",
+              "pointer": "/evidenceReceipt/facts/0/instruction",
+              "characters": 353,
+              "sha256": "3856864adf5da898cdb27be0ecc50f60bee4f1c8ddfe0d2bb801d4455467543a"
+            },
+            {
+              "role": "status",
+              "pointer": "/raw/structuredContent/status",
+              "characters": 11,
+              "sha256": "7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0"
+            },
+            {
+              "role": "value",
+              "pointer": "/raw/structuredContent/tables",
+              "characters": 7582,
+              "sha256": "8b662349a4661852ad09f2c6596d22bf7583f2f54350aff01ce173397e0de9f7"
+            },
+            {
+              "role": "scope",
+              "pointer": "/raw/structuredContent/scenario_id",
+              "characters": 13,
+              "sha256": "0f98044cf3678864ef35ad3d6e1c0844324ad0cf0da44a158dfe22039f17e7ab"
+            },
+            {
+              "role": "completeness",
+              "pointer": "/raw/structuredContent/coverage",
+              "characters": 139,
+              "sha256": "fc3dc7ca8db0b32c9bdc6019cdf3f13a8fda818959eed28ac38a914730e8c7d7"
+            }
+          ]
+        },
+        {
+          "result": {
+            "schema": "agentloop.resultRef/v1",
+            "resultId": "rr_5f181a4b-8fbf-4428-a386-dfe6d892713e"
+          },
+          "version": "e70180a749e4ba2f2924a729842ecc071928d8324be0f236db2b792659ead23d",
+          "occurrences": 1,
+          "toolName": "mcp_semantic_retrieval_discover_semantics",
+          "selections": [
+            {
+              "role": "value",
+              "pointer": "/raw/structuredContent/artifact/sha256",
+              "characters": 66,
+              "sha256": "3a1b7bec9567e1997488df8f79b46cc203204e0f574c54d0511a8dee566b90e3"
+            },
+            {
+              "role": "scope",
+              "pointer": "/raw/structuredContent/catalog_revision",
+              "characters": 66,
+              "sha256": "7b845647478efba045dc9bf14513bbb2529ccad17fbd838ff49f2b38ec5a2f05"
+            },
+            {
+              "role": "completeness",
+              "pointer": "/raw/structuredContent/coverage",
+              "characters": 98,
+              "sha256": "80e0b4ac2cf69bae985c66ccdd161f38b8e9815ca1d2cc77db205faf2db54684"
+            },
+            {
+              "role": "status",
+              "pointer": "/raw/structuredContent/toolOutput/operation/status",
+              "characters": 11,
+              "sha256": "b96b3eb9f8f68bef1e5e08ed887d878f7cc9b095a6b734851b578dd1003b3623"
+            }
+          ]
+        },
+        {
+          "result": {
+            "schema": "agentloop.resultRef/v1",
+            "resultId": "rr_c5dc1d40-20e2-42a9-9963-2443904ab7fd"
+          },
+          "version": "10b86124329829b5915d388dff4ca1cfab4bd797c18d2d1d9a46fcc79c2563f8",
+          "occurrences": 2,
+          "toolName": "mcp_semantic_retrieval_execute_sql",
+          "selections": [
+            {
+              "role": "value",
+              "pointer": "/raw/structuredContent/dataset",
+              "characters": 635,
+              "sha256": "8bc9b643eeb4a005666026568bd30fcc067b3970e51469eeb3d50e6aa7412b59"
+            },
+            {
+              "role": "value",
+              "pointer": "/raw/structuredContent/query_observation/dataset_sha256",
+              "characters": 66,
+              "sha256": "b95c3bcc2e2973041b6f66744998abd59602743df3c680db919daa751ed9134f"
+            },
+            {
+              "role": "scope",
+              "pointer": "/raw/structuredContent/query_observation/context_scope",
+              "characters": 368,
+              "sha256": "84488426ddd54cbf78e04a53c21f0699b1cff406d29679c676157182a899cb6f"
+            },
+            {
+              "role": "scope",
+              "pointer": "/raw/structuredContent/catalog_revision",
+              "characters": 66,
+              "sha256": "7b845647478efba045dc9bf14513bbb2529ccad17fbd838ff49f2b38ec5a2f05"
+            },
+            {
+              "role": "scope",
+              "pointer": "/raw/structuredContent/query_observation/execution_scope",
+              "characters": 285,
+              "sha256": "fb83df304cc49d40d463eb85ffe69632e9aaba3f8c3c913b06912707a2d51b50"
+            },
+            {
+              "role": "completeness",
+              "pointer": "/raw/structuredContent/query_observation/complete",
+              "characters": 4,
+              "sha256": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b"
+            },
+            {
+              "role": "status",
+              "pointer": "/raw/structuredContent/status",
+              "characters": 11,
+              "sha256": "7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0"
+            },
+            {
+              "role": "scope",
+              "pointer": "/raw/structuredContent/result_scope",
+              "characters": 1713,
+              "sha256": "0564926b7780e46b2c202097a1f0f998ab92c831640b4ed68ff66c59817826de"
+            },
+            {
+              "role": "completeness",
+              "pointer": "/raw/structuredContent/dataset_complete",
+              "characters": 4,
+              "sha256": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b"
+            },
+            {
+              "role": "status",
+              "pointer": "/raw/structuredContent/domain_outcome",
+              "characters": 259,
+              "sha256": "c1368876be9f736dcbe7f62c1838d9ccb6f37e4f55c21a3007c0a39e4be253d9"
+            }
+          ]
+        },
+        {
+          "result": {
+            "schema": "agentloop.resultRef/v1",
+            "resultId": "rr_0464f471-dfda-437a-9725-f949b1bb278e"
+          },
+          "version": "eb6f141c1f4f666de0f060d9f23419a4b9fd8072a59dc4a7ffc7b467716b811e",
+          "occurrences": 1,
+          "toolName": "mcp_semantic_retrieval_get_scenario_overview",
+          "selections": [
+            {
+              "role": "value",
+              "pointer": "/evidenceReceipt/facts/0/tables",
+              "characters": 7582,
+              "sha256": "78a7c912a9ae9c81f10ffbf11d0c42d0ef16dd9c14e235bcc9d17615b093c68b"
+            },
+            {
+              "role": "scope",
+              "pointer": "/evidenceReceipt/facts/0/scenario_id",
+              "characters": 13,
+              "sha256": "0f98044cf3678864ef35ad3d6e1c0844324ad0cf0da44a158dfe22039f17e7ab"
+            },
+            {
+              "role": "scope",
+              "pointer": "/evidenceReceipt/facts/0/catalog_revision",
+              "characters": 66,
+              "sha256": "7b845647478efba045dc9bf14513bbb2529ccad17fbd838ff49f2b38ec5a2f05"
+            },
+            {
+              "role": "scope",
+              "pointer": "/evidenceReceipt/facts/0/overview_revision",
+              "characters": 66,
+              "sha256": "ad282dd12d47dc83d4512526a2654c154ce1253a77c59d7448a72ad015d85974"
+            },
+            {
+              "role": "scope",
+              "pointer": "/evidenceReceipt/facts/0/table_count",
+              "characters": 2,
+              "sha256": "35135aaa6cc23891b40cb3f378c53a17a1127210ce60e125ccf03efcfdaec458"
+            },
+            {
+              "role": "completeness",
+              "pointer": "/evidenceReceipt/facts/0/coverage",
+              "characters": 139,
+              "sha256": "fc3dc7ca8db0b32c9bdc6019cdf3f13a8fda818959eed28ac38a914730e8c7d7"
+            },
+            {
+              "role": "completeness",
+              "pointer": "/evidenceReceipt/facts/0/next_page",
+              "characters": 4,
+              "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
+            },
+            {
+              "role": "caveats",
+              "pointer": "/evidenceReceipt/facts/0/metadata_basis",
+              "characters": 62,
+              "sha256": "e7c0f4da949d03124c8778423a148602ace18cdd6c16458535cffdd2b434305f"
+            },
+            {
+              "role": "caveats",
+              "pointer": "/evidenceReceipt/facts/0/instruction",
+              "characters": 353,
+              "sha256": "3856864adf5da898cdb27be0ecc50f60bee4f1c8ddfe0d2bb801d4455467543a"
+            },
+            {
+              "role": "status",
+              "pointer": "/raw/structuredContent/status",
+              "characters": 11,
+              "sha256": "7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0"
+            },
+            {
+              "role": "value",
+              "pointer": "/raw/structuredContent/tables",
+              "characters": 7582,
+              "sha256": "8b662349a4661852ad09f2c6596d22bf7583f2f54350aff01ce173397e0de9f7"
+            },
+            {
+              "role": "scope",
+              "pointer": "/raw/structuredContent/scenario_id",
+              "characters": 13,
+              "sha256": "0f98044cf3678864ef35ad3d6e1c0844324ad0cf0da44a158dfe22039f17e7ab"
+            },
+            {
+              "role": "completeness",
+              "pointer": "/raw/structuredContent/coverage",
+              "characters": 139,
+              "sha256": "fc3dc7ca8db0b32c9bdc6019cdf3f13a8fda818959eed28ac38a914730e8c7d7"
+            }
+          ]
+        },
+        {
+          "result": {
+            "schema": "agentloop.resultRef/v1",
+            "resultId": "rr_2e44b970-3372-427c-b160-7ddeaa3d643e"
+          },
+          "version": "c5906b4da6b78f0ccd712295d6510fe428351d8086902bb237455a9f83b0b2c4",
+          "occurrences": 1,
+          "toolName": "mcp_semantic_retrieval_discover_semantics",
+          "selections": [
+            {
+              "role": "value",
+              "pointer": "/raw/structuredContent/artifact/sha256",
+              "characters": 66,
+              "sha256": "6d282e2b014eea49b0f88720f0906ad9c25571b39a511c798006354e4db2de38"
+            },
+            {
+              "role": "scope",
+              "pointer": "/raw/structuredContent/catalog_revision",
+              "characters": 66,
+              "sha256": "7b845647478efba045dc9bf14513bbb2529ccad17fbd838ff49f2b38ec5a2f05"
+            },
+            {
+              "role": "completeness",
+              "pointer": "/raw/structuredContent/coverage",
+              "characters": 98,
+              "sha256": "80e0b4ac2cf69bae985c66ccdd161f38b8e9815ca1d2cc77db205faf2db54684"
+            },
+            {
+              "role": "status",
+              "pointer": "/raw/structuredContent/toolOutput/operation/status",
+              "characters": 11,
+              "sha256": "b96b3eb9f8f68bef1e5e08ed887d878f7cc9b095a6b734851b578dd1003b3623"
+            }
+          ]
+        },
+        {
+          "result": {
+            "schema": "agentloop.resultRef/v1",
+            "resultId": "rr_dfe89ba9-9351-4d35-a6a0-84021d757670"
+          },
+          "version": "4ee445d1f152e44cbfacb55d3d64a967f7f90902382257cca153d498c625266b",
+          "occurrences": 1,
+          "toolName": "mcp_semantic_retrieval_execute_sql",
+          "selections": [
+            {
+              "role": "value",
+              "pointer": "/raw/structuredContent/dataset",
+              "characters": 408,
+              "sha256": "b2cead04724a679263c3edcdd4507e83b3ede34814ac221237defa8e72535191"
+            },
+            {
+              "role": "value",
+              "pointer": "/raw/structuredContent/query_observation/dataset_sha256",
+              "characters": 66,
+              "sha256": "e59db0fa2b86514bc8e0f4d20d3fc86bf178f8a0c81072a99ba041f025a37cd5"
+            },
+            {
+              "role": "scope",
+              "pointer": "/raw/structuredContent/query_observation/context_scope",
+              "characters": 460,
+              "sha256": "4920565abd464264c013241d333db6fb156fa73f31083c46eea8cf86a9f03be9"
+            },
+            {
+              "role": "scope",
+              "pointer": "/raw/structuredContent/catalog_revision",
+              "characters": 66,
+              "sha256": "7b845647478efba045dc9bf14513bbb2529ccad17fbd838ff49f2b38ec5a2f05"
+            },
+            {
+              "role": "scope",
+              "pointer": "/raw/structuredContent/query_observation/execution_scope",
+              "characters": 313,
+              "sha256": "5814670cf28b1a12b8256c47fb0c75bf8f5120e5bc78fa27b79faed57954fb3a"
+            },
+            {
+              "role": "completeness",
+              "pointer": "/raw/structuredContent/query_observation/complete",
+              "characters": 4,
+              "sha256": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b"
+            },
+            {
+              "role": "status",
+              "pointer": "/raw/structuredContent/status",
+              "characters": 11,
+              "sha256": "7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0"
+            },
+            {
+              "role": "scope",
+              "pointer": "/raw/structuredContent/result_scope",
+              "characters": 1597,
+              "sha256": "b37b95e764a729b0b95240f7f6885c10e7810c801ee0d61a9b8859f9fd0a4088"
+            },
+            {
+              "role": "completeness",
+              "pointer": "/raw/structuredContent/dataset_complete",
+              "characters": 4,
+              "sha256": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b"
+            },
+            {
+              "role": "status",
+              "pointer": "/raw/structuredContent/domain_outcome",
+              "characters": 255,
+              "sha256": "3b6ff1b29b35a0cd3f774f8e5ef487023607617fcd7ffddaf5705990bad74347"
+            }
+          ]
+        },
+        {
+          "result": {
+            "schema": "agentloop.resultRef/v1",
+            "resultId": "rr_db5c8158-7e97-4993-8f11-d3f523d9c238"
+          },
+          "version": "908febcf7f023a5b3421900f419fe4d1bfbdf4a88875a4cdfa7013a707565598",
+          "occurrences": 1,
+          "toolName": "mcp_semantic_retrieval_execute_sql",
+          "selections": [
+            {
+              "role": "value",
+              "pointer": "/raw/structuredContent/dataset",
+              "characters": 389,
+              "sha256": "5bce4a5da467feaf9c56f1d1941dd0644b9f24464cc9f8d8e5d832d165b63a65"
+            },
+            {
+              "role": "value",
+              "pointer": "/raw/structuredContent/query_observation/dataset_sha256",
+              "characters": 66,
+              "sha256": "bfd1f544fa38ba7a476d54cdb6a9994986eb6917044b97c2033a27d8e7b277e4"
+            },
+            {
+              "role": "scope",
+              "pointer": "/raw/structuredContent/query_observation/context_scope",
+              "characters": 460,
+              "sha256": "4920565abd464264c013241d333db6fb156fa73f31083c46eea8cf86a9f03be9"
+            },
+            {
+              "role": "scope",
+              "pointer": "/raw/structuredContent/catalog_revision",
+              "characters": 66,
+              "sha256": "7b845647478efba045dc9bf14513bbb2529ccad17fbd838ff49f2b38ec5a2f05"
+            },
+            {
+              "role": "scope",
+              "pointer": "/raw/structuredContent/query_observation/execution_scope",
+              "characters": 335,
+              "sha256": "9cf2982113b71e5f094859c853044ddbaed81c33010111185bb74ae6562c9228"
+            },
+            {
+              "role": "completeness",
+              "pointer": "/raw/structuredContent/query_observation/complete",
+              "characters": 4,
+              "sha256": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b"
+            },
+            {
+              "role": "status",
+              "pointer": "/raw/structuredContent/status",
+              "characters": 11,
+              "sha256": "7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0"
+            },
+            {
+              "role": "scope",
+              "pointer": "/raw/structuredContent/result_scope",
+              "characters": 1506,
+              "sha256": "b9d92f751e486f20a9bb178787c7466b7c571e680e405741a011923621d6b1d4"
+            },
+            {
+              "role": "completeness",
+              "pointer": "/raw/structuredContent/dataset_complete",
+              "characters": 4,
+              "sha256": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b"
+            },
+            {
+              "role": "status",
+              "pointer": "/raw/structuredContent/domain_outcome",
+              "characters": 255,
+              "sha256": "3b6ff1b29b35a0cd3f774f8e5ef487023607617fcd7ffddaf5705990bad74347"
+            }
+          ]
+        },
+        {
+          "result": {
+            "schema": "agentloop.resultRef/v1",
+            "resultId": "rr_2c713b78-a3f3-495c-b94a-c9f19568159f"
+          },
+          "version": "8d3315c0fb0707ed30d24f314296f77f5669aa06c3e7a67ddad6f3400b006450",
+          "occurrences": 1,
+          "toolName": "mcp_semantic_retrieval_execute_sql",
+          "selections": [
+            {
+              "role": "value",
+              "pointer": "/raw/structuredContent/dataset",
+              "characters": 408,
+              "sha256": "b2cead04724a679263c3edcdd4507e83b3ede34814ac221237defa8e72535191"
+            },
+            {
+              "role": "value",
+              "pointer": "/raw/structuredContent/query_observation/dataset_sha256",
+              "characters": 66,
+              "sha256": "e59db0fa2b86514bc8e0f4d20d3fc86bf178f8a0c81072a99ba041f025a37cd5"
+            },
+            {
+              "role": "scope",
+              "pointer": "/raw/structuredContent/query_observation/context_scope",
+              "characters": 460,
+              "sha256": "4920565abd464264c013241d333db6fb156fa73f31083c46eea8cf86a9f03be9"
+            },
+            {
+              "role": "scope",
+              "pointer": "/raw/structuredContent/catalog_revision",
+              "characters": 66,
+              "sha256": "7b845647478efba045dc9bf14513bbb2529ccad17fbd838ff49f2b38ec5a2f05"
+            },
+            {
+              "role": "scope",
+              "pointer": "/raw/structuredContent/query_observation/execution_scope",
+              "characters": 313,
+              "sha256": "5814670cf28b1a12b8256c47fb0c75bf8f5120e5bc78fa27b79faed57954fb3a"
+            },
+            {
+              "role": "completeness",
+              "pointer": "/raw/structuredContent/query_observation/complete",
+              "characters": 4,
+              "sha256": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b"
+            },
+            {
+              "role": "status",
+              "pointer": "/raw/structuredContent/status",
+              "characters": 11,
+              "sha256": "7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0"
+            },
+            {
+              "role": "scope",
+              "pointer": "/raw/structuredContent/result_scope",
+              "characters": 1597,
+              "sha256": "b37b95e764a729b0b95240f7f6885c10e7810c801ee0d61a9b8859f9fd0a4088"
+            },
+            {
+              "role": "completeness",
+              "pointer": "/raw/structuredContent/dataset_complete",
+              "characters": 4,
+              "sha256": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b"
+            },
+            {
+              "role": "status",
+              "pointer": "/raw/structuredContent/domain_outcome",
+              "characters": 255,
+              "sha256": "3b6ff1b29b35a0cd3f774f8e5ef487023607617fcd7ffddaf5705990bad74347"
+            }
+          ]
+        },
+        {
+          "result": {
+            "schema": "agentloop.resultRef/v1",
+            "resultId": "rr_04c350b0-93d8-45a9-acac-62e0daf17eed"
+          },
+          "version": "00581ad664cd1ad7ba3e200dd1364c49ada20dac549ae7a47b05abbd931cfdd2",
+          "occurrences": 1,
+          "toolName": "mcp_semantic_retrieval_execute_sql",
+          "selections": [
+            {
+              "role": "value",
+              "pointer": "/raw/structuredContent/dataset",
+              "characters": 389,
+              "sha256": "5bce4a5da467feaf9c56f1d1941dd0644b9f24464cc9f8d8e5d832d165b63a65"
+            },
+            {
+              "role": "value",
+              "pointer": "/raw/structuredContent/query_observation/dataset_sha256",
+              "characters": 66,
+              "sha256": "bfd1f544fa38ba7a476d54cdb6a9994986eb6917044b97c2033a27d8e7b277e4"
+            },
+            {
+              "role": "scope",
+              "pointer": "/raw/structuredContent/query_observation/context_scope",
+              "characters": 460,
+              "sha256": "4920565abd464264c013241d333db6fb156fa73f31083c46eea8cf86a9f03be9"
+            },
+            {
+              "role": "scope",
+              "pointer": "/raw/structuredContent/catalog_revision",
+              "characters": 66,
+              "sha256": "7b845647478efba045dc9bf14513bbb2529ccad17fbd838ff49f2b38ec5a2f05"
+            },
+            {
+              "role": "scope",
+              "pointer": "/raw/structuredContent/query_observation/execution_scope",
+              "characters": 335,
+              "sha256": "9cf2982113b71e5f094859c853044ddbaed81c33010111185bb74ae6562c9228"
+            },
+            {
+              "role": "completeness",
+              "pointer": "/raw/structuredContent/query_observation/complete",
+              "characters": 4,
+              "sha256": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b"
+            },
+            {
+              "role": "status",
+              "pointer": "/raw/structuredContent/status",
+              "characters": 11,
+              "sha256": "7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0"
+            },
+            {
+              "role": "scope",
+              "pointer": "/raw/structuredContent/result_scope",
+              "characters": 1506,
+              "sha256": "b9d92f751e486f20a9bb178787c7466b7c571e680e405741a011923621d6b1d4"
+            },
+            {
+              "role": "completeness",
+              "pointer": "/raw/structuredContent/dataset_complete",
+              "characters": 4,
+              "sha256": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b"
+            },
+            {
+              "role": "status",
+              "pointer": "/raw/structuredContent/domain_outcome",
+              "characters": 255,
+              "sha256": "3b6ff1b29b35a0cd3f774f8e5ef487023607617fcd7ffddaf5705990bad74347"
+            }
+          ]
+        },
+        {
+          "result": {
+            "schema": "agentloop.resultRef/v1",
+            "resultId": "rr_5597c04e-19e7-4e24-aa3e-b6736c73d2f8"
+          },
+          "version": "ea1a0f0b14dfb6223f2a9fb9b47c67c5b844ceb0212e5f35ffab18a9e78f14a8",
+          "occurrences": 1,
+          "toolName": "mcp_semantic_retrieval_execute_sql",
+          "selections": [
+            {
+              "role": "value",
+              "pointer": "/raw/structuredContent/dataset",
+              "characters": 408,
+              "sha256": "b2cead04724a679263c3edcdd4507e83b3ede34814ac221237defa8e72535191"
+            },
+            {
+              "role": "value",
+              "pointer": "/raw/structuredContent/query_observation/dataset_sha256",
+              "characters": 66,
+              "sha256": "e59db0fa2b86514bc8e0f4d20d3fc86bf178f8a0c81072a99ba041f025a37cd5"
+            },
+            {
+              "role": "scope",
+              "pointer": "/raw/structuredContent/query_observation/context_scope",
+              "characters": 460,
+              "sha256": "4920565abd464264c013241d333db6fb156fa73f31083c46eea8cf86a9f03be9"
+            },
+            {
+              "role": "scope",
+              "pointer": "/raw/structuredContent/catalog_revision",
+              "characters": 66,
+              "sha256": "7b845647478efba045dc9bf14513bbb2529ccad17fbd838ff49f2b38ec5a2f05"
+            },
+            {
+              "role": "scope",
+              "pointer": "/raw/structuredContent/query_observation/execution_scope",
+              "characters": 313,
+              "sha256": "5814670cf28b1a12b8256c47fb0c75bf8f5120e5bc78fa27b79faed57954fb3a"
+            },
+            {
+              "role": "completeness",
+              "pointer": "/raw/structuredContent/query_observation/complete",
+              "characters": 4,
+              "sha256": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b"
+            },
+            {
+              "role": "status",
+              "pointer": "/raw/structuredContent/status",
+              "characters": 11,
+              "sha256": "7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0"
+            },
+            {
+              "role": "scope",
+              "pointer": "/raw/structuredContent/result_scope",
+              "characters": 1597,
+              "sha256": "b37b95e764a729b0b95240f7f6885c10e7810c801ee0d61a9b8859f9fd0a4088"
+            },
+            {
+              "role": "completeness",
+              "pointer": "/raw/structuredContent/dataset_complete",
+              "characters": 4,
+              "sha256": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b"
+            },
+            {
+              "role": "status",
+              "pointer": "/raw/structuredContent/domain_outcome",
+              "characters": 255,
+              "sha256": "3b6ff1b29b35a0cd3f774f8e5ef487023607617fcd7ffddaf5705990bad74347"
+            }
+          ]
+        },
+        {
+          "result": {
+            "schema": "agentloop.resultRef/v1",
+            "resultId": "rr_474157fe-85fd-418a-b1fd-015c3299a023"
+          },
+          "version": "80f3c076ed31c4a405befc8f00e443ab667bf5fd30966c329a1f80a7747753ee",
+          "occurrences": 1,
+          "toolName": "mcp_semantic_retrieval_execute_sql",
+          "selections": [
+            {
+              "role": "value",
+              "pointer": "/raw/structuredContent/dataset",
+              "characters": 389,
+              "sha256": "5bce4a5da467feaf9c56f1d1941dd0644b9f24464cc9f8d8e5d832d165b63a65"
+            },
+            {
+              "role": "value",
+              "pointer": "/raw/structuredContent/query_observation/dataset_sha256",
+              "characters": 66,
+              "sha256": "bfd1f544fa38ba7a476d54cdb6a9994986eb6917044b97c2033a27d8e7b277e4"
+            },
+            {
+              "role": "scope",
+              "pointer": "/raw/structuredContent/query_observation/context_scope",
+              "characters": 460,
+              "sha256": "4920565abd464264c013241d333db6fb156fa73f31083c46eea8cf86a9f03be9"
+            },
+            {
+              "role": "scope",
+              "pointer": "/raw/structuredContent/catalog_revision",
+              "characters": 66,
+              "sha256": "7b845647478efba045dc9bf14513bbb2529ccad17fbd838ff49f2b38ec5a2f05"
+            },
+            {
+              "role": "scope",
+              "pointer": "/raw/structuredContent/query_observation/execution_scope",
+              "characters": 335,
+              "sha256": "9cf2982113b71e5f094859c853044ddbaed81c33010111185bb74ae6562c9228"
+            },
+            {
+              "role": "completeness",
+              "pointer": "/raw/structuredContent/query_observation/complete",
+              "characters": 4,
+              "sha256": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b"
+            },
+            {
+              "role": "status",
+              "pointer": "/raw/structuredContent/status",
+              "characters": 11,
+              "sha256": "7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0"
+            },
+            {
+              "role": "scope",
+              "pointer": "/raw/structuredContent/result_scope",
+              "characters": 1506,
+              "sha256": "b9d92f751e486f20a9bb178787c7466b7c571e680e405741a011923621d6b1d4"
+            },
+            {
+              "role": "completeness",
+              "pointer": "/raw/structuredContent/dataset_complete",
+              "characters": 4,
+              "sha256": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b"
+            },
+            {
+              "role": "status",
+              "pointer": "/raw/structuredContent/domain_outcome",
+              "characters": 255,
+              "sha256": "3b6ff1b29b35a0cd3f774f8e5ef487023607617fcd7ffddaf5705990bad74347"
+            }
+          ]
+        }
+      ],
+      "method": "Same archived events and owner; shared offline system placeholder/layout/limits; no model or business replay, no production request reconstruction"
+    },
+    "inputReductionEstimatedTokens": 23356
+  },
+  "hostReplay": {
+    "baseline": [
+      {
+        "run": "72231359",
+        "seq": 66,
+        "next": 76,
+        "tools": 1,
+        "domain": 10037,
+        "widths": [
+          32724,
+          33287
+        ],
+        "exact": 3,
+        "repl": 0,
+        "tokens": 9111,
+        "native": [
+          33
+        ],
+        "chars": 3483
+      },
+      {
+        "run": "72231359",
+        "seq": 94,
+        "next": 106,
+        "tools": 1,
+        "domain": 16735,
+        "widths": [
+          109732,
+          110295
+        ],
+        "exact": 3,
+        "repl": 0,
+        "tokens": 29777,
+        "native": [
+          85,
+          33
+        ],
+        "chars": 50880
+      },
+      {
+        "run": "72231359",
+        "seq": 123,
+        "next": 133,
+        "tools": 1,
+        "domain": 14748,
+        "widths": [
+          169141,
+          169704
+        ],
+        "exact": 3,
+        "repl": 0,
+        "tokens": 45844,
+        "native": [
+          85,
+          115,
+          33
+        ],
+        "chars": 95559
+      },
+      {
+        "run": "72231359",
+        "seq": 151,
+        "next": 161,
+        "tools": 1,
+        "domain": 25399,
+        "widths": [
+          68409,
+          68972
+        ],
+        "exact": 7,
+        "repl": 2,
+        "tokens": 18356,
+        "native": [
+          33
+        ],
+        "chars": 3483
+      },
+      {
+        "run": "72231359",
+        "seq": 177,
+        "next": 187,
+        "tools": 1,
+        "domain": 20875,
+        "widths": [
+          195039,
+          195602
+        ],
+        "exact": 7,
+        "repl": 0,
+        "tokens": 52411,
+        "native": [
+          85,
+          115,
+          33
+        ],
+        "chars": 95559
+      },
+      {
+        "run": "72231359",
+        "seq": 206,
+        "next": 216,
+        "tools": 1,
+        "domain": 29130,
+        "widths": [
+          92726,
+          93289
+        ],
+        "exact": 11,
+        "repl": 2,
+        "tokens": 24618,
+        "native": [
+          33
+        ],
+        "chars": 3483
+      },
+      {
+        "run": "72231359",
+        "seq": 235,
+        "next": 245,
+        "tools": 1,
+        "domain": 32123,
+        "widths": [
+          102625,
+          103188
+        ],
+        "exact": 15,
+        "repl": 2,
+        "tokens": 27134,
+        "native": [
+          33
+        ],
+        "chars": 3483
+      },
+      {
+        "run": "72231359",
+        "seq": 264,
+        "next": 276,
+        "tools": 0,
+        "domain": 35068,
+        "widths": [
+          316548,
+          317111
+        ],
+        "exact": 0,
+        "repl": 0,
+        "tokens": 83483,
+        "native": [
+          57,
+          85,
+          115,
+          142,
+          170,
+          196,
+          225,
+          254,
+          33
+        ],
+        "chars": 184937
+      }
+    ],
+    "candidate": [
+      {
+        "run": "72231359",
+        "seq": 66,
+        "next": 76,
+        "tools": 1,
+        "domain": 10037,
+        "widths": [
+          32724,
+          33287
+        ],
+        "exact": 3,
+        "repl": 0,
+        "tokens": 9111,
+        "native": [
+          33
+        ],
+        "chars": 3483
+      },
+      {
+        "run": "72231359",
+        "seq": 94,
+        "next": 106,
+        "tools": 1,
+        "domain": 16735,
+        "widths": [
+          109732,
+          110295
+        ],
+        "exact": 3,
+        "repl": 0,
+        "tokens": 29777,
+        "native": [
+          85,
+          33
+        ],
+        "chars": 50880
+      },
+      {
+        "run": "72231359",
+        "seq": 123,
+        "next": 133,
+        "tools": 1,
+        "domain": 14748,
+        "widths": [
+          169141,
+          169704
+        ],
+        "exact": 3,
+        "repl": 0,
+        "tokens": 45844,
+        "native": [
+          85,
+          115,
+          33
+        ],
+        "chars": 95559
+      },
+      {
+        "run": "72231359",
+        "seq": 151,
+        "next": 161,
+        "tools": 1,
+        "domain": 25399,
+        "widths": [
+          68409,
+          68972
+        ],
+        "exact": 7,
+        "repl": 2,
+        "tokens": 18356,
+        "native": [
+          33
+        ],
+        "chars": 3483
+      },
+      {
+        "run": "72231359",
+        "seq": 177,
+        "next": 187,
+        "tools": 1,
+        "domain": 20875,
+        "widths": [
+          195039,
+          195602
+        ],
+        "exact": 7,
+        "repl": 0,
+        "tokens": 52411,
+        "native": [
+          85,
+          115,
+          33
+        ],
+        "chars": 95559
+      },
+      {
+        "run": "72231359",
+        "seq": 206,
+        "next": 216,
+        "tools": 1,
+        "domain": 29130,
+        "widths": [
+          92726,
+          93289
+        ],
+        "exact": 11,
+        "repl": 2,
+        "tokens": 24618,
+        "native": [
+          33
+        ],
+        "chars": 3483
+      },
+      {
+        "run": "72231359",
+        "seq": 235,
+        "next": 245,
+        "tools": 1,
+        "domain": 32123,
+        "widths": [
+          102625,
+          103188
+        ],
+        "exact": 15,
+        "repl": 2,
+        "tokens": 27134,
+        "native": [
+          33
+        ],
+        "chars": 3483
+      },
+      {
+        "run": "72231359",
+        "seq": 264,
+        "next": 276,
+        "tools": 0,
+        "domain": 35068,
+        "widths": [
+          103192,
+          103755
+        ],
+        "exact": 19,
+        "repl": 2,
+        "tokens": 26801,
+        "native": [
+          170,
+          33
+        ],
+        "chars": 5588
+      }
+    ]
+  },
+  "tests": {
+    "context": [
+      "ℹ tests 191",
+      "ℹ pass 191",
+      "ℹ fail 0",
+      "ℹ skipped 0",
+      "ℹ duration_ms 2263.7475"
+    ],
+    "reportIntegration": [
+      "ℹ tests 1",
+      "ℹ pass 1",
+      "ℹ fail 0",
+      "ℹ skipped 0",
+      "ℹ duration_ms 636.796541"
+    ],
+    "consumers": {
+      "desktop": [
+        "ℹ tests 46",
+        "ℹ pass 46",
+        "ℹ fail 0",
+        "ℹ skipped 0",
+        "ℹ duration_ms 11748.530375"
+      ],
+      "local": [
+        "ℹ tests 34",
+        "ℹ pass 34",
+        "ℹ fail 0",
+        "ℹ skipped 0",
+        "ℹ duration_ms 5699.215667"
+      ],
+      "multi": [
+        "ℹ tests 28",
+        "ℹ pass 28",
+        "ℹ fail 0",
+        "ℹ skipped 0",
+        "ℹ duration_ms 3474.02625"
+      ]
+    },
+    "dataAgentConfiguredBefore": [
+      "ℹ tests 108",
+      "ℹ pass 108",
+      "ℹ fail 0",
+      "ℹ skipped 0",
+      "ℹ duration_ms 15903.145834"
+    ],
+    "dataAgentConfiguredAfter": [
+      "ℹ tests 108",
+      "ℹ pass 108",
+      "ℹ fail 0",
+      "ℹ skipped 0",
+      "ℹ duration_ms 15529.245708"
+    ],
+    "reopenRecheck": [
+      "ℹ tests 1",
+      "ℹ pass 1",
+      "ℹ fail 0",
+      "ℹ skipped 0",
+      "ℹ duration_ms 1729.288"
+    ]
+  },
+  "typechecks": {
+    "desktop": "passed",
+    "local": "passed",
+    "multi-isolated": "passed",
+    "data-agent": "passed"
+  },
+  "frozenComparison": {
+    "unit": {
+      "suite": "unit",
+      "before": [
+        "ℹ tests 751",
+        "ℹ pass 731",
+        "ℹ fail 20",
+        "ℹ skipped 0",
+        "ℹ duration_ms 72333.953667"
+      ],
+      "after": [
+        "ℹ tests 751",
+        "ℹ pass 731",
+        "ℹ fail 20",
+        "ℹ skipped 0",
+        "ℹ duration_ms 72631.970125"
+      ],
+      "newFailures": [],
+      "fixed": [],
+      "unchangedFailureCount": 20
+    },
+    "kernel": {
+      "suite": "kernel",
+      "before": [
+        "ℹ tests 1976",
+        "ℹ pass 1906",
+        "ℹ fail 68",
+        "ℹ skipped 2",
+        "ℹ duration_ms 104773.74025"
+      ],
+      "after": [
+        "ℹ tests 1976",
+        "ℹ pass 1916",
+        "ℹ fail 58",
+        "ℹ skipped 2",
+        "ℹ duration_ms 102707.413125"
+      ],
+      "newFailures": [
+        "✖ initial compiler correction reaches one admitted Plan and execution (reopen=true)"
+      ],
+      "fixed": [
+        "✖ all declared uses must bind independently, including same branch on a different version",
+        "✖ OpenAICompatibleModel revalidates exact inline handoff after closing the tool catalog",
+        "✖ ResponsesModel revalidates exact inline handoff after closing the tool catalog",
+        "✖ terminal report prepares exact producer-selected results and preserves failures",
+        "✖ report selection shares authenticated repeated inputs without merging distinct Results",
+        "✖ report selection keeps pending, unknown, effectful and reasoning exchanges native",
+        "✖ OpenAICompatibleModel renders producer-selected report evidence without native tools",
+        "✖ ResponsesModel renders producer-selected report evidence without native tools",
+        "✖ report selections preserve lexical integers and explicitly decoded JSON without reinterpretation",
+        "✖ RunService prepares selected report evidence from durable Results and rechecks the owner after reopen",
+        "✖ Responses streaming timeout extends while chunks keep arriving"
+      ],
+      "unchangedFailureCount": 57
+    }
+  },
+  "patchSha256": "2ae0db0de413c258d7cb6e87b059e95bdb57ebc539284de0f643f6cb3271c8ab"
+}

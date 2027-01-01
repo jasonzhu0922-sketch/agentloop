@@ -4,7 +4,7 @@ import { renderPromptBlocks } from "../runtime/prompt-sections.ts";
 import { contextValueSource, scopeContextSources } from "../runtime/context-presentation.ts";
 import { canonicalContextSource } from "../runtime/current-canonical-context.ts";
 import type { ContextProjectionNeed } from "../runtime/context-projection.ts";
-import { admitModelInput } from "../runtime/model-input-budget.ts";
+import { admitModelInput, prepareStageRequest, verifySharedValues } from "../runtime/context-compression/index.ts";
 import { resolveAssessmentArtifactVersion } from "./assessment-artifact-references.ts";
 import { projectAssessmentContext, ASSESSMENT_CONTEXT_ENCODING_INSTRUCTION } from "./assessment-context-projection.ts";
 import { assertGoalEvaluationContract, evaluateArtifactRequirement, isArtifactRequirement, isAdvisoryContractIssue } from "./evaluation-contract.ts";
@@ -12,7 +12,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { AppError } from "../shared/errors.ts";
 import type { ModelAdapter, ModelInvocation, RuntimeContextSnapshot, RuntimeEventSink } from "../runtime/contracts.ts";
 import { buildDynamicSystemPromptRepresentation, buildTaskProfile, formatDynamicPromptContext, type TaskProfile } from "../runtime/dynamic-prompt.ts";
-import { completeWithStreaming } from "../runtime/model-streaming.ts";
+import { completePreparedWithStreaming } from "../runtime/model-streaming.ts";
 import { buildUserAuthorityContext, projectUserAuthorityForPrompt, USER_AUTHORITY_INSTRUCTION, USER_DELIVERY_SCOPE_INSTRUCTION } from "../runtime/user-authority.ts";
 import type { prepareStageContextRequirements } from "../runtime/stage-context-requirements.ts";
 import { assembleStageContext } from "../runtime/stage-context-assembly.ts";
@@ -78,16 +78,16 @@ export class ModelResultReviewer {
       ...(scopedTargets && { reviewTargetIds: scopedTargets }),
       ...(previous && { scope: "Only recheck the changed issues and directly affected claims", previous }),
     }) : undefined;
-    const invocation: ModelInvocation = {
+    const invocation = await prepareStageRequest(this.model, {
       runId: input.runId, phase: "assessment", reviewRequest: request,
       systemPrompt: prompt.content, systemPromptSections: prompt.promptSections,
       runtimeContext: assessmentRuntimeContext(input, request.attempt, directive, taskProfile),
       messages: [{ role: "user", content: input.canonicalState.intent.userInput }],
       tools: [reviewTool], toolChoice: { name: reviewTool.name },
       maxOutputTokens: Math.min(4096, this.model.limits.maxOutputTokens),
-    };
+    }, signal);
     await admitModelInput(this.model, invocation, emit);
-    const response = emit ? await completeWithStreaming({ model: this.model, invocation, emit, signal,
+    const response = emit ? await completePreparedWithStreaming({ model: this.model, invocation, emit, signal,
       base: { phase: "assessment", stepId: input.step.id, attempt: request.attempt }, responseVisibility: "internal" })
       : await this.model.complete(invocation, signal);
     return reviewFindings(response);
@@ -451,7 +451,7 @@ function uniqueStrings(values: readonly string[]): string[] {
 
 export function assessmentView(input: StepAssessmentInput, references = new AssessmentEvidenceReferences(input),
   collectSources?: (sources: readonly Omit<ContextProjectionNeed, "scope">[]) => void,
-  collectRequirements?: (requirements: ReturnType<typeof prepareStageContextRequirements>) => void,
+  collectRequirements?: (requirements: ReturnType<typeof assembleStageContext>) => void,
   providedAuthorityInstruction?: string, nativeUserText?: string): Record<string, unknown> {
   // Original wording, amendments and the current interpretation already have
   // an owner in userAuthority. Task analysis and catalog selections cannot
@@ -500,30 +500,34 @@ function assessmentRuntimeContext(
 ): RuntimeContextSnapshot {
   let resultSources: readonly Omit<ContextProjectionNeed, "scope">[] = [];
   let stageInputs: ReturnType<typeof prepareStageContextRequirements> = { needs: [], sources: [] };
-  const view = assessmentView(input, references, sources => { resultSources = sources; }, requirements => { stageInputs = requirements; }, USER_AUTHORITY_INSTRUCTION, input.canonicalState.intent.userInput);
+  let original: Record<string, unknown> = {};
+  const view = assessmentView(input, references, sources => { resultSources = sources; }, requirements => {
+    stageInputs = requirements;
+    original = requirements.view;
+  }, USER_AUTHORITY_INSTRUCTION, input.canonicalState.intent.userInput);
   const scope = input.decisionWorkingSet?.evidenceReferenceScope ?? { runId: input.runId, stepId: input.step.id };
+  const format = (json:string) => [
+    '<assessment_context source="server">', json, "</assessment_context>",
+    formatDynamicPromptContext(taskProfile),
+    ...(runtimeDirective === undefined ? [] : ["<runtime_directive>", runtimeDirective, "</runtime_directive>"]),
+  ].join("\n");
+  const { evidenceEncoding: _encoding, ...selected } = view;
+  const direct = JSON.stringify(original);
+  const encoded = JSON.stringify(view);
+  const shared = encoded.length < direct.length && !direct.includes("agentloop.assessmentEvidenceReference/v1")
+    && verifySharedValues(selected, direct);
   return {
     id: `${input.runId}:assessment:${input.step.id}:${attempt}`,
     phase: "assessment",
     ...(attempt === 1 ? {} : { supersedesId: `${input.runId}:assessment:${input.step.id}:${attempt - 1}` }),
     ...renderPromptBlocks([{ key: "runtime.base", contextNeeds: stageInputs.needs, contextSources: [
       ...stageInputs.sources,
-      contextValueSource("assessment:selected-view", view, scope), ...scopeContextSources(resultSources, scope),
+      contextValueSource("assessment:selected-view", original, scope), ...scopeContextSources(resultSources, scope),
       canonicalContextSource({ stateId: input.canonicalState.stateId, runId: input.canonicalState.runId,
         intentId: input.canonicalState.intent.id, revision: input.canonicalState.revision }, "canonical_decision_basis"),
       ...(input.resultSet ? assessmentResultSources(input.resultSet, { runId: input.runId, planId: input.planId, stepId: input.step.id })
         : []),
-    ], content: [
-      "<assessment_context source=\"server\">",
-      JSON.stringify(view),
-      "</assessment_context>",
-      formatDynamicPromptContext(taskProfile),
-      ...(runtimeDirective === undefined ? [] : [
-        "<runtime_directive>",
-        runtimeDirective,
-        "</runtime_directive>",
-      ]),
-    ].join("\n") }]),
+    ], content: format(shared ? encoded : direct), ...(shared && { directContent:format(direct) }) }]),
   };
 }
 

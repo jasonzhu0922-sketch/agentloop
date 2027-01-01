@@ -7,6 +7,8 @@ import type { ContextProjectionNeed } from "./context-projection.ts";
 export interface PromptBlock {
   readonly key: string;
   readonly content: string;
+  /** Original representation of exactly the same typed values. Transient. */
+  readonly directContent?: string;
   readonly stability?: "stable" | "dynamic";
   readonly sections?: RuntimePromptSections["sections"];
   /** Alternative valid representations, built from the same typed source. */
@@ -21,7 +23,17 @@ export interface PromptBlock {
 
 export const promptContentDigest = (content: string): string => createHash("sha256").update(content).digest("hex");
 
-export function renderPromptBlocks(blocks: readonly PromptBlock[], separator = "\n") {
+type Rendered = { content:string; promptSections:RuntimePromptSections };
+const originals = new WeakMap<RuntimePromptSections["sections"], { digest:string; direct:Rendered }>();
+export function directPrompt(content:string, sections:RuntimePromptSections) {
+  const registered = originals.get(sections.sections);
+  if (registered && registered.digest === promptContentDigest(content)) {
+    assertPromptSections(sections,content);
+    return registered.direct;
+  }
+}
+
+export function renderPromptBlocks(blocks: readonly PromptBlock[], separator = "\n"): Rendered {
   const content = blocks.map(block => block.content).join(separator);
   const sections = blocks.flatMap(block => block.sections ?? (block.stableContent !== undefined || block.dynamicContent !== undefined
     ? [
@@ -42,8 +54,22 @@ export function renderPromptBlocks(blocks: readonly PromptBlock[], separator = "
       if (section) bindContextNeeds(section, block.contextNeeds);
     }
   }
+  const digest = promptContentDigest(content);
+  if (blocks.some(b => b.directContent !== undefined || b.sections && originals.has(b.sections))) {
+    const direct = renderPromptBlocks(blocks.map(({directContent, ...block}) => {
+      const nested = block.sections && originals.get(block.sections);
+      if (nested && nested.digest !== promptContentDigest(block.content) && directContent === undefined) {
+        throw new TypeError("Stale typed prompt alternative");
+      }
+      return { ...block, content:directContent ?? nested?.direct.content ?? block.content,
+        ...(nested && {sections:nested.direct.promptSections.sections}) };
+    }), separator);
+    if (direct.content !== content || direct.promptSections.sections.some((s,i) => s.content !== sections[i]?.content)) {
+      originals.set(sections,{digest,direct});
+    }
+  }
   return { content, promptSections: { schema: "agentloop.runtimePromptSections/v1" as const,
-    legacyContentSha256: promptContentDigest(content), sections } };
+    legacyContentSha256: digest, sections } };
 }
 
 /** Hash pairing detects stale projections, never grants authority. */
@@ -74,15 +100,22 @@ export function assertPromptSections(value: RuntimePromptSections, content: stri
 }
 
 export function appendDynamicPromptSection(content: string, sections: RuntimePromptSections | undefined, key: string, addition: string,
-  contextSources?: readonly ContextProjectionNeed[]) {
+  contextSources?: readonly ContextProjectionNeed[]): { content:string; promptSections?:RuntimePromptSections } {
   if (sections !== undefined) assertPromptSections(sections, content);
   const nextContent = `${content}\n${addition}`;
   const section = { key, stability: "dynamic" as const, content: addition };
   if (contextSources) bindContextSources(section, contextSources);
-  return { content: nextContent, ...(sections === undefined ? {} : { promptSections: {
-    ...sections, legacyContentSha256: promptContentDigest(nextContent),
-    sections: [...sections.sections, section],
-  } }) };
+  if (!sections) return { content: nextContent };
+  const append = (base: RuntimePromptSections, text: string): Rendered => ({
+    content:text, promptSections:{ ...base, legacyContentSha256:promptContentDigest(text), sections:[...base.sections,section] },
+  });
+  const updated = append(sections,nextContent);
+  const direct = directPrompt(content,sections);
+  if (direct) originals.set(updated.promptSections.sections, {
+    digest:updated.promptSections.legacyContentSha256,
+    direct:append(direct.promptSections, direct.content + "\n" + addition),
+  });
+  return updated;
 }
 
 export function assertModelPromptSections(invocation: import("./contracts.ts").ModelInvocation): void {
