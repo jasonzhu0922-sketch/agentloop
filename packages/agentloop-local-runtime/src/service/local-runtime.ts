@@ -1,3 +1,5 @@
+import {createHash} from "node:crypto";
+import {bindingKey} from "@zhujun/agentloop-agent";
 import { AppError, type RunService, type McpServerRegistration } from "@zhujun/agentloop";
 import type { LocalExecutionContext, LocalIdentityPort, LocalModelProviderPort, LocalRuntimeControl, LocalRuntimeDefinition, LocalConnectorConfigurationPort } from "../contracts/host.ts";
 import { LocalRuntimeFactory } from "./local-runtime-factory.ts";
@@ -91,7 +93,9 @@ export class RuntimeFacade implements LocalRuntime {
   }
   #owner(context: LocalExecutionContext): string {
     if (!context.ownerUserId?.trim()) throw new TypeError("owner_user_id_required");
-    return context.ownerUserId;
+    const binding=this.#control.binding;
+    if(!binding || binding.agentId==="general-agent") return context.ownerUserId;
+    return "agent:"+createHash("sha256").update(JSON.stringify([context.ownerUserId,bindingKey(binding)])).digest("hex");
   }
   models(): readonly string[] { return [...this.#ready().modelKeys]; }
   async #use<T>(operation: (runtime: LocalRuntimeControl) => Promise<T>): Promise<T> {
@@ -100,18 +104,24 @@ export class RuntimeFacade implements LocalRuntime {
     try { return await operation(runtime); }
     finally { this.#pending--; }
   }
+  #useControl<T>(context: LocalExecutionContext, runId: string, operation: (runtime: LocalRuntimeControl) => Promise<T>) {
+    return this.#use(async runtime => {
+      await this.#admissions.assertControl(runId, this.#owner(context));
+      return operation(runtime);
+    });
+  }
   async startRun(context: LocalExecutionContext, input: LocalRunInput) {
-    return this.#use(() => this.#admissions.start(this.#owner(context), input));
+    return this.#use(() => this.#admissions.start(this.#owner(context), input,undefined,context.ownerUserId));
   }
   async getRun(context: LocalExecutionContext, runId: string) {
     return this.#use(runtime => runtime.runs.get(this.#owner(context), runId));
   }
-  submitInput(context: LocalExecutionContext, runId: string, input: { requestId: string; text: string }) { return this.#use(runtime => runtime.runs.submitInput(this.#owner(context), runId, input)); }
+  submitInput(context: LocalExecutionContext, runId: string, input: { requestId: string; text: string }) { return this.#useControl(context,runId,runtime => runtime.runs.submitInput(this.#owner(context), runId, input)); }
   inputMessages(context: LocalExecutionContext, runId: string, afterSeq = 0) { return this.#use(runtime => runtime.runs.inputMessages(this.#owner(context), runId, afterSeq)); }
-  cancelRun(context: LocalExecutionContext, runId: string) { return this.#use(runtime => runtime.runs.cancel(this.#owner(context), runId)); }
+  cancelRun(context: LocalExecutionContext, runId: string) { return this.#useControl(context,runId,runtime => runtime.runs.cancel(this.#owner(context), runId)); }
   currentHumanLoop(context: LocalExecutionContext, runId: string) { return this.#use(runtime => runtime.runs.currentHumanLoop(this.#owner(context), runId)); }
   respondHumanLoop(context: LocalExecutionContext, runId: string, requestId: string, value: unknown, expectedRevision: number) {
-    return this.#use(runtime => runtime.runs.respondHumanLoop(this.#owner(context), runId, requestId, value, expectedRevision));
+    return this.#useControl(context,runId,runtime => this.#admissions.resume(runId,()=>runtime.runs.respondHumanLoop(this.#owner(context), runId, requestId, value, expectedRevision)));
   }
   async events(context: LocalExecutionContext, runId: string, afterSeq = 0) {
     if (!Number.isSafeInteger(afterSeq) || afterSeq < 0) throw new TypeError("event_sequence_invalid");

@@ -426,7 +426,7 @@ test("dynamic MCP request headers resolve the authorized Run subject, fail close
     await f.registry.saveAgentSettings({ agentId: "example", expectedRevision: 0, skillNames: [], mcpServerKeys: ["employee-ask"] }, "admin");
     await f.registry.setUserAgents({ tenantId: user.principal.tenantId, userId: user.principal.userId, agentIds: ["example"] }, "admin");
     await f.store.seedRuntimes([{ id: "host", endpoint: "http://fixture", profile: "general", capabilities: [], status: "ready", maxConcurrentRuns: 1, activeRunCount: 0 }]);
-    await f.store.heartbeat({ runtimeId: "host", status: "ready", activeRunCount: 0, queuedRunCount: 0, observedAt: Date.now() });
+    await f.store.heartbeat({ generation:1,sequence:1,instances:[{binding:f.deployment,status:"ready",activeRunCount:0}],runtimeId: "host", status: "ready", activeRunCount: 0, queuedRunCount: 0, observedAt: Date.now() });
     const assignment = await f.store.reserve({ ...user.principal, ownerUserId: user.principal.userId, conversationId: "conversation-headers", clientMessageId: "message-headers", input: "query", agentId: "example", requestedModelKey: "fixture" }, { heartbeatTtlMs: 60_000, reservationTtlMs: 30_000 });
     const dispatch = { schema: "agentloop.runtimeDispatch/v2" as const, assignmentId: assignment.id, dispatchKey: assignment.dispatchKey, subject: { tenantId: user.principal.tenantId, userId: user.principal.userId }, conversationId: assignment.conversationId, input: "query", requestedModelKey: "fixture", allowDangerousTools: false, resourceRefs: [], binding: assignment.binding! };
     const router = createRuntimeServices({ deployments: [f.deployment], environment: { HOST_TOKEN: "synthetic-host-token" }, legacyGeneral: false,

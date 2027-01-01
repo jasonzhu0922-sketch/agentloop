@@ -193,12 +193,17 @@ export class DesktopApi {
         return;
       }
       if (await this.managementRoute(request, response, url.pathname, context.ownerUserId, manager)) return;
+      const agentId=url.searchParams.get("agentId")??"general-agent";
+      if(request.method==="GET" && url.pathname==="/api/agents"){
+        json(response,200,{agents:await manager.agents(url.searchParams.get("runtimeId")??DEFAULT_RUNTIME_ID)});return;
+      }
       if (request.method === "GET" && url.pathname === "/api/conversations") {
         const summaries = await manager.runtimes();
         const conversations = (await Promise.all(summaries.map(async summary => {
           try {
-            return (await manager.runtime(summary.id).conversations(context)).map(conversation => ({
-              ...conversation, runtimeId: summary.id, runtimeName: summary.displayName, runtimeIconKey: summary.iconKey,
+            if(!(await manager.agents(summary.id)).some(agent=>agent.agentId===agentId)) return [];
+            return (await manager.runtime(summary.id,agentId).conversations(context)).map(conversation => ({
+              ...conversation, agentId, runtimeId: summary.id, runtimeName: summary.displayName, runtimeIconKey: summary.iconKey,
             }));
           } catch (error) {
             if (error instanceof LocalRuntimeSupervisorError && error.message === "runtime_not_running") return [];
@@ -209,7 +214,7 @@ export class DesktopApi {
       }
       const runtimeId = url.searchParams.get("runtimeId") ?? DEFAULT_RUNTIME_ID;
       if (!/^[a-zA-Z0-9_-]{1,200}$/.test(runtimeId)) throw new HttpError(400, "runtime_id_invalid");
-      const runtime = manager.runtime(runtimeId);
+      const runtime = manager.runtime(runtimeId,agentId);
       if (request.method === "GET" && url.pathname === "/api/device-storage") {
         json(response, 200, { storage: await manager.deviceStorageConfiguration() }); return;
       }

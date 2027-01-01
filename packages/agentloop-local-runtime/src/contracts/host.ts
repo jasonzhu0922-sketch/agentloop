@@ -75,7 +75,16 @@ export interface LocalRuntimeMcpDiagnostic {
 }
 
 /** Transitional trusted-host API for the existing Supervisor, not a UI API. */
+export interface LocalDeployment {
+  readonly module: import("@zhujun/agentloop-agent").AgentModule;
+  readonly releaseId:string;
+  readonly context?:import("@zhujun/agentloop-agent").AgentModuleContext;
+  readonly enabled:()=>boolean;
+}
 export interface LocalRuntimeControl extends LocalRuntimeDefinition {
+  readonly binding?:import("@zhujun/agentloop-agent").AgentExecutionBinding;
+  readonly agents?: ReadonlyMap<string,LocalRuntimeControl>;
+  readonly deployment?:LocalDeployment;
   readonly executorVerification?: RuntimeExecutorVerification;
   readonly skillDiagnostics?: readonly SkillLoadDiagnostic[];
   readonly mcpDiagnostics?: readonly LocalRuntimeMcpDiagnostic[];
@@ -110,6 +119,7 @@ export interface LocalRuntimeToolContribution {
 }
 
 export interface LocalRuntimeHostOptions {
+  readonly agents?:(runtime:LocalRuntimeDefinition)=>readonly LocalDeployment[];
   readonly databasePath: string;
   /** Per-device Runtime state configuration. The callback must isolate each Runtime namespace/file. */
   readonly stateConfig?: (definition: LocalRuntimeDefinition) => RuntimeStateConfig;

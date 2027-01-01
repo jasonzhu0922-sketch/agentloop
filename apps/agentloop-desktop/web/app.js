@@ -11,6 +11,7 @@ import { createConversationView } from './conversation.js';
 import { autoResizeComposerInput, resetComposerInput, shouldSubmitComposerOnKeydown } from './reference/ui/composer-input.js';
 import { createRuntimePicker } from './runtime-picker.js';
 const element = id => document.getElementById(id);
+let agentId="general-agent";
 let csrf; let conversationId; let activeRun; let pending; let selectedSources = []; let runtimeId; const runtimeNames = new Map(); const runtimeIcons = new Map();
 let conversationRuntimeLocked = false; let conversationPersisted = false;
 let generation = 0; let selectedRunId; let cancelling = false;
@@ -48,7 +49,7 @@ function renderTurns(forceBottom = false) {
 }
 function renderDetails() {
   const turn = turns.get(selectedRunId);
-  artifactWorkspace.render(turn && !artifactsVisible(turn) ? { ...turn, artifacts: [] } : turn, runtimeId || 'desktop-default');
+  artifactWorkspace.render(turn && !artifactsVisible(turn) ? { ...turn, artifacts: [] } : turn, runtimeId || 'desktop-default',agentId);
 }
 function details(open) {
   element('details').hidden = !open; element('workspace').classList.toggle('artifact-open', open);
@@ -62,6 +63,8 @@ function resetAttachments() { element('attachments').replaceChildren(); element(
 async function api(path, body) {
   const scoped = /^(\/api\/(?:models|conversations|runs|sources))(?:\/|$)/.test(path) && path !== '/api/conversations' && !path.includes('runtimeId=');
   if (scoped) { const joiner = path.includes('?') ? '&' : '?'; path = `${path}${joiner}runtimeId=${encodeURIComponent(runtimeId || 'desktop-default')}`; }
+  if (/^\/api\/(models|conversations|runs|sources)(\/|\?|$)/.test(path) && agentId !== "general-agent" && !path.includes("agentId="))
+    path+=(path.includes("?")?"&":"?")+"agentId="+encodeURIComponent(agentId);
   const response = await fetch(path, { method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin',
     headers: body === undefined ? {} : { 'Content-Type': 'application/json', 'X-Desktop-CSRF': csrf ?? '' },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
@@ -74,15 +77,15 @@ async function api(path, body) {
 }
 function renderSteerQueue() {
   if (!steerAccount || !conversationId) return;
-  const scope = [steerAccount, runtimeId || 'desktop-default', conversationId];
+  const scope = [steerAccount, runtimeId || 'desktop-default', conversationId,agentId];
   const key = JSON.stringify(scope);
   if (key !== steerScope) {
     steerQueue?.dispose();
     steerScope = key;
-    steerQueue = createSteerQueueView({ container: element('steer-queue'), drafts: createBrowserSteerDrafts(scope),
+    steerQueue = createSteerQueueView({ container: element('steer-queue'), drafts: createBrowserSteerDrafts(agentId === 'general-agent' ? scope.slice(0,3) : scope),
       getRunId: () => activeRun,
-      submit: async (id, input) => (await api(`/api/runs/${encodeURIComponent(id)}/messages?runtimeId=${encodeURIComponent(scope[1])}`, input)).message,
-      read: async id => (await api(`/api/runs/${encodeURIComponent(id)}/messages?runtimeId=${encodeURIComponent(scope[1])}`)).messages,
+      submit: async (id, input) => (await api(`/api/runs/${encodeURIComponent(id)}/messages?runtimeId=${encodeURIComponent(scope[1])}&agentId=${encodeURIComponent(scope[3])}`, input)).message,
+      read: async id => (await api(`/api/runs/${encodeURIComponent(id)}/messages?runtimeId=${encodeURIComponent(scope[1])}&agentId=${encodeURIComponent(scope[3])}`)).messages,
       onAccepted: messages => { for (const message of messages) { const turn = turns.get(message.runId); if (turn) { turn.inputMessages = [...(turn.inputMessages || []).filter(item => item.id !== message.id), message].sort((a, b) => a.seq - b.seq); turn.revision++; } } renderTurns(true); },
       onMoveToComposer: text => { element('message').value = text; autoResizeComposerInput(element('message')); element('message').focus(); },
       onError: error => status(`Steer 未确认：${error.message}。消息保留在队列中。`, true),
@@ -117,16 +120,38 @@ async function loadRuntimes() {
   const select = element('runtime-select'); select.replaceChildren();
   for (const runtime of runtimes) { const option = node('option', '', `${runtime.displayName} · ${runtime.status}`); option.value = runtime.id; select.append(option); }
   select.value = runtimeId || runtimes[0]?.id || 'desktop-default'; runtimeId = select.value;
+  await loadAgents();
   runtimePicker.setRuntimes(runtimes);
   updateRuntimePicker();
   return runtimes;
 }
+async function loadAgents() {
+  const id=runtimeId, picker=element("agent-select");
+  const {agents}=await api("/api/agents?runtimeId="+encodeURIComponent(id));
+  if(id!==runtimeId) return;
+  picker.replaceChildren();
+  for (const agent of agents) {
+    const option = node('option', '', agent.displayName);
+    option.value = agent.agentId;
+    picker.append(option);
+  }
+  picker.hidden=agents.length<2;
+  picker.value=agentId;
+}
+element("agent-select").onchange=async event=>{
+  if(operationLocked || activeRun || pending) {event.target.value=agentId;status("请先处理当前任务或待确认消息。",true);return;}
+  agentId=event.target.value;resetConversation();resetComposerInput(element("message"));
+  try {await loadConnectors();await conversations()} catch(error){status(error.message,true)}
+};
+function preferenceScope(id) {
+  return agentId === 'general-agent' ? id : JSON.stringify([id, agentId]);
+}
 function restoreConnectors() {
-  const selected = new Set(preferences?.connectors(runtimeId, conversationId) || []);
+  const selected = new Set(preferences?.connectors(preferenceScope(runtimeId), conversationId) || []);
   for (const checkbox of element('run-connectors').querySelectorAll('input')) checkbox.checked = selected.has(checkbox.value);
 }
 element('run-connectors').addEventListener('change', () => {
-  preferences?.setConnectors(runtimeId, conversationId, [...element('run-connectors').querySelectorAll('input:checked')].map(input => input.value));
+  preferences?.setConnectors(preferenceScope(runtimeId), conversationId, [...element('run-connectors').querySelectorAll('input:checked')].map(input => input.value));
 });
 element('model').addEventListener('change', () => preferences?.setModel(element('model').value));
 async function loadConnectors() {
@@ -171,7 +196,7 @@ async function deleteConversation(item) {
     status(error.status === 409 ? '该会话仍有任务执行中，请停止任务并等待结束后再删除。' : `删除会话失败：${error.message}`, true);
     busy(false); return;
   }
-  preferences?.removeConversation(item.runtimeId || runtimeId, item.id);
+  preferences?.removeConversation(preferenceScope(item.runtimeId || runtimeId), item.id);
   if (conversationId === item.id && (!item.runtimeId || item.runtimeId === runtimeId)) resetConversation();
   status('会话已删除。');
   try { await conversations(); }
@@ -253,7 +278,7 @@ async function selectConversation(id, conversationScope) {
   status('');
   const token = ++generation; activeRun = undefined; cancelling = false; conversationId = id; pending = undefined; selectedSources = [];
   sessionStorage.removeItem(PENDING_KEY);
-  sessionStorage.setItem(ACTIVE_KEY, JSON.stringify({ conversationId: id, runtimeId }));
+  sessionStorage.setItem(ACTIVE_KEY, JSON.stringify({ conversationId: id, runtimeId,agentId }));
   restoreConnectors();
   resetAttachments(); turns.clear(); orderedRunIds = []; selectedRunId = undefined; view.clear(); renderDetails();
   try {
@@ -288,7 +313,7 @@ element('composer').onsubmit = async event => {
   if (!input.trim() || !modelKey) { status('请输入消息，并显式选择执行模型。', true); return; }
   const connectorConnectionIds = [...element('run-connectors').querySelectorAll('input:checked')].map(input => input.value);
   const payload = { input, modelKey, ...(conversationId ? { conversationId } : {}), uploadedSourceIds: [...selectedSources], connectorConnectionIds };
-  if (!pending || pending.runtimeId !== runtimeId || JSON.stringify(pending.payload) !== JSON.stringify(payload)) pending = { requestId: crypto.randomUUID(), runtimeId, payload };
+  if (!pending || pending.agentId!==agentId || pending.runtimeId !== runtimeId || JSON.stringify(pending.payload) !== JSON.stringify(payload)) pending = { requestId: crypto.randomUUID(), runtimeId,agentId, payload };
   busy(true);
   view.submitting(input); element('empty-state').hidden = true;
   try {
@@ -299,7 +324,7 @@ element('composer').onsubmit = async event => {
     view.submitted();
     status('');
     sessionStorage.removeItem(PENDING_KEY);
-    pending = undefined; conversationId = run.conversationId; sessionStorage.setItem(ACTIVE_KEY, JSON.stringify({ conversationId, runtimeId })); conversationRuntimeLocked = true; conversationPersisted = true; selectedSources = []; resetAttachments();
+    pending = undefined; conversationId = run.conversationId; sessionStorage.setItem(ACTIVE_KEY, JSON.stringify({ conversationId, runtimeId,agentId })); conversationRuntimeLocked = true; conversationPersisted = true; selectedSources = []; resetAttachments();
     element('message').value = ''; resetComposerInput(element('message')); generation++;
     const decoratedRun = decorateRun(run);
     turns.set(run.id, updateTurn(createTurn(decoratedRun), decoratedRun)); if (!orderedRunIds.includes(run.id)) orderedRunIds.push(run.id);
@@ -340,9 +365,9 @@ async function startRuntimeConversation(targetRuntimeId) {
   try {
     if (shouldRemoveEmpty) {
       await api(`/api/conversations/${encodeURIComponent(conversationId)}/remove`, {});
-      preferences?.removeConversation(runtimeId, conversationId);
+      preferences?.removeConversation(preferenceScope(runtimeId), conversationId);
     }
-    runtimeId = targetRuntimeId;
+    runtimeId = targetRuntimeId;agentId="general-agent";await loadAgents();
     element('runtime-select').value = runtimeId; updateRuntimePicker();
     resetConversation();
     await refreshModels(); await loadConnectors(); await conversations();
@@ -459,7 +484,8 @@ try {
     if (typeof restored.requestId !== 'string' || typeof restored.payload?.input !== 'string' || !Array.isArray(restored.payload?.uploadedSourceIds)) throw new Error('待确认发送记录无效，请检查当前标签页的本机存储。');
     if (restored.runtimeId !== undefined && typeof restored.runtimeId !== 'string') throw new Error('待确认发送记录无效，请检查当前标签页的本机存储。');
     if (restored.runtimeId && restored.runtimeId !== runtimeId) { runtimeId = restored.runtimeId; await loadRuntimes(); await refreshModels(); await loadConnectors(); }
-    pending = restored; conversationId = pending.payload.conversationId || crypto.randomUUID(); conversationRuntimeLocked = true; conversationPersisted = false; selectedSources = pending.payload.uploadedSourceIds;
+    agentId=restored.agentId??"general-agent";await loadAgents();
+    pending = { ...restored, agentId }; conversationId = pending.payload.conversationId || crypto.randomUUID(); conversationRuntimeLocked = true; conversationPersisted = false; selectedSources = pending.payload.uploadedSourceIds;
     element('message').value = pending.payload.input; element('model').value = pending.payload.modelKey;
     const pendingConnectors = new Set(pending.payload.connectorConnectionIds || []);
     for (const checkbox of element('run-connectors').querySelectorAll('input')) checkbox.checked = pendingConnectors.has(checkbox.value);
@@ -470,7 +496,7 @@ try {
   busy(false);
   if (!saved) {
     const active = JSON.parse(sessionStorage.getItem(ACTIVE_KEY) || 'null');
-    if (typeof active?.conversationId === 'string' && typeof active?.runtimeId === 'string') await selectConversation(active.conversationId, active.runtimeId);
+    if (typeof active?.conversationId === 'string' && typeof active?.runtimeId === 'string') {agentId=active.agentId??'general-agent';await selectConversation(active.conversationId, active.runtimeId);await loadAgents();}
   }
 } catch (error) {
   busy(true);

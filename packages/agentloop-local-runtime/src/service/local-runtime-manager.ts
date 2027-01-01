@@ -37,6 +37,7 @@ function modelRevision(snapshot: LocalModelConfigurationSnapshot): string {
 }
 
 export interface LocalRuntimeManagerOptions {
+  readonly agents?: LocalRuntimeHostOptions["agents"];
   /** Dedicated writable application data, never an existing Agent installation. */
   readonly dataDirectory: string;
   readonly defaultRuntimeId: string;
@@ -121,7 +122,8 @@ export interface LocalRuntimeManager {
   drainRuntime(runtimeId: string): Promise<LocalRuntimeSummary>;
   restartRuntime(runtimeId: string): Promise<LocalRuntimeSummary>;
   removeRuntime(runtimeId: string): ReturnType<LocalRuntimeSupervisor["remove"]>;
-  runtime(runtimeId: string): ManagedLocalRuntime;
+  agents(runtimeId:string):Promise<{agentId:string;displayName:string;releaseId:string}[]>;
+  runtime(runtimeId: string, agentId?:string): ManagedLocalRuntime;
   assertIdle(): Promise<void>;
   close(): Promise<void>;
 }
@@ -146,7 +148,7 @@ export async function createLocalRuntimeManager(options: LocalRuntimeManagerOpti
   const storage = { value: { workspaceRoot: options.workspaceRoot ?? join(options.dataDirectory, "workspace"), uploadStorageRoot: options.uploadStorageRoot ?? join(options.dataDirectory, "uploads") } };
   const connectors = options.connectorModules === undefined ? undefined : new ConnectorSettings(database,
     options.connectorSecrets ?? new (await import("../persistence/encrypted-local-runtime-secret-store.ts")).EncryptedLocalRuntimeSecretStore(join(options.dataDirectory, "private", "connector-secrets")), options.connectorModules);
-  const factory = new LocalRuntimeFactory({ databasePath: join(options.dataDirectory, "runtime.db"),
+  const factory = new LocalRuntimeFactory({ agents:options.agents,databasePath: join(options.dataDirectory, "runtime.db"),
     stateConfig: options.stateConfig, runtimeDataRoot: join(options.dataDirectory, "runtimes"), skillPackageStoreRoot: join(options.dataDirectory, "skill-packages"),
     models: options.models, identity: options.identity, createToolContribution: options.createToolContribution,
     computerCommandEnvironment: options.computerCommandEnvironment, runEventLogSink: options.runEventLogSink,
@@ -344,7 +346,7 @@ class RuntimeManager implements LocalRuntimeManager {
     let service = this.#services.get(control);
     if (service === undefined) {
       const admissions = new LocalRunAdmissionService(control, {
-        admit: start => this.#supervisor.admitRun(control.id, start),
+        admit: start => this.#supervisor.admitRun(control.id, () => start(control)),
         settled: id => this.#supervisor.runSettled(control.id, id),
       });
       const definition = Object.freeze({ id: control.id, displayName: control.displayName, storageKey: control.storageKey, isDefault: control.isDefault });
@@ -356,7 +358,7 @@ class RuntimeManager implements LocalRuntimeManager {
 
   private async refresh(): Promise<void> {
     for (const control of this.#supervisor.controls()) {
-      await this.#supervisor.withRuntimeUse(control.id, () => this.service(control).admissions.refresh());
+      await this.#supervisor.withRuntimeUse(control.id, async () => {for(const c of control.agents?.values() ?? [control]) await this.service(c).admissions.refresh();});
     }
   }
   runtimes() { return this.guard(async () => { await this.refresh(); return this.#supervisor.list(); }); }
@@ -452,9 +454,19 @@ class RuntimeManager implements LocalRuntimeManager {
   restartRuntime(id: string) { return this.lifecycle(id, "restart"); }
   removeRuntime(id: string) { return this.guard(async () => { await this.refresh(); return this.#supervisor.remove(id); }); }
 
-  runtime(id: string): ManagedLocalRuntime {
+  agents(id:string) {
+    return this.guard(()=>this.#supervisor.withRuntimeUse(id,async control=>
+      [...control.agents?.values() ?? []].filter(c=>c.deployment!.enabled()).map(c=>({
+        agentId:c.binding!.agentId,displayName:c.deployment!.module.manifest.displayName,releaseId:c.binding!.releaseId
+      }))));
+  }
+  runtime(id: string, agentId="general-agent"): ManagedLocalRuntime {
     const use = <T>(operation: (facade: RuntimeFacade) => Promise<T>) => this.guard(() =>
-      this.#supervisor.withRuntimeUse(id, control => operation(this.service(control).facade)));
+      this.#supervisor.withRuntimeUse(id, control => {
+        const selected=control.agents?.get(agentId);
+        if(!selected?.deployment?.enabled()) throw new AppError("FORBIDDEN","local_agent_unavailable",403);
+        return operation(this.service(selected).facade);
+      }));
     // Resolve the current control on every call, so a retained view survives
     // stop/start/restart without handing callers a stale database or RunService.
     return Object.freeze({
@@ -477,9 +489,9 @@ class RuntimeManager implements LocalRuntimeManager {
       artifacts: (context, runId) => use(facade => facade.artifacts(context, runId)),
       readArtifact: (context, runId, artifactId) => use(facade => facade.readArtifact(context, runId, artifactId)),
       previewArtifact: (context, runId, artifactId) => use(facade => facade.previewArtifact(context, runId, artifactId)),
-      grantDirectory: (path, name) => use(facade => facade.grantDirectory(path, name)),
-      directories: () => use(facade => facade.directories()),
-      revokeDirectory: scopeId => use(facade => facade.revokeDirectory(scopeId)),
+      grantDirectory: (path, name) => agentId==="general-agent" ? use(facade => facade.grantDirectory(path, name)) : Promise.reject(new Error("directory_scope_not_granted")),
+      directories: () => agentId==="general-agent" ? use(facade => facade.directories()) : Promise.resolve([]),
+      revokeDirectory: scopeId => agentId==="general-agent" ? use(facade => facade.revokeDirectory(scopeId)) : Promise.reject(new Error("directory_scope_not_granted")),
     } satisfies ManagedLocalRuntime);
   }
 
@@ -497,7 +509,7 @@ class RuntimeManager implements LocalRuntimeManager {
     this.#closing = Promise.resolve().then(async () => {
       await this.refresh();
       if (this.#supervisor.hasActiveWork()) throw new AppError("CONFLICT", "runtime_active_runs_prevent_close", 409);
-      for (const control of this.#supervisor.controls()) await this.service(control).admissions.flushSettlements();
+      for (const control of this.#supervisor.controls()) for(const c of control.agents?.values() ?? [control]) await this.service(c).admissions.flushSettlements();
       await this.#supervisor.withDeviceReconfiguration(() => { teardownStarted = true; return this.#supervisor.close(); });
       this.#closed = true;
     }).finally(() => {

@@ -9,7 +9,7 @@ export function createArtifactWorkspace({ element, api, onOpen }) {
     const result = document.createElement(tag); result.className = className;
     if (text !== undefined) result.textContent = text; return result;
   };
-  const endpoint = (item, action) => `/api/runs/${encodeURIComponent(turn.id)}/artifacts/${encodeURIComponent(item.id)}/${action}?runtimeId=${encodeURIComponent(scope.runtimeId)}`;
+  const endpoint = (item, action) => `/api/runs/${encodeURIComponent(turn.id)}/artifacts/${encodeURIComponent(item.id)}/${action}?runtimeId=${encodeURIComponent(scope.runtimeId)}${scope.agentId === "general-agent" ? "" : "&agentId=" + encodeURIComponent(scope.agentId)}`;
   function release() { if (blobUrl) URL.revokeObjectURL(blobUrl); blobUrl = undefined; }
   function clear() {
     revision++; release(); selected = undefined;
@@ -18,9 +18,9 @@ export function createArtifactWorkspace({ element, api, onOpen }) {
     element('artifact-title').textContent = '产物预览';
     element('artifact-subtitle').textContent = '选择回复中的产物进行预览';
   }
-  function render(nextTurn, runtimeId) {
-    if (scope?.runtimeId !== runtimeId || scope?.runId !== nextTurn?.id) clear();
-    scope = { runtimeId, runId: nextTurn?.id }; turn = nextTurn;
+  function render(nextTurn, runtimeId,agentId="general-agent") {
+    if (scope?.agentId!==agentId || scope?.runtimeId !== runtimeId || scope?.runId !== nextTurn?.id) clear();
+    scope = { runtimeId,agentId, runId: nextTurn?.id }; turn = nextTurn;
     const artifacts = turn?.artifacts || [];
     if (selected && !artifacts.some(item => item.id === selected)) clear();
     const signature = JSON.stringify([scope, selected, artifacts]);
@@ -56,7 +56,7 @@ export function createArtifactWorkspace({ element, api, onOpen }) {
     download.href = endpoint(item, 'download'); download.download = item.name;
     host.hidden = false; host.classList.remove('frame-body');
     updateArtifactPreviewMarkup(host, '<div class="artifact-preview-status" role="status">正在载入预览…</div>');
-    render(turn, scope.runtimeId); onOpen();
+    render(turn, scope.runtimeId,scope.agentId); onOpen();
     try {
       const mode = artifactPreviewMode({ ...item, mimeType: item.mimeType || '' }); let markup;
       if (mode === 'structured') {

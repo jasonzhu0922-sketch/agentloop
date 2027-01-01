@@ -64,7 +64,7 @@ export async function desktopRuntimeEnvironment(dataDirectory: string, defaults:
   return { ...turnDefaults, ...(stateConfig === undefined ? {} : { stateConfig }), ...(webSearch === undefined ? {} : { webSearch }), ...(planningMaxTurns === undefined ? {} : { planningMaxTurns }), ...(stepMaxTurns === undefined ? {} : { stepMaxTurns }) };
 }
 
-type Options = Pick<LocalRuntimeManagerOptions, "models" | "identity" | "bundledSkillDirectories" | "connectorModules" | "computerCommandEnvironment" | "runEventLogSink"> & {
+type Options = Pick<LocalRuntimeManagerOptions, "agents" | "models" | "identity" | "bundledSkillDirectories" | "connectorModules" | "computerCommandEnvironment" | "runEventLogSink"> & {
   readonly dataDirectory: string;
   readonly runtimeEnvironmentDirectory?: string;
   readonly runtimeTurnDefaults?: Pick<LocalRuntimeManagerOptions, "webSearch" | "planningMaxTurns" | "stepMaxTurns" | "stateConfig">;

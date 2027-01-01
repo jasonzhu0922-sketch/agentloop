@@ -1,8 +1,29 @@
+import {bindingKey} from "@zhujun/agentloop-agent";
 import { createHash, randomUUID } from "node:crypto";
 import { AppError, runtimePersistence, type RuntimePersistence } from "@zhujun/agentloop";
 import type { LocalRuntimeControl } from "../contracts/host.ts";
 import type { LocalRunInput } from "./local-runtime.ts";
 
+const scope="local-agent-binding/v1";
+export async function localOwnedRuns(runtime:LocalRuntimeControl, migrate = false){
+  const state=runtime.runtimeState??runtimePersistence(runtime.database), ids:string[]=[];
+  for(const row of await state.records.find("local_run_admissions")){
+    if(!row.run_id || row.run_deleted) continue;
+    const owner=(await state.records.find("runtime_executors",{remote_run_id:row.run_id}))[0];
+    if(!owner || owner.owner_user_id!==row.owner_user_id || owner.runtime_id!==runtime.executionRuntimeId) continue;
+    let pinned=(await state.records.find("runtime_observations",{scope,id:row.run_id}))[0];
+    if(migrate && !pinned && runtime.binding?.agentId==="general-agent"
+      && runtime.binding.releaseId==="builtin-v1" && !row.owner_user_id.startsWith("agent:")
+      && owner.dispatch_key==="local:"+row.owner_user_id+":"+row.request_id
+      && (await state.records.find("runs",{id:row.run_id, owner_user_id:row.owner_user_id})).length===1) {
+      await state.records.insert("runtime_observations",{scope,id:row.run_id,category:"binding",
+        created_at:Date.now(),payload_json:bindingKey(runtime.binding)},"ignore");
+      pinned=(await state.records.find("runtime_observations",{scope,id:row.run_id}))[0];
+    }
+    if(pinned && runtime.binding && pinned.payload_json===bindingKey(runtime.binding)) ids.push(row.run_id);
+  }
+  return ids;
+}
 interface AdmissionRow { fingerprint: string; reservation_id: string; run_id: string | null; run_deleted: number }
 type StartedRun = Awaited<ReturnType<LocalRuntimeControl["runs"]["startConversation"]>>;
 interface AdmissionResult { readonly run: StartedRun; readonly replayed: boolean }
@@ -55,11 +76,11 @@ export class LocalRunAdmissionService {
     if (!Number.isSafeInteger(capacity) || capacity < 1) throw new TypeError("maxConcurrentRuns must be a positive integer");
   }
 
-  start(owner: string, input: LocalRunInput, legacy?: { dispatchKey: string; assignmentId: string }): Promise<StartedRun> {
-    return this.startResult(owner, input, legacy).then(result => result.run);
+  start(owner: string, input: LocalRunInput, legacy?: { dispatchKey: string; assignmentId: string }, principal=owner): Promise<StartedRun> {
+    return this.startResult(owner, input, legacy,principal).then(result => result.run);
   }
 
-  startResult(owner: string, input: LocalRunInput, legacy?: { dispatchKey: string; assignmentId: string }): Promise<AdmissionResult> {
+  startResult(owner: string, input: LocalRunInput, legacy?: { dispatchKey: string; assignmentId: string }, principal=owner): Promise<AdmissionResult> {
     input = { input: input.input, modelKey: input.modelKey, conversationId: input.conversationId,
       requestId: input.requestId, allowDangerousTools: input.allowDangerousTools,
       directoryScopeIds: input.directoryScopeIds === undefined ? undefined : [...input.directoryScopeIds],
@@ -70,6 +91,7 @@ export class LocalRunAdmissionService {
     // Hash only the defined business fields; omitted connector selection and []
     // remain distinct. Do not persist raw prompts or credentials in this ledger.
     const fingerprint = createHash("sha256").update(JSON.stringify({
+      ...(this.runtime.binding && this.runtime.binding.agentId!=="general-agent" ? {binding:bindingKey(this.runtime.binding)} : {}),
       input: input.input, modelKey: input.modelKey, conversationId: input.conversationId ?? null,
       directoryScopeIds: input.directoryScopeIds ?? [], uploadedSourceIds: input.uploadedSourceIds ?? [],
       connectorConnectionIds: input.connectorConnectionIds ?? null, allowDangerousTools: input.allowDangerousTools ?? false,
@@ -77,7 +99,7 @@ export class LocalRunAdmissionService {
     const key = JSON.stringify([owner, requestId]);
     const pending = this.inFlight.get(key);
     if (pending !== undefined) return pending.fingerprint === fingerprint ? pending.promise : Promise.reject(conflict("request_id_payload_conflict"));
-    const promise = Promise.resolve().then(() => this.startOnce(owner, requestId, fingerprint, input, legacy))
+    const promise = Promise.resolve().then(() => this.startOnce(owner, requestId, fingerprint, input,principal, legacy))
       .finally(() => this.inFlight.delete(key));
     this.inFlight.set(key, { fingerprint, promise });
     return promise;
@@ -89,7 +111,8 @@ export class LocalRunAdmissionService {
     return row;
   }
 
-  private async startOnce(owner: string, requestId: string, fingerprint: string, input: LocalRunInput, legacy?: { dispatchKey: string; assignmentId: string }): Promise<AdmissionResult> {
+  private async startOnce(owner: string, requestId: string, fingerprint: string, input: LocalRunInput, principal:string, legacy?: { dispatchKey: string; assignmentId: string }): Promise<AdmissionResult> {
+    if (principal!==owner && await this.row(principal,requestId)) throw conflict("request_id_payload_conflict");
     const existing = await this.row(owner, requestId);
     if (existing !== undefined) {
       if (existing.fingerprint !== fingerprint) throw conflict("request_id_payload_conflict");
@@ -109,9 +132,17 @@ export class LocalRunAdmissionService {
       if (!input.modelKey) throw new AppError("MODEL_ERROR", "model_required", 400);
       if (this.hooks.validateModel !== undefined) this.hooks.validateModel(input.modelKey);
       else if (!runtime.modelKeys.includes(input.modelKey)) throw new AppError("MODEL_ERROR", "local_model_unavailable", 409);
+      if(runtime.binding && runtime.binding.agentId!=="general-agent" && input.directoryScopeIds?.length) throw conflict("directory_scope_not_granted");
       const visibleDirectories = await runtime.scopes.paths(input.directoryScopeIds ?? []);
       const reservation = randomUUID();
       const claimed = await this.state.transaction(async () => {
+        if(runtime.binding) {
+          const scope="local-agent-request/v1",id=createHash("sha256").update(JSON.stringify([principal,requestId])).digest("hex");
+          const payload_json=bindingKey(runtime.binding);
+          await this.state.records.insert("runtime_observations",{scope,id,category:"binding",created_at:Date.now(),payload_json},"ignore");
+          const row=(await this.state.records.find("runtime_observations",{scope,id}))[0];
+          if(row?.payload_json!==payload_json) throw conflict("request_id_payload_conflict");
+        }
         await this.state.records.insert("local_run_admissions", { owner_user_id: owner, request_id: requestId,
           fingerprint, reservation_id: reservation, created_at: Date.now() }, "ignore");
         return this.row(owner, requestId);
@@ -132,6 +163,7 @@ export class LocalRunAdmissionService {
           const changed = await this.state.records.update("local_run_admissions", { owner_user_id: owner, request_id: requestId,
             reservation_id: reservation, run_id: null }, () => ({ run_id: run.id }));
           if (changed !== 1) throw conflict("admission_reservation_lost");
+          if(runtime.binding) await this.state.records.insert("runtime_observations",{scope,id:run.id,category:"binding",created_at:Date.now(),payload_json:bindingKey(runtime.binding)});
           if (legacy !== undefined) await this.state.records.insert("local_runtime_dispatches", { dispatch_key: legacy.dispatchKey,
             assignment_id: legacy.assignmentId, owner_user_id: owner, remote_run_id: run.id, created_at: Date.now() });
           if (runtime.executionRuntimeId) await this.state.records.insert("runtime_executors", { remote_run_id: run.id,
@@ -154,6 +186,12 @@ export class LocalRunAdmissionService {
     });
     this.watch(run.id);
     return { run, replayed: false };
+  }
+
+  async resume<T>(runId:string,operation:()=>Promise<T>){
+    const result=await this.admit(async()=>({runId,value:await operation()}));
+    this.watch(runId);
+    return result;
   }
 
   private async admit<T>(start: (runtime: LocalRuntimeControl) => Promise<{ runId: string; value: T }>): Promise<T> {
@@ -181,6 +219,14 @@ export class LocalRunAdmissionService {
   /** Call only after refresh confirms no active work; never wait on a live model during close. */
   async flushSettlements(): Promise<void> { await Promise.all([...this.background]); await this.refresh(); }
 
+  async assertControl(runId: string, owner: string) {
+    if (!this.runtime.binding) return;
+    const pin = (await this.state.records.find("runtime_observations", {scope,id:runId}))[0];
+    const executor = (await this.state.records.find("runtime_executors", {remote_run_id:runId,owner_user_id:owner}))[0];
+    if (!executor || executor.runtime_id !== this.runtime.executionRuntimeId || pin?.payload_json !== bindingKey(this.runtime.binding))
+      throw new AppError("NOT_FOUND","local_run_binding_unverified",404);
+  }
+
   async refresh(): Promise<void> {
     if (this.settlementError !== undefined) {
       const error = this.settlementError; this.settlementError = undefined;
@@ -189,6 +235,10 @@ export class LocalRunAdmissionService {
     const rows = [];
     for (const admission of await this.state.records.find("local_run_admissions")) {
       if (!admission.run_id) continue;
+      if(this.runtime.binding){
+        const pinned=(await this.state.records.find("runtime_observations",{scope,id:admission.run_id}))[0];
+        if(pinned?.payload_json!==bindingKey(this.runtime.binding)) continue;
+      }
       const run = (await this.state.records.find("runs", { id: admission.run_id, owner_user_id: admission.owner_user_id }))[0];
       const recovery = (await this.state.records.find("run_recovery_states", { run_id: admission.run_id }))[0];
       const deleted = (await this.state.records.find("runtime_deletions", { run_id: admission.run_id })).length > 0;
