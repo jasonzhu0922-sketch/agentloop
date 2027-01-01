@@ -1,4 +1,4 @@
-import { bindingKey } from "@zhujun/agentloop-agent";
+import { bindingKey, validateMcpBindings } from "@zhujun/agentloop-agent";
 import { parseSkillVersionPolicy } from "./skills/contracts.ts";
 import { createHash, randomUUID } from "node:crypto";
 import type { SqlConnection } from "@zhujun/agentloop";
@@ -123,7 +123,7 @@ export class AgentRegistry {
   async agentSettings(agentId: string): Promise<AgentSettings> {
     return await this.get<AgentSettings>("agent-settings", agentId) ?? { agentId, skillNames: ["*"], revision: 0 };
   }
-  async saveAgentSettings(input: { agentId: string; storageDomainId?: string; skillNames?: readonly string[]; suspendedSkillIds?: readonly string[]; mcpServerKeys?: readonly string[]; expectedRevision: number; catalogReleaseId?: string }, actor: string): Promise<void> {
+  async saveAgentSettings(input: { agentId: string; storageDomainId?: string; skillNames?: readonly string[]; suspendedSkillIds?: readonly string[]; mcpBindings?: AgentSettings["mcpBindings"]; expectedRevision: number; catalogReleaseId?: string }, actor: string): Promise<void> {
     if (!await this.get("manifest", input.agentId)) throw new PlatformError("unknown_agent", 404);
     const prior = await this.agentSettings(input.agentId);
     const names = input.skillNames ?? prior.skillNames;
@@ -140,11 +140,12 @@ export class AgentRegistry {
     if (await this.builtinAgent(input.agentId) && (input.storageDomainId !== undefined || canonicalJson([...names].sort()) !== canonicalJson([...prior.skillNames].sort()))) throw new PlatformError("builtin_agent_policy_unsupported", 400);
     const available = new Set(options.skills?.map(skill => skill.name) ?? []);
     if (names.some(name => name !== "*" && !retained.has(name) && !available.has(name))) throw new PlatformError(options.skills === undefined ? "agent_skill_catalog_unavailable" : "unknown_agent_skill", 400);
-    if (input.mcpServerKeys !== undefined) {
+    if (input.mcpBindings !== undefined) {
       const index = await this.get<{ mcpServers: { key: string; enabled: boolean }[] }>("integration-index", "current");
-      const retainedMcp = new Set(prior.mcpServerKeys ?? []);
+      const retainedMcp = new Set(prior.mcpBindings?.map(b=>b.key) ?? []);
       const availableMcp = new Set(index?.mcpServers.filter(server => server.enabled).map(server => server.key) ?? []);
-      if (!Array.isArray(input.mcpServerKeys) || input.mcpServerKeys.length > 128 || input.mcpServerKeys.some(key => typeof key !== "string" || !availableMcp.has(key) && !retainedMcp.has(key))) throw new PlatformError("invalid_agent_mcp_selection", 400);
+      validateMcpBindings(input.mcpBindings);
+      if (input.mcpBindings.some(({key}) => !availableMcp.has(key) && !retainedMcp.has(key))) throw new PlatformError("invalid_agent_mcp_selection", 400);
     }
     if (input.storageDomainId !== undefined) {
       assertScope({ agentId: input.agentId, releaseId: "check", storageDomainId: input.storageDomainId });
@@ -154,7 +155,7 @@ export class AgentRegistry {
     await this.db.transaction(async () => {
       const current = await this.agentSettings(input.agentId);
       if (!Number.isSafeInteger(input.expectedRevision) || input.expectedRevision !== current.revision) throw new PlatformError("agent_settings_revision_conflict");
-      const settings: AgentSettings = { agentId: input.agentId, ...(input.storageDomainId ? { storageDomainId: input.storageDomainId } : {}), skillNames: [...new Set(names)], ...((input.suspendedSkillIds ?? current.suspendedSkillIds) === undefined ? {} : { suspendedSkillIds: [...new Set(input.suspendedSkillIds ?? current.suspendedSkillIds)] }), ...((input.mcpServerKeys ?? current.mcpServerKeys) === undefined ? {} : { mcpServerKeys: [...new Set(input.mcpServerKeys ?? current.mcpServerKeys)] }), revision: current.revision + 1 };
+      const settings: AgentSettings = { agentId: input.agentId, ...(input.storageDomainId ? { storageDomainId: input.storageDomainId } : {}), skillNames: [...new Set(names)], ...((input.suspendedSkillIds ?? current.suspendedSkillIds) === undefined ? {} : { suspendedSkillIds: [...new Set(input.suspendedSkillIds ?? current.suspendedSkillIds)] }), ...((input.mcpBindings ?? current.mcpBindings) === undefined ? {} : { mcpBindings: input.mcpBindings ?? current.mcpBindings }), revision: current.revision + 1 };
       const stored = await this.get<AgentSettings>("agent-settings", input.agentId);
       if (stored) {
         const updated = await this.db.prepare("UPDATE mr_platform_records SET payload = ? WHERE kind = ? AND id = ? AND payload = ?").run(canonicalJson(settings), "agent-settings", input.agentId, canonicalJson(stored));

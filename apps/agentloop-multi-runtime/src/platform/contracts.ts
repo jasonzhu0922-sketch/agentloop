@@ -39,8 +39,8 @@ export interface AgentAuthorizationOptions {
 export interface AgentSettings {
   readonly agentId: string;
   readonly storageDomainId?: string;
-  /** Central MCP selection. Missing preserves deployment-file behavior until the central catalog is saved. */
-  readonly mcpServerKeys?: readonly string[];
+  /** Missing or empty selects no servers. */
+  readonly mcpBindings?: readonly import("@zhujun/agentloop-agent").AgentMcpBinding[];
   readonly skillNames: readonly string[];
   /** Immediate narrowing only; deployed content is owned by AgentRelease. */
   readonly suspendedSkillIds?: readonly string[];

@@ -37,6 +37,7 @@ function modelRevision(snapshot: LocalModelConfigurationSnapshot): string {
 }
 
 export interface LocalRuntimeManagerOptions {
+  readonly agentAccess?: LocalRuntimeHostOptions["agentAccess"];
   readonly agents?: LocalRuntimeHostOptions["agents"];
   /** Dedicated writable application data, never an existing Agent installation. */
   readonly dataDirectory: string;
@@ -148,7 +149,7 @@ export async function createLocalRuntimeManager(options: LocalRuntimeManagerOpti
   const storage = { value: { workspaceRoot: options.workspaceRoot ?? join(options.dataDirectory, "workspace"), uploadStorageRoot: options.uploadStorageRoot ?? join(options.dataDirectory, "uploads") } };
   const connectors = options.connectorModules === undefined ? undefined : new ConnectorSettings(database,
     options.connectorSecrets ?? new (await import("../persistence/encrypted-local-runtime-secret-store.ts")).EncryptedLocalRuntimeSecretStore(join(options.dataDirectory, "private", "connector-secrets")), options.connectorModules);
-  const factory = new LocalRuntimeFactory({ agents:options.agents,databasePath: join(options.dataDirectory, "runtime.db"),
+  const factory = new LocalRuntimeFactory({ agentAccess:options.agentAccess,agents:options.agents,databasePath: join(options.dataDirectory, "runtime.db"),
     stateConfig: options.stateConfig, runtimeDataRoot: join(options.dataDirectory, "runtimes"), skillPackageStoreRoot: join(options.dataDirectory, "skill-packages"),
     models: options.models, identity: options.identity, createToolContribution: options.createToolContribution,
     computerCommandEnvironment: options.computerCommandEnvironment, runEventLogSink: options.runEventLogSink,
@@ -457,7 +458,7 @@ class RuntimeManager implements LocalRuntimeManager {
   agents(id:string) {
     return this.guard(()=>this.#supervisor.withRuntimeUse(id,async control=>
       [...control.agents?.values() ?? []].filter(c=>c.deployment!.enabled()).map(c=>({
-        agentId:c.binding!.agentId,displayName:c.deployment!.module.manifest.displayName,releaseId:c.binding!.releaseId
+        ...c.binding!,capabilities:c.capabilities?.(),displayName:c.deployment!.module.manifest.displayName,releaseId:c.binding!.releaseId
       }))));
   }
   runtime(id: string, agentId="general-agent"): ManagedLocalRuntime {

@@ -4,6 +4,8 @@ export interface AgentCapabilityEntry {
   description: string;
   origin: "kernel" | "agent" | "host" | "integration";
   skillName?: string;
+  unavailable?: string;
+  mcp?: { key:string; toolName:string };
   availability?: "configured" | "skill" | "uploaded_source" | "visible_directory";
 }
 export interface AgentCapabilityCatalog {

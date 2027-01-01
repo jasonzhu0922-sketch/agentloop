@@ -1,7 +1,7 @@
 import { imageBinding } from "./image-models.js";
 import { createSkillsController, loadAgentSkillBindings } from "./console-skills.js";
 import { agentTabsMarkup, bindAgentTabs } from './agent-tabs.js';
-import { createIntegrationsController, mcpPickerMarkup, selectedMcpKeys } from "./console-integrations.js";
+import { createIntegrationsController, mcpPickerMarkup, selectedMcpBindings } from "./console-integrations.js";
 import { loadAgentCapabilities } from "./agent-capabilities.js";
 import { userAgentAccess, enabledAgentIds, agentPickerMarkup, selectedAgentIds } from "./user-agent-picker.js";
 import { createEvaluationController } from "./console-evaluation.js";
@@ -134,7 +134,7 @@ function showAgent(agentId) {
   const domains = [...new Set(deployments.filter(value => !active || value.releaseId === active.releaseId).map(value => value.storageDomainId))];
   const executionSettings = builtin ? '<p class="note">内置通用助手使用现有 Runtime 池，保留历史会话、工作区和部署 Skill 配置。可在下方统一选择 MCP 服务。</p>' : `<label>存储位置<select id="agent-storage"><option value="">使用部署默认位置</option>${[...new Set([...(settings.storageDomainId ? [settings.storageDomainId] : []), ...domains])].map(id => `<option value="${e(id)}" ${settings.storageDomainId === id ? "selected" : ""}>${e(id)}</option>`).join("")}</select><small>选择已部署的位置；新授权使用此配置，已有数据不自动迁移。</small></label><p class="muted small">Skill 版本请在 Skills 页签中管理。</p>`;
   const editableSkills = !builtin && snapshot.releases.some(r=>r.agentId===agentId && r.releaseId===active?.releaseId && r.schema==="agentloop.agentRelease/v1");
-  const settingsMarkup = `<form id="agent-settings" class="form-stack"><h3>Agent 配置</h3>${executionSettings}<div id="agent-skills">${editableSkills ? skillPickerMarkup(options,settings.skillNames) : ""}</div><div id="agent-mcp">${mcpPickerMarkup(snapshot, settings.mcpServerKeys ?? [])}</div><p class="muted small">此配置统一作用于获得该 Agent 授权的用户。</p><button class="primary" type="submit">保存 Agent 配置</button></form>`;
+  const settingsMarkup = `<form id="agent-settings" class="form-stack"><h3>Agent 配置</h3>${executionSettings}<div id="agent-skills">${editableSkills ? skillPickerMarkup(options,settings.skillNames) : ""}</div><div id="agent-mcp">${mcpPickerMarkup(snapshot, settings.mcpBindings ?? [])}</div><p class="muted small">此配置统一作用于获得该 Agent 授权的用户。</p><button class="primary" type="submit">保存 Agent 配置</button></form>`;
   const overview = `<dl class="details-grid"><dt>Agent ID</dt><dd>${e(agentId)}</dd><dt>描述</dt><dd>${e(agent.description)}</dd><dt>当前版本</dt><dd>${e(builtin ? "内置通用配置" : active?.releaseId || "尚未部署")}</dd><dt>执行实例</dt><dd>${builtin ? builtin.runtimeIds.map(e).join("、") || "尚无实例" : `${deployments.filter(d => d.releaseId === active?.releaseId).length} 个实例`}</dd></dl>`;
   const models = (agent.capabilities?.includes("image") ? '<div id="agent-image-binding"></div>' : '') + '<h3>对话模型</h3><p class="section-intro">所有 Agent 共用平台模型目录。新增任务使用最新配置，已开始的 Run 保留调用版本。</p><div id="agent-model-list"><p class="muted" role="status">正在读取模型…</p></div><p><a href="/admin/models">前往平台模型管理</a></p>';
   const releases = builtin ? '<p class="note">内置通用助手由平台统一部署。</p>' : agentDeploymentsMarkup(snapshot, agentId);
@@ -155,7 +155,7 @@ function showAgent(agentId) {
   void loadAgentCapabilities($("agent-capabilities"), agentId, api, builtin?.runtimeIds ?? deployments.filter(value => value.releaseId === active?.releaseId).map(value => value.runtimeId));
   void loadAgentSkillBindings($("agent-skill-bindings"), agentId, { api, perform, notify, applied: async () => { await reloadSnapshot(); showAgent(agentId); } }).catch(error => { const target = $("agent-skill-bindings"); if (target) target.textContent = error.message; });
   $("agent-settings").onsubmit = event => { event.preventDefault(); void perform(() => mutate("/agent-settings", { agentId, ...(options.releaseId ? { catalogReleaseId: options.releaseId } : {}), expectedRevision: settings.revision,
-    ...(!builtin && $("agent-storage").value ? { storageDomainId: $("agent-storage").value } : {}), ...(snapshot.releases.find(release => release.agentId === agentId && release.releaseId === active?.releaseId)?.schema === "agentloop.agentRelease/v2" ? {} : { skillNames: editableSkills ? selectedSkills($("agent-skills")) : settings.skillNames }), mcpServerKeys: selectedMcpKeys($("agent-mcp")) }, "Agent 配置已保存；新增或修改 MCP 后请重启对应 Runtime Host"), event.submitter, "agent-error"); };
+    ...(!builtin && $("agent-storage").value ? { storageDomainId: $("agent-storage").value } : {}), ...(snapshot.releases.find(release => release.agentId === agentId && release.releaseId === active?.releaseId)?.schema === "agentloop.agentRelease/v2" ? {} : { skillNames: editableSkills ? selectedSkills($("agent-skills")) : settings.skillNames }), mcpBindings: selectedMcpBindings($("agent-mcp")) }, "Agent 配置已保存；新增或修改 MCP 后请重启对应 Runtime Host"), event.submitter, "agent-error"); };
   if (!dialog.open) dialog.showModal();
 }
 function bindActions() {

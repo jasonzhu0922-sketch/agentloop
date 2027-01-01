@@ -133,6 +133,8 @@ export class LocalRunAdmissionService {
       if (this.hooks.validateModel !== undefined) this.hooks.validateModel(input.modelKey);
       else if (!runtime.modelKeys.includes(input.modelKey)) throw new AppError("MODEL_ERROR", "local_model_unavailable", 409);
       if(runtime.binding && runtime.binding.agentId!=="general-agent" && input.directoryScopeIds?.length) throw conflict("directory_scope_not_granted");
+      runtime.assertCurrentAccess?.();
+      if (input.connectorConnectionIds?.some(id=>!runtime.connectorConnectionIds.includes(id))) throw conflict("connector_scope_not_granted");
       const visibleDirectories = await runtime.scopes.paths(input.directoryScopeIds ?? []);
       const reservation = randomUUID();
       const claimed = await this.state.transaction(async () => {

@@ -1,5 +1,5 @@
 import { createHmac, randomBytes } from "node:crypto";
-import { parseWebSearchConfiguration, assertSearchCredentials, createWebTools, loadMcpToolsFromConfig, loadOptionalMcpToolsFromConfigFile, parseMcpServersConfig, type RuntimeTool, type ToolExecutionContext } from "@zhujun/agentloop";
+import { parseWebSearchConfiguration, assertSearchCredentials, createWebTools, loadMcpToolsFromConfig, parseMcpServersConfig, type RuntimeTool, type ToolExecutionContext } from "@zhujun/agentloop";
 import type { HostIntegrationConfiguration } from "../../shared/integration-contracts.ts";
 import type { RuntimeDispatchEnvelope } from "../../shared/contracts.ts";
 import { parseMcpRequestHeaders, validHeaderValue } from "../../shared/mcp-request-headers.ts";
@@ -10,15 +10,14 @@ export class RouterIntegrations {
   private readonly scopeKey = randomBytes(32);
   private readonly options: RouterIntegrationOptions;
   constructor(options: RouterIntegrationOptions) { this.options = options; }
-  async load(accessOnly = false, execution?: { dispatch: RuntimeDispatchEnvelope; serverKey: string; stamp: string }, legacy = false): Promise<HostIntegrationConfiguration | undefined> {
+  async load(accessOnly = false, execution?: { dispatch: RuntimeDispatchEnvelope; serverKey: string; stamp: string }): Promise<HostIntegrationConfiguration | undefined> {
     const response = await (this.options.fetchImpl ?? fetch)(new URL("/v1/internal/integrations", this.options.routerUrl), {
       method: "POST", redirect: "error", signal: AbortSignal.timeout(10_000), headers: { authorization: `Bearer ${this.options.token}`, "content-type": "application/json" },
-      body: JSON.stringify({ runtimeId: this.options.runtimeId, ...(this.options.binding ? { binding: this.options.binding } : {}), accessOnly, ...(!legacy ? { capabilities: ["mcp-request-headers-v1", "search-http-configuration-v2"] } : {}), ...(execution ? { execution } : {}) }),
+      body: JSON.stringify({ runtimeId: this.options.runtimeId, ...(this.options.binding ? { binding: this.options.binding } : {}), accessOnly, capabilities: ["mcp-request-headers-v1", "search-http-configuration-v2"], ...(execution ? { execution } : {}) }),
     });
     if (response.status === 404 && !accessOnly) return undefined;
     if (!response.ok) {
       const error = await response.json().catch(() => ({})) as { error?: string };
-      if (!legacy && !execution && response.status === 400 && error.error === "invalid_integration_request") return this.load(accessOnly, undefined, true);
       if (typeof error.error === "string" && /^mcp_user_attribute_missing:(userNumber|userId|email)$/.test(error.error)) throw new Error(error.error);
       throw new Error(`router_integrations_denied:${response.status}`);
     }
@@ -71,15 +70,22 @@ export class RouterIntegrations {
 }
 /** One startup composition path for both the executable Host and consumption tests. */
 export async function loadHostIntegrationTools(options: {
-  client: RouterIntegrations; mcpConfigPath: string; webDisabled: boolean;
+  client: RouterIntegrations; webDisabled: boolean;
   webOptions: Parameters<typeof createWebTools>[0]; warn(message: string): void;
 }) {
   const central = await options.client.load();
-  if (!central) options.warn("Router does not support integration settings; using deployment MCP and web search configuration.");
-  const mcp = central?.mcpServers === undefined ? await loadOptionalMcpToolsFromConfigFile(options.mcpConfigPath)
-    : await loadMcpToolsFromConfig({ servers: central.mcpServers }, {
-      resolveExecutionHeaders: (server, context) => options.client.scopedHeaders(server.key, context, central),
-    });
+  if (!central) options.warn("Router integration catalog unavailable. MCP disabled.");
+  const loaded = await loadMcpToolsFromConfig({ servers: central?.mcpServers ?? [] }, {
+    resolveExecutionHeaders: async (server, context) =>
+      await options.client.scopedHeaders(server.key, context, central!) ?? {},
+  });
+  const mcp = { ...loaded, tools: loaded.tools.map(tool => options.client.guard(tool, `mcp:${tool.source!.id}`, central!)) };
+  const assertCurrent = async () => {
+    if (!mcp.tools.length) return;
+    const current = await options.client.load(true);
+    if (mcp.tools.some(tool => current?.stamps["mcp:" + tool.source!.id] !== central!.stamps["mcp:" + tool.source!.id]))
+      throw new Error("integration_changed_or_revoked_restart_host");
+  };
   // Preserve the discovery boundary for operators. A ready Host can
   // still have an unavailable provider or an unmapped remote operation.
   for (const server of central?.mcpServers ?? []) {
@@ -97,6 +103,6 @@ export async function loadHostIntegrationTools(options: {
   const web = central?.webSearch === undefined ? (options.webDisabled ? [] : createWebTools(options.webOptions))
     : createWebTools(central.webSearch).filter(tool => central.webSearch!.enabled || tool.name !== "websearch");
   const tools = [...web.map(tool => tool.name === "websearch" && central?.webSearch?.enabled ? options.client.guard(tool, "web_search", central) : tool),
-    ...mcp.tools.map(tool => central?.mcpServers !== undefined ? options.client.guard(tool, `mcp:${tool.source!.id}`, central) : tool)];
-  return { tools, mcp, revision: central?.revision };
+    ...mcp.tools];
+  return { tools, mcp, assertCurrent, revision: central?.revision };
 }

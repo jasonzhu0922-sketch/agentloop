@@ -13,7 +13,7 @@ try {
   const service = new IntegrationSettingsService(sql, registry, await readFile("data/private/integrations.key"));
   const agent = await registry.agentSettings("report-agent");
   const current = await service.adminSnapshot();
-  const matches = current.mcpServers.filter(s => agent.mcpServerKeys?.includes(s.key)
+  const matches = current.mcpServers.filter(s => agent.mcpBindings?.some(b=>b.key===s.key && (b.toolAllowlist==="*" || b.toolAllowlist.includes("baowu_search_company_accounts")))
     && s.operationCapabilities?.some(op => op.toolName === "baowu_search_company_accounts"));
   if (matches.length !== 1) throw Error("Expected one bound account provider");
   const provider = matches[0];
@@ -24,7 +24,7 @@ try {
   const changed = !isDeepStrictEqual(next, previous);
   const actor = "report-account-operations-v2";
   console.log({ revision: current.revision, server: provider.key, current: previous.map(op => op.toolName),
-    target: next.map(op => op.toolName), changed, skills: agent.skillNames, mcp: agent.mcpServerKeys });
+    target: next.map(op => op.toolName), changed, skills: agent.skillNames, mcp: agent.mcpBindings });
   if (process.argv.includes("--apply") && changed) {
     const mcpServers = current.mcpServers.map(({ credentialConfigured, ...server }) =>
       server.key === provider.key ? { ...server, operationCapabilities: next } : server);

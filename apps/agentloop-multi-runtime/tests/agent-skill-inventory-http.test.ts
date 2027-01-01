@@ -50,14 +50,14 @@ test("Agent creation automatically exposes its own and actual bundled kernel Ski
   assert.equal((await snapshot()).authorizationOptions[0].skills, undefined, "no hand-maintained release checklist");
   await mkdir(join(root, "business", "example-business"), { recursive: true });
   await writeFile(join(root, "business", "example-business", "SKILL.md"), "---\nname: example-business\ndescription: Synthetic business capability\n---\nPrivate business workflow.\n");
-  const module: AgentModule = { manifest, prepare: async context => ({ ...await generalAgentModule.prepare(context), skillOptions: { skillDirectories: [join(root, "business")] } }) };
+  const kernelNames = (await Promise.all(bundledSkillDirectories().map(directory => discoverSkillDirectory(directory)))).flat().map(entry => entry.inspection.name);
+  const module: AgentModule = { manifest, prepare: async context => ({ skillSelection:[{name:"example-business",origin:"agent"},...kernelNames.map(name=>({name,origin:"kernel" as const}))], skillOptions: { skillDirectories: [join(root, "business")] } }) };
   runtime = await createAgentRuntime({ runtimeId: binding.runtimeId, state: runtimePersistence(hostDb), catalogue: hostDb, namespace: "fixture", workspaceRoot: join(root, "workspace"), archiveRoot: join(root, "archive"),
     skillOptions: { skillDirectories: bundledSkillDirectories(), packageStoreRoot: join(root, "packages") },
     runOptions: { modelFactory: () => model, modelKeys: ["fixture"], requireExplicitModel: true, promptLayout: "stable-prefix-v1" },
     maxConcurrentRuns: 1, attachmentToken: "unused", module, deployment, release, authorize: async () => {},
     moduleAccess: subject => registry.moduleAccess(subject.tenantId, subject.userId, binding), resourceImporter: () => ({ importForRun: async () => [] }),
   });
-  const kernelNames = (await Promise.all(bundledSkillDirectories().map(directory => discoverSkillDirectory(directory)))).flat().map(entry => entry.inspection.name);
   assert.ok(kernelNames.length > 0);
   assert.deepEqual(runtime.skillCatalog.map(skill => skill.name).sort(), [...kernelNames, "example-business"].sort());
   const body = { runtimeId: binding.runtimeId, binding, skills: runtime.skillCatalog };

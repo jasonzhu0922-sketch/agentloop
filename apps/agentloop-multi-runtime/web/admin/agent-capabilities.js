@@ -6,8 +6,14 @@ export function capabilityMarkup(data, currentRuntimeIds) {
   const current = (data.runtimes ?? []).filter(runtime => currentRuntimeIds
     ? currentRuntimeIds.includes(runtime.runtimeId) : runtime.current === true || data.currentReleaseId !== undefined && runtime.releaseId === data.currentReleaseId);
   if (!current.length) return empty("当前版本尚无执行实例", "完成当前版本部署后可查看能力。");
-  const list = (title, items) => `<details class="capability-list" open><summary>${title}<span class="muted">${items.length} 项</span></summary>${items.length ? items.map(item => `<div class="capability-entry"><div><strong>${e(item.name)}</strong>${badge(origins[item.origin] || "未知来源", item.origin === "agent" ? "purple" : "blue")}${conditions[item.availability] ? badge(conditions[item.availability]) : ""}</div><p>${e(item.description)}</p></div>`).join("") : '<p class="muted small">该实例未加载此类能力。</p>'}</details>`;
-  return `<p class="muted small">仅展示当前服务版本实例加载的 Skill 和工具，实际使用仍受用户授权和任务限制。</p>${current.map(runtime => `<section class="capability-runtime"><h4>${e(runtime.runtimeId)} <span class="muted small">${e(runtime.releaseId || "")}</span></h4>${runtime.status === "available" ? `<p class="muted small">读取时间 ${dateTime(runtime.observedAt)}</p>${list("Skills", runtime.skills)}${list("工具", runtime.tools)}` : `<p class="note">${e(runtime.message)}</p>`}</section>`).join("")}`;
+  const status = item => {
+    if (item.unavailable) return badge("依赖缺失 · " + item.unavailable);
+    if (!item.mcp) return "";
+    const names = data.mcpBindings?.find(b => b.key === item.mcp.key)?.toolAllowlist;
+    return badge(item.mcp.key + " / " + item.mcp.toolName) + badge(names === "*" || names?.includes(item.mcp.toolName) ? "已选择" : "未选择");
+  };
+  const list = (title, items) => `<details class="capability-list" open><summary>${title}<span class="muted">${items.length} 项</span></summary>${items.length ? items.map(item => `<div class="capability-entry"><div><strong>${e(item.name)}</strong>${badge(origins[item.origin] || "未知来源", item.origin === "agent" ? "purple" : "blue")}${conditions[item.availability] ? badge(conditions[item.availability]) : ""}${status(item)}</div><p>${e(item.description)}</p></div>`).join("") : '<p class="muted small">该实例未加载此类能力。</p>'}</details>`;
+  return `<p class="muted small">仅展示当前服务版本实例加载的 Skill 和工具，当前用户和 Run 授权未知，使用时独立核验。</p>${current.map(runtime => `<section class="capability-runtime"><h4>${e(runtime.runtimeId)} <span class="muted small">${e([runtime.agentId, runtime.releaseId, runtime.storageDomainId].map(v=>v || "未知").join(" / "))}</span></h4>${runtime.status === "available" ? `<p class="muted small">读取时间 ${dateTime(runtime.observedAt)}</p>${list("Skills", runtime.skills)}${list("工具", runtime.tools)}` : `<p class="note">${e(runtime.message)}</p>`}</section>`).join("")}`;
 }
 
 export async function loadAgentCapabilities(container, agentId, api, currentRuntimeIds) {

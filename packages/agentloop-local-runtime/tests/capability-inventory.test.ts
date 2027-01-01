@@ -1,3 +1,4 @@
+import { SkillService } from "@zhujun/agentloop";
 import assert from "node:assert/strict";
 import { conversationDecisionArguments } from "../../agentloop/tests/fixtures/conversation-decision.ts";
 import { mkdtemp, mkdir, rm } from "node:fs/promises";
@@ -133,12 +134,12 @@ for (const check of ["discovery","operations","skills","revocation"]) test("same
   }
   if(check==="skills"){
     const skills=(a.runs as any).skills;
-    await skills.create("owner",{name:"personal",description:"personal",instructions:"PRIVATE"});
+    await new SkillService(control.database).create("owner",{name:"personal",description:"personal",instructions:"PRIVATE"});
     assert.deepEqual((await skills.resolveForConversation("owner")).map((s:any)=>s.name),[]);
   }
   if(check==="revocation"){
-    const run=await a.runs.executeConversation("owner","你好",{modelKey:"local:test"});
-    assert.equal(requests,1);assert.notEqual(run.status,"completed");
+    await assert.rejects(a.runs.executeConversation("owner","你好",{modelKey:"local:test"}),/local_agent_access_changed/);
+    assert.equal(requests,1);
     assert.equal((await b.runs.executeConversation("owner","你好",{modelKey:"local:test"})).status,"completed");
   }
 });

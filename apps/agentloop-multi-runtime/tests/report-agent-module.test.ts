@@ -119,6 +119,10 @@ test('real Report domain package uses platform Runtime, current grants and paire
   assert.deepEqual(preparedInput,{parameter:'input-file',packageRoot:managedCopy.root,inputSha256});
   runtime = await createAgentRuntime({ runtimeId: deployment.runtimeId, state: db as any, catalogue: db, namespace: 'report-test', workspaceRoot: join(root, 'workspace'), archiveRoot: join(root, 'archive'),
     skillOptions: { skillDirectories: bundledSkillDirectories(), packageStoreRoot: join(root, 'store') }, runOptions: { modelFactory: () => { throw Error('no_model_expected'); }, modelKeys: ['fixture'] }, maxConcurrentRuns: 1, attachmentToken: 'synthetic',
+    platformTools: ["company_accounts.get","report_data.call"].map((id,i)=>({
+      name:"fixture_"+i, description:id, capabilities:[{ id, category:"fixture", label:id, description:id }],
+      inputSchema:{type:"object"},executionMode:"parallel",replaySafe:true,parse:value=>value,execute:async()=>{throw Error("unexpected_call")}
+    })),
     moduleRoot: join(root,"package"), module: module.default, deployment, release, moduleConfig: { python, kernelSkillNames: ['docx'] }, moduleAccess: async () => ({ skillNames }), authorize: async () => {} });
   assert.equal(domain.runOptions.plannerFactory, undefined);
   assert.equal(domain.runOptions.modelFactory, undefined);

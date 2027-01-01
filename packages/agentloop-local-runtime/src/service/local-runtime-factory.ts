@@ -1,4 +1,4 @@
-import {generalAgentModule,assembleAgentInstance,mergeAgentSkillOptions,bindingKey,assertAgentContributions} from "@zhujun/agentloop-agent";
+import {generalAgentModule,assembleAgentInstance,selectMcpServers,bindAgentSkills,verifyAgentDependencies,bindingKey,assertAgentContributions} from "@zhujun/agentloop-agent";
 import type {LocalDeployment} from "../contracts/host.ts";
 import {localOwnedRuns} from "./local-run-admission.ts";
 import { createDefaultPlanner } from "@zhujun/agentloop-planner-default";
@@ -310,7 +310,7 @@ export class LocalRuntimeFactory {
         } } : {}),
         skillPackageDeclarations: configuration.skillPackageDeclarations,
       });
-      const skillSync = await skills.syncSkillDirectories();
+      const skillSync = {discoveredSkills:await skills.refreshSkillDirectory(), diagnostics:skills.loadDiagnostics()};
       for (const diagnostic of [...(configuration.skillDiagnostics ?? []), ...skillSync.diagnostics]) {
         // Operational log: avoid reflecting package-controlled messages or
         // paths into the terminal; full diagnostics stay in the account API.
@@ -331,10 +331,8 @@ export class LocalRuntimeFactory {
         connectorRegistry,
         connectorConfiguration?.runtime ?? environmentConnectorRuntime([], {}),
       );
-      const mcpIntegration = await loadMcpToolsFromConfig(
-        { servers: configuration.mcpServers },
-        { environment: integrationEnvironment },
-      );
+      const integrations:LoadedMcpIntegration[]=[];
+      const activeConnections = connectorConfiguration?.connections.filter(c=>c.status==="active").map(c=>c.id) ?? [];
       const executor = await prepareRuntimeExecutor({ id: executionRuntimeId,
         environment: commandConfiguration?.environment ?? this.input.computerCommandEnvironment,
         readOnlyRoots: commandConfiguration?.readOnlyRoots,
@@ -372,32 +370,48 @@ export class LocalRuntimeFactory {
         const verification=boundExecutor!==executor || module.requirements ? await verifyRuntimeExecutor(boundExecutor,{workspaceRoot:sharedStorageRoot,
           pythonModules:module.requirements?.pythonModules,nodeModules:deployment.nodeModules,commandProbes:module.requirements?.commands?.map(command=>({command,args:["--version"]}))}):executorVerification;
         const prepared=deployment.context?.preparedSkills;
-        const kernelSkills=prepared ? [] : skills.discovered().filter(skill=>
-          contribution.skillSelection?.some(s=>s.origin==="kernel" && s.name===skill.name)
-          && kernelRoots.some(root=>dirname(skill.sourceDirectory)===root));
-        const instanceSkills=extra ? new SkillService(database,{
-          ...mergeAgentSkillOptions({packageStoreRoot:this.input.skillPackageStoreRoot,
-            skillPackageRoots:prepared?.map(item=>item.packageRoot)??kernelSkills.map(s=>s.sourceDirectory)},contribution.skillOptions),
-        }) : skills;
-        if(extra) await instanceSkills.syncSkillDirectories();
-        const discovered=instanceSkills.discovered();
-        const skillInvocationBindings=[];
-        for(const item of prepared??[]) if(!discovered.some(s=>s.name===item.name && s.packageHash===item.packageHash)) throw new Error("local_skill_package_changed");
-        for(const selected of contribution.skillSelection??[]){
-          const skill=discovered.find(s=>s.name===selected.name);
-          const origin=prepared?.find(item=>item.name===selected.name)?.origin ??
-            (kernelSkills.some(item=>item.name===skill?.name && item.packageHash===skill.packageHash)?"kernel":"agent");
-          if(!skill || origin!==selected.origin)
-            throw new Error("local_skill_not_bound");
-          if(selected.invocationMode) skillInvocationBindings.push({skillId:"discovered:"+skill.name,packageHash:skill.packageHash,mode:selected.invocationMode});
-        }
+        // Existing personal selections belong solely to the account's original deployment.
+        const personal = !extra && !this.input.agentAccess;
+        const readAccess = () => this.input.agentAccess ? this.input.agentAccess(definition,binding) : {
+          revision:0, mcpBindings:personal ? configuration.mcpServers.map(({key})=>({key,toolAllowlist:"*" as const})) : [],
+          connectorConnectionIds:personal ? activeConnections : [], skillNames:undefined,
+        };
+        const access=structuredClone(readAccess());
+        if (!Number.isSafeInteger(access.revision) || access.revision<0) throw Error("invalid_local_agent_revision");
+        const accessKey=JSON.stringify(access);
+        let stale=false;
+        const assertCurrentAccess=()=>{
+          if (stale || !deployment.enabled() || accessKey!==JSON.stringify(readAccess())) {
+            stale=true;
+            throw new AppError("FORBIDDEN","local_agent_access_changed",403);
+          }
+        };
+        const connectorConnectionIds=activeConnections.filter(id=>access.connectorConnectionIds?.includes(id));
+        const mcpServers=selectMcpServers(configuration.mcpServers,access.mcpBindings ?? []);
+        const mcpIntegration=await loadMcpToolsFromConfig({servers:mcpServers},{
+          environment:integrationEnvironment, resolveExecutionHeaders:async()=>{assertCurrentAccess();return {};},
+        });
+        disposers.push(async()=>{await mcpIntegration.close?.()});
+        const bound=personal ? [] : await bindAgentSkills({prepared,contribution,kernelDirectories:kernelRoots,
+          host:{skillDirectories:kernelRoots,skillPackageRoots:configuration.customSkillDirectories,skillPackageDeclarations:configuration.skillPackageDeclarations}});
+        let unavailable=new Map<string,string>();
+        const instanceSkills=personal ? skills : new SkillService(database,{
+          packageStoreRoot:this.input.skillPackageStoreRoot,packageBindings:bound,
+          skillPackageDeclarations:bound.flatMap(b=>b.declaration ? [{...b,declaration:b.declaration}] : []),
+          selectVisibleSkills:({skills})=>{
+            assertCurrentAccess();
+            return skills.filter(skill=>!unavailable.has(skill.name) && (!access.skillNames || access.skillNames.includes(skill.name)));
+          },
+        });
+        if(!personal) await instanceSkills.syncSkillDirectories();
+        const skillInvocationBindings=bound.flatMap(s=>s.invocationMode ? [{skillId:"discovered:"+s.name,packageHash:s.packageHash,mode:s.invocationMode}] : []);
         const {runs}=assembleAgentInstance(module,contribution,{ decisions: { resolver: createDefaultResolver(), planner: createDefaultPlanner(), workPolicy: OPEN_WORK_POLICY },
         executionLimits: this.input.executionLimits,
         runtimeExecutor: boundExecutor,
         artifactArchiveStore,
         ...(assessmentMode === undefined ? {} : { assessmentMode }),
         executionRuntimeId,
-        skillLoadDiagnostics: configuration.skillDiagnostics,
+        skillLoadDiagnostics: personal ? configuration.skillDiagnostics : undefined,
         requireExplicitModel: true,
         database: runtimeState, skills:instanceSkills, ...(extra || memory === undefined ? {} : { memory }), modelFactory: (onRetry, modelKey) => {
           const { provider, configuration: modelConfiguration } = currentModels();
@@ -420,26 +434,48 @@ export class LocalRuntimeFactory {
         ownerScopedWorkspace: true,
         stepExecutionStrategy: policy?.stepExecutionStrategy,
         practiceProfileCatalog: policy?.practiceProfileCatalog,
-        runToolProvider: connectorRuntimeService,
+        runToolProvider: {resolve:async input=>{
+          assertCurrentAccess();
+          if(input.connectionIds.some(id=>!connectorConnectionIds.includes(id))) throw new AppError("FORBIDDEN","connector_scope_not_granted",403);
+          return connectorRuntimeService.resolve(input);
+        }},
         skillInvocationBindings,
-        decisionHost: {authorize: async () => {if (!deployment.enabled()) throw new AppError("FORBIDDEN","local_agent_revoked",403)}},
+        decisionHost: {authorize: async (runId,reviewed) => {
+          assertCurrentAccess();
+          if(!reviewed.length) return;
+          const row=(await runtimeState.records.find("runs",{id:runId}))[0];
+          if(!row) throw new AppError("FORBIDDEN","local_run_missing",403);
+          const current=await instanceSkills.resolveForConversation(row.owner_user_id);
+          if(reviewed.some(r=>!current.some(s=>s.id===r.id && s.contentHash===r.contentHash && s.package?.packageHash===r.packageHash)))
+            throw new AppError("FORBIDDEN","local_skill_changed",403);
+        }},
         toolExecutionPlugins:[{id:"local.agent.access",version:"1",evaluate:async call=>{
-          if(!deployment.enabled()) return {decision:"deny",code:"AGENT_REVOKED",reason:"Agent access revoked"};
+          try { assertCurrentAccess(); } catch { return {decision:"deny",code:"AGENT_REVOKED",reason:"Agent access revoked"}; }
           return contribution.authorizeTool && call.tool.name!=="computer_run_command" ? contribution.authorizeTool(call) : {decision:"allow"};
         }}],
-        runtimeCapabilitySnapshotProvider: async () => [configuredMcpCapabilitySnapshot(configuration, mcpIntegration, webTools), ...(await hostContribution?.capabilitySnapshots?.() ?? [])],
+        runtimeCapabilitySnapshotProvider: async () => [configuredMcpCapabilitySnapshot({...configuration,mcpServers}, mcpIntegration, webTools), ...(personal ? await hostContribution?.capabilitySnapshots?.() ?? [] : [])],
         tools: [
           ...webTools,
           ...mcpIntegration.tools,
-          ...(live ? [] : hostContribution?.tools ?? []),
+          ...(live || !personal ? [] : hostContribution?.tools ?? []),
         ],
-        ...(live ? { liveTools: () => live.tools } : {}),
+        ...(personal && live ? { liveTools: () => live.tools } : {}),
         ...(this.input.runEventLogSink === undefined ? {} : { runEventLogSink: (line) => this.input.runEventLogSink!(definition, line) }),
       }, {ownsConnection:services.length ? id=>services.includes(id):undefined});
         disposers.push(()=>runs.closeRunEvents());
+        unavailable=verifyAgentDependencies(module,bound,mcpIntegration.tools,runs.configuredToolCatalog());
+        assertCurrentAccess();
         await contribution.startup?.();
+        integrations.push(mcpIntegration);
         return { ...definition,database,runtimeState,executionRuntimeId,executorVerification:verification,scopes,runs,binding,deployment,activeRunIds,
-          connectorConnectionIds: connectorConfiguration?.connections.filter(connection=>connection.status==="active").map(connection=>connection.id)??[],
+          connectorConnectionIds,assertCurrentAccess,
+          capabilities:()=>{
+            try {assertCurrentAccess()} catch {return {mcp:[],skills:[],reason:"access_changed"}}
+            return {mcp:(access.mcpBindings??[]).map(({key})=>({key,
+              operations:mcpIntegration.tools.filter(t=>t.source?.id===key).map(t=>t.source!.toolName!),
+              state:mcpIntegration.loadedServers.some(s=>s.key===key)?"loaded":mcpIntegration.failedServers.some(s=>s.key===key)?"failed":"unavailable"})),
+              unavailable:Object.fromEntries(unavailable),skills:instanceSkills.discovered().map(s=>s.name).filter(name=>!unavailable.has(name) && (!access.skillNames || access.skillNames.includes(name)))};
+          },
           get modelKeys(){return currentModels().provider?.modelKeys().map(key=>"local:"+key)??[]},assertModelAvailable };
       };
       for(const deployment of deployments){
@@ -454,6 +490,7 @@ export class LocalRuntimeFactory {
       }
       const runs=instances.get("general-agent")!.runs;
       const secretValues = Object.values(configuration.integrationEnvironment).filter((value): value is string => typeof value === "string" && value.length > 0);
+      const mcpIntegration={loadedServers:integrations.flatMap(i=>i.loadedServers),failedServers:integrations.flatMap(i=>i.failedServers)};
       const mcpUrls = new Map(configuration.mcpServers.map(server => [server.key, server.url]));
       const sanitizedMcpIntegration = {
         ...mcpIntegration,
@@ -534,7 +571,7 @@ export class LocalRuntimeFactory {
             finally { this.databases.unregister(definition.id, runtimeState); if (stateConfig.backend === "redis") await runtimeState.close(); }
           }
         },
-        connectorConnectionIds: connectorConfiguration?.connections.filter((connection) => connection.status === "active").map((connection) => connection.id) ?? [],
+        connectorConnectionIds: instances.get("general-agent")!.connectorConnectionIds,
         get modelKeys() { return currentModels().provider?.modelKeys().map((key) => `local:${key}`) ?? []; }, assertModelAvailable, activeRunIds };
     } catch (error) {
       if (settlementTimer !== undefined) clearInterval(settlementTimer);

@@ -83,7 +83,7 @@ const stamp = "a".repeat(64);
 const initial = { schema: "agentloop.hostIntegrations/v1", revision: 1, mcpServers,
   stamps: { "mcp:report-data": stamp, "mcp:baowu-main-data-mcp": stamp } };
 const platform = new RouterIntegrations({ routerUrl: "http://fixture.invalid", runtimeId: "fixture", token: "fixture", fetchImpl: async () => Response.json({ ...initial, stamps: bindingActive ? initial.stamps : {} }) });
-const { tools, mcp: integration } = await loadHostIntegrationTools({ client: platform, mcpConfigPath: "", webDisabled: true,
+const { tools, mcp: integration } = await loadHostIntegrationTools({ client: platform, webDisabled: true,
   webOptions: {}, warn: message => { throw Error(message); } });
 assert.deepEqual(integration.failedServers, []);
 assert.equal(tools.length, 5);

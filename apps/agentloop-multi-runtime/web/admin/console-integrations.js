@@ -2,12 +2,23 @@ import { searchSettingsFields, bindSearchSettings, readSearchSettings } from "./
 import { escape as e, badge, dateTime } from './console-ui.js';
 import { card, table } from './console-views.js';
 import { requestHeadersFields, bindRequestHeaders, readRequestHeaders } from './mcp-request-headers.js';
-export function mcpPickerMarkup(snapshot, keys = []) {
-  const catalog = snapshot.integrations?.mcpServers ?? [], selected = new Set(keys);
-  const rows = [...catalog, ...keys.filter(key => !catalog.some(server => server.key === key)).map(key => ({ key, displayName: key, enabled: false }))];
-  return `<fieldset class="skill-picker"><legend>MCP 服务</legend><p class="muted small">从管理端登记的目录中选择此 Agent 需要的 MCP。新增或修改连接需重启 Runtime Host；取消选择立即阻止后续调用。</p>${rows.length ? rows.map(server => `<label class="skill-choice"><input type="checkbox" data-mcp-key="${e(server.key)}" ${selected.has(server.key) ? 'checked' : ''} ${!server.enabled && !selected.has(server.key) ? 'disabled' : ''}><span><strong>${e(server.displayName)}</strong><small>${e(server.key)}${server.enabled ? '' : ' · 已停用或移除，可取消选择'}</small></span></label>`).join('') : '<p class="skill-picker-note">尚未登记 MCP，请先前往 <a href="/admin/mcp">MCP 管理</a>。</p>'}</fieldset>`;
+export function mcpPickerMarkup(snapshot, bindings = []) {
+  const catalog = snapshot.integrations?.mcpServers ?? [];
+  const selected = new Map(bindings.map(b => [b.key, b.toolAllowlist]));
+  const rows = [...catalog, ...bindings.filter(b => !catalog.some(s => s.key === b.key)).map(({ key }) => ({ key, displayName: key, enabled: false }))];
+  return `<fieldset class="skill-picker"><legend>MCP 服务与操作</legend>
+    <p class="muted small">勾选服务后每行填写一个原生操作名。留空不加载。单独填写 * 表示允许全部操作，包括将来新增的操作。撤销立即生效，新增或变更需重新加载实例。</p>
+    ${rows.map(server => {
+      const names = selected.get(server.key);
+      return `<div data-mcp-row><label class="skill-choice"><input type="checkbox" data-mcp-key="${e(server.key)}" ${names ? "checked" : ""} ${!server.enabled && !names ? "disabled" : ""}>
+        <span><strong>${e(server.displayName)}</strong><small>${e(server.key)}${server.enabled ? "" : " · 已停用或移除，可取消选择"}</small></span></label>
+        <textarea rows="2" data-mcp-operations="${e(server.key)}" aria-label="${e(server.key)} 原生操作名" placeholder="每行一个操作名">${e(names === "*" ? "*" : (names ?? []).join("\n"))}</textarea></div>`;
+    }).join("") || '<p class="skill-picker-note">尚未登记 MCP，请先前往 <a href="/admin/mcp">MCP 管理</a>。</p>'}</fieldset>`;
 }
-export const selectedMcpKeys = root => [...root.querySelectorAll('[data-mcp-key]:checked')].map(input => input.dataset.mcpKey);
+export const selectedMcpBindings = root => [...root.querySelectorAll("[data-mcp-key]:checked")].map(input => {
+  const text = input.closest("[data-mcp-row]").querySelector("textarea").value.trim();
+  return { key: input.dataset.mcpKey, toolAllowlist: text === "*" ? "*" : text.split("\n").map(s => s.trim()).filter(Boolean) };
+});
 export function createIntegrationsController({ api, perform, notify, openForm, confirm, pageKey }) {
   let config, probeRuntimeId;
   const $ = id => document.getElementById(id);

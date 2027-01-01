@@ -51,7 +51,6 @@ const providerConfigPath = resolve(appRoot, process.env.LLM_PROVIDER_CONFIG_PATH
 const skillDirectoriesConfigPath = resolve(appRoot, process.env.SKILL_DIRECTORIES_CONFIG_PATH ?? "./config/skill-directories.json");
 const stepExecutionStrategyConfigPath = resolve(appRoot, process.env.STEP_EXECUTION_STRATEGY_CONFIG_PATH ?? "./config/step-execution-strategy.json");
 const practiceProfileConfigPath = resolve(appRoot, process.env.PRACTICE_PROFILE_CONFIG_PATH ?? "./config/practice-profiles.json");
-const mcpServersConfigPath = resolve(appRoot, process.env.MCP_SERVERS_CONFIG_PATH ?? "./config/mcp-servers.json");
 
 const runtimeDispatchToken = requiredEnv("RUNTIME_DISPATCH_TOKEN");
 const routerUrl = process.env.ROUTER_URL ?? "http://127.0.0.1:8788";
@@ -65,7 +64,9 @@ async function registeredGeneral():Promise<HostEntry>{
   const local=await builtinRelease();
   if(entry.deployment.runtimeId!==runtimeId || entry.deployment.agentId!==local.agentId ||
     entry.deployment.releaseId!==local.releaseId) throw Error("builtin_build_mismatch");
-  return {deployment:entry.deployment,release:local};
+  const { discoverSkillDirectory } = await import("@zhujun/agentloop");
+  const bundled = (await Promise.all(bundledSkillDirectories().map(dir=>discoverSkillDirectory(dir)))).flat();
+  return {deployment:entry.deployment,release:local,moduleConfig:{kernelSkillNames:bundled.map(entry=>entry.inspection.name)}};
 }
 const entries=configPath?await readHostEntries(configPath,runtimeId):[await registeredGeneral()];
 const maxConcurrentRuns = positiveInteger(process.env.MAX_CONCURRENT_RUNS, 2);
@@ -179,14 +180,11 @@ async function mount(entry:HostEntry) {
     actorUserId && await integrationLedger.ownerForRun(runId) === actorUserId ? integrationLedger.envelopeForRun(runId) : undefined;
   const integrationClient = new RouterIntegrations({ routerUrl, runtimeId, token: runtimeDispatchToken, executionForRun,
     binding });
-  const hostIntegrations = await loadHostIntegrationTools({ client: integrationClient, mcpConfigPath: mcpServersConfigPath,
+  const hostIntegrations = await loadHostIntegrationTools({ client: integrationClient,
     webDisabled: process.env.WEB_SEARCH_DISABLED === "1", webOptions: webToolsOptionsFromEnvironment(process.env),
     warn: message => process.stderr.write(`${runtimeId}: ${message}\n`) });
   const mcpIntegration = hostIntegrations.mcp;
   try {
-  for (const skill of agentHostConfig.preparedSkills ?? []) for (const key of skill.declaration.requirements?.mcpServers ?? []) {
-    if (!hostIntegrations.mcp.tools.some(tool => tool.source?.id === key)) throw new Error(`skill_mcp_missing:${skill.name}:${key}`);
-  }
   const historyUrl = process.env.RUNTIME_HISTORY_DATABASE_URL ?? process.env.RUNTIME_HISTORY_TIDB_URL ?? process.env.RUNTIME_SUMMARY_TIDB_URL;
   const runtime = await createAgentRuntime({ runtimeId, state: runtimeState, catalogue: database,
     namespace: stateConfig.backend === "redis" ? stateConfig.namespace : stateConfig.filename, workspaceRoot,
@@ -212,7 +210,7 @@ async function mount(entry:HostEntry) {
       nodeModules: requiredRuntimeNodeModules(process.env.RUNTIME_REQUIRED_NODE_MODULES),
       commands: requiredRuntimeCommands(process.env.RUNTIME_REQUIRED_COMMANDS),
     },
-    platformTools: hostIntegrations.tools,
+    platformTools: hostIntegrations.tools, assertCurrentIntegrations: hostIntegrations.assertCurrent,
     imageGeneration: agentHostConfig.deployment.capabilities.includes("image") ? centralModels?.imageGeneration(executionForRun) : undefined,
     node, shared, maintenanceReader: async id => (await forRun(id)).runs,
     maxConcurrentRuns: Math.min(maxConcurrentRuns,entry?.maxConcurrentRuns ?? maxConcurrentRuns), attachmentToken: runtimeDispatchToken, attachmentBaseUrl: routerUrl,

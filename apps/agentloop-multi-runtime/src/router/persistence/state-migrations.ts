@@ -1,3 +1,4 @@
+import { validateMcpBindings } from "@zhujun/agentloop-agent";
 import { installPlatformSchema, deploymentKey } from "../../platform/registry.ts";
 import {canonicalJson} from "../../platform/contracts.ts";
 import { upgradeAgentAccess } from "../../platform/agent-access-upgrade.ts";
@@ -155,7 +156,31 @@ const MIGRATIONS: readonly SchemaMigration[] = [{
   id: "router/0013_deployment_node_capacity",
   definition: "capacity-owned-by-runtime-node/v1",
   apply: normalizeDeploymentCapacity,
+}, {
+  id: "router/0014_agent_mcp_bindings",
+  definition: "explicit-service-selection-to-native-operations/v1",
+  apply: async database => { await migrateAgentMcpBindings(database,true); },
 }];
+
+export async function migrateAgentMcpBindings(database: SqlConnection, apply = false) {
+  const rows = await database.prepare("SELECT id,payload FROM mr_platform_records WHERE kind='agent-settings'").all<{id:string;payload:string}>();
+  const updates = [];
+  for (const {id,payload} of rows) {
+    const settings = JSON.parse(payload);
+    if (!Object.hasOwn(settings,"mcpServerKeys")) continue;
+    if (settings.agentId !== id || !Array.isArray(settings.mcpServerKeys) || Object.hasOwn(settings,"mcpBindings")
+      || !Number.isSafeInteger(settings.revision)) throw Error("agent_mcp_migration_conflict:"+id);
+    const {mcpServerKeys,...rest}=settings;
+    const mcpBindings = mcpServerKeys.map((key:string)=>({key,toolAllowlist:"*"}));
+    validateMcpBindings(mcpBindings);
+    updates.push({id,payload,after:canonicalJson({...rest,mcpBindings,revision:settings.revision+1})});
+  }
+  if (apply) for (const {id,payload,after} of updates) {
+    const result=await database.prepare("UPDATE mr_platform_records SET payload=? WHERE kind='agent-settings' AND id=? AND payload=?").run(after,id,payload);
+    if (Number(result.changes)!==1) throw Error("agent_mcp_migration_conflict:"+id);
+  }
+  return {total:rows.length,affected:updates.map(row=>row.id)};
+}
 
 export async function normalizeDeploymentCapacity(database: SqlConnection) {
   const rows = await database.prepare("SELECT id,payload FROM mr_platform_records WHERE kind='deployment'").all<{id:string;payload:string}>();

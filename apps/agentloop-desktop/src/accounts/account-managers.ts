@@ -65,6 +65,7 @@ export async function desktopRuntimeEnvironment(dataDirectory: string, defaults:
 }
 
 type Options = Pick<LocalRuntimeManagerOptions, "agents" | "models" | "identity" | "bundledSkillDirectories" | "connectorModules" | "computerCommandEnvironment" | "runEventLogSink"> & {
+  readonly agentAccess?: (owner:string,...args:Parameters<NonNullable<LocalRuntimeManagerOptions["agentAccess"]>>) => ReturnType<NonNullable<LocalRuntimeManagerOptions["agentAccess"]>>;
   readonly dataDirectory: string;
   readonly runtimeEnvironmentDirectory?: string;
   readonly runtimeTurnDefaults?: Pick<LocalRuntimeManagerOptions, "webSearch" | "planningMaxTurns" | "stepMaxTurns" | "stateConfig">;
@@ -193,6 +194,7 @@ export class DesktopAccountManagers {
     try {
       await browser.prepare();
       manager = await createLocalRuntimeManager({ ...this.options, dataDirectory: root,
+      agentAccess:this.options.agentAccess ? (definition,binding)=>this.options.agentAccess!(owner,definition,binding) : undefined,
       ...runtimeEnvironment,
       stateConfig: configuredState === undefined ? undefined : definition => {
         const config = configuredState(definition);

@@ -714,7 +714,8 @@ export class RunService {
       commandRunner: options.computerCommandRunner,
       commandSandbox: options.computerCommandSandbox,
       ...(options.runtimeExecutor ? runtimeExecutorOptions(options.runtimeExecutor) : {}),
-      readOnlyRoots: [...skillReadOnlyRoots, ...(options.runtimeExecutor?.readOnlyRoots ?? [])],
+      writeProtectedRoots: skillReadOnlyRoots,
+      readOnlyRoots: options.runtimeExecutor?.readOnlyRoots,
     });
     this.workspaceRoot = computerExecutor.workspaceRoot;
     this.sourceStorageRoot = options.sourceStorageRoot ?? this.workspaceRoot;
@@ -2167,7 +2168,7 @@ export class RunService {
       this.modelFactory(this.retryReporter(runId), run.modelKey),
       this.actions,
       runId,
-      () => actionScope,
+      () => actionScope, () => this.checkDecisionAccess(runId,privateSkills),
       resumeIntent?.runtimeClock ?? createRuntimeClock(run.createdAt, this.timeZone),
       resumeIntent?.turnResolution?.temporalScope, resumeIntent?.turnResolution?.recurringTime, resumeIntent?.turnResolution?.temporalRoles,
     );
@@ -2728,7 +2729,7 @@ export class RunService {
       // planning and execution so a slow resolver cannot look like an
       // actionless, abandoned Run to a Runtime Host's reconciliation pass.
       const actionScope: { planId?: string; stepId?: string } = {};
-      const model = new ActionTrackedModel(rawModel, this.actions, runId, () => actionScope, runtimeClock);
+      const model = new ActionTrackedModel(rawModel, this.actions, runId, () => actionScope, () => this.checkDecisionAccess(runId,privateSkills), runtimeClock);
       model.observePreparedRequests(async (invocation, actionId, requestPurpose) => {
         if (invocation.phase !== "planning") return;
         const purpose = invocation.plannerRequest === true ? "planning"
@@ -3671,7 +3672,7 @@ export class RunService {
         const rootGrant = createCapabilityGrant({ actorUserId, runId, ...(run.conversationId === undefined ? {} : { conversationId: run.conversationId }),
           depth: run.depth, workspaceRoot, visibleDirectories, uploadedSources: sources, allowedToolNames: context.allowedToolNames ?? [], allowedSkillIds: privateSkills.map(skill => skill.id) });
         const scope: { planId?: string; stepId?: string } = { planId: plan.id };
-        const model = new ActionTrackedModel(this.modelFactory(this.retryReporter(runId), run.modelKey), this.actions, runId, () => scope,
+        const model = new ActionTrackedModel(this.modelFactory(this.retryReporter(runId), run.modelKey), this.actions, runId, () => scope, () => this.checkDecisionAccess(runId,privateSkills),
           state.intent.runtimeClock, state.intent.turnResolution?.temporalScope, state.intent.turnResolution?.recurringTime, state.intent.turnResolution?.temporalRoles);
         plan = await this.executePlanSteps({ actorUserId, runId, privateSkills, rootGrant, plan: await this.plans.get(plan.id), canonicalState: state,
           model, assessor: this.assessorFactory?.(),
@@ -3894,7 +3895,7 @@ export class RunService {
     const rootGrant = createCapabilityGrant({ actorUserId, runId, ...(run.conversationId === undefined ? {} : { conversationId: run.conversationId }),
       depth: run.depth, workspaceRoot, visibleDirectories, uploadedSources: sources,
       allowedToolNames: context?.allowedToolNames ?? [], allowedSkillIds: context?.allowedSkillIds ?? [] });
-    const model = new ActionTrackedModel(this.modelFactory(this.retryReporter(runId), run.modelKey), this.actions, runId, () => ({}),
+    const model = new ActionTrackedModel(this.modelFactory(this.retryReporter(runId), run.modelKey), this.actions, runId, () => ({}), () => this.checkDecisionAccess(runId,privateSkills),
       state.intent.runtimeClock, state.intent.turnResolution?.temporalScope, state.intent.turnResolution?.recurringTime, state.intent.turnResolution?.temporalRoles);
     const plan = await optionalPlanByRun(this.plans, runId);
     if (this.isRunExecuting(runId)) return;
@@ -8397,6 +8398,7 @@ class ActionTrackedModel implements ModelAdapter {
   private readonly model: ModelAdapter;
   private readonly actions: RuntimeActionRepository;
   private readonly runId: string;
+  private readonly authorize: () => Promise<void>;
   private readonly scope: () => { planId?: string; stepId?: string };
   private readonly runtimeClock: RuntimeClock;
   private temporalScope?: ResolvedTemporalScope;
@@ -8415,6 +8417,7 @@ class ActionTrackedModel implements ModelAdapter {
     actions: RuntimeActionRepository,
     runId: string,
     scope: () => { planId?: string; stepId?: string },
+    authorize: () => Promise<void>,
     runtimeClock: RuntimeClock = createRuntimeClock(),
     temporalScope?: ResolvedTemporalScope,
     recurringTime?: RecurringTimeCondition,
@@ -8425,6 +8428,7 @@ class ActionTrackedModel implements ModelAdapter {
     this.actions = actions;
     this.runId = runId;
     this.scope = scope;
+    this.authorize = authorize;
     this.runtimeClock = runtimeClock;
     this.temporalScope = temporalScope;
     this.recurringTime = recurringTime;
@@ -8470,6 +8474,7 @@ class ActionTrackedModel implements ModelAdapter {
       onDispatched: action => { actionId = action.id; },
     }, async () => {
       if (actionId !== undefined) await this.preparedRequestObserver?.(invocation, actionId);
+      await this.authorize();
       const response = await modelOperation(() => this.model.complete(invocation, signal), reviewRequest, signal);
       throwIfAbortSignal(signal);
       return response;
@@ -8500,6 +8505,7 @@ class ActionTrackedModel implements ModelAdapter {
       if (action === undefined) throw new Error("Model Action was not dispatched");
       const dispatchedAction = action;
       await this.preparedRequestObserver?.(invocation, dispatchedAction.id, base.purpose);
+      await this.authorize();
       return await withRuntimePerformanceContext({ requestId: dispatchedAction.id }, async () =>
         await completePreparedWithRequestTelemetry({
           model: this.model,
@@ -8540,6 +8546,7 @@ class ActionTrackedModel implements ModelAdapter {
       onDispatched: action => { actionId = action.id; },
     }, async () => {
       if (actionId !== undefined) await this.preparedRequestObserver?.(invocation, actionId);
+      await this.authorize();
       const response = await modelOperation(() => withRuntimePerformanceContext({ requestId: currentRuntimePerformanceContext()?.actionId }, async () =>
         stream === undefined
           ? await this.model.complete(invocation, signal)

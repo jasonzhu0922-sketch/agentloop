@@ -1,4 +1,3 @@
-import { resolve } from "node:path";
 import type { RunService, SkillService, PrivateSkill, PlanningExtensionContext, RuntimeTool, ToolExecutionPlugin,
   DomainContextMode, DomainContextProvider } from "@zhujun/agentloop";
 import { RunService as KernelRuns, type SkillDeclaration } from "@zhujun/agentloop";
@@ -31,7 +30,8 @@ export type AgentSkillOptions = Pick<NonNullable<SkillOptions>, "skillDirectory"
 /** A module owns domain behavior; never an HTTP server, account system or another execution kernel. */
 export interface AgentModule {
   readonly manifest: AgentManifest;
-  readonly requirements?: { readonly commands?: readonly string[]; readonly pythonModules?: readonly string[]; readonly pythonLibrary?: "python" };
+  readonly requirements?: { readonly commands?: readonly string[]; readonly pythonModules?: readonly string[]; readonly pythonLibrary?: "python"; readonly mcpServers?: readonly string[];
+    readonly mcpOperations?: import("@zhujun/agentloop").SkillRequirements["mcpOperations"]; readonly requiredToolCapabilities?: readonly string[] };
   prepare(context: AgentModuleContext): Promise<AgentContributions> | AgentContributions;
 }
 export interface ImageGeneration {
@@ -71,7 +71,10 @@ export interface AgentContributions {
 }
 export const generalAgentModule: AgentModule = {
   manifest: { schema: "agentloop.agentManifest/v1", agentId: "general-agent", displayName: "通用助手", description: "AgentLoop 通用助手", capabilities: [] },
-  prepare: () => ({}),
+  prepare: ({preparedSkills,moduleConfig}) => ({
+    skillSelection: preparedSkills?.map(({name,origin})=>({name,origin})) ??
+      (moduleConfig?.kernelSkillNames as string[] ?? []).map(name=>({name,origin:"kernel" as const})),
+  }),
 };
 
 /** Validate JS modules as well as TS consumers; never spread arbitrary RunService options. */
@@ -118,18 +121,6 @@ export function mergeAgentTools(...sources: readonly (readonly RuntimeTool<unkno
 /** Project only declared Resolver knowledge. Skill knowledge stays with planning. */
 export function resolverKnowledge(knowledge?: AgentPlanningKnowledge) {
   return knowledge?.resolverGuidance ? { source: knowledge.name, content: knowledge.resolverGuidance } : undefined;
-}
-
-/** Module contributions extend the Host's kernel/application packages, rather than replacing them. */
-export function mergeAgentSkillOptions(host: SkillOptions = {}, agent: SkillOptions = {}): SkillOptions {
-  const paths = (left: readonly string[] = [], right: readonly string[] = []) => [...new Set([...left, ...right].map(path => resolve(path)))];
-  const declarations = [...(host.skillPackageDeclarations ?? []), ...(agent.skillPackageDeclarations ?? [])];
-  return { ...host, ...agent,
-    skillDirectory: undefined,
-    skillDirectories: paths([...(host.skillDirectories ?? []), ...(host.skillDirectory ? [host.skillDirectory] : [])], [...(agent.skillDirectories ?? []), ...(agent.skillDirectory ? [agent.skillDirectory] : [])]),
-    skillPackageRoots: paths(host.skillPackageRoots, agent.skillPackageRoots),
-    ...(declarations.length ? { skillPackageDeclarations: declarations } : {}),
-  };
 }
 
 /** Only names and descriptions cross the Host boundary; no paths, bodies or credentials. */
@@ -187,3 +178,5 @@ export function assembleAgentInstance(module: AgentModule, contribution: AgentCo
   });
   return { runs, skills: host.skills };
 }
+
+export * from "./capability-scope.js";

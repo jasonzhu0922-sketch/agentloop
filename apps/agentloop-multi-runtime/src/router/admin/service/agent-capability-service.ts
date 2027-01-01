@@ -24,14 +24,15 @@ export class AgentCapabilityService implements AgentCapabilityPort {
       const node = nodes.find(value => value.id === runtimeId);
       const releaseId = deployment?.releaseId ?? builtin?.scope.releaseId;
       const current = releaseId !== undefined && releaseId === currentReleaseId;
-      const identity = { runtimeId, releaseId, current };
+      const identity = { runtimeId, agentId, releaseId, storageDomainId:deployment?.storageDomainId ?? builtin?.scope.storageDomainId, current };
       // Historical deployments are metadata, not a source of current Agent capabilities.
       if (!current) return { ...identity, status: "historical", message: "历史部署，请在部署版本中查看。" };
       if (!node || node.status === "offline") return { ...identity, status: "unavailable", message: "实例离线，尚未获取能力目录。" };
       try { return { ...identity, status: "available", ...projectCatalog(await this.read(node,deployment)) }; }
       catch { return { ...identity, status: "unavailable", message: "能力目录未获取，请检查实例连接及 Host 版本后重试。" }; }
     }));
-    return { agentId, currentReleaseId, runtimes };
+    const settings = await this.registry.agentSettings(agentId);
+    return { agentId, currentReleaseId, runtimes, mcpBindings:settings.mcpBindings ?? [], skillNames:settings.skillNames };
   }
 }
 
@@ -46,7 +47,11 @@ function projectCatalog(input: unknown): AgentCapabilityCatalog {
         || !["kernel", "agent", "host", "integration"].includes(item.origin)
         || item.skillName !== undefined && (typeof item.skillName !== "string" || item.skillName.length > 256)
         || item.availability !== undefined && !["configured", "skill", "uploaded_source", "visible_directory"].includes(item.availability)) throw new Error("invalid_capability_catalog");
-      return { name: item.name, description: item.description, origin: item.origin, ...(item.skillName ? { skillName: item.skillName } : {}), ...(item.availability ? { availability: item.availability } : {}) };
+      return { name: item.name,
+        ...(typeof item.unavailable==="string" && /^(skill_mcp_missing|mcp_operation_missing|skill_tool_capability_missing):[a-zA-Z0-9._:-]{1,512}$/.test(item.unavailable) ? { unavailable:item.unavailable } : {}),
+        ...(typeof item.mcp?.key==="string" && typeof item.mcp.toolName==="string" && item.mcp.key.length<=80 && item.mcp.toolName.length<=256
+          ? {mcp:{key:item.mcp.key,toolName:item.mcp.toolName}} : {}),
+        description: item.description, origin: item.origin, ...(item.skillName ? { skillName: item.skillName } : {}), ...(item.availability ? { availability: item.availability } : {}) };
     });
   };
   return { observedAt: value.observedAt, skills: entries(value.skills), tools: entries(value.tools) };

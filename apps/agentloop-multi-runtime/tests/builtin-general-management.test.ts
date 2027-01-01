@@ -121,7 +121,7 @@ test("builtin registration persists real identity and MCP settings without chang
     assert.deepEqual(await registry.list("deployment"), [], "legacy Hosts must not be advertised as v2");
     let integrations = new IntegrationSettingsService(database, registry, Buffer.alloc(32, 1));
     await integrations.save({ expectedRevision: 0, mcpServers: [{ key: "maps", displayName: "地图", url: "https://fixture.invalid/mcp", enabled: true, authKind: "none", trust: "untrusted" }] }, "admin");
-    await registry.saveAgentSettings({ agentId: "general-agent", expectedRevision: 0, skillNames: ["*"], mcpServerKeys: ["maps"] }, "admin");
+    await registry.saveAgentSettings({ agentId: "general-agent", expectedRevision: 0, skillNames: ["*"], mcpBindings: [{key:"maps",toolAllowlist:"*"}] }, "admin");
     await assert.rejects(registry.saveAgentSettings({ agentId: "general-agent", expectedRevision: 1, skillNames: [] }, "admin"), /builtin_agent_policy_unsupported/);
     await registry.setUserAgents({ tenantId: "tenant", userId: "user", agentIds: [], expectedAgentIds: ["general-agent"] }, "admin");
     await assert.rejects(registry.resolve("tenant", "user", "general-agent"), /agent_not_authorized/);
@@ -185,7 +185,7 @@ test("Agent details save MCP selection for the real legacy Host, preserve old Ru
     assert.equal(response.status, 200, await response.clone().text()); return await response.json() as any;
   };
   const client = new RouterIntegrations({ routerUrl, runtimeId: "general-01", token });
-  const load = () => loadHostIntegrationTools({ client, mcpConfigPath: join(root, "absent-mcp.json"), webDisabled: true, webOptions: {}, warn: () => {} });
+  const load = () => loadHostIntegrationTools({ client, webDisabled: true, webOptions: {}, warn: () => {} });
   let runtime: Awaited<ReturnType<typeof createAgentRuntime>> | undefined, hostServer: ReturnType<typeof createRuntimeHostHttpServer> | undefined;
   const startHost = async () => {
     const loaded = await load();
@@ -226,19 +226,20 @@ test("Agent details save MCP selection for the real legacy Host, preserve old Ru
       assert.equal(await page.locator("#agent-storage").count(), 0, "no unsupported storage/Skill controls");
       await page.getByRole("tab", { name: "配置", exact: true }).click();
       await page.locator('[data-mcp-key="amap-mcp"]').check();
+      await page.locator('[data-mcp-operations="amap-mcp"]').fill("maps");
       await page.getByRole("button", { name: "保存 Agent 配置", exact: true }).click();
       await page.getByRole("status").filter({ hasText: "Agent 配置已保存" }).waitFor();
       await page.reload(); await page.locator("#agents tr").getByRole("button", { name: "详情", exact: true }).click();
       await page.getByRole("tab", { name: "配置", exact: true }).click();
       assert.equal(await page.locator('[data-mcp-key="amap-mcp"]').isChecked(), true);
-      await mkdir(join(process.cwd(), "docs/verification/builtin-general-20261206"), { recursive: true });
-      await page.screenshot({ path: join(process.cwd(), "docs/verification/builtin-general-20261206/agent-mcp.png"), fullPage: true });
+      assert.equal(await page.locator('[data-mcp-operations="amap-mcp"]').inputValue(), "maps");
+      await page.screenshot({ path: join(root, "agent-mcp.png"), fullPage: true });
       await page.setViewportSize({ width: 390, height: 844 });
-      await page.screenshot({ path: join(process.cwd(), "docs/verification/builtin-general-20261206/agent-mcp-mobile.png"), fullPage: true });
+      await page.screenshot({ path: join(root, "agent-mcp-mobile.png"), fullPage: true });
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       assert.deepEqual(errors, []);
-    } else await api("/agent-settings", { agentId: "general-agent", expectedRevision: 0, skillNames: ["*"], mcpServerKeys: ["amap-mcp"] });
-    assert.deepEqual((await registry.agentSettings("general-agent")).mcpServerKeys, ["amap-mcp"]);
+    } else await api("/agent-settings", { agentId: "general-agent", expectedRevision: 0, skillNames: ["*"], mcpBindings: [{key:"amap-mcp",toolAllowlist:"*"}] });
+    assert.deepEqual((await registry.agentSettings("general-agent")).mcpBindings?.map(b=>b.key), ["amap-mcp"]);
     // Old accepted v1 receipts and the same raw owner survive managed registration.
     assert.equal((await router.assignment(old.id))?.assignment.remoteRunId, old.remoteRunId);
     assert.equal((await runtimePersistence(hostDb).records.find("runs", { id: old.remoteRunId! }))[0].owner_user_id, owner.principal.userId);
@@ -246,11 +247,11 @@ test("Agent details save MCP selection for the real legacy Host, preserve old Ru
     const loaded = await startHost(); const maps = loaded.tools.find(tool => tool.source?.id === "amap-mcp")!;
     assert.ok(maps, "central selection reaches actual compatibility Host loader");
     await submit("after-registration"); assert.ok(inventories.at(-1)!.includes(maps.name), "MCP is in actual Run planner inventory");
-    await maps.execute({ grant: { runId: "builtin-probe" } } as ToolExecutionContext, maps.parse({}));
+    await maps.execute({ grant: { runId: "builtin-probe",actorUserId:"test" } } as ToolExecutionContext, maps.parse({}));
     assert.ok(methods.includes("tools/call"));
-    await api("/agent-settings", { agentId: "general-agent", expectedRevision: 1, skillNames: ["*"], mcpServerKeys: [] });
+    await api("/agent-settings", { agentId: "general-agent", expectedRevision: 1, skillNames: ["*"], mcpBindings: [] });
     const count = methods.length;
-    await assert.rejects(maps.execute({ grant: { runId: "builtin-probe" } } as ToolExecutionContext, maps.parse({})), /revoked/);
+    await assert.rejects(maps.execute({ grant: { runId: "builtin-probe",actorUserId:"test" } } as ToolExecutionContext, maps.parse({})), /revoked/);
     assert.equal(methods.length, count, "revocation blocks the request before contacting MCP");
     assert.deepEqual((await load()).mcp.loadedServers, []);
     await registry.setUserAgents({ tenantId: owner.principal.tenantId, userId: owner.principal.userId, agentIds: [], expectedAgentIds: ["general-agent"] }, "admin");

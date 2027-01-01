@@ -20,6 +20,7 @@ export interface DesktopOptions {
   readonly dataDirectory: string;
   readonly runtimeEnvironmentDirectory?: string;
   readonly runtimeTurnDefaults?: Pick<LocalRuntimeManagerOptions, "planningMaxTurns" | "stepMaxTurns" | "webSearch">;
+  readonly agentAccess?: ConstructorParameters<typeof DesktopAccountManagers>[0]["agentAccess"];
   readonly agents?: LocalRuntimeManagerOptions["agents"];
   readonly models?: LocalModelProviderPort;
   readonly cloudAuth?: CloudAuthPort;
@@ -119,7 +120,7 @@ export async function startDesktop(options: DesktopOptions): Promise<DesktopAppl
     const accounts = new DesktopAccountManagers({ browser: options.browser, dataDirectory: lock.dataDirectory, defaultRuntimeId: DEFAULT_RUNTIME_ID,
       runtimeEnvironmentDirectory: options.runtimeEnvironmentDirectory,
       runtimeTurnDefaults: options.runtimeTurnDefaults,
-      agents:options.agents, models: options.models, bundledSkillDirectories: options.bundledSkillDirectories,
+      agentAccess:options.agentAccess,agents:options.agents, models: options.models, bundledSkillDirectories: options.bundledSkillDirectories,
       runEventLogSink: options.log === undefined ? undefined : (_runtime, line) => options.log!(line),
       connectorModules: options.connectorModules ?? [],
       computerCommandEnvironment: options.computerCommandEnvironment,

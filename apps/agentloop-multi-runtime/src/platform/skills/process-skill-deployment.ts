@@ -51,7 +51,8 @@ export class ProcessSkillDeployment implements SkillDeploymentPort {
       const versions = [];
       for (const source of sources) {
         const version = await this.assets.registerSource(source.path, source.namespace, source.origin);
-        const selected = template.agentId === "general-agent" || !raw || source.origin === "agent" || source.origin === "kernel" && (raw.moduleConfig?.kernelSkillNames ?? []).includes(version.declaration.identity.name);
+        const selected = source.origin === "agent" || source.origin === "kernel" && (!raw || (raw.moduleConfig?.kernelSkillNames ?? []).includes(version.declaration.identity.name))
+          || source.origin === "host" && settings.skillNames.includes(version.declaration.identity.name);
         if (selected && (settings.skillNames.includes("*") || settings.skillNames.includes(version.declaration.identity.name))) versions.push(version);
       }
       const module = raw?.release.module ?? (await builtinRelease()).module;

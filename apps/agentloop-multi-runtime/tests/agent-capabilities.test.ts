@@ -46,7 +46,7 @@ test("actual Agent Host catalog reaches authenticated management detail with ker
     id: "workflow", description: "Domain workflow", command: "python3", script: "entry.py", actions: [{ id: "inspect", description: "Inspect business inputs",
       inputs: [], args: ["inspect"], result: "Inspection metadata", effect: "read", replayPolicy: "safe" }],
   }] }));
-  const runtime = await createAgentRuntime({ runtimeId: deployment.runtimeId, deployment, release, module: { manifest, prepare: () => ({ skillOptions: { skillDirectories: [domain] }, tools: [tool("business_tool")] }) },
+  const runtime = await createAgentRuntime({ runtimeId: deployment.runtimeId, deployment, release, module: { manifest, prepare: () => ({ skillSelection:[{name:"pdf",origin:"kernel"},{name:"host-skill",origin:"host"},{name:"business-skill",origin:"agent"}],skillOptions: { skillDirectories: [domain] }, tools: [tool("business_tool")] }) },
     state: runtimePersistence(hostDb), catalogue: hostDb, namespace: "capabilities", workspaceRoot: join(root, "workspace"), archiveRoot: join(root, "archive"),
     skillOptions: { skillDirectories: [...bundledSkillDirectories(), custom] }, runOptions: { modelFactory: () => model, tools: [tool("host_tool")] },
     platformTools: [tool("mcp_fixture")], maxConcurrentRuns: 1, attachmentToken: "synthetic-attachment-token", authorize: async () => {}, moduleAccess: async () => ({ skillNames: ["*"] }) });
@@ -123,7 +123,7 @@ test("actual Agent Host catalog reaches authenticated management detail with ker
   await page.locator("#agent-capabilities").getByText("pdf", { exact: true }).waitFor();
   await page.locator("#agent-capabilities").getByText("内核内置", { exact: true }).first().waitFor();
   assert.equal(await page.locator('#agent-capabilities').getByText('business-old', { exact: true }).count(), 0);
-  const output = join(process.cwd(), "docs/verification/agent-capabilities-20261206"); await mkdir(output, { recursive: true });
+  const output = join(root, "screenshots"); await mkdir(output, { recursive: true });
   assert.equal(await page.locator('#agent-panel-overview').isVisible(), false);
   await page.getByRole('tab', { name: '配置', exact: true }).click();
   assert.equal(await page.locator('#agent-settings').isVisible(), true);

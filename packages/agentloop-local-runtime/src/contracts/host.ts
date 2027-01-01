@@ -90,6 +90,8 @@ export interface LocalRuntimeControl extends LocalRuntimeDefinition {
   readonly binding?:import("@zhujun/agentloop-agent").AgentExecutionBinding;
   readonly agents?: ReadonlyMap<string,LocalRuntimeControl>;
   readonly deployment?:LocalDeployment;
+  readonly assertCurrentAccess?: () => void;
+  readonly capabilities?: () => { mcp: {key:string; operations:string[]; state:string}[]; skills:string[] };
   readonly executorVerification?: RuntimeExecutorVerification;
   readonly skillDiagnostics?: readonly SkillLoadDiagnostic[];
   readonly mcpDiagnostics?: readonly LocalRuntimeMcpDiagnostic[];
@@ -123,7 +125,16 @@ export interface LocalRuntimeToolContribution {
   readonly close?: () => Promise<void>;
 }
 
+export interface LocalAgentAccess {
+  /** Monotonic per account and binding. Advance also on revoke and restore. */
+  readonly revision: number;
+  readonly mcpBindings?: readonly import("@zhujun/agentloop-agent").AgentMcpBinding[];
+  readonly connectorConnectionIds?: readonly string[];
+  readonly skillNames?: readonly string[];
+}
+
 export interface LocalRuntimeHostOptions {
+  readonly agentAccess?: (runtime: LocalRuntimeDefinition, binding: import("@zhujun/agentloop-agent").AgentExecutionBinding) => LocalAgentAccess;
   readonly agents?:(runtime:LocalRuntimeDefinition)=>readonly LocalDeployment[];
   readonly databasePath: string;
   /** Per-device Runtime state configuration. The callback must isolate each Runtime namespace/file. */
