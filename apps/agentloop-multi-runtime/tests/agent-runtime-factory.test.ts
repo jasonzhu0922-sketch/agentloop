@@ -66,8 +66,9 @@ test(`${storage} Host preserves a required user decision and current protocol wh
     }
     runtime = await create();
     await runtime.history.worker?.close();
-    assert.equal((await runtime.runs.get(owner, "retired-live")).status, "failed");
-    assert.equal((await state.records.find("runs", { id: "retired-live" }))[0].error_code, "RETIRED_EXECUTION_PROTOCOL");
+    // Missing dispatch evidence cannot authorize even protocol retirement.
+    assert.equal((await runtime.runs.get(owner, "retired-live")).status, "running");
+    assert.equal(await runtime.ledger.ownerForRun("retired-live"), undefined);
     assert.equal((await runtime.runs.get(owner, "retired-live")).output, "old evidence");
     assert.equal((await runtime.runs.get(owner, "retired-finished")).status, "completed");
     assert.equal(await runtime.ledger.activeRunCount(), 0); // HIL releases its slot; retired work also holds none.

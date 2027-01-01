@@ -43,7 +43,7 @@ export async function createAgentRuntime(input: {
   if (input.deployment && (!input.release || !input.authorize || module.manifest.agentId !== input.deployment.agentId || input.release.releaseId !== input.deployment.releaseId)) throw new PlatformError("module_deployment_mismatch", 503);
   assertRequiredRuntimeCommands(module.requirements?.commands ?? []);
 
-  const ledger = new HostDispatchStore(input.state, input.runtimeId);
+  const ledger = new HostDispatchStore(input.state, input.runtimeId, input.deployment);
   const { python, timeZone, ...moduleConfig } = input.moduleConfig ?? {};
   const contributions: AgentContributions = await module.prepare({
     ...(input.imageGeneration && input.deployment?.capabilities.includes("image") && module.manifest.capabilities.includes("image")
@@ -195,6 +195,7 @@ export async function createAgentRuntime(input: {
     input.deployment ? { deployment: input.deployment, modelKeys: input.modelKeys ?? (() => input.deployment!.modelKeys), authorize: input.authorize! } : undefined);
   history.worker?.start(); maintenance.start();
   const canRetire = async (): Promise<boolean> => {
+    if (await ledger.hasPendingAdmission()) return false;
     for (const id of await ledger.ownedRunIds()) {
       const run = (await input.state.records.find("runs", { id }))[0];
       if (run?.status === "running" || (await input.state.records.find("human_loop_requests", { run_id: id, status: "open" })).length

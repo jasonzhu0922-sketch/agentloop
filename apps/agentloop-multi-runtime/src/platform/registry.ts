@@ -1,3 +1,4 @@
+import { bindingKey } from "@zhujun/agentloop-agent";
 import { parseSkillVersionPolicy } from "./skills/contracts.ts";
 import { createHash, randomUUID } from "node:crypto";
 import type { SqlConnection } from "@zhujun/agentloop";
@@ -72,9 +73,11 @@ export class AgentRegistry {
     assertScope(deployment);
     const release = await this.release(deployment.agentId, deployment.releaseId);
     if (deployment.protocolVersion !== 2 || !/^https?:\/\//.test(deployment.endpoint) || !/^[A-Z][A-Z0-9_]+$/.test(deployment.serviceTokenEnv)) throw new PlatformError("invalid_deployment", 400);
-        const existing = await this.list<AgentDeployment>("deployment");
+    const existing = await this.list<AgentDeployment>("deployment");
     if (existing.some(d => d.runtimeId !== deployment.runtimeId && d.endpoint === deployment.endpoint)) throw new PlatformError("runtime_endpoint_reused");
-    await this.put("deployment", deployment.runtimeId, deployment, true);
+    if (existing.some(d => d.runtimeId === deployment.runtimeId && (d.endpoint !== deployment.endpoint || d.serviceTokenEnv !== deployment.serviceTokenEnv)))
+      throw new PlatformError("runtime_identity_conflict");
+    await this.put("deployment", deploymentKey(deployment), deployment, true);
   }
   async release(agentId: string, releaseId: string): Promise<AgentRelease> {
     const release = await this.get<AgentRelease>("release", releaseKey(agentId, releaseId));
@@ -193,7 +196,7 @@ export class AgentRegistry {
   }
   /** Metadata projection of the Skills loaded at Agent creation. One set for all replicas of a Release. */
   async registerRuntimeSkills(binding: AgentExecutionBinding, skills: unknown): Promise<void> {
-    const deployment = await this.get<AgentDeployment>("deployment", binding.runtimeId);
+    const deployment = await this.get<AgentDeployment>("deployment", deploymentKey(binding));
     if (!deployment || canonicalJson({ ...executionScope(deployment), runtimeId: deployment.runtimeId, protocolVersion: 2 }) !== canonicalJson(binding)) throw new PlatformError("deployment_binding_denied", 403);
     if (!Array.isArray(skills) || skills.length > 512 || skills.some(skill =>
       !skill || typeof skill.name !== "string" || !skill.name.trim() || skill.name !== skill.name.trim() || skill.name === "*" || skill.name.length > 191 ||
@@ -264,7 +267,7 @@ export class AgentRegistry {
     return result;
   }
   async setRuntimeState(runtimeId: string, status: "ready" | "draining" | "offline", actor: string): Promise<void> {
-    if (!await this.get("deployment", runtimeId)) throw new PlatformError("unknown_runtime", 404);
+    if (!(await this.list<AgentDeployment>("deployment")).some(d=>d.runtimeId===runtimeId)) throw new PlatformError("unknown_runtime", 404);
     if (!["ready", "draining", "offline"].includes(status)) throw new PlatformError("invalid_runtime_status", 400);
     await this.db.transaction(async () => { await this.put("runtime-state", runtimeId, { runtimeId, status }); await this.audit(actor, "runtime.state", runtimeId, { runtimeId, status }); });
   }
@@ -283,4 +286,8 @@ export async function installPlatformSchema(db: SqlConnection): Promise<void> {
     CREATE TABLE IF NOT EXISTS mr_platform_task_bindings (task_id ${key} PRIMARY KEY REFERENCES mr_tasks(id) ON DELETE CASCADE, scope_json ${payload} NOT NULL, request_hash ${key} NOT NULL);
     CREATE TABLE IF NOT EXISTS mr_platform_assignment_bindings (assignment_id ${key} PRIMARY KEY REFERENCES mr_assignments(id) ON DELETE CASCADE, binding_json ${payload} NOT NULL, endpoint ${payload} NOT NULL);
     CREATE TABLE IF NOT EXISTS mr_platform_sessions (tenant_id ${key} NOT NULL, owner_user_id ${key} NOT NULL, conversation_id ${key} NOT NULL, scope_json ${payload} NOT NULL, PRIMARY KEY(tenant_id,owner_user_id,conversation_id));`);
+}
+
+export function deploymentKey(binding: AgentExecutionBinding) {
+  return createHash("sha256").update(bindingKey(binding)).digest("hex");
 }

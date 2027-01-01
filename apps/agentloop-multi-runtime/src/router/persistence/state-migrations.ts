@@ -1,4 +1,4 @@
-import { installPlatformSchema } from "../../platform/registry.ts";
+import { installPlatformSchema, deploymentKey } from "../../platform/registry.ts";
 import { upgradeAgentAccess } from "../../platform/agent-access-upgrade.ts";
 import type { SqlConnection } from "@zhujun/agentloop";
 import { installArtifactCatalogSchema } from "../artifacts/shared-workspace-artifact-catalog.ts";
@@ -146,7 +146,28 @@ const MIGRATIONS: readonly SchemaMigration[] = [{
   id: "router/0011_unified_agent_access",
   definition: "upgrade-grant-to-agent-access;remove-legacy-grants:v1",
   apply: upgradeAgentAccess,
+}, {
+  id: "router/0012_deployment_binding",
+  definition: "agent-deployment:immutable-full-binding-key/v1",
+  apply: async database => { await migrateDeploymentKeys(database, true); },
 }];
+
+export async function migrateDeploymentKeys(database: SqlConnection, apply = false) {
+  const rows = await database.prepare("SELECT id,payload FROM mr_platform_records WHERE kind='deployment'").all<{id:string;payload:string}>();
+  const keys = new Set<string>(), endpoints = new Map<string,string>(), nodes = new Map<string,string>();
+  const changes: {id:string; key:string}[] = [];
+  for (const {id,payload} of rows) {
+    const deployment = JSON.parse(payload), key = deploymentKey(deployment);
+    const {runtimeId,endpoint,serviceTokenEnv} = deployment, identity = JSON.stringify([endpoint,serviceTokenEnv]);
+    if (!endpoint || !serviceTokenEnv || (id !== key && id !== runtimeId) || keys.has(key)
+      || endpoints.has(endpoint) && endpoints.get(endpoint)!==runtimeId
+      || nodes.has(runtimeId) && nodes.get(runtimeId)!==identity) throw new Error("deployment_migration_conflict");
+    nodes.set(runtimeId,identity); endpoints.set(endpoint,runtimeId); keys.add(key);
+    if (id !== key) changes.push({id,key});
+  }
+  if (apply) for (const {id,key} of changes) await database.prepare("UPDATE mr_platform_records SET id=? WHERE kind='deployment' AND id=?").run(key,id);
+  return {total: rows.length, changes: changes.length};
+}
 
 async function detachPostgresDeviceIdentityForeignKeys(database: SqlConnection): Promise<void> {
   const constraints = await database.prepare(`

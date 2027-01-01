@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {migrateDeploymentKeys} from "../src/router/persistence/state-migrations.ts";
 import test from "node:test";
 import { AppDatabase } from "@zhujun/agentloop";
 import { HostDispatchStore } from "../src/runtime-host/persistence/host-dispatch-store.ts";
@@ -34,4 +35,20 @@ test("shared node restart reconciles General without Report or its continuation"
     assert.deepEqual(await reopened.ownedRunIds(target("general")),["general"]);
     assert.deepEqual(await reopened.ownedRunIds(target("report")),["report","child"]);
   } finally { await db.close(); }
+});
+
+test("deployment migration preview, collision refusal, transactional retry and idempotence",async()=>{
+  const {db,registry}=await fixture();
+  try {
+    const old=deployment("report","old");
+    await registry.put("deployment","old",old);
+    assert.equal((await migrateDeploymentKeys(db)).changes,1);
+    await registry.put("deployment","bad",{...old,runtimeId:"bad"});
+    await assert.rejects(migrateDeploymentKeys(db,true),/conflict/);
+    assert.ok(await registry.get("deployment","old"));
+    await db.prepare("DELETE FROM mr_platform_records WHERE kind='deployment' AND id='bad'").run();
+    await assert.rejects(db.transaction(async()=>{await migrateDeploymentKeys(db,true); throw Error("rollback")}));
+    assert.equal((await migrateDeploymentKeys(db,true)).changes,1);
+    assert.equal((await migrateDeploymentKeys(db,true)).changes,0);
+  } finally {await db.close()}
 });
