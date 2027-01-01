@@ -1,5 +1,7 @@
 import { LlmProviderRegistry, type ModelAdapter, type ModelInvocation, type ModelRetryReporter, type RuntimePersistence } from "@zhujun/agentloop";
-import type { HostModelConfiguration } from "../../shared/model-catalog-contracts.ts";
+import type { ImageGeneration } from "../../platform/agent-module.ts";
+import type { RuntimeDispatchEnvelope } from "../../shared/contracts.ts";
+import type { HostModelConfiguration, ImageConnection } from "../../shared/model-catalog-contracts.ts";
 
 /** A run retains its first catalog revision; provider keys are re-resolved on every invocation for rotation. */
 export class RouterModelCatalog {
@@ -88,15 +90,39 @@ export class RouterModelCatalog {
       } } : {}),
     };
   }
-  private async fetch(revision?: number): Promise<HostModelConfiguration> {
+  imageGeneration(executionForRun: (runId: string, actor: string) => Promise<RuntimeDispatchEnvelope | undefined>): ImageGeneration {
+    return {
+      enabled: () => this.current?.imageEnabled === true,
+      request: async (runId, actor, prompt, signal) => {
+        const imageExecution = await executionForRun(runId, actor);
+        if (!imageExecution) throw Error("design_provider_binding_missing");
+        const { model, baseUrl, apiKey } = await this.configurationRequest({ imageExecution }, signal)
+          .catch(() => { throw Error("design_provider_not_authorized"); }) as ImageConnection;
+        const endpoint = new URL(baseUrl + "/responses");
+        if (!apiKey || !model || endpoint.protocol !== "https:" || endpoint.username || endpoint.password || endpoint.search || endpoint.hash)
+          throw Error("design_provider_config_invalid");
+        const response = await fetch(endpoint, {
+          method: "POST", redirect: "error", signal,
+          headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json", Accept: "text/event-stream" },
+          body: JSON.stringify({ model, input: "Use image_generation to create exactly one image. " + prompt,
+            tools: [{ type: "image_generation" }], tool_choice: "auto", stream: true, store: false }),
+        });
+        return { response, model };
+      },
+    };
+  }
+  private async configurationRequest(params: { revision?: number; imageExecution?: RuntimeDispatchEnvelope }, signal?: AbortSignal): Promise<unknown> {
     const response = await (this.options.fetchImpl ?? fetch)(new URL("/v1/internal/model-configuration", this.options.routerUrl), {
-      method: "POST", redirect: "error", signal: AbortSignal.timeout(10_000),
+      method: "POST", redirect: "error", signal: AbortSignal.any([AbortSignal.timeout(10_000), ...(signal ? [signal] : [])]),
       headers: { authorization: `Bearer ${this.options.token}`, "content-type": "application/json" },
-      body: JSON.stringify({ runtimeId: this.options.runtimeId, ...(revision ? { revision } : {}), ...(this.options.binding ? { binding: this.options.binding } : {}) }),
+      body: JSON.stringify({ runtimeId: this.options.runtimeId, ...params, ...(this.options.binding ? { binding: this.options.binding } : {}) }),
     });
     if (!response.ok) throw new Error(`router_model_configuration_denied:${response.status}`);
     const text = await response.text(); if (text.length > 1_048_576) throw new Error("router_model_configuration_oversize");
-    const value = JSON.parse(text) as HostModelConfiguration;
+    return JSON.parse(text);
+  }
+  private async fetch(revision?: number): Promise<HostModelConfiguration> {
+    const value = await this.configurationRequest({ revision }) as HostModelConfiguration;
     if (value.schema !== "agentloop.hostModelConfiguration/v1" || !Number.isSafeInteger(value.revision) || revision !== undefined && value.revision !== revision) throw new Error("router_model_configuration_invalid");
     return value;
   }

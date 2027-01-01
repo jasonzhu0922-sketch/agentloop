@@ -11,7 +11,12 @@ export interface AgentModule {
   readonly requirements?: { readonly commands?: readonly string[]; readonly pythonModules?: readonly string[]; readonly python?: string };
   prepare(context: AgentModuleContext): Promise<AgentContributions> | AgentContributions;
 }
+export interface ImageGeneration {
+  enabled(): boolean;
+  request(runId: string, actorUserId: string, prompt: string, signal: AbortSignal): Promise<{ response: Response; model: string }>;
+}
 export interface AgentModuleContext {
+  readonly imageGeneration?: ImageGeneration;
   readonly deployment: AgentExecutionBinding;
   readonly release: AgentRelease;
   readonly workspaceRoot: string;

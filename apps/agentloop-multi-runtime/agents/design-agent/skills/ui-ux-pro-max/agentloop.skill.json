@@ -1,0 +1,35 @@
+{
+  "schema": "agentloop.skillDeclaration/v1",
+  "identity": {
+    "name": "ui-ux-pro-max",
+    "description": "为移动端和 Web 产品绘制高保真 UI 效果图、界面视觉稿及可点击原型，处理多状态、设计规范与交互。"
+  },
+  "activation": {
+    "semanticTags": [
+      "ui",
+      "ux",
+      "prototype",
+      "mockup"
+    ],
+    "intentExamples": [
+      "画一张旅行 App 首页效果图",
+      "做一个从选座到支付成功的可点击原型"
+    ]
+  },
+  "workflow": {
+    "roles": [
+      "primary_builder"
+    ],
+    "artifactKinds": [
+      "image",
+      "html",
+      "code"
+    ],
+    "sourceKinds": [],
+    "qaKinds": [
+      "visual",
+      "openability"
+    ],
+    "requiredSkills": []
+  }
+}

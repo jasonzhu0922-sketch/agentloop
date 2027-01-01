@@ -296,3 +296,10 @@ dialog:has(> #skill-metadata) { width:680px; }
 }
 .agent-skill-search-global { margin:0 0 13px; max-width:440px; }
 @media(max-width:700px) { .agent-skill-search-global { max-width:none; margin-bottom:11px; } }
+
+.image-probe{grid-column:1/-1;font-size:12px;color:#405f87;line-height:1.6}
+#image-models .model-identity{min-width:0;overflow-wrap:anywhere;font-size:13px}
+#image-models .model-identity small{display:block;margin-top:6px;color:#61728e}
+.image-binding{margin-bottom:24px;padding-bottom:20px;border-bottom:1px solid var(--line)}
+.image-binding select{width:100%;min-width:0}
+.image-binding a{margin-left:10px;font-size:12px}

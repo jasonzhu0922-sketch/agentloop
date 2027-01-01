@@ -1,0 +1,58 @@
+{
+  "schema": "agentloop.skillExecutors/v2",
+  "executors": [
+    {
+      "id": "artboard",
+      "command": "node",
+      "script": "scripts/export.cjs",
+      "description": "使用宿主的 sharp 渲染静态画板。",
+      "actions": [
+        {
+          "id": "png",
+          "description": "将当前工作区 SVG 转为同尺寸 PNG，保留透明度。",
+          "inputs": [
+            {
+              "name": "source",
+              "description": "工作区内独立 SVG 文件的相对路径，最大 16 MiB、3200 万像素。",
+              "serialization": "text",
+              "required": true,
+              "schema": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              }
+            },
+            {
+              "name": "output",
+              "description": "工作区内尚不存在的 PNG 相对路径，父目录须存在。",
+              "serialization": "text",
+              "required": true,
+              "schema": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              }
+            }
+          ],
+          "args": [
+            "{{source}}",
+            "{{output}}"
+          ],
+          "result": "导出文件相对路径、像素尺寸、透明情况、字节数及 SHA-256。",
+          "effect": "write",
+          "replayPolicy": "never",
+          "deliveryOutputs": [
+            {
+              "id": "png",
+              "pathInputs": [
+                "output"
+              ],
+              "kind": "image",
+              "format": "png"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

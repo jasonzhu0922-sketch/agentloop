@@ -12,7 +12,9 @@ export interface ModelCatalogRevision {
   credentialRefs: Record<string, string>;
   createdAt: number;
 }
+export interface ImageConnection { baseUrl: string; model: string; apiKey: string }
 export interface HostModelConfiguration {
+  imageEnabled?: boolean;
   schema: "agentloop.hostModelConfiguration/v1";
   revision: number;
   configuration: ModelConfiguration;

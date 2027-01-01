@@ -132,8 +132,9 @@ assertRunSettingsPlacement(activeRunSettings, initialCentralProviders
 let providerConfigMtimeMs = centralModels ? 0 : (await stat(providerConfigPath)).mtimeMs;
 // The Router owns registration/credentials; only the bound Host materializes MCP tools.
 const integrationLedger = new HostDispatchStore(runtimeState, runtimeId);
-const integrationClient = new RouterIntegrations({ routerUrl, runtimeId, token: runtimeDispatchToken,
-  executionForRun: async (runId, actorUserId) => await integrationLedger.ownerForRun(runId) === actorUserId ? integrationLedger.envelopeForRun(runId) : undefined,
+const executionForRun = async (runId: string, actorUserId: string) =>
+  actorUserId && await integrationLedger.ownerForRun(runId) === actorUserId ? integrationLedger.envelopeForRun(runId) : undefined;
+const integrationClient = new RouterIntegrations({ routerUrl, runtimeId, token: runtimeDispatchToken, executionForRun,
   ...(agentHostConfig ? { binding: { ...executionScope(agentHostConfig.deployment), runtimeId, protocolVersion: 2 } } : {}) });
 const hostIntegrations = await loadHostIntegrationTools({ client: integrationClient, mcpConfigPath: mcpServersConfigPath,
   webDisabled: process.env.WEB_SEARCH_DISABLED === "1", webOptions: webToolsOptionsFromEnvironment(process.env),
@@ -168,6 +169,7 @@ const runtime = await createAgentRuntime({ runtimeId, state: runtimeState, catal
     commands: requiredRuntimeCommands(process.env.RUNTIME_REQUIRED_COMMANDS),
   },
   platformTools: hostIntegrations.tools,
+  imageGeneration: agentHostConfig?.deployment.capabilities.includes("image") ? centralModels?.imageGeneration(executionForRun) : undefined,
   maxConcurrentRuns, attachmentToken: agentHostConfig ? runtimeDispatchToken : routerAttachmentToken, attachmentBaseUrl: routerUrl,
   ...(stateConfig.backend === "redis" && historyUrl ? { historyConfig: { url: historyUrl,
     timeoutMs: positiveInteger(process.env.RUNTIME_HISTORY_TIMEOUT_MS, 3000), connectionLimit: positiveInteger(process.env.RUNTIME_HISTORY_CONNECTION_LIMIT, 2),

@@ -1,0 +1,31 @@
+{
+  "schema": "agentloop.skillDeclaration/v1",
+  "identity": {
+    "name": "vector-illustration",
+    "description": "制作可编辑 SVG 矢量插画、图标和成套界面图形，支持路径分组、透明背景及程序化纹理。"
+  },
+  "activation": {
+    "semanticTags": [
+      "illustration",
+      "svg",
+      "icon"
+    ],
+    "intentExamples": [
+      "画一组可编辑的 SVG 空状态图标，透明背景"
+    ]
+  },
+  "workflow": {
+    "roles": [
+      "primary_builder"
+    ],
+    "artifactKinds": [
+      "image"
+    ],
+    "sourceKinds": [],
+    "qaKinds": [
+      "visual",
+      "openability"
+    ],
+    "requiredSkills": []
+  }
+}

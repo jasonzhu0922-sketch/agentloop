@@ -1,0 +1,42 @@
+{
+  "schema": "agentloop.skillDeclaration/v1",
+  "identity": {
+    "name": "design-export",
+    "description": "将工作区内已完成的静态 SVG 原稿按原尺寸导出 PNG，适用于效果图、海报与透明插画。"
+  },
+  "activation": {
+    "semanticTags": [
+      "png",
+      "svg",
+      "export"
+    ],
+    "intentExamples": [
+      "把 SVG 原稿导出为 PNG"
+    ]
+  },
+  "workflow": {
+    "roles": [
+      "support",
+      "primary_builder"
+    ],
+    "artifactKinds": [
+      "image"
+    ],
+    "sourceKinds": [],
+    "qaKinds": [
+      "visual",
+      "openability"
+    ],
+    "requiredSkills": []
+  },
+  "execution": {
+    "manifest": "agentloop.executors.json"
+  },
+  "requirements": {
+    "commands": [
+      "node"
+    ],
+    "environment": [],
+    "mcpServers": []
+  }
+}

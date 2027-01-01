@@ -351,6 +351,10 @@ Router 与 Runtime Host 启动时会各自执行其版本化 TiDB 迁移；`rebu
 
 用户只拥有一个 Agent 时无需选择；获得多个 Agent 授权后，侧栏工作区入口提供搜索选择面板，手机提供顶栏入口。每个 Agent 保留自己的会话与草稿；切换不会更改已有 Run 的执行绑定。当前本机仅启动 general 兼容实例，Report/HR 需按受信任模块部署与授权后才会出现。
 
+## 视觉设计师
+
+独立的 [design-agent](agents/design-agent/README.md) 支持 UI 效果图、交互原型、海报、矢量插画及 PNG 导出。管理员在「模型管理 → 生图模型」配置 Responses 服务，再到「Agent 管理 → 视觉设计师 → 模型」绑定。用 `npm run package:design-agent` 打包，按 Agent 单独授权。
+
 ## Report Agent 无头模块
 
 基于 Report 接入方式编写的通用开发文档见[子 Agent 开发与接入指引](../../docs/sub-agent-development-and-integration-guide.md)，职责划分和待讨论问题见[边界与优化讨论](../../docs/sub-agent-boundary-discussion-20261212.md)。

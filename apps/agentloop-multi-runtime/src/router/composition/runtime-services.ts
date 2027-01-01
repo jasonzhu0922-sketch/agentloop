@@ -22,7 +22,7 @@ export function createRuntimeServices(input: {
   registry: AgentRegistry;
   authorizeSubject?: (subject: { tenantId: string; userId: string }) => Promise<void>;
   subjectAttributes?: (subject: { tenantId: string; userId: string }) => Promise<{ userNumber?: string; email?: string }>;
-  models?: Pick<ModelCatalogService, "forHost">;
+  models?: Pick<ModelCatalogService, "forHost"> & Partial<Pick<ModelCatalogService, "images">>;
   legacyRuntimeIds?: readonly string[];
   integrations?: IntegrationSettingsService;
   runSettings?: { snapshot(): Promise<unknown> };
@@ -96,13 +96,23 @@ export function createRuntimeServices(input: {
       return input.runSettings.snapshot();
     },
     async modelConfiguration(body, authorization) {
-      const value = body as { runtimeId?: string; revision?: number; binding?: unknown };
-      if (!value || typeof value.runtimeId !== "string" || Object.keys(value).some(k => !["runtimeId", "revision", "binding"].includes(k)) || value.revision !== undefined && (!Number.isSafeInteger(value.revision) || value.revision < 1)) throw new PlatformError("invalid_model_configuration_request", 400);
+      const value = body as { runtimeId?: string; revision?: number; binding?: unknown; imageExecution?: RuntimeDispatchEnvelope };
+      if (!value || typeof value.runtimeId !== "string" || Object.keys(value).some(k => !["runtimeId", "revision", "binding", "imageExecution"].includes(k)) || value.revision !== undefined && (!Number.isSafeInteger(value.revision) || value.revision < 1)) throw new PlatformError("invalid_model_configuration_request", 400);
       const deployment = authenticate(value.runtimeId, authorization);
       if (!input.models) throw new PlatformError("model_catalog_not_configured", 503);
+      if (value.imageExecution !== undefined) {
+        if (!deployment?.capabilities.includes("image") || !input.models.images || value.revision !== undefined
+          || value.imageExecution?.binding?.runtimeId !== value.runtimeId || canonicalJson(value.imageExecution.binding) !== canonicalJson(value.binding))
+          throw new PlatformError("image_execution_denied", 403);
+        await authorizeEnvelope(value.imageExecution, authorization);
+        return input.models.images.forExecution(deployment.agentId);
+      }
       if (deployment) {
         if (canonicalJson({ ...executionScope(deployment), runtimeId: deployment.runtimeId, protocolVersion: 2 }) !== canonicalJson(value.binding)) throw new PlatformError("deployment_binding_denied", 403);
-        return input.models.forHost(value.revision);
+        const config = await input.models.forHost(value.revision);
+        if (deployment.capabilities.includes("image") && input.models.images && !value.revision)
+          return { ...config, imageEnabled: await input.models.images.enabled(deployment.agentId) };
+        return config;
       }
       if (!input.legacyRuntimeIds?.includes(value.runtimeId)) throw new PlatformError("runtime_identity_denied", 403);
       return input.models.forHost(value.revision);

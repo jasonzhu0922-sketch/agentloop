@@ -45,8 +45,8 @@ test("model management rejects users and wrong Host identities before access; sc
  const db=new AppDatabase(":memory:"),accounts=new AppDatabase(":memory:"),registry=new AgentRegistry(db),store=new ControlPlaneStore(db,registry);await store.ready();
  const models=new ModelCatalogService(db,registry,Buffer.alloc(32,1));await models.seed(config(),{SYNTHETIC_KEY:"synthetic-only-secret"});
  const identity=new IdentityService(accounts),admin=await identity.register("model-admin@example.test","synthetic-password-1234"),user=await identity.register("model-user@example.test","synthetic-password-1234");
- const deployment={agentId:"example",releaseId:"r1",runtimeId:"private-host",storageDomainId:"private",protocolVersion:2 as const,endpoint:"http://host.invalid",serviceTokenEnv:"PRIVATE_TOKEN",modelKeys:["fixture"],capabilities:[]};
- await registry.registerAgent({schema:"agentloop.agentManifest/v1",agentId:"example",displayName:"Example",description:"Synthetic",capabilities:[]});await registry.registerRelease({schema:"agentloop.agentRelease/v1",agentId:"example",releaseId:"r1",module:{specifier:"fixture",sha256:"1".repeat(64)},kernel:"fixture",skills:"none",python:"none",executionConfig:"fixture",modelKeys:["fixture"],modelCatalogRevision:1});await registry.registerDeployment(deployment);
+ const deployment={agentId:"example",releaseId:"r1",runtimeId:"private-host",storageDomainId:"private",protocolVersion:2 as const,endpoint:"http://host.invalid",serviceTokenEnv:"PRIVATE_TOKEN",modelKeys:["fixture"],capabilities:["image"]};
+ await registry.registerAgent({schema:"agentloop.agentManifest/v1",agentId:"example",displayName:"Example",description:"Synthetic",capabilities:["image"]});await registry.registerRelease({schema:"agentloop.agentRelease/v1",agentId:"example",releaseId:"r1",module:{specifier:"fixture",sha256:"1".repeat(64)},kernel:"fixture",skills:"none",python:"none",executionConfig:"fixture",modelKeys:["fixture"],modelCatalogRevision:1});await registry.registerDeployment(deployment);
  const services=createRuntimeServices({deployments:[deployment],environment:{PRIVATE_TOKEN:"synthetic-private-token"},legacyGeneral:true,legacyRuntimeIds:["general"],dispatchToken:"synthetic-general-token",attachmentToken:"synthetic-upload-token",store,registry,models});
  const server=createRouterHttpServer({submit:async()=>{throw Error("unexpected");},assignment:async()=>undefined},{identity,...services.api,platformAdmin:(p,m,path,b)=>platformAdminRequest(registry,p,[admin.principal],m,path,b,undefined,undefined,undefined,models)}),url=await listen(server);
  t.after(async()=>{await close(server);await accounts.close();await db.close();});
@@ -71,6 +71,59 @@ test("model management rejects users and wrong Host identities before access; sc
  const task={tenantId:user.principal.tenantId,ownerUserId:user.principal.userId,agentId:'example',conversationId:'shared-model',clientMessageId:'m',input:'synthetic',requestedModelKey:'second',requiredCapabilities:[],executionTarget:{kind:'cloud_pool' as const},dataPolicy:{mode:'cloud' as const}};
  const assigned=await store.reserve(task,{heartbeatTtlMs:60000,reservationTtlMs:30000});assert.equal(assigned.runtimeId,deployment.runtimeId);
  await assert.rejects(store.reserve({...task,conversationId:'unknown-model',clientMessageId:'m2',requestedModelKey:'unknown'},{heartbeatTtlMs:60000,reservationTtlMs:30000}),/model_not_authorized/);
+ const route = "/v1/platform/admin/models/images";
+ const create = { action: "save", expectedRevision: 0, displayName: "合成插画", model: "art-v1", baseUrl: "https://art.invalid/v1", apiKey: "image-secret" };
+ assert.equal((await request(route, user.token, create)).status, 403);
+ const result = await (await request(route, admin.token, create)).json();
+ const id = result.models[0].id;
+ assert.doesNotMatch(JSON.stringify([result, await models.adminSnapshot(), await registry.list("image-models"), await registry.list("audit")]), /image-secret/);
+ assert.equal((await request(route, admin.token, create)).status, 409);
+ const bind = { action: "bind", id, agentId: "example", expectedRevision: 1 };
+ assert.equal((await request(route, admin.token, { ...bind, agentId: "general-agent" })).status, 400);
+ assert.equal((await request(route, admin.token, bind)).status, 200);
+ const scoped = await (await request(internal, "synthetic-private-token", { runtimeId: "private-host", binding })).json();
+ assert.equal(scoped.imageEnabled, true);
+ assert.doesNotMatch(JSON.stringify([scoped, await models.forHost()]), /image-secret|art-v1|art.invalid/);
+ const imageExecution = { schema: "agentloop.runtimeDispatch/v2" as const, assignmentId: assigned.id, dispatchKey: assigned.dispatchKey,
+   subject: { tenantId: user.principal.tenantId, userId: user.principal.userId }, conversationId: assigned.conversationId, input: "query",
+   requestedModelKey: "second", allowDangerousTools: false, resourceRefs: [], binding: assigned.binding! };
+ const imageBody = { runtimeId: "private-host", binding, imageExecution };
+ const resolveImage = () => request(internal, "synthetic-private-token", imageBody);
+ assert.equal((await request(internal, "synthetic-general-token", { ...imageBody, runtimeId: "general" })).status, 403);
+ assert.equal((await request(internal, "synthetic-private-token", { ...imageBody, imageExecution: { ...imageExecution, dispatchKey: "fake" } })).status, 403);
+ assert.equal((await (await resolveImage()).json()).apiKey, "image-secret");
+ assert.equal((await request(route, admin.token, { action: "delete", id, expectedRevision: 2 })).status, 409);
+ await assert.rejects(models.images.change({ ...create, id, expectedRevision: 2, baseUrl: "https://other.invalid", apiKey: undefined }, "admin"), /credential_required/);
+ const client = new RouterModelCatalog({ routerUrl: url, runtimeId: "private-host", token: "synthetic-private-token", binding, state: runtimePersistence(db), fetchImpl: fetch });
+ await client.refresh();
+ const image = client.imageGeneration(async () => imageExecution);
+ assert.equal(image.enabled(), true);
+ const upstream = t.mock.method(globalThis, "fetch", async (url: string | URL, init: RequestInit) => {
+   assert.equal(new Headers(init.headers).get("authorization"), "Bearer image-secret");
+   assert.equal(init.redirect, "error");
+   if (String(url).endsWith("/models")) return Response.json({ data: [{ id: "unrelated" }] });
+   assert.equal(String(url), "https://art.invalid/v1/responses");
+   const body = JSON.parse(String(init.body));
+   assert.equal(body.model, "art-v1");
+   assert.deepEqual(body.tools, [{ type: "image_generation" }]);
+   return new Response("synthetic");
+ });
+ assert.deepEqual(await models.images.probe({ id, expectedRevision: 2 }), { ok: true, listed: false });
+ await image.request("fixture", "actor", "ocean", new AbortController().signal);
+ assert.equal(upstream.mock.callCount(), 2);
+ upstream.mock.restore();
+ await models.images.change({ ...create, expectedRevision: 2, id, apiKey: "rotated" }, "admin");
+ assert.equal((await (await resolveImage()).json()).apiKey, "rotated");
+ await registry.setUserAgents({tenantId:user.principal.tenantId,userId:user.principal.userId,agentIds:[]},'test');
+ assert.equal((await resolveImage()).status, 403);
+ await models.images.change({ ...bind, expectedRevision: 3, id: null }, "admin");
+ await client.refresh();
+ assert.equal(image.enabled(), false);
+ await assert.rejects(models.images.forExecution("example"), /not_bound/);
+ await models.images.change({ action: "delete", id, expectedRevision: 4 }, "admin");
+ assert.equal((await models.images.snapshot()).models.length, 0);
+ assert.equal((await models.adminSnapshot()).revision, 2);
+
 
 });
 

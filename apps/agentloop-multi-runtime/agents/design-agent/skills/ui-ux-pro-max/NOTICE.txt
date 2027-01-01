@@ -1,0 +1,4 @@
+AgentLoop adaptation. Instructions rewritten in Chinese for the Multi Runtime workspace. External integrations and provider-specific workflows omitted.
+https://github.com/nextlevelbuilder/ui-ux-pro-max-skill/tree/c5bf3c9af7498dd38ffc0cf74b3c244208d42ea6/.claude/skills/ui-ux-pro-max (MIT)
+https://github.com/google-labs-code/stitch-skills/tree/5f0a59a4b58fd4e1eac60b95447bfb8005412902/plugins/stitch-utilities/skills/design-md (Apache-2.0)
+Reference CSVs from Next Level Builder, MIT, 2024.

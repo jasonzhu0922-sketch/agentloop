@@ -1,0 +1,3 @@
+AgentLoop adaptation. Instructions rewritten in Chinese for the Multi Runtime workspace. External integrations and provider-specific workflows omitted.
+https://github.com/anthropics/skills/tree/719bc4d770751e89b8937629f83a2f87bcdef070/skills/canvas-design (Apache-2.0)
+https://github.com/nextlevelbuilder/ui-ux-pro-max-skill/tree/c5bf3c9af7498dd38ffc0cf74b3c244208d42ea6/.claude/skills/banner-design (MIT)

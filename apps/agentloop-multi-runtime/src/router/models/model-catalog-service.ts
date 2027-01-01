@@ -1,5 +1,7 @@
 import { assertRunSettingsPlacement, type RunSettingsSnapshot } from "../../shared/run-settings-contracts.ts";
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { ImageModels } from "./image-models.ts";
+import { sealCredential, openCredential, type SealedCredential } from "./model-credentials.ts";
 import { mkdir, readFile, writeFile, stat } from "node:fs/promises";
 import { dirname } from "node:path";
 import { LlmProviderRegistry, MODEL_CONFIGURATION_EDITOR_SCHEMA, type SqlConnection } from "@zhujun/agentloop";
@@ -11,10 +13,12 @@ import type { HostModelConfiguration, ModelCatalogRevision, ModelConfiguration }
 export class ModelCatalogService {
   private readonly database: SqlConnection;
   private readonly registry: AgentRegistry;
+  readonly images: ImageModels;
   private readonly key: Buffer;
   constructor(database: SqlConnection, registry: AgentRegistry, key: Buffer) {
     if (key.length !== 32) throw new Error("model_catalog_encryption_key_invalid");
     this.database = database; this.registry = registry; this.key = key;
+    this.images = new ImageModels(database, registry, key);
   }
   async revision(revision?: number): Promise<ModelCatalogRevision> {
     const head = revision ?? (await this.registry.get<{ revision: number }>("model-catalog-head", "current"))?.revision;
@@ -38,7 +42,7 @@ export class ModelCatalogService {
     const value = await this.revision();
     const configured: Record<string, boolean> = {};
     for (const [id, ref] of Object.entries(value.credentialRefs)) configured[id] = !!await this.registry.get("model-credential", ref);
-    return { schema: value.schema, revision: value.revision, configuration: value.configuration, credentialConfigured: configured, updatedAt: value.createdAt, editorSchema: MODEL_CONFIGURATION_EDITOR_SCHEMA };
+    return { images: await this.images.snapshot(), schema: value.schema, revision: value.revision, configuration: value.configuration, credentialConfigured: configured, updatedAt: value.createdAt, editorSchema: MODEL_CONFIGURATION_EDITOR_SCHEMA };
   }
   async save(body: unknown, actor: string, importing = false) {
     const input = object(body);
@@ -99,9 +103,7 @@ export class ModelCatalogService {
         const secret = credentials[id];
         if (secret !== undefined) {
           if (typeof secret !== "string" || !secret.trim() || secret.length > 8192) throw new PlatformError("invalid_provider_credential", 400);
-          const iv = randomBytes(12), cipher = createCipheriv("aes-256-gcm", this.key, iv);
-          cipher.setAAD(Buffer.from(ref)); const encrypted = Buffer.concat([cipher.update(secret, "utf8"), cipher.final()]);
-          await this.registry.put("model-credential", ref, { iv: iv.toString("base64"), tag: cipher.getAuthTag().toString("base64"), ciphertext: encrypted.toString("base64") });
+          await this.registry.put("model-credential", ref, sealCredential(this.key, ref, secret));
         }
         if (!await this.registry.get("model-credential", ref)) throw new PlatformError("provider_credential_required", 400);
       }
@@ -122,12 +124,9 @@ export class ModelCatalogService {
     configuration.defaultProvider = String(configuration.models[configuration.defaultModelKey].providerKey);
     const credentials: Record<string, string> = {};
     for (const [id, provider] of Object.entries(configuration.providers)) {
-      const ref = source.credentialRefs[id], value = await this.registry.get<{ iv: string; tag: string; ciphertext: string }>("model-credential", ref);
+      const ref = source.credentialRefs[id], value = await this.registry.get<SealedCredential>("model-credential", ref);
       if (!value) throw new PlatformError("provider_credential_unavailable", 503);
-      try {
-        const decipher = createDecipheriv("aes-256-gcm", this.key, Buffer.from(value.iv, "base64")); decipher.setAAD(Buffer.from(ref)); decipher.setAuthTag(Buffer.from(value.tag, "base64"));
-        credentials[String(provider.apiKeyEnv)] = Buffer.concat([decipher.update(Buffer.from(value.ciphertext, "base64")), decipher.final()]).toString("utf8");
-      } catch { throw new PlatformError("provider_credential_unavailable", 503); }
+      credentials[String(provider.apiKeyEnv)] = openCredential(this.key, ref, value);
     }
     return { schema: "agentloop.hostModelConfiguration/v1", revision: source.revision, configuration, credentials };
   }

@@ -1,0 +1,32 @@
+{
+  "schema": "agentloop.skillDeclaration/v1",
+  "identity": {
+    "name": "canvas-design",
+    "description": "制作有明确版式的海报、活动主视觉、横幅和多尺寸宣传物料，保留可改的文字与图层。"
+  },
+  "activation": {
+    "semanticTags": [
+      "poster",
+      "banner",
+      "typography"
+    ],
+    "intentExamples": [
+      "设计一张展览海报并延展成横幅"
+    ]
+  },
+  "workflow": {
+    "roles": [
+      "primary_builder"
+    ],
+    "artifactKinds": [
+      "image",
+      "document"
+    ],
+    "sourceKinds": [],
+    "qaKinds": [
+      "visual",
+      "openability"
+    ],
+    "requiredSkills": []
+  }
+}

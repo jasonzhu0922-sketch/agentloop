@@ -12,7 +12,7 @@ import type { ModelCatalogService } from "../../models/model-catalog-service.ts"
 import type { RunSettingsService } from "../../settings/run-settings-service.ts";
 
 /** Account service establishes identity. Deployment assigns administrators; the request never assigns roles. */
-export async function platformAdminRequest(registry: AgentRegistry, principal: Principal, administrators: readonly { tenantId: string; userId: string }[], method: string | undefined, path: string, body?: unknown, canActivate?: (agentId: string, releaseId: string) => Promise<boolean>, accounts?: { client: AccountUserAdministrationPort; authorization?: string }, operations?: () => Promise<PlatformOperationsPort>, models?: Pick<ModelCatalogService, "adminSnapshot" | "save">, runSettings?: RunSettingsService, integrations?: IntegrationSettingsService, probes?: IntegrationProbeService, runs?: AdminRunTrackingPort, capabilities?: AgentCapabilityPort, skills?: import("../../../platform/skills/skill-assets.ts").SkillAssetService): Promise<unknown> {
+export async function platformAdminRequest(registry: AgentRegistry, principal: Principal, administrators: readonly { tenantId: string; userId: string }[], method: string | undefined, path: string, body?: unknown, canActivate?: (agentId: string, releaseId: string) => Promise<boolean>, accounts?: { client: AccountUserAdministrationPort; authorization?: string }, operations?: () => Promise<PlatformOperationsPort>, models?: Pick<ModelCatalogService, "adminSnapshot" | "save"> & Partial<Pick<ModelCatalogService, "images">>, runSettings?: RunSettingsService, integrations?: IntegrationSettingsService, probes?: IntegrationProbeService, runs?: AdminRunTrackingPort, capabilities?: AgentCapabilityPort, skills?: import("../../../platform/skills/skill-assets.ts").SkillAssetService): Promise<unknown> {
   if (!administrators.some(actor => actor.tenantId === principal.tenantId && actor.userId === principal.userId)) throw new PlatformError("platform_admin_required", 403);
   const pathname = new URL(path, "http://platform.local").pathname;
   if (/^\/v1\/platform\/admin\/(?:skills(?:\/|$)|skill-drafts(?:\/|$)|skill-versions(?:\/|$)|operations(?:\/|$)|agents\/[^/]+\/skill-draft(?:\/|$))/.test(pathname)) {
@@ -51,6 +51,11 @@ export async function platformAdminRequest(registry: AgentRegistry, principal: P
     if (method === "POST") await runSettings.save(body, `${principal.tenantId}/${principal.userId}`);
     else if (method !== "GET") throw new PlatformError("method_not_allowed", 405);
     return { ...await runSettings.snapshot(), ...await operations?.(), appliesTo: "new_runs_after_host_restart" };
+  }
+  if (pathname === "/v1/platform/admin/models/images" || pathname === "/v1/platform/admin/models/images/probe") {
+    if (!models?.images) throw new PlatformError("model_catalog_not_configured", 503);
+    if (method !== "POST") throw new PlatformError("method_not_allowed", 405);
+    return pathname.endsWith("/probe") ? models.images.probe(body) : models.images.change(body, `${principal.tenantId}/${principal.userId}`);
   }
   if (pathname === "/v1/platform/admin/models") {
     if (!models) throw new PlatformError("model_catalog_not_configured", 503);

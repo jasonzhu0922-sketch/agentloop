@@ -44,6 +44,8 @@
     "test:structure": "node --test tests/audience-boundaries.test.ts",
     "test:report-agent": "node --test tests/report-agent-module.test.ts tests/report-data-mcp-runtime.test.ts tests/report-planning-method.test.ts tests/report-skill-dependencies.test.ts",
     "package:report-agent": "node scripts/package-report-agent.ts --local-release",
+    "package:design-agent": "node scripts/package-design-agent.ts",
+    "test:design-agent": "node --test tests/design-agent-module.test.ts",
     "test:conversation:live": "node scripts/verify-conversation-live.mjs",
     "test:conversation:replay": "node --test tests/conversation-replay.test.mjs"
   }
