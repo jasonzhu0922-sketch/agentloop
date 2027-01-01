@@ -10,11 +10,11 @@ import { HostDispatchStore } from "../runtime-host/persistence/host-dispatch-sto
 import { AgentLoopRuntimeRunPort } from "../runtime-host/infrastructure/agentloop-runtime-run-port.ts";
 import { RuntimeHostService, type ResourceImporter } from "../runtime-host/service/runtime-host-service.ts";
 import { HttpResourceImporter } from "../runtime-host/infrastructure/http-resource-importer.ts";
-import { assertRequiredRuntimeCommands, assertRequiredRuntimePythonModules, runtimeCommandProbeArguments } from "../runtime-host/service/runtime-command-preflight.ts";
+import { assertRequiredRuntimeCommands, runtimeCommandProbeArguments } from "../runtime-host/service/runtime-command-preflight.ts";
 import { canonicalJson, PlatformError, type AgentDeployment, type AgentRelease } from "./contracts.ts";
-import { generalAgentModule, type AgentModule, type ImageGeneration, type RunOptions, type SkillOptions, type AgentContributions } from "./agent-module.ts";
-import { assertAgentContributions, mergeAgentTools, resolverKnowledge } from "./module-contributions.ts";
-import { mergeAgentSkillOptions, agentSkillCatalog } from "./skill-catalog.ts";
+import { generalAgentModule, type AgentModule, type ImageGeneration, type RunOptions, type SkillOptions, type AgentContributions } from "@zhujun/agentloop-agent";
+import { assertAgentContributions, assembleAgentInstance } from "@zhujun/agentloop-agent";
+import { mergeAgentSkillOptions, agentSkillCatalog } from "@zhujun/agentloop-agent";
 import type { RuntimeDispatchEnvelope } from "../shared/contracts.ts";
 
 /** Single-Agent composition root shared by built-in and trusted external modules. */
@@ -30,6 +30,7 @@ export async function createAgentRuntime(input: {
   executorRequirements?: { pythonModules?: readonly string[]; nodeModules?: readonly string[]; commands?: readonly string[] };
   historyConfig?: RuntimeHistoryConfig; module?: AgentModule; deployment?: AgentDeployment; release?: AgentRelease;
   imageGeneration?: ImageGeneration;
+  moduleRoot?: string;
   moduleConfig?: Readonly<Record<string, unknown>>;
   preparedSkills?: readonly import("./skills/contracts.ts").PreparedAgentSkill[];
   modelKeys?(): readonly string[];
@@ -43,10 +44,11 @@ export async function createAgentRuntime(input: {
   assertRequiredRuntimeCommands(module.requirements?.commands ?? []);
 
   const ledger = new HostDispatchStore(input.state, input.runtimeId);
+  const { python, timeZone, ...moduleConfig } = input.moduleConfig ?? {};
   const contributions: AgentContributions = await module.prepare({
     ...(input.imageGeneration && input.deployment?.capabilities.includes("image") && module.manifest.capabilities.includes("image")
       ? { imageGeneration: input.imageGeneration } : {}),
-    deployment: input.deployment!, release: input.release!, workspaceRoot: input.workspaceRoot, moduleConfig: input.moduleConfig, preparedSkills: input.preparedSkills });
+    moduleConfig, preparedSkills: input.preparedSkills });
   assertAgentContributions(contributions, module.manifest.agentId);
   if (input.release?.schema === "agentloop.agentRelease/v2") {
     if (!input.preparedSkills || contributions.skillOptions) throw new PlatformError("managed_skill_packages_required", 503);
@@ -68,7 +70,6 @@ export async function createAgentRuntime(input: {
     if (!subject || !input.moduleAccess) throw new PlatformError("module_authorization_unavailable", 403);
     return input.moduleAccess(subject);
   };
-  assertRequiredRuntimePythonModules(module.requirements?.pythonModules ?? [], contributions.runOptions?.computerExecutableAliases?.python3 ?? module.requirements?.python);
   await mkdir(input.workspaceRoot, { recursive: true, mode: 0o700 });
   const archive = new FileRuntimeArchiveStore(input.archiveRoot);
   const skillSources = new Map<string, { packageHash: string; origin: "agent" | "kernel" | "host" }>();
@@ -97,36 +98,34 @@ export async function createAgentRuntime(input: {
       if (!configured) skillInvocationBindings.push({ skillId, packageHash: source.packageHash, mode: selection.invocationMode });
     }
   }
-  const domainOptions: NonNullable<AgentContributions["runOptions"]> = contributions.runOptions ?? {};
-  const domainContext = contributions.domainContext ?? { mode: "off" as const };
   const { runtimeExecutor: suppliedExecutor, computerExecutableAliases, computerCommandEnvironment,
     computerCommandRunner, computerCommandSandbox, ...baseRunOptions } = input.runOptions;
-  if (suppliedExecutor && [computerExecutableAliases, computerCommandEnvironment, computerCommandRunner, computerCommandSandbox,
-    domainOptions.computerExecutableAliases, domainOptions.computerCommandEnvironment, domainOptions.computerCommandSandbox].some(value => value !== undefined)) throw new TypeError("runtime_executor_legacy_configuration_conflict");
-  const { computerExecutableAliases: domainAliases, computerCommandEnvironment: domainEnvironment,
-    computerCommandSandbox: domainSandbox, ...domainRunOptions } = domainOptions;
-  if (computerCommandRunner && domainSandbox) throw new TypeError("runtime_executor_multiple_backends");
+  if (suppliedExecutor && [computerExecutableAliases, computerCommandEnvironment, computerCommandRunner, computerCommandSandbox]
+      .some(value => value !== undefined)) throw new TypeError("runtime_executor_legacy_configuration_conflict");
+  let library: string | undefined;
+  if (module.requirements?.pythonLibrary && !suppliedExecutor && !computerCommandRunner) {
+    if (!input.moduleRoot || typeof python !== "string" || !isAbsolute(python)) throw new PlatformError("module_python_binding_required",503);
+    library = realpathSync(resolve(input.moduleRoot, "python"));
+    if (relative(realpathSync(input.moduleRoot), library) !== "python") throw new PlatformError("module_library_invalid",503);
+  }
   const requiredCommands = [...new Set([...(input.executorRequirements?.commands ?? []), ...(module.requirements?.commands ?? [])])];
   const executor = suppliedExecutor ?? await prepareRuntimeExecutor({ id: input.runtimeId,
-    executableAliases: { ...computerExecutableAliases, ...domainAliases },
-    environment: { ...computerCommandEnvironment, ...domainEnvironment },
+    executableAliases: computerExecutableAliases,
+    environment: { ...computerCommandEnvironment, ...(library ? { PYTHONDONTWRITEBYTECODE:"1", PYTHONPATH:library } : {}) },
     commands: requiredCommands,
     nodeModules: input.executorRequirements?.nodeModules,
-    python: domainAliases?.python3 ?? computerExecutableAliases?.python3 ?? domainEnvironment?.RUNTIME_PYTHON ?? computerCommandEnvironment?.RUNTIME_PYTHON ?? module.requirements?.python,
+    python: typeof python === "string" ? python : computerExecutableAliases?.python3 ?? computerCommandEnvironment?.RUNTIME_PYTHON,
     runner: computerCommandRunner,
-    sandbox: computerCommandRunner ? computerCommandSandbox : { ...computerCommandSandbox, ...domainSandbox, mode: "required",
-      readOnlyRoots: [...(computerCommandSandbox?.readOnlyRoots ?? []), ...(domainSandbox?.readOnlyRoots ?? [])] },
+    sandbox: computerCommandRunner ? computerCommandSandbox : { ...computerCommandSandbox, mode: "required",
+      readOnlyRoots: [...(computerCommandSandbox?.readOnlyRoots ?? []), ...(library ? [library] : [])] },
   });
   const executorVerification = await verifyRuntimeExecutor(executor, { workspaceRoot: input.workspaceRoot,
-    pythonModules: input.executorRequirements?.pythonModules ?? module.requirements?.pythonModules,
+    pythonModules: [...new Set([...(input.executorRequirements?.pythonModules ?? []), ...(module.requirements?.pythonModules ?? [])])],
     nodeModules: input.executorRequirements?.nodeModules,
     commandProbes: requiredCommands.map(command => ({ command, args: runtimeCommandProbeArguments(command) })) });
-  const runs = new RunService({ ...baseRunOptions, ...domainRunOptions, skillInvocationBindings, runtimeExecutor: executor, database: input.state, skills,
-    domainContextMode: domainContext.mode,
-    domainContextProvider: domainContext.provider,
-    tools: mergeAgentTools(input.runOptions.tools, contributions.tools, input.platformTools),
-    decisions: { workPolicy, planner: input.planner ?? createDefaultPlanner(), resolver: input.resolver ?? createDefaultResolver(),
-      resolverKnowledge: resolverKnowledge(contributions.planningKnowledge) },
+  const { runs } = assembleAgentInstance(module, contributions, { ...baseRunOptions, skillInvocationBindings, runtimeExecutor: executor, database: input.state, skills,
+    timeZone: typeof timeZone === "string" ? timeZone : baseRunOptions.timeZone,
+    decisions: { workPolicy, planner: input.planner ?? createDefaultPlanner(), resolver: input.resolver ?? createDefaultResolver() },
     workspaceRoot: input.workspaceRoot, executionRuntimeId: input.runtimeId, artifactArchiveStore: archive,
     ...(input.deployment ? { ownerScopedWorkspace: true,
       decisionHost: {
@@ -144,7 +143,6 @@ export async function createAgentRuntime(input: {
               throw new PlatformError("planning_skill_scope_changed", 403);
           }
         },
-        planningKnowledge: contributions.planningKnowledge?.forSkills.bind(contributions.planningKnowledge),
       },
       toolExecutionPlugins: [{ id: "platform.current-authorization", version: "1", evaluate: async call => {
         const receipt = await ledger.envelopeForRun(call.context.grant.runId);
@@ -162,7 +160,7 @@ export async function createAgentRuntime(input: {
         return contributions.authorizeTool ? await contributions.authorizeTool(call) : { decision: "allow" };
       } }, ...(input.runOptions.toolExecutionPlugins ?? [])],
     } : {}),
-  });
+  }, { platformTools: input.platformTools });
   if (input.preparedSkills) {
     const capabilities = new Set(runs.configuredToolCatalog().flatMap(tool => tool.capabilityIds ?? []));
     for (const skill of input.preparedSkills) for (const id of skill.declaration.workflow.requiredToolCapabilities ?? []) {

@@ -6,7 +6,7 @@ import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { AppDatabase, RunService, SkillService, inspectSkillPackage, copySkillPackage } from '@zhujun/agentloop';
+import { prepareRuntimeExecutor, AppDatabase, RunService, SkillService, inspectSkillPackage, copySkillPackage } from '@zhujun/agentloop';
 import { RESOLVER_ONLY_TEST_POLICY } from "../../../packages/agentloop/tests/fixtures/resolver-only-policy.ts";
 import { packageReportAgent, reportAgentSourceRoot } from '../scripts/package-report-agent.ts';
 import { verifyExternalModule } from '../src/platform/module-package.ts';
@@ -14,7 +14,7 @@ import { sandboxCommand } from '../../../packages/agentloop/dist/computer/comman
 import { OpenAICompatibleModel, ResponsesModel } from '../../../packages/agentloop/dist/runtime/models.js';
 import { createAgentRuntime } from '../src/platform/runtime-factory.ts';
 import { createDefaultResolver } from "@zhujun/agentloop-resolver-default";
-import { resolverKnowledge } from '../src/platform/module-contributions.ts';
+import { resolverKnowledge } from "@zhujun/agentloop-agent";
 import { bundledSkillDirectories } from '@zhujun/agentloop-skills';
 import { preservePlanningCandidateScope, reportPlanningExtensionContext, REPORT_RESOLVER_PLANNING_GUIDANCE } from '../agents/report-agent/src/report-planning-context.ts';
 const exec = promisify(execFile);
@@ -118,7 +118,7 @@ test('real Report domain package uses platform Runtime, current grants and paire
   assert.deepEqual(preparedInput,{parameter:'input-file',packageRoot:managedCopy.root,inputSha256});
   runtime = await createAgentRuntime({ runtimeId: deployment.runtimeId, state: db as any, catalogue: db, namespace: 'report-test', workspaceRoot: join(root, 'workspace'), archiveRoot: join(root, 'archive'),
     skillOptions: { skillDirectories: bundledSkillDirectories(), packageStoreRoot: join(root, 'store') }, runOptions: { modelFactory: () => { throw Error('no_model_expected'); }, modelKeys: ['fixture'] }, maxConcurrentRuns: 1, attachmentToken: 'synthetic',
-    module: module.default, deployment, release, moduleConfig: { python, kernelSkillNames: ['docx'] }, moduleAccess: async () => ({ skillNames }), authorize: async () => {} });
+    moduleRoot: join(root,"package"), module: module.default, deployment, release, moduleConfig: { python, kernelSkillNames: ['docx'] }, moduleAccess: async () => ({ skillNames }), authorize: async () => {} });
   assert.equal(domain.runOptions.plannerFactory, undefined);
   assert.equal(domain.runOptions.modelFactory, undefined);
   assert.equal(domain.wrapModel, undefined);
@@ -136,21 +136,22 @@ test('real Report domain package uses platform Runtime, current grants and paire
   assert.deepEqual(await runtime.skills.resolveForConversation(actor), []);
   const mockConfig = join(root, 'mock.json'); await (await import('node:fs/promises')).writeFile(mockConfig, JSON.stringify({ mode: 'mock' }));
   const args = [join(root, 'package/skills/prepay-overdue-report/scripts/run_report.py'), 'generate', '--request-json', JSON.stringify({ companies: ['DEMO001'], periodStart: '202609', periodEnd: '202609', kind: 'report' }), '--output', join(root, 'prepay.docx')];
-  const canonicalPython = await (await import('node:fs/promises')).realpath(python);
+  const probe = await prepareRuntimeExecutor({id:"fixture",python,sandbox:{mode:"required"}});
+  const canonicalPython = probe.executableAliases.python3!;
   const helperScript = join(root, 'helper.py');
   const helperOutput = join(root, 'helper.md');
   await writeFile(helperScript, 'import sys\nfrom pathlib import Path\nPath(sys.argv[1]).write_text("| Column |\\n| --- |\\n| Value |\\n")\nprint("helper_completed")\n');
   const helperCommand = await sandboxCommand({ command: canonicalPython, args: [helperScript, helperOutput],
-    workspaceRoot: root, readOnlyRoots: [resolve(python, '../..')], policy: domain.runOptions!.computerCommandSandbox! });
+    workspaceRoot: root, readOnlyRoots: [resolve(python, '../..')], policy: {mode:"required",readOnlyRoots: [...probe.readOnlyRoots,join(root,"package","python")]} });
   const helperResult = await exec(helperCommand.command, [...helperCommand.args], {
-    cwd: root, env: { ...process.env, ...helperCommand.environment, ...domain.runOptions!.computerCommandEnvironment },
+    cwd: root, env: { ...process.env, ...helperCommand.environment, PYTHONPATH: join(root,"package","python") },
   });
   assert.match(helperResult.stdout, /helper_completed/);
   assert.equal(await readFile(helperOutput, 'utf8'), '| Column |\n| --- |\n| Value |\n');
   const command = await sandboxCommand({ command: canonicalPython, args, workspaceRoot: root,
-    readOnlyRoots: [join(root, 'package'), resolve(python, '../..')], policy: domain.runOptions!.computerCommandSandbox! });
+    readOnlyRoots: [join(root, 'package'), resolve(python, '../..')], policy: {mode:"required",readOnlyRoots: [...probe.readOnlyRoots,join(root,"package","python")]} });
   const result = await exec(command.command, [...command.args],
-    { env: { ...process.env, ...command.environment, ...domain.runOptions!.computerCommandEnvironment, REPORT_AGENT_MOCK_CONFIG: mockConfig } });
+    { env: { ...process.env, ...command.environment, PYTHONPATH: join(root,"package","python"), REPORT_AGENT_MOCK_CONFIG: mockConfig } });
   const receipt = JSON.parse(result.stdout); assert.equal(receipt.status, 'success'); assert.equal(receipt.dataMode, 'mock');
 });
 

@@ -4,7 +4,7 @@ import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { assertScope, PlatformError, type AgentDeployment, type AgentManifest, type AgentRelease } from "./contracts.ts";
 import type { AgentRegistry } from "./registry.ts";
-import { generalAgentModule, type AgentModule } from "./agent-module.ts";
+import { generalAgentModule, type AgentModule } from "@zhujun/agentloop-agent";
 
 export interface AgentPlatformConfig {
   schema: "agentloop.platformConfig/v2";
@@ -51,7 +51,7 @@ export async function registerPlatformConfig(registry: AgentRegistry, config: Ag
   }
   for (const active of config.initialActive) if (!await registry.get("active", active.agentId)) await registry.activate(active.agentId, active.releaseId, "deployment-bootstrap");
 }
-export async function loadAgentHostConfig(path: string, runtimeId: string): Promise<{ deployment: AgentDeployment; release: AgentRelease; module: AgentModule; moduleConfig?: Readonly<Record<string, unknown>>; preparedSkills?: readonly import("./skills/contracts.ts").PreparedAgentSkill[] }> {
+export async function loadAgentHostConfig(path: string, runtimeId: string): Promise<{ deployment: AgentDeployment; release: AgentRelease; module: AgentModule; moduleRoot?: string; moduleConfig?: Readonly<Record<string, unknown>>; preparedSkills?: readonly import("./skills/contracts.ts").PreparedAgentSkill[] }> {
   const config = JSON.parse(await readFile(path, "utf8")) as { schema: string; deployment: AgentDeployment; release: AgentRelease; modulePath?: string; moduleConfig?: Readonly<Record<string, unknown>>; preparedSkills?: readonly import("./skills/contracts.ts").PreparedAgentSkill[] };
   if (config.schema !== "agentloop.agentHost/v1") throw new PlatformError("invalid_host_config", 400);
   assertScope(config.deployment);
@@ -64,5 +64,5 @@ export async function loadAgentHostConfig(path: string, runtimeId: string): Prom
     module = (await import(pathToFileURL(modulePath).href)).default;
   }
   if (!module || typeof module.prepare !== "function" || module.manifest.agentId !== config.deployment.agentId) throw new PlatformError("invalid_agent_module", 503);
-  return { ...config, module };
+  return { ...config, module, moduleRoot: config.modulePath ? dirname(resolve(dirname(path), config.modulePath)) : undefined };
 }

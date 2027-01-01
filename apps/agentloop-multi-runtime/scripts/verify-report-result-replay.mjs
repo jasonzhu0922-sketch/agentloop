@@ -75,7 +75,7 @@ try {
   })));
   runtime = await createAgentRuntime({
     runtimeId: 'report-replay', state: runtimePersistence(db), catalogue: db, namespace: 'replay',
-    module: mod, moduleConfig: { python: resolve('data/report-runtime-python/bin/python') },
+    moduleRoot: resolve(pkg.entryPath,".."), module: mod, moduleConfig: { python: resolve('data/report-runtime-python/bin/python') },
     workspaceRoot: join(root, 'workspace'), archiveRoot: join(root, 'archive'),
     skillOptions: { skillDirectories: [], packageStoreRoot: join(root, 'store') },
     platformTools: tools, maxConcurrentRuns: 1, attachmentToken: 'isolated',

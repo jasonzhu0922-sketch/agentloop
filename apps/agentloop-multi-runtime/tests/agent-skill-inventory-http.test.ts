@@ -9,7 +9,7 @@ import { AppDatabase, runtimePersistence, removeSkillPackage, discoverSkillDirec
 import { bundledSkillDirectories } from "@zhujun/agentloop-skills";
 import { IdentityService } from "@zhujun/agentloop-identity";
 import { AgentRegistry } from "../src/platform/registry.ts";
-import { generalAgentModule, type AgentModule } from "../src/platform/agent-module.ts";
+import { generalAgentModule, type AgentModule } from "@zhujun/agentloop-agent";
 import { createAgentRuntime } from "../src/platform/runtime-factory.ts";
 import { ControlPlaneStore } from "../src/router/persistence/control-plane-store.ts";
 import { createRuntimeServices } from "../src/router/composition/runtime-services.ts";

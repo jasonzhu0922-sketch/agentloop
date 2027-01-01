@@ -11,7 +11,7 @@ import { bundledSkillDirectories } from '@zhujun/agentloop-skills';
 import { packageDesignAgent } from '../scripts/package-design-agent.ts';
 import { verifyExternalModule } from '../src/platform/module-package.ts';
 import { createAgentRuntime } from '../src/platform/runtime-factory.ts';
-import type { AgentModule } from '../src/platform/agent-module.ts';
+import type { AgentModule } from "@zhujun/agentloop-agent";
 
 async function fixture(t: test.TestContext) {
   const root = await mkdtemp(resolve('.design-test-'));
@@ -35,7 +35,7 @@ async function fixture(t: test.TestContext) {
 test('isolated packaged Host loads only its selected skills and applies current access', async t => {
   const { module, root, dir, pkg, context } = await fixture(t);
   await assert.rejects(packageDesignAgent(dir), /EEXIST/);
-  assert.equal((await module.prepare(context)).tools, undefined);
+  assert.equal((await module.prepare({})).tools, undefined);
   let enabled = true;
   const prepared = await module.prepare({ ...context, imageGeneration: { enabled: () => enabled, request: async () => { throw Error('unexpected'); } } });
   const image = prepared.tools!.find(tool => tool.name === 'design_generate_image')!;
@@ -154,7 +154,7 @@ test('formal PNG delivery through packaged design-export action, registration an
     toolCalls: [{ id: 'call-' + ++turn, name, arguments: args }] });
   const selection = { skillIds: ['discovered:vector-illustration', 'discovered:design-export'],
     capabilityIds: ['skill_operation:discovered%3Adesign-export:artboard:png'] };
-  const knowledge = (await module.prepare(context)).planningKnowledge!;
+  const knowledge = (await module.prepare({})).planningKnowledge!;
   const policy = (knowledge.forSkills([]).content as { creativeMethods: string }).creativeMethods;
   assert.ok(knowledge.resolverGuidance?.includes(policy));
   assert.match(policy, /design\.generate_image/);

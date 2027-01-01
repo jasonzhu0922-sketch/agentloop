@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 import { AppDatabase, RedisRuntimeRecords, RuntimeRedisClient, runtimePersistence, removeSkillPackage, type ModelAdapter, type ModelInvocation } from "@zhujun/agentloop";
 import { createAgentRuntime } from "../src/platform/runtime-factory.ts";
-import type { AgentModule } from "../src/platform/agent-module.ts";
+import type { AgentModule } from "@zhujun/agentloop-agent";
 
 import { model } from "./fixtures/platform-synthetic-model.ts";
 

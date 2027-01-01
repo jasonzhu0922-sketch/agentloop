@@ -5,7 +5,7 @@ export interface SkillDraft { draftId: string; skillId: string; sourceHash: stri
 export interface SkillVersion { versionId: string; skillId: string; version: string; packageHash: string; declaration: SkillDeclaration; files: readonly string[]; publishedAt: number; publishedBy: string; sourceHash: string }
 export interface SkillVersionPolicy { versionId: string; status: "available" | "retired" | "revoked"; revision: number; reason: string }
 export interface AgentSkillBinding { versionId: string }
-export interface PreparedAgentSkill { versionId: string; skillId: string; name: string; packageHash: string; packageRoot: string; declaration: SkillDeclaration; origin: SkillAsset["origin"] }
+export type { PreparedAgentSkill } from "@zhujun/agentloop-agent";
 export interface SkillBindingDraft { agentId: string; baseReleaseId: string; bindings: AgentSkillBinding[]; revision: number }
 export interface SkillDiagnostic { path: string; code: string; message: string }
 export interface SkillDeploymentOperation { operationId: string; agentId: string; releaseId: string; baseReleaseId: string; actor: string; status: "preparing" | "succeeded" | "failed"; phase: string; createdAt: number; updatedAt: number; error?: string }

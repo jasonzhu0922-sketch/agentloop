@@ -14,7 +14,7 @@ import { loadMcpToolsFromConfig } from '../../../packages/agentloop/src/mcp/mcp-
 import { AgentRegistry } from '../src/platform/registry.ts';
 import { ModelCatalogService } from '../src/router/models/model-catalog-service.ts';
 import { IntegrationSettingsService } from '../src/router/settings/integration-settings-service.ts';
-import { resolverKnowledge } from '../src/platform/module-contributions.ts';
+import { resolverKnowledge } from "@zhujun/agentloop-agent";
 import reportModule from '../agents/report-agent/module.mjs';
 
 // Isolated state and workspace, real configured model and read-only MCP sources.
@@ -48,7 +48,9 @@ const domain = await reportModule.prepare({ moduleConfig: { python: resolve('dat
 const skills = new SkillService(db, { ...domain.skillOptions, packageStoreRoot: join(root, 'skills') });
 await skills.refreshSkillDirectory();
 const privateSkills = await skills.resolveForConversation('verification');
-const runs = new RunService({ decisions: { resolver: createDefaultResolver(), planner: createDefaultPlanner(), workPolicy: RESOLVER_ONLY_TEST_POLICY, resolverKnowledge: resolverKnowledge(domain.planningKnowledge) }, ...domain.runOptions, database: db, skills, tools: loaded.tools, workspaceRoot: join(root, 'workspace'),
+const runs = new RunService({ decisions: { resolver: createDefaultResolver(), planner: createDefaultPlanner(), workPolicy: RESOLVER_ONLY_TEST_POLICY, resolverKnowledge: resolverKnowledge(domain.planningKnowledge) }, ...domain.runOptions, computerExecutableAliases:{python3:resolve("data/report-runtime-python/bin/python")},
+  computerCommandEnvironment:{PYTHONPATH:resolve("agents/report-agent/python")},
+  computerCommandSandbox:{mode:"required",readOnlyRoots:[resolve("agents/report-agent/python")]}, database: db, skills, tools: loaded.tools, workspaceRoot: join(root, 'workspace'),
   promptLayout: 'history-prefix-v1', assessmentMode: 'advisory', stepCandidateControl: true,
   maxSteps: 24, maxPlanningTurns: 2,
   skillInvocationBindings: privateSkills.map(skill => ({ skillId: skill.id, packageHash: skill.package!.packageHash, mode: 'named-actions' as const })),

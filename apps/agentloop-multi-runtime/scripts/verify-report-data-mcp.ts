@@ -1,3 +1,4 @@
+import { prepareRuntimeExecutor, runtimeExecutorOptions } from "@zhujun/agentloop";
 import { conversationDecisionArguments } from "../../../packages/agentloop/tests/fixtures/conversation-decision.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -97,9 +98,11 @@ try {
   const packaged = await packageReportAgent(join(root, "package"));
   const module = await import(pathToFileURL(packaged.entryPath).href);
   const domain = await module.default.prepare({ workspaceRoot: root, moduleConfig: { python } });
-  const executor = new ComputerExecutor(root, { executableAliases: domain.runOptions.computerExecutableAliases,
-    commandEnvironment: domain.runOptions.computerCommandEnvironment,
-    commandSandbox: domain.runOptions.computerCommandSandbox });
+  const library = join(root, "package", "python");
+  const executor = new ComputerExecutor(root, runtimeExecutorOptions(await prepareRuntimeExecutor({
+    id: "verification", python, environment: {PYTHONPATH: library}, sandbox:{mode:"required", readOnlyRoots:[library]}
+  })));
+
   const materializer = createResultJsonMaterializer(results, executor);
   const grant = createCapabilityGrant({ actorUserId: owner, runId, planId, stepId, depth: 0, workspaceRoot: root,
     allowedToolNames: [...tools.map(tool => tool.name), materializer.name, "computer_run_command"], allowedSkillIds: [] });
@@ -263,7 +266,7 @@ try {
     const fixtureDb = new AppDatabase(":memory:");
     const host = await createAgentRuntime({
       runtimeId: "report-skill-fixture", state: runtimePersistence(fixtureDb), catalogue: fixtureDb,
-      namespace: "fixture", module: module.default, moduleConfig: { python },
+      namespace: "fixture", moduleRoot: join(root,"package"), module: module.default, moduleConfig: { python },
       workspaceRoot: join(workRoot, "runtime-workspace"), archiveRoot: join(workRoot, "runtime-archive"),
       skillOptions: { skillDirectories: [], packageStoreRoot: join(workRoot, "runtime-store") },
       platformTools: tools, maxConcurrentRuns: 1, attachmentToken: "synthetic",
@@ -405,7 +408,7 @@ try {
     })));
     const host = await createAgentRuntime({
       runtimeId: "report-accounts-live", state: runtimePersistence(store), catalogue: store,
-      namespace: "verification", module: module.default, moduleConfig: { python },
+      namespace: "verification", moduleRoot: join(root,"package"), module: module.default, moduleConfig: { python },
       workspaceRoot: join(root, "live/workspace"), archiveRoot: join(root, "live/archive"),
       skillOptions: { skillDirectories: [], packageStoreRoot: join(root, "live/store") },
       platformTools: tools, maxConcurrentRuns: 1, attachmentToken: "isolated",

@@ -1,5 +1,5 @@
 import { LlmProviderRegistry, type ModelAdapter, type ModelInvocation, type ModelRetryReporter, type RuntimePersistence } from "@zhujun/agentloop";
-import type { ImageGeneration } from "../../platform/agent-module.ts";
+import type { ImageGeneration } from "@zhujun/agentloop-agent";
 import type { RuntimeDispatchEnvelope } from "../../shared/contracts.ts";
 import type { HostModelConfiguration, ImageConnection } from "../../shared/model-catalog-contracts.ts";
 
