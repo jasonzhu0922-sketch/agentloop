@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { createServer } from "node:http";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -67,18 +67,7 @@ test("default Router executable bootstraps managed general identity from its act
     assert.equal((await bootstrap(runtimeId,"invalid")).status,403);
     assert.equal((await bootstrap("unknown",token)).status,403);
     const {deployment}=await (await bootstrap(runtimeId,token)).json();
-    const provider=join(root,"providers.json"),mcp=join(root,"mcp.json");
-    await writeFile(provider,JSON.stringify({defaultModelKey:"fixture",providers:{synthetic:{kind:"openai-compatible",
-      baseUrl:"http://127.0.0.1:1/v1",apiKeyEnv:"TEST_FIXTURE_KEY",defaultModel:"fixture",protocol:"chat-completions"}},
-      models:{fixture:{providerKey:"synthetic",providerModel:"fixture",contextWindowTokens:32000,maxOutputTokens:1024}}}));
-    await writeFile(mcp,JSON.stringify({servers:[]}));
-    const worker=spawn(process.execPath,[fileURLToPath(new URL("../src/runtime-host/main.ts",import.meta.url))],{
-      env:{...process.env,HOST:"127.0.0.1",PORT:new URL(hostUrl).port,RUNTIME_ID:runtimeId,ROUTER_URL:origin,
-        TEST_FIXTURE_KEY:"synthetic-only",RUNTIME_DISPATCH_TOKEN:token,RUNTIME_ATTACHMENT_TOKEN:"synthetic-startup-attachments",
-        AGENTLOOP_RUNTIME_STATE_BACKEND:"sqlite",DATABASE_PATH:join(root,"host.sqlite"),WORKSPACE_ROOT:join(root,"work"),
-        RUNTIME_CATALOGUE_FILE:join(root,"catalogue"),SKILL_PACKAGE_STORE_ROOT:join(root,"skills"),RUNTIME_ARCHIVE_ROOT:join(root,"host-archive"),
-        AGENT_HOST_CONFIG_PATH:"",PLATFORM_MODEL_CATALOG_ENABLED:"0",LLM_PROVIDER_CONFIG_PATH:provider,MCP_SERVERS_CONFIG_PATH:mcp,
-        WEB_SEARCH_DISABLED:"1",HEARTBEAT_INTERVAL_MS:"200"},stdio:["ignore","pipe","pipe"]});
+    const worker=await offlineHost(root,hostUrl,runtimeId,origin,token);
     const stopped=once(worker,"exit");
     try {
       await new Promise<void>((resolve,reject)=>{
@@ -295,4 +284,84 @@ test("the managed General pool keeps pre-migration reservations read-only after 
     assert.deepEqual(await registerGeneralPool(registry,[node]),[entry]);
     await assert.rejects(registry.resolve("t","u","general-agent"),/agent_not_authorized/);
   } finally {await db.close()}
+});
+
+async function offlineHost(root:string,hostUrl:string,runtimeId:string,origin:string,token:string,configPath="") {
+    const provider=join(root,"providers.json"),mcp=join(root,"mcp.json");
+    await writeFile(provider,JSON.stringify({defaultModelKey:"fixture",providers:{synthetic:{kind:"openai-compatible",
+      baseUrl:"http://127.0.0.1:1/v1",apiKeyEnv:"TEST_FIXTURE_KEY",defaultModel:"fixture",protocol:"chat-completions"}},
+      models:{fixture:{providerKey:"synthetic",providerModel:"fixture",contextWindowTokens:32000,maxOutputTokens:1024}}}));
+    await writeFile(mcp,JSON.stringify({servers:[]}));
+    return spawn(process.execPath,[fileURLToPath(new URL("../src/runtime-host/main.ts",import.meta.url))],{
+      env:{...process.env,HOST:"127.0.0.1",PORT:new URL(hostUrl).port,RUNTIME_ID:runtimeId,ROUTER_URL:origin,
+        TEST_FIXTURE_KEY:"synthetic-only",RUNTIME_DISPATCH_TOKEN:token,RUNTIME_ATTACHMENT_TOKEN:"synthetic-startup-attachments",
+        AGENTLOOP_RUNTIME_STATE_BACKEND:"sqlite",DATABASE_PATH:join(root,"host.sqlite"),WORKSPACE_ROOT:join(root,"work"),
+        RUNTIME_CATALOGUE_FILE:join(root,"catalogue"),SKILL_PACKAGE_STORE_ROOT:join(root,"skills"),RUNTIME_ARCHIVE_ROOT:join(root,"host-archive"),
+        AGENT_HOST_CONFIG_PATH:configPath,PLATFORM_MODEL_CATALOG_ENABLED:"0",LLM_PROVIDER_CONFIG_PATH:provider,MCP_SERVERS_CONFIG_PATH:mcp,
+        WEB_SEARCH_DISABLED:"1",HEARTBEAT_INTERVAL_MS:"200"},stdio:["ignore","pipe","pipe"]});
+}
+
+test("one Host reports General ready while Report is missing and adds Report after its verified package arrives",
+  {timeout:30000, skip:!process.env.REPORT_MODULE_PYTHON},async t=>{
+  const {builtinRelease}=await import("../src/platform/builtin-general.ts");
+  const {packageReportAgent}=await import("../scripts/package-report-agent.ts");
+  const {RunSettingsService}=await import("../src/router/settings/run-settings-service.ts");
+  const root=await mkdtemp(join(tmpdir(),"managed-multi-host-"));
+  const probe=createServer(),endpoint=await listen(probe);await close(probe);
+  const db=new AppDatabase(":memory:"),registry=new AgentRegistry(db,false);
+  const store=new ControlPlaneStore(db,registry);await store.ready();
+  t.after(async()=>{await db.close();await removeSkillPackage(root)});
+  const runtimeId="multi-host",token="synthetic-offline-multi",config=join(root,"host.json");
+  const pkg=await packageReportAgent(join(root,"staged"));
+  const releases=[await builtinRelease(),{schema:"agentloop.agentRelease/v1" as const,agentId:"report-agent",releaseId:"report-r1",
+    module:{specifier:"report",sha256:pkg.inventorySha256},kernel:"test",skills:"test",python:"host",executionConfig:"test",modelKeys:[]}];
+  const deployments=releases.map(({agentId,releaseId})=>({runtimeId,agentId,releaseId,storageDomainId:"private",endpoint,
+    serviceTokenEnv:"TEST_SERVICE",protocolVersion:2 as const,capabilities:[],modelKeys:[]}));
+  for(const [i,release] of releases.entries()){
+    const {agentId}=release;
+    await registry.registerAgent({...manifest,agentId,displayName:agentId});
+    await registry.registerRelease(release);
+    await registry.registerDeployment(deployments[i]);
+    await registry.activate(agentId,release.releaseId,"admin");
+  }
+  await store.seedRuntimes([{id:runtimeId,endpoint,profile:"general",maxConcurrentRuns:2,status:"ready",activeRunCount:0,capabilities:[]}]);
+  await writeFile(config,JSON.stringify({schema:"agentloop.agentHost/v2",runtimeId,
+    instances:releases.map((release,i)=>({deployment:deployments[i],release,...(i?{
+      modulePath:"report/module-inventory.json",moduleConfig:{python:process.env.REPORT_MODULE_PYTHON}}:{})}))}));
+  const services=createRuntimeServices({registry,store,deployments,environment:{TEST_SERVICE:token},legacyGeneral:false,
+    dispatchToken:token,attachmentToken:token,runSettings:new RunSettingsService(db,registry)});
+  const server=createRouterHttpServer(new RouterService({store,registry,endpointFactory:services.endpoint}),
+    {...services.api,integrationConfiguration:undefined});
+  const origin=await listen(server);
+  const worker=await offlineHost(root,endpoint,runtimeId,origin,token,config);
+  const stopped=once(worker,"exit");
+  let log="";
+  worker.stderr.on("data",data=>{log+=data});
+  worker.stdout.on("data",data=>{log+=data});
+  const waitFor=async (index:number)=>{
+    for(let n=0;n<100 && worker.exitCode===null;n++){
+      if(await store.deploymentReady(deployments[index])) return;
+      await new Promise(done=>setTimeout(done,100));
+    }
+    assert.fail("missing instance "+index+" "+log);
+  };
+  try {
+    await waitFor(0);
+    assert.equal(await store.deploymentReady(deployments[1]),false);
+    await rename(join(root,"staged"),join(root,"report"));
+    await waitFor(1);
+    assert.equal(await store.deploymentReady(deployments[0]),true);
+    for(const [i,{agentId,releaseId,storageDomainId,protocolVersion}] of deployments.entries()){
+      const res=await fetch(endpoint+"/v1/agent-capabilities",{method:"POST",headers:{
+        authorization:"Bearer "+token,"content-type":"application/json"},
+        body:JSON.stringify({binding:{runtimeId,agentId,releaseId,storageDomainId,protocolVersion}})});
+      assert.equal(res.status,200);
+      const catalog=await res.json();
+      assert.equal(catalog.skills.some((skill:{name:string})=>skill.name==="company-accounts-export"),i===1);
+    }
+  } finally {
+    if(worker.exitCode===null && worker.signalCode===null)worker.kill("SIGTERM");
+    await stopped;
+    await close(server);
+  }
 });
