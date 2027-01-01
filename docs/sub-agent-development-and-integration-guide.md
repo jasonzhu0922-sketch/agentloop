@@ -2,7 +2,7 @@
 
 版本：v1；2026-12-12 起草，2026-12-13 完成核对。以当前工作区的 Multi Runtime Report-agent 为案例，面向业务模块开发者、平台集成者和部署维护者。
 
-本文的“子 Agent”指 Multi Runtime 中可注册、授权、发布并拥有独立工作区的业务 Agent。它通过 `AgentModule` 接入平台，由平台创建 Runtime。当前各 Agent 独立运行；未来需支持通用 Agent 下达任务、统一规划不同子 Agent 的工作及统一产物视图。未来协作尚未实现，但其职责边界约束当前开发，详见[讨论 D11](sub-agent-boundary-discussion-20261212.md#d11-未来跨-agent-协作与当前职责边界)。
+本文的“子 Agent”指 Multi Runtime 中可注册、授权、发布并拥有独立工作区的业务 Agent。它通过 `AgentModule` 接入平台，由宿主通过 `@zhujun/agentloop-agent` 装配实例。一个节点可承载多个实例，当前各 Agent 独立运行；未来需支持通用 Agent 下达任务、统一规划不同子 Agent 的工作及统一产物视图。未来协作尚未实现，但其职责边界约束当前开发，详见[讨论 D11](sub-agent-boundary-discussion-20261212.md#d11-未来跨-agent-协作与当前职责边界)。
 
 D1–D5 与 D8 的源码改造及验证边界分别见[实施记录](sub-agent-boundaries-d1-d5-results-20261213.md)和 [D8 记录](sub-agent-d8-mcp-results-20261213.md)。现有服务未因此自动升级，其他事项按各自状态处理。
 
@@ -130,13 +130,14 @@ export default {
 | 扩展点 | 用途及约束 |
 | --- | --- |
 | `manifest` | 业务身份与目录元数据；`capabilities` 是声明，不是授权证明 |
-| `requirements` | 可声明 commands、pythonModules、python，供装配时预检；不能代替实际动作验证 |
-| `prepare(context)` | 只接收 deployment、release、workspaceRoot、moduleConfig；不提供状态库、身份查询、模型或 Planner |
+| `requirements` | 声明 commands、pythonModules 或 pythonLibrary。宿主绑定解释器和模块根，通过实际执行器验证 |
+| `prepare(context)` | 接收受控 moduleConfig、preparedSkills 和可选 imageGeneration。领域服务由受信工厂注入 |
 | `skillOptions` | 仅贡献 Skill 目录、包根或包声明；宿主合并来源，模块不替换 SkillService 存储或可见性实现 |
 | `skillSelection` | 声明 `{name, origin}`，origin 为 agent/kernel/host；宿主以实际加载来源、包身份及当前策略统一筛选。undefined 使用宿主候选，[] 不选任何 Skill |
-| `planningKnowledge` | name、forSkills(已选 Skill) 和可选 resolverGuidance；仅投影领域知识，不接收模型、Run 状态或持久化接口，不返回计划提案 |
+| `planningKnowledge` | name 及至少一项 forSkills(已选 Skill) 或 resolverGuidance；仅投影领域知识，不接收模型、Run 状态或持久化接口，不返回计划提案 |
 | `tools` | 标准 RuntimeTool 数组，增补 Host 与平台 Integration 工具；同名冲突明确拒绝，不覆盖原工具 |
-| `runOptions` | 仅允许 systemPrompt、timeZone、computerExecutableAliases、computerCommandEnvironment、computerCommandSandbox；不暴露模型、Planner、provider 或通用 RunService 配置 |
+| `runOptions` | 仅允许 systemPrompt 和 skillActionContinuation。环境和执行器由宿主配置 |
+| `runToolProvider`、`modelToolFilter`、`domainContext` | 按已授权连接分配工具来源，按 Run 收窄工具并从正式事实生成领域视图 |
 | `authorizeTool(call)` | 可补充非命令领域工具约束；computer_run_command 不经过该模块钩子，平台当前访问仍先独立核验 |
 | `startup()` / `close()` | 初始化和关闭模块资源，不注入 RunService 或状态访问；Host 统一负责 drain、HIL／恢复检查和退役 |
 
@@ -217,7 +218,7 @@ Report runner 对 `empty` 也可能返回退出码 0。因此“进程退出成�
 
 平台负责 Agent 访问和当前执行绑定，内核负责统一工具执行、grant、沙箱和结果记录。具备沙箱执行器的子 Agent 统一开放 `computer_run_command`，不需要 `authorizeTool` 再控制命令，也不需要先将辅助脚本声明为 Skill 动态动作。模块可为其他领域工具贡献业务约束，命令执行直接复用内核路径。
 
-脚本型模块应明确配置 `computerExecutableAliases`、必要环境和 `computerCommandSandbox`，将依赖及配置放进必要只读根，输出留在被授权工作区。Report 使用 `mode: "required"`，并探测 venv 的 Python 库路径，防止解释器规范化后丢失依赖。Linux 还须实际验证 bubblewrap 和 user namespace 条件。
+脚本型模块声明依赖。宿主使用标准执行器绑定必要只读根、解释器和环境，输出留在被授权工作区。Report 由宿主验证虚拟环境、模块内 python 库和沙箱依赖。Linux 还须实际验证 bubblewrap 和 user namespace 条件。
 
 Report、general-agent 和其他沙箱 Agent 均可直接运行工作区辅助命令。工厂不再根据 authorizeTool 是否存在启用命令，模块钩子也不拦截 computer_run_command。Skill 动态动作继续委托同一个内核命令执行器，保留类型化参数、包身份和业务证据绑定。直接辅助脚本无需这类绑定，执行后仍按真实 Result、文件和正式候选流程验收。详见[讨论 D4](sub-agent-boundary-discussion-20261212.md#d4-沙箱命令执行统一开放)。
 
@@ -229,7 +230,7 @@ Report、general-agent 和其他沙箱 Agent 均可直接运行工作区辅助�
 
 - **内核 Planner** 结合正式上下文与注入的领域知识／模板，决定目标、输入、方法和必要依赖；**Admission** 从决策和当前权限推导执行契约；**Runtime** 取得真实结果；**Assessment** 对照要求与证据验收。领域任务也由内核规划，不要求子 Agent 实现领域 Planner。
 - 子 Agent 只声明知识、约束、模板及适用条件；内核完成适用判断、当前参数绑定和计划生成。模板不是已执行查询、当前事实或正式 Plan。知识和模板保留来源、版本和适用范围，当前身份、授权、证据与失败边界由正式拥有者提供。
-- 新 Run 和真实模型规划验收使用 `agentloop.planDraft/v2`。恢复既有 Run 时使用冻结协议，保留 v1 在 v2 宿主内恢复的兼容性。Report 的 `?? 'v1'` 是缺失历史协议的兼容路径，不能作为新 Agent 默认配置。
+- 新 Run 和真实模型规划验收使用 `agentloop.planDraft/v2`。旧 v1 仅保留读取检查，不能恢复执行。技术续跑要求正式 checkpoint 和有效归属。
 - Report 的 PlanningExtensionContext 标记为 `planner_guidance_only`；plan seed 不是授权、正式 Plan 或已完成的来源查询。领域扩展不得覆盖用户权威和正式状态。
 - Resolver 和正式 Planner 分别遵守各自工具协议。Report 仅向非 `plannerRequest` 的 planning 调用追加 Resolver 指导，避免把 `sourceBinding/operation` 等字段污染正式 PlanDraft。
 - Planner 筛选 Skill 时统一应用子 Agent 的选择范围，支持所需内核包与业务包；在此范围内按任务相关性选择。刷新 Skill 时保持该范围；权限或必需候选失效时明确缺口，不扩大为全部 Skill 重新选择。
@@ -317,44 +318,55 @@ recipe 路径相对 recipe 所在目录解析。入口单独写入 `module.mjs`�
 
 ```json
 {
-  "schema": "agentloop.platformConfig/v2",
+  "schema": "agentloop.platformConfig/v3",
   "legacyGeneral": true,
-  "agents": [{
-    "schema": "agentloop.agentManifest/v1",
-    "agentId": "example-agent",
-    "displayName": "示例业务助手",
-    "description": "说明本助手处理的业务目标。",
-    "capabilities": []
-  }],
-  "releases": [{
-    "schema": "agentloop.agentRelease/v1",
-    "agentId": "example-agent",
-    "releaseId": "example-r1",
-    "module": {
-      "specifier": "workspace:agents/example-agent",
-      "sha256": "<inventorySha256>"
-    },
-    "packagedAt": 0,
-    "kernel": "<exact-kernel-artifact-reference>",
-    "skills": "<skill-inventory-reference>",
-    "python": "<locked-environment-reference-or-none>",
-    "executionConfig": "<reviewed-execution-config-reference>",
-    "modelKeys": []
-  }],
-  "deployments": [{
-    "agentId": "example-agent",
-    "releaseId": "example-r1",
-    "storageDomainId": "example-domain",
-    "runtimeId": "example-01",
-    "protocolVersion": 2,
-    "endpoint": "http://127.0.0.1:8801",
-    "serviceTokenEnv": "EXAMPLE_RUNTIME_TOKEN",
-    "modelKeys": [],
-    "capabilities": [],
-    "maxConcurrentRuns": 2
-  }],
+  "agents": [
+    {
+      "schema": "agentloop.agentManifest/v1",
+      "agentId": "example-agent",
+      "displayName": "示例业务助手",
+      "description": "说明本助手处理的业务目标。",
+      "capabilities": []
+    }
+  ],
+  "releases": [
+    {
+      "schema": "agentloop.agentRelease/v1",
+      "agentId": "example-agent",
+      "releaseId": "example-r1",
+      "module": {
+        "specifier": "workspace:agents/example-agent",
+        "sha256": "<inventorySha256>"
+      },
+      "packagedAt": 0,
+      "kernel": "<exact-kernel-artifact-reference>",
+      "skills": "<skill-inventory-reference>",
+      "python": "<locked-environment-reference-or-none>",
+      "executionConfig": "<reviewed-execution-config-reference>",
+      "modelKeys": []
+    }
+  ],
+  "deployments": [
+    {
+      "agentId": "example-agent",
+      "releaseId": "example-r1",
+      "storageDomainId": "example-domain",
+      "runtimeId": "example-01",
+      "protocolVersion": 2,
+      "modelKeys": [],
+      "capabilities": []
+    }
+  ],
   "initialActive": [],
-  "currentReleases": []
+  "currentReleases": [],
+  "runtimes": [
+    {
+      "runtimeId": "example-01",
+      "endpoint": "http://127.0.0.1:8801",
+      "serviceTokenEnv": "EXAMPLE_RUNTIME_TOKEN",
+      "maxConcurrentRuns": 2
+    }
+  ]
 }
 ```
 
@@ -366,43 +378,48 @@ node --env-file-if-exists=.env scripts/register-platform.ts data/private/example
 
 该 CLI 直接写入所配置的 Router 控制数据库。必须核对与实际 Router 使用同一环境和数据库；它不是向正在运行的 Router 发 HTTP 注册请求。可先只登记 manifest，目录出现不等于已可执行。
 
-平台配置已升级为 agentloop.platformConfig/v2，删除 grants 字段；旧 v1 配置及 grants 初始化不再接受。升级现有部署时修改 schema 并移除旧字段，用户访问使用 user-agents 管理路径。
+平台配置使用 agentloop.platformConfig/v3。用户访问使用 user-agents 管理路径。旧配置按[部署指引](../apps/agentloop-multi-runtime/deploy/platform/README.md)离线转换。
 
 ### 10.3 Host 配置和启动
 
-Host 配置 schema 为 `agentloop.agentHost/v1`，至少提供：
+每个 Host 在 `agentloop.agentHost/v2` 中按实例列出装配项。以下示例只有一个实例。
 
 ```json
 {
-  "schema": "agentloop.agentHost/v1",
-  "deployment": {
-    "agentId": "example-agent",
-    "releaseId": "example-r1",
-    "storageDomainId": "example-domain",
-    "runtimeId": "example-01",
-    "protocolVersion": 2,
-    "endpoint": "http://127.0.0.1:8801",
-    "serviceTokenEnv": "EXAMPLE_RUNTIME_TOKEN",
-    "modelKeys": [],
-    "capabilities": []
-  },
-  "release": {
-    "schema": "agentloop.agentRelease/v1",
-    "agentId": "example-agent",
-    "releaseId": "example-r1",
-    "module": {
-      "specifier": "workspace:agents/example-agent",
-      "sha256": "<inventorySha256>"
-    },
-    "packagedAt": 0,
-    "kernel": "<exact-kernel-artifact-reference>",
-    "skills": "<skill-inventory-reference>",
-    "python": "<locked-environment-reference-or-none>",
-    "executionConfig": "<reviewed-execution-config-reference>",
-    "modelKeys": []
-  },
-  "modulePath": "<模块库存文件的绝对路径>",
-  "moduleConfig": {}
+  "schema": "agentloop.agentHost/v2",
+  "runtimeId": "example-01",
+  "instances": [
+    {
+      "deployment": {
+        "agentId": "example-agent",
+        "releaseId": "example-r1",
+        "storageDomainId": "example-domain",
+        "runtimeId": "example-01",
+        "protocolVersion": 2,
+        "endpoint": "http://127.0.0.1:8801",
+        "serviceTokenEnv": "EXAMPLE_RUNTIME_TOKEN",
+        "modelKeys": [],
+        "capabilities": []
+      },
+      "release": {
+        "schema": "agentloop.agentRelease/v1",
+        "agentId": "example-agent",
+        "releaseId": "example-r1",
+        "module": {
+          "specifier": "workspace:agents/example-agent",
+          "sha256": "<inventorySha256>"
+        },
+        "packagedAt": 0,
+        "kernel": "<exact-kernel-artifact-reference>",
+        "skills": "<skill-inventory-reference>",
+        "python": "<locked-environment-reference-or-none>",
+        "executionConfig": "<reviewed-execution-config-reference>",
+        "modelKeys": []
+      },
+      "modulePath": "<模块库存文件的绝对路径>",
+      "moduleConfig": {}
+    }
+  ]
 }
 ```
 
@@ -503,7 +520,7 @@ D1–D5 已改造 Multi Runtime 的模块 SPI、宿主装配、Report 与平台�
 
 ## 13. 发布、排空与回退
 
-模块、内核、Skill、Python 或执行配置改变时，生产创建新 releaseId/runtimeId 与新库存；通过 `currentReleases` 选择新版本，新会话使用新绑定。保留旧 Host、存储、归档及依赖供原会话和恢复使用。
+模块、内核、Skill、Python 或执行配置改变时，创建新 releaseId 与新库存，按运行位置选择 runtimeId；通过 `currentReleases` 选择新版本，新会话使用新绑定。保留旧 Host、存储、归档及依赖供原会话和恢复使用。
 
 排空先停止新调度，再检查活跃执行、开放 HIL、恢复状态和未消费 checkpoint。`activeRunCount=0` 不足以退役。崩溃后以相同 runtimeId/Release/存储恢复，不凭租约到期猜测其他实例可以接管未知效果。回退通过受信任部署选择旧 Release，不覆盖旧库存，不删除新增持久绑定。
 

@@ -1,6 +1,6 @@
 # AgentLoop 标准接入与多实例 Runtime 改造方案
 
-2027-01-01 · 实施计划，尚未执行 · [架构与接口设计](agent-adapter-runtime-design-20270101.md)
+2027-01-01 · 原实施计划 · [本地实施与验证进度](verification/agent-adapter/P7-P8.md) · [架构与接口设计](agent-adapter-runtime-design-20270101.md)
 
 **推荐顺序为先证明运行归属可以隔离，再抽取公共装配，最后开放共享接单。** 先用 General 和 Report 在同一 Runtime 并发、重启、HIL、撤权和排空。Data Agent 的受控服务与隔离执行作为第一轮契约验证样本，完整业务迁移在公共接口稳定后实施。Desktop 和独立应用复用同一个装配包。
 

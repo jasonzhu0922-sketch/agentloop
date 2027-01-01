@@ -359,7 +359,7 @@ Router 与 Runtime Host 启动时会各自执行其版本化 TiDB 迁移；`rebu
 
 基于 Report 接入方式编写的通用开发文档见[子 Agent 开发与接入指引](../../docs/sub-agent-development-and-integration-guide.md)，职责划分和待讨论问题见[边界与优化讨论](../../docs/sub-agent-boundary-discussion-20261212.md)。
 
-D1–D5 的源码改造与验证见[实施记录](../../docs/sub-agent-boundaries-d1-d5-results-20261213.md)。新模块使用 skillSelection、planningKnowledge 和标准 tools 贡献；平台配置使用 agentloop.platformConfig/v2，旧 grants 初始化与管理接口已移除。
+D1–D5 的源码改造与验证见[实施记录](../../docs/sub-agent-boundaries-d1-d5-results-20261213.md)。新模块使用 skillSelection、planningKnowledge 和标准 tools 贡献；平台配置使用 agentloop.platformConfig/v3，Host 使用 agentloop.agentHost/v2。旧 grants 初始化与管理接口已移除。见[部署与迁移](deploy/platform/README.md)。
 
 源码位于 [`agents/report-agent/`](agents/report-agent/README.md)，模块入口为 `module.mjs`。业务 Skill、Python 运行库、规划上下文和系统规则均在本仓库维护，打包、测试和 Runtime 不读取旧 Report 应用仓库。平台继续统一提供账号、模型、会话和执行宿主。
 

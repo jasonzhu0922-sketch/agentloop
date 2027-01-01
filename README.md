@@ -5,7 +5,7 @@ Earlier releases may remain available under their original licenses; see
 [`LICENSING.md`](LICENSING.md) for the migration boundary and third-party
 license details.
 
-AgentLoop 是一个 Plan-first 的单 Agent Runtime。它围绕用户目标按需规划和执行多个 Round，每轮通过结构化 Plan 调度 Skill、Tool、Evidence 和 Assessment；目标完成由 Terminal Committer 基于权威状态提交，模型文本、Tool 成功、文件存在或 UI 事件本身都不能单独判定任务完成。
+AgentLoop 围绕用户目标执行工作，按需规划。一个 Runtime 可以装配多个助手实例，同一发布版本也可以部署到多个 Runtime。每次受理固定节点、助手、版本和存储域。内核复用正式 Action、Result 和交付回执，宿主在使用时核验当前权限。见[接入与多实例验证记录](docs/verification/agent-adapter/P7-P8.md)。
 
 ## 内核技术概览
 
