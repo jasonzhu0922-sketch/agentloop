@@ -78,6 +78,11 @@ export interface LocalRuntimeMcpDiagnostic {
 export interface LocalDeployment {
   readonly module: import("@zhujun/agentloop-agent").AgentModule;
   readonly releaseId:string;
+  /** Verified host paths and fixed service sources, never accepted from Desktop requests. */
+  readonly moduleRoot?:string;
+  readonly python?:string;
+  readonly nodeModules?:readonly string[];
+  readonly serviceConnectionIds?:readonly string[];
   readonly context?:import("@zhujun/agentloop-agent").AgentModuleContext;
   readonly enabled:()=>boolean;
 }

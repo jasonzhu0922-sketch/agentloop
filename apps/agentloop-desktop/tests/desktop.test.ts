@@ -37,7 +37,7 @@ test("root development scripts pin the Account Service and Desktop topology", as
   assert.equal(manifest.scripts["restart:accounts"], "node apps/agentloop-account-service/scripts/local-service-manager.mjs --background");
   assert.equal(manifest.scripts["start:desktop"], "npm run restart:accounts && AGENTLOOP_DESKTOP_AUTH_BASE_URL=http://127.0.0.1:8795 npm run start --workspace agentloop-desktop -- --development");
   const desktop = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")) as { scripts: Record<string, string> };
-  assert.equal(desktop.scripts.prestart, "npm run build --workspace @zhujun/agentloop && npm run build --workspace @zhujun/agentloop-resolver-default && npm run build --workspace @zhujun/agentloop-planner-default && npm run build --workspace @zhujun/agentloop-memory && npm run build --workspace @zhujun/agentloop-artifact-preview && npm run build --workspace @zhujun/agentloop-local-runtime && npm run build --workspace @zhujun/agentloop-browser");
+  assert.equal(desktop.scripts.prestart, "npm run build --workspace @zhujun/agentloop && npm run build --workspace @zhujun/agentloop-agent && npm run build --workspace @zhujun/agentloop-resolver-default && npm run build --workspace @zhujun/agentloop-planner-default && npm run build --workspace @zhujun/agentloop-memory && npm run build --workspace @zhujun/agentloop-artifact-preview && npm run build --workspace @zhujun/agentloop-local-runtime && npm run build --workspace @zhujun/agentloop-browser");
 });
 
 test("Desktop host approves the built-in Connector modules", () => {
@@ -926,4 +926,53 @@ for (const resume of [false, true]) test(resume
   const download = await call(`/api/runs/${run.id}/artifacts/${delivered.id}/download`);
   assert.equal(download.status, 200);
   assert.equal(await download.text(), html);
+});
+
+test("verified agent packages coexist on Desktop, retain ownership after restart and reject cross-agent reads",async t=>{
+  const {pathToFileURL}=await import("node:url");
+  const {execFileSync}=await import("node:child_process");
+  const {packageDesignAgent}=await import("../../agentloop-multi-runtime/scripts/package-design-agent.ts");
+  const {packageReportAgent}=await import("../../agentloop-multi-runtime/scripts/package-report-agent.ts");
+  const {verifyExternalModule}=await import("../../agentloop-multi-runtime/src/platform/module-package.ts");
+  const root=await mkdtemp(join(tmpdir(),"desktop-packages-"));
+  let app:OwnedApplication|undefined;
+  t.after(async()=>{
+    await app?.close();
+    execFileSync("chmod",["-R","u+w",root]);await rm(root,{recursive:true,force:true});
+  });
+  // Host peers live outside the immutable release inventory.
+  const {symlink}=await import("node:fs/promises");
+  const hostModules=new URL("../../../node_modules/",import.meta.url);
+  await mkdir(join(root,"node_modules","@zhujun"),{recursive:true});
+  for(const peer of ["sharp","@zhujun/agentloop"])await symlink(new URL(peer,hostModules),join(root,"node_modules",peer),"dir");
+  const packages=await Promise.all([packageDesignAgent(join(root,"design")),packageReportAgent(join(root,"report"))]);
+  const deployments=await Promise.all(packages.map(async(pkg,i)=>({
+    module:(await import(pathToFileURL(await verifyExternalModule(pkg.inventoryPath,pkg.inventorySha256)).href)).default,
+    releaseId:pkg.inventorySha256,enabled:()=>true,moduleRoot:join(root,i?"report":"design"),nodeModules:i?[]:["sharp"],python:i?process.env.REPORT_MODULE_PYTHON:undefined,
+  })));
+  const open=async()=>{
+    const next=await startDesktop({mode:"development",dataDirectory:join(root,"profile"),cloudAuth:fixtureAuth(),models:modelPort(),
+      agents:()=>deployments,openBrowser:false});
+    assert.equal(next.existing,false);app=next;
+    return client(next.origin,await session(next.origin));
+  };
+  const call=await open();
+  const available=(await jsonCall(call,"/api/agents")).agents;
+  assert.deepEqual(available.map((a:any)=>a.agentId),["general-agent","design-agent",...process.env.REPORT_MODULE_PYTHON?["report-agent"]:[]]);
+  const results=[];
+  for(const agent of available.slice(1)) {
+    const suffix="?agentId="+agent.agentId;
+    const scoped:ReturnType<typeof client>=(path,body)=>call(path+suffix,body);
+    const input={requestId:"run-"+agent.agentId,input:"你好",modelKey:"local:test"};
+    const {run}=await jsonCall(scoped,"/api/runs",input);
+    assert.equal((await settled(scoped,run.id)).status,"completed");
+    assert.notEqual((await call("/api/runs/"+run.id)).status,200);
+    results.push({suffix,id:run.id,input});
+  }
+  await app!.close();app=undefined;
+  const restored=await open();
+  for(const {suffix,id,input} of results) {
+    assert.equal((await jsonCall(restored,"/api/runs"+suffix,input)).run.id,id);
+    assert.equal((await jsonCall(restored,"/api/runs/"+id+suffix)).run.status,"completed");
+  }
 });

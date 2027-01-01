@@ -4,7 +4,7 @@ import {localOwnedRuns} from "./local-run-admission.ts";
 import { createDefaultPlanner } from "@zhujun/agentloop-planner-default";
 import { createDefaultResolver } from "@zhujun/agentloop-resolver-default";
 import { OPEN_WORK_POLICY, openRuntimeState, RuntimeRecordMaintenance, RuntimeResultRepository, FileRuntimeArchiveStore, prepareRuntimeExecutor, verifyRuntimeExecutor, type RuntimeStateConfig } from "@zhujun/agentloop";
-import { mkdir } from "node:fs/promises";
+import { mkdir, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { AppDatabase, AppError, LlmProviderRegistry, RunService, SkillService, createRuntimeCapabilitySnapshotFromSources, createWebTools, loadMcpToolsFromConfig, type LoadedMcpIntegration, type RuntimeCapabilitySnapshot, type WebToolsOptions } from "@zhujun/agentloop";
 import { createLocalMemoryPlugin, MemorySettlementWorker, type MemorySettlementModel } from "@zhujun/agentloop-memory";
@@ -299,9 +299,10 @@ export class LocalRuntimeFactory {
       }
       const live = hostContribution?.prepare ? hostContribution : undefined;
       const packaged = environment.AGENTLOOP_BUNDLED_SKILL_DIRECTORIES?.split(",").map((path) => path.trim()).filter(Boolean);
+      const kernelRoots=await Promise.all((packaged?.length ? packaged : bundledSkillDirectories()).map(root=>realpath(root).catch(()=>resolve(root))));
       const skills = new SkillService(database, {
         packageStoreRoot: this.input.skillPackageStoreRoot,
-        skillDirectories: packaged?.length ? packaged : bundledSkillDirectories(),
+        skillDirectories: kernelRoots,
         skillPackageRoots: [...configuration.customSkillDirectories, ...(live ? [] : hostContribution?.skillPackageRoots ?? [])],
         ...(live ? { liveSkillPackageRoots: async () => {
           await live.prepare!();
@@ -351,12 +352,32 @@ export class LocalRuntimeFactory {
         const contribution=await module.prepare(deployment.context??{});
         if(contribution.close) disposers.push(()=>contribution.close!());
         assertAgentContributions(contribution,agentId);
-        if(module.requirements) await verifyRuntimeExecutor(executor,{workspaceRoot:sharedStorageRoot,
-          pythonModules:module.requirements.pythonModules,commandProbes:module.requirements.commands?.map(command=>({command,args:["--version"]}))});
+        const services=deployment.serviceConnectionIds??[];
+        if (services.length && (!contribution.runToolProvider || services.some(id=>!id || connectorConfiguration?.connections.some(connection=>connection.id===id))))
+          throw new Error("local_service_connection_conflict");
+        let boundExecutor=executor;
+        if (deployment.nodeModules?.length || module.requirements?.pythonLibrary) {
+          let library:string|undefined;
+          if(module.requirements?.pythonLibrary) {
+          if(!deployment.moduleRoot || !deployment.python || !isAbsolute(deployment.python)) throw Error("module_python_binding_required");
+          const root=await realpath(deployment.moduleRoot);
+          library=await realpath(join(root,"python"));
+          if(relative(root,library)!=="python") throw Error("module_library_invalid");
+          }
+          boundExecutor=await prepareRuntimeExecutor({id:executionRuntimeId,python:deployment.python,commands:module.requirements?.commands,
+            nodeModules:deployment.nodeModules,
+            environment:{...(commandConfiguration?.environment??this.input.computerCommandEnvironment),...(library?{PYTHONDONTWRITEBYTECODE:"1",PYTHONPATH:library}:{})},
+            readOnlyRoots:[...(commandConfiguration?.readOnlyRoots??[]),...(library?[library]:[])],sandbox:this.input.computerCommandSandbox??{mode:"required"}});
+        }
+        const verification=boundExecutor!==executor || module.requirements ? await verifyRuntimeExecutor(boundExecutor,{workspaceRoot:sharedStorageRoot,
+          pythonModules:module.requirements?.pythonModules,nodeModules:deployment.nodeModules,commandProbes:module.requirements?.commands?.map(command=>({command,args:["--version"]}))}):executorVerification;
         const prepared=deployment.context?.preparedSkills;
+        const kernelSkills=prepared ? [] : skills.discovered().filter(skill=>
+          contribution.skillSelection?.some(s=>s.origin==="kernel" && s.name===skill.name)
+          && kernelRoots.some(root=>dirname(skill.sourceDirectory)===root));
         const instanceSkills=extra ? new SkillService(database,{
           ...mergeAgentSkillOptions({packageStoreRoot:this.input.skillPackageStoreRoot,
-            skillPackageRoots:prepared?.map(item=>item.packageRoot)},contribution.skillOptions),
+            skillPackageRoots:prepared?.map(item=>item.packageRoot)??kernelSkills.map(s=>s.sourceDirectory)},contribution.skillOptions),
         }) : skills;
         if(extra) await instanceSkills.syncSkillDirectories();
         const discovered=instanceSkills.discovered();
@@ -364,13 +385,15 @@ export class LocalRuntimeFactory {
         for(const item of prepared??[]) if(!discovered.some(s=>s.name===item.name && s.packageHash===item.packageHash)) throw new Error("local_skill_package_changed");
         for(const selected of contribution.skillSelection??[]){
           const skill=discovered.find(s=>s.name===selected.name);
-          if(!skill || (prepared?.find(item=>item.name===selected.name)?.origin??"agent")!==selected.origin)
+          const origin=prepared?.find(item=>item.name===selected.name)?.origin ??
+            (kernelSkills.some(item=>item.name===skill?.name && item.packageHash===skill.packageHash)?"kernel":"agent");
+          if(!skill || origin!==selected.origin)
             throw new Error("local_skill_not_bound");
           if(selected.invocationMode) skillInvocationBindings.push({skillId:"discovered:"+skill.name,packageHash:skill.packageHash,mode:selected.invocationMode});
         }
         const {runs}=assembleAgentInstance(module,contribution,{ decisions: { resolver: createDefaultResolver(), planner: createDefaultPlanner(), workPolicy: OPEN_WORK_POLICY },
         executionLimits: this.input.executionLimits,
-        runtimeExecutor: executor,
+        runtimeExecutor: boundExecutor,
         artifactArchiveStore,
         ...(assessmentMode === undefined ? {} : { assessmentMode }),
         executionRuntimeId,
@@ -412,10 +435,10 @@ export class LocalRuntimeFactory {
         ],
         ...(live ? { liveTools: () => live.tools } : {}),
         ...(this.input.runEventLogSink === undefined ? {} : { runEventLogSink: (line) => this.input.runEventLogSink!(definition, line) }),
-      });
+      }, {ownsConnection:services.length ? id=>services.includes(id):undefined});
         disposers.push(()=>runs.closeRunEvents());
         await contribution.startup?.();
-        return { ...definition,database,runtimeState,executionRuntimeId,executorVerification,scopes,runs,binding,deployment,activeRunIds,
+        return { ...definition,database,runtimeState,executionRuntimeId,executorVerification:verification,scopes,runs,binding,deployment,activeRunIds,
           connectorConnectionIds: connectorConfiguration?.connections.filter(connection=>connection.status==="active").map(connection=>connection.id)??[],
           get modelKeys(){return currentModels().provider?.modelKeys().map(key=>"local:"+key)??[]},assertModelAvailable };
       };

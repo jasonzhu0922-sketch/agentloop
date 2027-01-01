@@ -158,7 +158,9 @@ export class LocalRunAdmissionService {
         const started = await runtime.runs.startConversation(owner, input.input, {
           conversationId: input.conversationId, modelKey: input.modelKey, visibleDirectories,
           sourceIds: input.uploadedSourceIds ?? [], allowDangerousTools: input.allowDangerousTools ?? false,
-          connectorConnectionIds: input.connectorConnectionIds ?? runtime.connectorConnectionIds,
+          connectorConnectionIds: runtime.deployment?.serviceConnectionIds?.length
+            ? [...new Set([...runtime.deployment.serviceConnectionIds,...(input.connectorConnectionIds??runtime.connectorConnectionIds??[])])]
+            : input.connectorConnectionIds ?? runtime.connectorConnectionIds,
         }, { persist: async run => {
           const changed = await this.state.records.update("local_run_admissions", { owner_user_id: owner, request_id: requestId,
             reservation_id: reservation, run_id: null }, () => ({ run_id: run.id }));
