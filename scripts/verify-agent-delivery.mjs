@@ -17,7 +17,10 @@ for(const pkg of delivery.packages) {
   await import(pkg.name);
 }
 assertAgentContributions(await generalAgentModule.prepare({}),"general-agent");
-for(const [folder,{agentId,inventorySha256}] of Object.entries(JSON.parse(await read("modules.json")))) {
+const modules=JSON.parse(await read("modules.json"));
+assert.deepEqual(Object.keys(modules).sort(),["data-module","design","report"]);
+for(const [folder,{agentId,inventorySha256}] of Object.entries(modules)) {
+  assert.equal(agentId,folder==="data-module"?"data-agent":folder+"-agent");
   const entry=await verifyExternalModule(resolve(root,folder,"module-inventory.json"),inventorySha256);
   const loaded=await import(pathToFileURL(entry).href);
   const mod=loaded.default;
