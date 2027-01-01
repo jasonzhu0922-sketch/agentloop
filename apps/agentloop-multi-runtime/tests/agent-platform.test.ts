@@ -22,7 +22,7 @@ export async function fixture() {
   for (const d of [deployment("report", "report-a"), deployment("report", "report-b"), deployment("hr", "hr-a"), deployment("third", "third-a")]) {
     await registry.registerDeployment(d);
     await store.seedRuntimes([{ id: d.runtimeId, endpoint: d.endpoint, profile: "general", capabilities: d.capabilities, activeRunCount: 0, status: "ready", maxConcurrentRuns: 1 }], 100);
-    await store.heartbeat({ runtimeId: d.runtimeId, activeRunCount: 0, queuedRunCount: 0, status: "ready", observedAt: 100 });
+    await store.heartbeat({ generation:1,sequence:1,instances:[{binding:d,status:"ready",activeRunCount:0,capabilities:d.capabilities}],runtimeId: d.runtimeId, activeRunCount: 0, queuedRunCount: 0, status: "ready", observedAt: 100 });
   }
   await registry.setUserAgents({ tenantId: "tenant", userId: "user", agentIds: ["report", "hr", "third"] }, "test-admin");
   const task = (conversationId: string, agentId = "report") => ({ tenantId: "tenant", ownerUserId: "user", agentId, conversationId, clientMessageId: "message", input: "synthetic", requestedModelKey: "fixture", allowDangerousTools: false });
@@ -111,9 +111,10 @@ test("bootstrap config cannot overwrite an existing current release and admins c
   const principal = { tenantId: "tenant", userId: "user", email: "fixture@example.test" };
   const admins = [{ tenantId: "tenant", userId: "user" }];
   const config = {
-    schema: "agentloop.platformConfig/v2" as const, legacyGeneral: false,
+    schema: "agentloop.platformConfig/v3" as const, legacyGeneral: false,
     agents: [], releases: [release("report", "r2")], initialActive: [],
-    deployments: [{ ...deployment("report", "report-new", "r2"), maxConcurrentRuns: 1 }],
+    runtimes: [{ ...deployment("report", "report-new", "r2"), maxConcurrentRuns: 1 }],
+    deployments: [deployment("report","report-new","r2")].map(({endpoint,serviceTokenEnv,...binding})=>binding),
     currentReleases: [{ agentId: "report", releaseId: "r2" }],
   };
   try {

@@ -11,7 +11,7 @@ import { colorizeTerminalLogLabel } from "@zhujun/agentloop";
 import { ensureLocalRuntimeTools, localRuntimeHostEnvironment } from "./local-runtime-tools.mjs";
 import { localServiceEnvironment } from "./local-service-environment.mjs";
 import { loadLocalLaunchEnvironment } from "./local-launch-environment.mjs";
-import { loadAgentHostConfig } from "../src/platform/deployment-config.ts";
+import { readHostEntries } from "../src/platform/deployment-config.ts";
 import { packageReportAgent } from "./package-report-agent.ts";
 import { prepareLocalReportHosts } from "./local-report-hosts.mjs";
 
@@ -37,10 +37,11 @@ if (refreshLocalLatestReportAgent) process.stdout.write(`Packaged latest Report 
 const extraHosts = await Promise.all(extraHostPaths.map(async path => {
   const configPath = path.startsWith(tempRoot) ? path : resolve(appRoot, path);
   const raw = JSON.parse(readFileSync(configPath, "utf8"));
-  const config = await loadAgentHostConfig(configPath, raw.deployment?.runtimeId);
+  const instances = await readHostEntries(configPath, raw.runtimeId);
+  const config = instances[0];
   const endpoint = new URL(config.deployment.endpoint);
   if (endpoint.hostname !== runtimeHost || endpoint.protocol !== "http:" || !endpoint.port) throw new Error("Local Agent Host endpoint must match RUNTIME_HOST and use an explicit HTTP port");
-  return { ...config, configPath, port: positiveInteger(endpoint.port), environment: raw.environment ?? {} };
+  return { ...config, instances, configPath, port: positiveInteger(endpoint.port), environment: raw.environment ?? {} };
 }));
 const routerHost = process.env.HOST ?? "127.0.0.1";
 const publicRouterHost = process.env.PUBLIC_HOST ?? (routerHost === "0.0.0.0" ? "127.0.0.1" : routerHost);
@@ -173,7 +174,7 @@ children.push(start("router", "src/router/main.ts", {
   SKILL_ASSET_ROOT: resolve(runtimeDataRoot, "skill-assets"),
   SKILL_DEPLOYMENT_TEMPLATES: JSON.stringify([
     { agentId: "general-agent", modelCredentialKeys, skillDirectories: JSON.parse(readFileSync(resolve(appRoot, process.env.SKILL_DIRECTORIES_CONFIG_PATH ?? "config/skill-directories.json"), "utf8")).customSkillDirectories ?? [], environment: { ROUTER_URL: publicRouterUrl, WORKSPACE_ROOT: sharedWorkspaceRoot, LLM_PROVIDER_CONFIG_PATH: providerConfigPath, MCP_SERVERS_CONFIG_PATH: mcpConfigurationPath, STEP_EXECUTION_STRATEGY_CONFIG_PATH: stepExecutionStrategyConfigPath, MAX_CONCURRENT_RUNS: String(positiveInteger(process.env.MAX_CONCURRENT_RUNS, 2)), PLATFORM_MODEL_CATALOG_ENABLED: process.env.PLATFORM_MODEL_CATALOG_ENABLED ?? providerEnvironment.PLATFORM_MODEL_CATALOG_ENABLED ?? "0" } },
-    ...extraHosts.filter((item, index, all) => all.findIndex(other => other.deployment.agentId === item.deployment.agentId) === index).map(item => ({ agentId: item.deployment.agentId, modelCredentialKeys, hostConfigPath: item.configPath, environment: { ...item.environment, ROUTER_URL: publicRouterUrl, WORKSPACE_ROOT: resolve(appRoot, `data/${item.deployment.runtimeId}/workspace`), LLM_PROVIDER_CONFIG_PATH: providerConfigPath, MAX_CONCURRENT_RUNS: String(positiveInteger(process.env.MAX_CONCURRENT_RUNS, 2)), PATH: [item.moduleConfig?.python ? dirname(item.moduleConfig.python) : "", common.PATH].filter(Boolean).join(":"), PLATFORM_MODEL_CATALOG_ENABLED: "1" } })),
+    ...extraHosts.flatMap(host => host.instances.map(entry => ({...host,...entry}))).filter((item, index, all) => all.findIndex(other => other.deployment.agentId === item.deployment.agentId) === index).map(item => ({ agentId: item.deployment.agentId, modelCredentialKeys, hostConfigPath: item.configPath, environment: { ...item.environment, ROUTER_URL: publicRouterUrl, WORKSPACE_ROOT: resolve(appRoot, `data/${item.deployment.runtimeId}/workspace`), LLM_PROVIDER_CONFIG_PATH: providerConfigPath, MAX_CONCURRENT_RUNS: String(positiveInteger(process.env.MAX_CONCURRENT_RUNS, 2)), PATH: [item.moduleConfig?.python ? dirname(item.moduleConfig.python) : "", common.PATH].filter(Boolean).join(":"), PLATFORM_MODEL_CATALOG_ENABLED: "1" } })),
   ]),
   IDENTITY_SERVICE_URL: process.env.IDENTITY_SERVICE_URL ?? "http://127.0.0.1:8795",
   WEB_ORIGIN: process.env.WEB_ORIGIN ?? defaultWebOrigins,

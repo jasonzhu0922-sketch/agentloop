@@ -1,3 +1,4 @@
+import { bindingKey } from "@zhujun/agentloop-agent";
 import { createHash } from "node:crypto";
 import { AgentRegistry } from "../../platform/registry.ts";
 import { canonicalJson, LEGACY_GENERAL_SCOPE, PlatformError, type AgentExecutionScope, type AgentExecutionBinding, type AgentDeployment } from "../../platform/contracts.ts";
@@ -359,10 +360,11 @@ export class ControlPlaneStore implements ControlPlaneRepository {
     return { runs, hasMore, ...(hasMore ? { nextOffset: query.offset + query.limit } : {}) };
   }
 
-  async deploymentReady(runtimeId: string, now = Date.now(), ttlMs = 15_000): Promise<boolean> {
+  async deploymentReady(binding: AgentExecutionBinding, now = Date.now(), ttlMs = 15_000): Promise<boolean> {
+    const {runtimeId}=binding;
     const heartbeat = this.runtimeHeartbeats.get(runtimeId);
     const administrative = await this.registry.get<{ status: string }>("runtime-state", runtimeId);
-    return !!heartbeat && heartbeat.status === "ready" && heartbeat.observedAt >= now - ttlMs && (!administrative || administrative.status === "ready");
+    return !!heartbeat?.instances?.some(i=>bindingKey(i.binding)===bindingKey(binding) && i.status==="ready") && heartbeat.status === "ready" && heartbeat.observedAt >= now - ttlMs && (!administrative || administrative.status === "ready");
   }
 
   async heartbeat(heartbeat: RuntimeHeartbeat): Promise<void> {
@@ -372,7 +374,25 @@ export class ControlPlaneStore implements ControlPlaneRepository {
       throw new TypeError("maxConcurrentRuns must be a positive integer");
     }
     if (!this.registeredRuntimeIds.has(heartbeat.runtimeId)) throw new TypeError("runtime is not statically registered");
-    this.runtimeHeartbeats.set(heartbeat.runtimeId, heartbeat);
+    const previous=this.runtimeHeartbeats.get(heartbeat.runtimeId);
+    if (heartbeat.instances !== undefined) {
+      if (!Array.isArray(heartbeat.instances) || !Number.isSafeInteger(heartbeat.sequence) || !Number.isSafeInteger(heartbeat.generation)
+        || heartbeat.sequence!<1 || heartbeat.generation!<1) throw new TypeError("invalid_snapshot");
+      const keys=new Set<string>();
+      for (const i of heartbeat.instances) {
+        const key=bindingKey(i.binding);
+        if (keys.has(key) || i.binding.runtimeId!==heartbeat.runtimeId || !["ready","draining","offline"].includes(i.status)
+          || !Number.isSafeInteger(i.activeRunCount) || i.activeRunCount<0
+          || i.maxConcurrentRuns!==undefined && (!Number.isSafeInteger(i.maxConcurrentRuns)||i.maxConcurrentRuns<1)
+          || i.code!==undefined && !/^[a-z_]{1,64}$/.test(i.code)
+          || i.capabilities!==undefined && (!Array.isArray(i.capabilities)||i.capabilities.some((v:unknown)=>typeof v!=="string")))
+          throw new TypeError("invalid_instance_heartbeat");
+        keys.add(key);
+      }
+    }
+    if (previous?.generation && (!heartbeat.generation || heartbeat.generation < previous.generation
+      || heartbeat.generation===previous.generation && heartbeat.sequence!<=previous.sequence!)) throw new TypeError("stale_snapshot");
+    this.runtimeHeartbeats.set(heartbeat.runtimeId, structuredClone(heartbeat));
   }
 
   async runtimeEndpoints(tenantId?: string, ownerUserId?: string): Promise<readonly StoredRuntimeEndpoint[]> {
@@ -388,7 +408,7 @@ export class ControlPlaneStore implements ControlPlaneRepository {
       const heartbeat = this.runtimeHeartbeats.get(node.id), fresh = !!heartbeat && heartbeat.observedAt >= now - heartbeatTtlMs;
       const override = states.find(state => state.runtimeId === node.id)?.status;
       const heartbeatStatus = fresh ? heartbeat.status : "offline";
-      return { id: node.id, endpoint: node.endpoint, heartbeatStatus,
+      return { id: node.id, endpoint: node.endpoint, heartbeatStatus, instances:fresh ? heartbeat.instances : undefined,
         ...(fresh && heartbeat.runSettings ? { runSettings: heartbeat.runSettings } : {}),
         status: heartbeatStatus === "offline" ? "offline" : override ?? heartbeatStatus,
         lastHeartbeatAt: heartbeat?.observedAt ?? null, activeRunCount: fresh ? heartbeat.activeRunCount : null,
@@ -942,6 +962,12 @@ export class ControlPlaneStore implements ControlPlaneRepository {
       if (administrative && administrative.status !== "ready") continue;
       const heartbeat = this.runtimeHeartbeats.get(node.id);
       if (heartbeat === undefined || heartbeat.status !== "ready" || heartbeat.observedAt < now - heartbeatTtlMs) continue;
+      const target = matching.find(d=>d.runtimeId===node.id);
+      if (target) {
+        const instance=heartbeat.instances?.find(item=>bindingKey(item.binding)===bindingKey(target));
+        if (!instance || instance.status!=="ready" || !required.every(cap=>target.capabilities.includes(cap) && instance.capabilities?.includes(cap))) continue;
+        if (instance.maxConcurrentRuns && instance.activeRunCount+await this.pendingAdmissionCount(node.id,heartbeat.observedAt,target)>=instance.maxConcurrentRuns) continue;
+      }
       eligibleCandidates.push({
         ...node,
         active_run_count: heartbeat.activeRunCount,
@@ -1008,11 +1034,18 @@ export class ControlPlaneStore implements ControlPlaneRepository {
     return scope;
   }
 
-  private async pendingAdmissionCount(runtimeId: string, heartbeatObservedAt: number): Promise<number> {
+  private async pendingAdmissionCount(runtimeId: string, heartbeatObservedAt: number, binding?:AgentExecutionBinding): Promise<number> {
+    if(binding){
+      const rows=await this.database.prepare(`
+        SELECT b.binding_json FROM mr_assignments a JOIN mr_platform_assignment_bindings b ON a.id=b.assignment_id
+        WHERE a.runtime_id=? AND (a.status IN ('unknown','reserved') OR (a.status='accepted' AND a.updated_at>?))
+      `).all<{binding_json:string}>(runtimeId,heartbeatObservedAt);
+      return rows.filter(row=>bindingKey(JSON.parse(row.binding_json))===bindingKey(binding)).length;
+    }
     const row = await this.database.prepare(`
       SELECT COUNT(*) AS count
       FROM mr_assignments
-      WHERE runtime_id = ? AND (status = 'reserved' OR (status = 'accepted' AND updated_at > ?))
+      WHERE runtime_id = ? AND (status IN ('reserved','unknown') OR (status = 'accepted' AND updated_at > ?))
     `).get(runtimeId, heartbeatObservedAt) as { count: number | string };
     return Number(row.count);
   }

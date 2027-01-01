@@ -45,7 +45,7 @@ test("separate Host processes run three modules through one authenticated Router
       await registry.registerAgent({ schema: "agentloop.agentManifest/v1", agentId, displayName: agentId, description: "Synthetic process test", capabilities: [] }); await registry.registerRelease(release); await registry.registerDeployment(registered); await registry.activate(agentId, "r1", "fixture");
       await registry.setUserAgents({ tenantId: session.principal.tenantId, userId: session.principal.userId, agentIds: (await registry.enabledAgentIds(session.principal.tenantId, session.principal.userId)).concat(agentId) }, "fixture");
       await store.seedRuntimes([{ id: runtimeId, endpoint: ready.endpoint, profile: "general", capabilities: [], maxConcurrentRuns: 2, activeRunCount: 0, status: "ready" }]);
-      await store.heartbeat({ runtimeId, activeRunCount: 0, queuedRunCount: 0, status: "ready", observedAt: Date.now() });
+      await store.heartbeat({ generation:1,sequence:1,instances:[{binding:registered,status:"ready",activeRunCount:0,capabilities:registered.capabilities}],runtimeId, activeRunCount: 0, queuedRunCount: 0, status: "ready", observedAt: Date.now() });
     }
     assert.equal(pids.size, 3); assert.equal((await request("/v1/agents")).agents.length, 3);
     const assignments = await Promise.all(["first", "second", "third"].map(agentId => request("/v3/tasks", { schema: "agentloop.task/v3", agentId, conversationId: agentId, clientMessageId: "m", input: "Hello", requestedModelKey: "fixture", executionTarget: { kind: "cloud_pool" }, dataPolicy: { mode: "cloud" } }).then(body => body.assignment)));

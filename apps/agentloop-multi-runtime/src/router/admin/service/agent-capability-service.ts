@@ -6,8 +6,8 @@ import type { AdminRuntimeNode, PlatformOperationsPort } from "../ports/operatio
 export class AgentCapabilityService implements AgentCapabilityPort {
   private readonly registry: AgentRegistry;
   private readonly operations: () => Promise<PlatformOperationsPort>;
-  private readonly read: (node: AdminRuntimeNode) => Promise<unknown>;
-  constructor(registry: AgentRegistry, operations: () => Promise<PlatformOperationsPort>, read: (node: AdminRuntimeNode) => Promise<unknown>) {
+  private readonly read: (node: AdminRuntimeNode, deployment?: AgentDeployment) => Promise<unknown>;
+  constructor(registry: AgentRegistry, operations: () => Promise<PlatformOperationsPort>, read: (node: AdminRuntimeNode, deployment?: AgentDeployment) => Promise<unknown>) {
     this.registry = registry; this.operations = operations; this.read = read;
   }
 
@@ -18,16 +18,17 @@ export class AgentCapabilityService implements AgentCapabilityPort {
     const active = await this.registry.get<{ releaseId: string }>("active", agentId);
     const currentReleaseId = active?.releaseId ?? builtin?.scope.releaseId;
     const nodes = (await this.operations()).runtimeNodes;
-    const ids = [...new Set([...deployments.map(value => value.runtimeId), ...(builtin?.runtimeIds ?? [])])];
-    const runtimes = await Promise.all(ids.map(async runtimeId => {
-      const node = nodes.find(value => value.id === runtimeId), deployment = deployments.find(value => value.runtimeId === runtimeId);
+    const ids = [...deployments.map(deployment=>({runtimeId:deployment.runtimeId,deployment})),
+      ...(builtin?.runtimeIds ?? []).filter(id=>!deployments.some(d=>d.runtimeId===id)).map(runtimeId=>({runtimeId,deployment:undefined}))];
+    const runtimes = await Promise.all(ids.map(async ({runtimeId,deployment}) => {
+      const node = nodes.find(value => value.id === runtimeId);
       const releaseId = deployment?.releaseId ?? builtin?.scope.releaseId;
       const current = releaseId !== undefined && releaseId === currentReleaseId;
       const identity = { runtimeId, releaseId, current };
       // Historical deployments are metadata, not a source of current Agent capabilities.
       if (!current) return { ...identity, status: "historical", message: "历史部署，请在部署版本中查看。" };
       if (!node || node.status === "offline") return { ...identity, status: "unavailable", message: "实例离线，尚未获取能力目录。" };
-      try { return { ...identity, status: "available", ...projectCatalog(await this.read(node)) }; }
+      try { return { ...identity, status: "available", ...projectCatalog(await this.read(node,deployment)) }; }
       catch { return { ...identity, status: "unavailable", message: "能力目录未获取，请检查实例连接及 Host 版本后重试。" }; }
     }));
     return { agentId, currentReleaseId, runtimes };

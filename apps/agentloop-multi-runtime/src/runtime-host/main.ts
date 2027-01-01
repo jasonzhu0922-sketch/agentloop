@@ -5,7 +5,9 @@ import { assertRunSettingsPlacement } from "../shared/run-settings-contracts.ts"
 import { modelPolicyFingerprint } from "../platform/release-policy.ts";
 import { executionScope, PlatformError } from "../platform/contracts.ts";
 import { createAgentRuntime } from "../platform/runtime-factory.ts";
-import { loadAgentHostConfig } from "../platform/deployment-config.ts";
+import {bindingKey,type AgentExecutionBinding} from "@zhujun/agentloop-agent";
+import { NodeAdmission } from "./service/runtime-host-service.ts";
+import { loadAgentInstance,readHostEntries,type HostEntry } from "../platform/deployment-config.ts";
 import { stat, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,7 +30,8 @@ const appRoot = fileURLToPath(new URL("../..", import.meta.url));
 const host = process.env.HOST ?? "127.0.0.1";
 const port = integer(process.env.PORT, 8791);
 const runtimeId = requiredEnv("RUNTIME_ID");
-const agentHostConfig = process.env.AGENT_HOST_CONFIG_PATH ? await loadAgentHostConfig(resolve(appRoot, process.env.AGENT_HOST_CONFIG_PATH), runtimeId) : undefined;
+const configPath = process.env.AGENT_HOST_CONFIG_PATH ? resolve(appRoot,process.env.AGENT_HOST_CONFIG_PATH) : undefined;
+const entries = configPath ? await readHostEntries(configPath,runtimeId) : undefined;
 if (process.env.SKILL_STARTUP_DIAGNOSTIC_PATH) {
   const { writeFileSync } = await import("node:fs");
   process.on("uncaughtExceptionMonitor", error => {
@@ -65,17 +68,6 @@ const stepMaxTurns = boundedPositiveInteger(
   MAX_SUPPORTED_STEP_TURNS,
   "STEP_MAX_TURNS",
 );
-const platformRunSettings = await loadRouterRunSettings({ routerUrl, runtimeId, token: runtimeDispatchToken,
-  ...(agentHostConfig ? { binding: { ...executionScope(agentHostConfig.deployment), runtimeId, protocolVersion: 2 } } : {}),
-});
-if (!platformRunSettings) process.stderr.write(`${runtimeId}: Router does not support runtime settings; using deployment policy.\n`);
-const deploymentAssessmentMode = configuredAssessmentMode(process.env.AGENTLOOP_STEP_ASSESSMENT_MODE);
-const { assessmentMode, promptLayout } = runtimeOptionsFromSettings(platformRunSettings, {
-  ...(deploymentAssessmentMode === undefined ? {} : { assessmentMode: deploymentAssessmentMode }),
-});
-const activeRunSettings = { revision: platformRunSettings?.saved ? platformRunSettings.revision : 0,
-  assessmentMode: assessmentMode ?? "advisory", promptLayout };
-assertPromptLayout(promptLayout);
 const heartbeatIntervalMs = positiveInteger(process.env.HEARTBEAT_INTERVAL_MS, 5_000);
 const logColorOptions = terminalLogColorOptions();
 const runtimeLogLabel = colorizeTerminalLogLabel(`[${runtimeId}]`, runtimeId, logColorOptions);
@@ -87,10 +79,6 @@ assertRequiredRuntimeNodeModules(requiredRuntimeNodeModules(process.env.RUNTIME_
 // Skill roots are application configuration, not a Router or task input. Load
 // them before creating runtime state so a bad deployment fails without a
 // partially initialized Host database.
-if (agentHostConfig?.preparedSkills) {
-  const { verifySkillRequirements } = await import("../platform/skills/skill-runtime-requirements.ts");
-  await verifySkillRequirements(agentHostConfig.preparedSkills, agentHostConfig.moduleConfig?.python as string | undefined);
-}
 const customSkillDirectories = await loadSkillDirectoriesConfig({ appRoot, configPath: skillDirectoriesConfigPath });
 const skillDirectories = mergeSkillDirectories(bundledSkillDirectories(), customSkillDirectories);
 const stepExecutionStrategyConfig = await loadStepExecutionStrategyProfileConfig(stepExecutionStrategyConfigPath);
@@ -113,118 +101,164 @@ const stateConfig: RuntimeStateConfig = backend === "sqlite" ? { backend, filena
 const database = new AppDatabase(resolve(appRoot, process.env.RUNTIME_CATALOGUE_FILE ?? `./data/${runtimeId}/catalogue.db`));
 const runtimeState = await openRuntimeState(stateConfig);
 
-const centralModels = process.env.PLATFORM_MODEL_CATALOG_ENABLED === "1" ? new RouterModelCatalog({
-  routerUrl, runtimeId, token: runtimeDispatchToken, state: runtimeState,
-  ...(agentHostConfig ? { binding: { ...executionScope(agentHostConfig.deployment), runtimeId, protocolVersion: 2 } } : {}),
-}) : undefined;
 
-const initialCentralProviders = await centralModels?.refresh();
-const policyFingerprint = centralModels ? undefined : modelPolicyFingerprint(JSON.parse(await readFile(providerConfigPath, "utf8")));
-if (agentHostConfig && !centralModels) {
-  const scope = "platform-release-model-policy/v1", id = agentHostConfig.release.releaseId;
-  const prior = (await runtimeState.records.find("runtime_observations", { scope, id }))[0];
-  if (prior && JSON.parse(prior.payload_json).fingerprint !== policyFingerprint) throw new Error("immutable_release_model_policy_changed");
-  if (!prior) await runtimeState.records.insert("runtime_observations", { scope, id, category: "config", created_at: Date.now(), payload_json: JSON.stringify({ fingerprint: policyFingerprint }) });
-}
-let providers = initialCentralProviders ?? await LlmProviderRegistry.fromConfigFile(providerConfigPath);
-assertRunSettingsPlacement(activeRunSettings, initialCentralProviders
-  ? (await centralModels!.configurationForValidation()) : JSON.parse(await readFile(providerConfigPath, "utf8")));
-let providerConfigMtimeMs = centralModels ? 0 : (await stat(providerConfigPath)).mtimeMs;
-// The Router owns registration/credentials; only the bound Host materializes MCP tools.
-const integrationLedger = new HostDispatchStore(runtimeState, runtimeId);
-const executionForRun = async (runId: string, actorUserId: string) =>
-  actorUserId && await integrationLedger.ownerForRun(runId) === actorUserId ? integrationLedger.envelopeForRun(runId) : undefined;
-const integrationClient = new RouterIntegrations({ routerUrl, runtimeId, token: runtimeDispatchToken, executionForRun,
-  ...(agentHostConfig ? { binding: { ...executionScope(agentHostConfig.deployment), runtimeId, protocolVersion: 2 } } : {}) });
-const hostIntegrations = await loadHostIntegrationTools({ client: integrationClient, mcpConfigPath: mcpServersConfigPath,
-  webDisabled: process.env.WEB_SEARCH_DISABLED === "1", webOptions: webToolsOptionsFromEnvironment(process.env),
-  warn: message => process.stderr.write(`${runtimeId}: ${message}\n`) });
-const mcpIntegration = hostIntegrations.mcp;
-for (const skill of agentHostConfig?.preparedSkills ?? []) for (const key of skill.declaration.requirements?.mcpServers ?? []) {
-  if (!hostIntegrations.mcp.tools.some(tool => tool.source?.id === key)) throw new Error(`skill_mcp_missing:${skill.name}:${key}`);
-}
-const historyUrl = process.env.RUNTIME_HISTORY_DATABASE_URL ?? process.env.RUNTIME_HISTORY_TIDB_URL ?? process.env.RUNTIME_SUMMARY_TIDB_URL;
-const runtime = await createAgentRuntime({ runtimeId, state: runtimeState, catalogue: database,
-  namespace: stateConfig.backend === "redis" ? stateConfig.namespace : stateConfig.filename, workspaceRoot,
-  archiveRoot: resolve(appRoot, process.env.RUNTIME_ARCHIVE_ROOT ?? "./data/runtime-archives"),
-  skillOptions: { packageStoreRoot: skillPackageStoreRoot, skillDirectories },
-  runOptions: {
-    computerCommandEnvironment: {
-      RUNTIME_PYTHON: process.env.RUNTIME_PYTHON ?? "python3",
-      NODE_PATH: process.env.NODE_PATH ?? "",
+const ledger = new HostDispatchStore(runtimeState,runtimeId);
+const node = new NodeAdmission(maxConcurrentRuns,ledger);
+type Runtime = Awaited<ReturnType<typeof createAgentRuntime>>;
+let shared: Pick<Runtime,"maintenance"|"history"|"archive">|undefined;
+async function mount(entry?:HostEntry) {
+  const agentHostConfig = entry ? await loadAgentInstance(configPath!,runtimeId,entry) : undefined;
+  const binding = entry ? { ...executionScope(entry.deployment), runtimeId,protocolVersion:2 as const } : undefined;
+  const platformRunSettings = await loadRouterRunSettings({ routerUrl, runtimeId, token: runtimeDispatchToken,
+    ...(agentHostConfig ? { binding: { ...executionScope(agentHostConfig.deployment), runtimeId, protocolVersion: 2 } } : {}),
+  });
+  if (!platformRunSettings) process.stderr.write(`${runtimeId}: Router does not support runtime settings; using deployment policy.\n`);
+  const deploymentAssessmentMode = configuredAssessmentMode(process.env.AGENTLOOP_STEP_ASSESSMENT_MODE);
+  const { assessmentMode, promptLayout } = runtimeOptionsFromSettings(platformRunSettings, {
+    ...(deploymentAssessmentMode === undefined ? {} : { assessmentMode: deploymentAssessmentMode }),
+  });
+  const activeRunSettings = { revision: platformRunSettings?.saved ? platformRunSettings.revision : 0,
+    assessmentMode: assessmentMode ?? "advisory", promptLayout };
+  assertPromptLayout(promptLayout);
+  if (agentHostConfig?.preparedSkills) {
+    const { verifySkillRequirements } = await import("../platform/skills/skill-runtime-requirements.ts");
+    await verifySkillRequirements(agentHostConfig.preparedSkills, agentHostConfig.moduleConfig?.python as string | undefined);
+  }
+  const centralModels = process.env.PLATFORM_MODEL_CATALOG_ENABLED === "1" ? new RouterModelCatalog({
+    routerUrl, runtimeId, token: runtimeDispatchToken, state: runtimeState,
+    ...(agentHostConfig ? { binding: { ...executionScope(agentHostConfig.deployment), runtimeId, protocolVersion: 2 } } : {}),
+  }) : undefined;
+
+  const initialCentralProviders = await centralModels?.refresh();
+  const policyFingerprint = centralModels ? undefined : modelPolicyFingerprint(JSON.parse(await readFile(providerConfigPath, "utf8")));
+  if (agentHostConfig && !centralModels) {
+    const scope = "platform-release-model-policy/v1", id = bindingKey(agentHostConfig.deployment);
+    const prior = (await runtimeState.records.find("runtime_observations", { scope, id }))[0];
+    if (prior && JSON.parse(prior.payload_json).fingerprint !== policyFingerprint) throw new Error("immutable_release_model_policy_changed");
+    if (!prior) await runtimeState.records.insert("runtime_observations", { scope, id, category: "config", created_at: Date.now(), payload_json: JSON.stringify({ fingerprint: policyFingerprint }) });
+  }
+  let providers = initialCentralProviders ?? await LlmProviderRegistry.fromConfigFile(providerConfigPath);
+  assertRunSettingsPlacement(activeRunSettings, initialCentralProviders
+    ? (await centralModels!.configurationForValidation()) : JSON.parse(await readFile(providerConfigPath, "utf8")));
+  let providerConfigMtimeMs = centralModels ? 0 : (await stat(providerConfigPath)).mtimeMs;
+  // The Router owns registration/credentials; only the bound Host materializes MCP tools.
+  const integrationLedger = new HostDispatchStore(runtimeState, runtimeId, agentHostConfig?.deployment);
+  const executionForRun = async (runId: string, actorUserId: string) =>
+    actorUserId && await integrationLedger.ownerForRun(runId) === actorUserId ? integrationLedger.envelopeForRun(runId) : undefined;
+  const integrationClient = new RouterIntegrations({ routerUrl, runtimeId, token: runtimeDispatchToken, executionForRun,
+    ...(agentHostConfig ? { binding: { ...executionScope(agentHostConfig.deployment), runtimeId, protocolVersion: 2 } } : {}) });
+  const hostIntegrations = await loadHostIntegrationTools({ client: integrationClient, mcpConfigPath: mcpServersConfigPath,
+    webDisabled: process.env.WEB_SEARCH_DISABLED === "1", webOptions: webToolsOptionsFromEnvironment(process.env),
+    warn: message => process.stderr.write(`${runtimeId}: ${message}\n`) });
+  const mcpIntegration = hostIntegrations.mcp;
+  for (const skill of agentHostConfig?.preparedSkills ?? []) for (const key of skill.declaration.requirements?.mcpServers ?? []) {
+    if (!hostIntegrations.mcp.tools.some(tool => tool.source?.id === key)) throw new Error(`skill_mcp_missing:${skill.name}:${key}`);
+  }
+  const historyUrl = process.env.RUNTIME_HISTORY_DATABASE_URL ?? process.env.RUNTIME_HISTORY_TIDB_URL ?? process.env.RUNTIME_SUMMARY_TIDB_URL;
+  const runtime = await createAgentRuntime({ runtimeId, state: runtimeState, catalogue: database,
+    namespace: stateConfig.backend === "redis" ? stateConfig.namespace : stateConfig.filename, workspaceRoot,
+    archiveRoot: resolve(appRoot, process.env.RUNTIME_ARCHIVE_ROOT ?? "./data/runtime-archives"),
+    skillOptions: { packageStoreRoot: skillPackageStoreRoot, skillDirectories },
+    runOptions: {
+      computerCommandEnvironment: {
+        RUNTIME_PYTHON: process.env.RUNTIME_PYTHON ?? "python3",
+        NODE_PATH: process.env.NODE_PATH ?? "",
+      },
+      stepCandidateControl: true,
+      ...(assessmentMode === undefined ? {} : { assessmentMode }),
+      promptLayout,
+      requireExplicitModel: true,
+      ...(process.env.AGENT_TIME_ZONE ? { timeZone: process.env.AGENT_TIME_ZONE } : {}),
+      modelFactory: (onRetry, modelKey) => { if (!modelKey) throw new Error("model_required"); return centralModels ? centralModels.create(modelKey, onRetry) : providers.create(modelKey, onRetry); },
+      maxPlanningTurns: planningMaxTurns, maxSteps: stepMaxTurns, modelKeys: providers.modelKeys(),
+      stepExecutionStrategy, practiceProfileCatalog,
+      runEventLogSink: line => process.stdout.write(`${runtimeLogLabel} ${colorizeTerminalLogLine(line, logColorOptions)}\n`),
     },
-    stepCandidateControl: true,
-    ...(assessmentMode === undefined ? {} : { assessmentMode }),
-    promptLayout,
-    requireExplicitModel: true,
-    ...(process.env.AGENT_TIME_ZONE ? { timeZone: process.env.AGENT_TIME_ZONE } : {}),
-    modelFactory: (onRetry, modelKey) => { if (!modelKey) throw new Error("model_required"); return centralModels ? centralModels.create(modelKey, onRetry) : providers.create(modelKey, onRetry); },
-    maxPlanningTurns: planningMaxTurns, maxSteps: stepMaxTurns, modelKeys: providers.modelKeys(),
-    stepExecutionStrategy, practiceProfileCatalog,
-    runEventLogSink: line => process.stdout.write(`${runtimeLogLabel} ${colorizeTerminalLogLine(line, logColorOptions)}\n`),
-  },
-  executorRequirements: {
-    pythonModules: requiredRuntimePythonModules(process.env.RUNTIME_REQUIRED_PYTHON_MODULES),
-    nodeModules: requiredRuntimeNodeModules(process.env.RUNTIME_REQUIRED_NODE_MODULES),
-    commands: requiredRuntimeCommands(process.env.RUNTIME_REQUIRED_COMMANDS),
-  },
-  platformTools: hostIntegrations.tools,
-  imageGeneration: agentHostConfig?.deployment.capabilities.includes("image") ? centralModels?.imageGeneration(executionForRun) : undefined,
-  maxConcurrentRuns, attachmentToken: agentHostConfig ? runtimeDispatchToken : routerAttachmentToken, attachmentBaseUrl: routerUrl,
-  ...(stateConfig.backend === "redis" && historyUrl ? { historyConfig: { url: historyUrl,
-    timeoutMs: positiveInteger(process.env.RUNTIME_HISTORY_TIMEOUT_MS, 3000), connectionLimit: positiveInteger(process.env.RUNTIME_HISTORY_CONNECTION_LIMIT, 2),
-    batchSize: positiveInteger(process.env.RUNTIME_HISTORY_BATCH_SIZE, 100), intervalMs: positiveInteger(process.env.RUNTIME_HISTORY_INTERVAL_MS, 1000),
-    retryBaseMs: positiveInteger(process.env.RUNTIME_HISTORY_RETRY_BASE_MS, 1000), retryMaxMs: positiveInteger(process.env.RUNTIME_HISTORY_RETRY_MAX_MS, 60000) } } : {}),
-  ...(agentHostConfig ? { ...agentHostConfig, modelKeys: () => centralModels?.retainedModelKeys() ?? providers.modelKeys(), moduleAccess: async subject => {
-    const response = await fetch(new URL("/v1/internal/module-access", routerUrl), { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${runtimeDispatchToken}` },
-      body: JSON.stringify({ runtimeId, subject }), signal: AbortSignal.timeout(5000) });
-    if (!response.ok) throw await routerAuthorizationError(response, "module_access_denied"); return await response.json();
-  }, authorize: async envelope => {
-    const response = await fetch(new URL("/v1/internal/agent-authorization", routerUrl), { method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${runtimeDispatchToken}` }, body: JSON.stringify(envelope), signal: AbortSignal.timeout(5000) });
-    if (!response.ok) throw await routerAuthorizationError(response, "agent_authorization_denied");
-  } } : {}),
-});
-const { runs, ledger: dispatchStore, host: runtimeHost, skillSync: skillDirectorySync } = runtime;
-const routerSkills = agentHostConfig ? new RouterSkillCatalog({ routerUrl,
-  binding: { ...executionScope(agentHostConfig.deployment), runtimeId, protocolVersion: 2 }, skills: runtime.skillCatalog, token: runtimeDispatchToken,
-  warn: message => process.stderr.write(`${runtimeLogLabel} ${message}\n`),
-}) : undefined;
-async function refreshProviderConfiguration(): Promise<LlmProviderRegistry> {
-  if (centralModels) { providers = await centralModels.refresh(); assertRunSettingsPlacement(activeRunSettings, centralModels.configurationForValidation()); runs.setModelKeys(providers.modelKeys()); return providers; }
-  const currentMtimeMs = (await stat(providerConfigPath)).mtimeMs;
-  if (currentMtimeMs === providerConfigMtimeMs) return providers;
-  if (agentHostConfig && modelPolicyFingerprint(JSON.parse(await readFile(providerConfigPath, "utf8"))) !== policyFingerprint) throw new Error("immutable_release_model_policy_changed");
-  assertRunSettingsPlacement(activeRunSettings, JSON.parse(await readFile(providerConfigPath, "utf8")));
-  const next = await LlmProviderRegistry.fromConfigFile(providerConfigPath);
-  providers = next;
-  providerConfigMtimeMs = currentMtimeMs;
-  runs.setModelKeys(next.modelKeys());
-  process.stdout.write(`${runtimeLogLabel} Reloaded ${next.modelKeys().length} model(s) from ${providerConfigPath}\n`);
-  return providers;
+    executorRequirements: {
+      pythonModules: requiredRuntimePythonModules(process.env.RUNTIME_REQUIRED_PYTHON_MODULES),
+      nodeModules: requiredRuntimeNodeModules(process.env.RUNTIME_REQUIRED_NODE_MODULES),
+      commands: requiredRuntimeCommands(process.env.RUNTIME_REQUIRED_COMMANDS),
+    },
+    platformTools: hostIntegrations.tools,
+    imageGeneration: agentHostConfig?.deployment.capabilities.includes("image") ? centralModels?.imageGeneration(executionForRun) : undefined,
+    node, shared, maintenanceReader: async id => (await forRun(id)).runs,
+    maxConcurrentRuns: Math.min(maxConcurrentRuns,entry?.maxConcurrentRuns ?? maxConcurrentRuns), attachmentToken: agentHostConfig ? runtimeDispatchToken : routerAttachmentToken, attachmentBaseUrl: routerUrl,
+    ...(stateConfig.backend === "redis" && historyUrl ? { historyConfig: { url: historyUrl,
+      timeoutMs: positiveInteger(process.env.RUNTIME_HISTORY_TIMEOUT_MS, 3000), connectionLimit: positiveInteger(process.env.RUNTIME_HISTORY_CONNECTION_LIMIT, 2),
+      batchSize: positiveInteger(process.env.RUNTIME_HISTORY_BATCH_SIZE, 100), intervalMs: positiveInteger(process.env.RUNTIME_HISTORY_INTERVAL_MS, 1000),
+      retryBaseMs: positiveInteger(process.env.RUNTIME_HISTORY_RETRY_BASE_MS, 1000), retryMaxMs: positiveInteger(process.env.RUNTIME_HISTORY_RETRY_MAX_MS, 60000) } } : {}),
+    ...(agentHostConfig ? { ...agentHostConfig, modelKeys: () => centralModels?.retainedModelKeys() ?? providers.modelKeys(), moduleAccess: async subject => {
+      const response = await fetch(new URL("/v1/internal/module-access", routerUrl), { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${runtimeDispatchToken}` },
+        body: JSON.stringify({ runtimeId, binding, subject }), signal: AbortSignal.timeout(5000) });
+      if (!response.ok) throw await routerAuthorizationError(response, "module_access_denied"); return await response.json();
+    }, authorize: async envelope => {
+      const response = await fetch(new URL("/v1/internal/agent-authorization", routerUrl), { method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${runtimeDispatchToken}` }, body: JSON.stringify(envelope), signal: AbortSignal.timeout(5000) });
+      if (!response.ok) throw await routerAuthorizationError(response, "agent_authorization_denied");
+    } } : {}),
+  });
+  const { runs, ledger: dispatchStore, host: runtimeHost, skillSync: skillDirectorySync } = runtime;
+  const routerSkills = agentHostConfig ? new RouterSkillCatalog({ routerUrl,
+    binding: { ...executionScope(agentHostConfig.deployment), runtimeId, protocolVersion: 2 }, skills: runtime.skillCatalog, token: runtimeDispatchToken,
+    warn: message => process.stderr.write(`${runtimeLogLabel} ${message}\n`),
+  }) : undefined;
+  async function refreshProviderConfiguration(): Promise<LlmProviderRegistry> {
+    if (centralModels) { providers = await centralModels.refresh(); assertRunSettingsPlacement(activeRunSettings, centralModels.configurationForValidation()); runs.setModelKeys(providers.modelKeys()); return providers; }
+    const currentMtimeMs = (await stat(providerConfigPath)).mtimeMs;
+    if (currentMtimeMs === providerConfigMtimeMs) return providers;
+    if (agentHostConfig && modelPolicyFingerprint(JSON.parse(await readFile(providerConfigPath, "utf8"))) !== policyFingerprint) throw new Error("immutable_release_model_policy_changed");
+    assertRunSettingsPlacement(activeRunSettings, JSON.parse(await readFile(providerConfigPath, "utf8")));
+    const next = await LlmProviderRegistry.fromConfigFile(providerConfigPath);
+    providers = next;
+    providerConfigMtimeMs = currentMtimeMs;
+    runs.setModelKeys(next.modelKeys());
+    process.stdout.write(`${runtimeLogLabel} Reloaded ${next.modelKeys().length} model(s) from ${providerConfigPath}\n`);
+    return providers;
+  }
+
+  shared ??= runtime;
+  return { ...runtime, binding, limit:entry?.maxConcurrentRuns, activeRunSettings, routerSkills,
+    mcpIntegration, skillDirectorySync, refresh:refreshProviderConfiguration,
+    providers: async () => { await refreshProviderConfiguration(); return centralModels ?? providers; },
+    models: async () => (await refreshProviderConfiguration()).modelCatalog().map(({ key, displayName }) => ({ key, displayName, ...(centralModels ? { isDefault: key === centralModels.defaultModelKey() } : {}), supportsRuntimePromptLayout: true, supportedPromptLayouts: ["legacy", "stable-prefix-v1", "history-prefix-v1", "history-prefix-v2"] as const })),
+  };
 }
-const reconcileOwnedRuns = async (): Promise<void> => {
-  await runs.reconcileInterruptedRuns(await dispatchStore.ownedRunIds());
+const live = new Map<string, Awaited<ReturnType<typeof mount>>>();
+function forBinding(value:unknown) {
+  const instance = value && typeof value==="object" ? live.get(bindingKey(value as AgentExecutionBinding)) : undefined;
+  if (!instance || !instance.binding) throw new PlatformError("deployment_binding_denied",403);
+  return instance;
+}
+async function forRun(id:string): Promise<Awaited<ReturnType<typeof mount>>> {
+  const receipt=await ledger.envelopeForRun(id);
+  if(!entries && !receipt) return live.get("builtin")!;
+  return forBinding(receipt?.binding);
+}
+for (const entry of entries ?? [undefined]) {
+  try {
+    const instance = await mount(entry);
+    live.set(entry ? bindingKey(entry.deployment) : "builtin",instance);
+  } catch (error) {
+    if (!entries || entries.length===1) throw error;
+    process.stderr.write(JSON.stringify({runtimeId,agentId:entry?.deployment.agentId,code:"instance_start_failed"})+"\n");
+  }
+}
+const instances=[...live.values()];
+const primary=instances[0];
+if (!primary) throw new Error("no_ready_instances");
+primary.history.worker?.start(); primary.maintenance.start();
+const reconcileOwnedRuns = async () => {
+  for (const instance of instances) await instance.runs.reconcileInterruptedRuns(await instance.ledger.ownedRunIds());
 };
-await reconcileOwnedRuns();
-const server = createRuntimeHostHttpServer(runtimeHost, {
-  executorVerification: runtime.executorVerification,
-  dispatchToken: runtimeDispatchToken,
-  capabilityCatalog: runtime.capabilityCatalog,
-  integrationProbe: { runtimeId, ...(agentHostConfig ? { binding: { ...executionScope(agentHostConfig.deployment), runtimeId, protocolVersion: 2 } } : {}) },
-  refresh: async () => { await refreshProviderConfiguration(); },
-  providers: async () => { await refreshProviderConfiguration(); return centralModels ?? providers; },
-  models: async () => (await refreshProviderConfiguration()).modelCatalog().map(({ key, displayName }) => ({ key, displayName, ...(centralModels ? { isDefault: key === centralModels.defaultModelKey() } : {}), supportsRuntimePromptLayout: true, supportedPromptLayouts: ["legacy", "stable-prefix-v1", "history-prefix-v1", "history-prefix-v2"] as const })),
+const server = createRuntimeHostHttpServer(primary.host,{
+  instances: entries ? {forBinding,forRun}:undefined, dispatchToken:runtimeDispatchToken,
+  integrationProbe:{runtimeId,binding:primary.binding}, capabilityCatalog:primary.capabilityCatalog,
+  executorVerification:primary.executorVerification, providers:primary.providers,models:primary.models,
+  refresh: async()=>{await primary.refresh()},
 });
 server.listen(port, host, () => {
-  process.stdout.write(`AgentLoop Runtime Host ${runtimeId} listening on http://${host}:${port}; discovered ${skillDirectorySync.discoveredSkills.length} Skill package(s) from ${skillDirectories.join(", ")}\n`);
+  process.stdout.write("Runtime Host "+runtimeId+" listening with "+instances.length+" instance(s)\n");
   void sendHeartbeat();
-  if (mcpIntegration.loadedServers.length > 0 || mcpIntegration.failedServers.length > 0) {
-    process.stdout.write(`${runtimeLogLabel} MCP sources loaded ${mcpIntegration.loadedServers.length} server(s) and skipped ${mcpIntegration.failedServers.length} failed server(s)\n`);
-    for (const failedServer of mcpIntegration.failedServers) {
-      process.stderr.write(`${runtimeLogLabel} MCP server ${failedServer.key} failed: ${failedServer.message}\n`);
-    }
-  }
 });
 const heartbeatTimer = setInterval(() => { void sendHeartbeat(closing ? "draining" : "ready"); }, heartbeatIntervalMs);
 let reconciliationInFlight = false;
@@ -240,16 +274,17 @@ let closing = false;
 function shutdown(): void {
   if (closing) return;
   closing = true;
-  runtime.drain();
+  instances.forEach(instance=>instance.drain());
   void sendHeartbeat("draining");
   // Keep controls/HIL/SSE reachable while draining. Never silently retire paused or recoverable Runs.
   const drainTimer = setInterval(() => {
-    void runtime.canRetire().then(async ready => {
+    void Promise.all(instances.map(i=>i.canRetire())).then(async results => {
+      const ready=results.every(Boolean);
       await sendHeartbeat("draining");
       if (!ready) return;
       clearInterval(drainTimer); clearInterval(heartbeatTimer); clearInterval(reconciliationTimer);
       server.close(() => {
-        void runtime.close().then(() => mcpIntegration.close?.()).then(() => runtimeState.close()).then(() => database.close())
+        void Promise.all(instances.map(async i=>{await i.close();await i.mcpIntegration.close?.()})).then(()=>primary.maintenance.close()).then(()=>primary.history.close()).then(() => runtimeState.close()).then(() => database.close())
           .then(() => { process.exitCode = 0; }).catch(error => { process.stderr.write(`Runtime retained: ${String(error)}\n`); process.exitCode = 1; });
       });
     }).catch(error => process.stderr.write(`Runtime drain check failed: ${String(error)}\n`));
@@ -302,20 +337,32 @@ function terminalLogColorOptions(): { readonly colorMode: string | undefined; re
 }
 
 async function activeRunCount(): Promise<number> {
-  return await dispatchStore.activeRunCount();
+  return await ledger.activeRunCount();
 }
 
+const generation=Date.now();
+let sequence=0;
 async function sendHeartbeat(status: "ready" | "draining" = "ready"): Promise<void> {
   try {
-    await routerSkills?.synchronize();
+    const seq=++sequence;
+    const snapshots=await Promise.all((entries??[]).map(async ({deployment})=>{
+      const binding={...executionScope(deployment),runtimeId,protocolVersion:2 as const};
+      const instance=live.get(bindingKey(binding));
+      if(instance) try {
+        await instance.routerSkills?.synchronize();
+        return {binding,status:instance.host.isDraining?"draining":"ready",activeRunCount:await instance.ledger.activeRunCount(),
+          maxConcurrentRuns:instance.limit,capabilities:deployment.capabilities};
+      } catch {}
+      return {binding,status:"offline",activeRunCount:0,code:"instance_unavailable"};
+    }));
     const response = await fetch(new URL(`/v1/internal/runtimes/${encodeURIComponent(runtimeId)}/heartbeat`, `${routerUrl.replace(/\/$/, "")}/`), {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${runtimeDispatchToken}` },
       body: JSON.stringify({
         status,
-        ...(agentHostConfig ? { binding: { ...executionScope(agentHostConfig.deployment), runtimeId, protocolVersion: 2 } } : {}),
+        ...(entries ? {instances:snapshots,generation,sequence:seq} : {}),
         activeRunCount: await activeRunCount(),
-        runSettings: activeRunSettings,
+        runSettings: primary.activeRunSettings,
         queuedRunCount: 0,
         maxConcurrentRuns,
       }),

@@ -39,7 +39,7 @@ async function fixture(legacyThinkingOwner?: "model" | "provider", protocol = "c
   await registry.activate("third", "r1", "fixture");
   await registry.registerRuntimeSkills({ agentId: "third", releaseId: "r1", runtimeId: "host", storageDomainId: "third-domain", protocolVersion: 2 }, [{ name: "synthetic-skill", displayName: "合成测试能力", description: "测试用的业务能力。" }, { name: "second-skill", displayName: "第二项能力", description: "仅在管理员勾选后提供。" }]);
   await store.seedRuntimes([{ id: "host", endpoint: "http://host.invalid", profile: "general", capabilities: [], status: "ready", maxConcurrentRuns: 4, activeRunCount: 0 }]);
-  await store.heartbeat({ runtimeId: "host", status: "ready", activeRunCount: 1, queuedRunCount: 0, maxConcurrentRuns: 4, observedAt: Date.now() });
+  await store.heartbeat({generation:1,sequence:1,instances:[{binding:{agentId:"third",releaseId:"r1",storageDomainId:"third-domain",runtimeId:"host",protocolVersion:2},status:"ready",activeRunCount:1}], runtimeId: "host", status: "ready", activeRunCount: 1, queuedRunCount: 0, maxConcurrentRuns: 4, observedAt: Date.now() });
   const models = new ModelCatalogService(control, registry, Buffer.alloc(32, 7));
   const legacyThinking = { enableThinking: false, reasoningEffort: "none", ...(protocol === "chat-completions" ? { thinkingMode: "enabled", thinkingEffort: "high", planningThinkingMode: "enabled" } : {}) };
   await models.seed({
@@ -52,7 +52,7 @@ async function fixture(legacyThinkingOwner?: "model" | "provider", protocol = "c
   }, { SYNTHETIC_KEY: "synthetic-original-key" });
   const router = createRouterHttpServer({ submit: async () => { throw Error("unexpected submit"); }, assignment: async () => undefined }, { identity,
     platformAdmin: (principal, method, path, body, authorization) => platformAdminRequest(registry, principal, [admin.principal], method, path, body, async (agentId, releaseId) => {
-      for (const deployment of await registry.list<import("../src/platform/contracts.ts").AgentDeployment>("deployment")) if (deployment.agentId === agentId && deployment.releaseId === releaseId && await store.deploymentReady(deployment.runtimeId)) return true;
+      for (const deployment of await registry.list<import("../src/platform/contracts.ts").AgentDeployment>("deployment")) if (deployment.agentId === agentId && deployment.releaseId === releaseId && await store.deploymentReady(deployment)) return true;
       return false;
     }, { client, authorization }, () => store.adminOperations(), models) });
   const routerUrl = await listen(router);
@@ -88,7 +88,7 @@ test("account authority and Router admin support users without exposing credenti
   await f.registry.saveAgentSettings({ agentId: deployment.agentId, skillNames: ["synthetic-skill"], expectedRevision: 0 }, "fixture");
   const runtimeServices = createRuntimeServices({ deployments: [deployment], environment: { FIXTURE: "synthetic-host-service-token" }, legacyGeneral: false,
     dispatchToken: "unused", attachmentToken: "unused", store: new ControlPlaneStore(f.control, f.registry), registry: f.registry, authorizeSubject: subject => f.client.assertEnabled(subject) });
-  const moduleRequest = () => runtimeServices.api.moduleAccess!({ runtimeId: deployment.runtimeId, subject: session.principal }, "Bearer synthetic-host-service-token");
+  const moduleRequest = () => runtimeServices.api.moduleAccess!({ runtimeId: deployment.runtimeId, binding: { agentId:deployment.agentId, runtimeId:deployment.runtimeId, releaseId:deployment.releaseId, storageDomainId:deployment.storageDomainId, protocolVersion:2 }, subject: session.principal }, "Bearer synthetic-host-service-token");
   assert.deepEqual((await moduleRequest() as { skillNames: string[] }).skillNames, ["synthetic-skill"]);
   const list = await (await f.request("/users?query=CREATED&limit=1&offset=0")).json(); assert.equal(list.users.length, 1); assert.equal(list.users[0].activeSessionCount, 2);
   const ordinaryList = await (await f.request("/users?role=platform")).json();
@@ -187,7 +187,7 @@ test("admin user browser creates, searches, edits, grants, disables and re-enabl
   await f.registry.registerDeployment({ ...initialDeployment, runtimeId: "host-r2", releaseId: "r2", endpoint: "http://host-r2.invalid" });
   await f.registry.registerDeployment({ ...initialDeployment, runtimeId: "host-second", endpoint: "http://host-second.invalid" });
   await f.store.seedRuntimes([{ id: "host-r2", endpoint: "http://host-r2.invalid", profile: "general", capabilities: [], status: "ready", maxConcurrentRuns: 4, activeRunCount: 0 }]);
-  await f.store.heartbeat({ runtimeId: "host-r2", status: "ready", activeRunCount: 0, queuedRunCount: 0, maxConcurrentRuns: 4, observedAt: Date.now() });
+  await f.store.heartbeat({generation:1,sequence:1,instances:[{binding:{...initialDeployment,runtimeId:"host-r2",releaseId:"r2"},status:"ready",activeRunCount:0}], runtimeId: "host-r2", status: "ready", activeRunCount: 0, queuedRunCount: 0, maxConcurrentRuns: 4, observedAt: Date.now() });
   const web = createWebServer({ routerUpstreamUrl: f.routerUrl }); const url = await listen(web); t.after(() => close(web));
   const browser = await chromium.launch({ executablePath: chrome, headless: true }); t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } }), errors: string[] = [];

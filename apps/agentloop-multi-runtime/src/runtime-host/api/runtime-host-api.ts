@@ -13,9 +13,14 @@ interface ModelProviderPort { create(modelKey: string, onRetry?: ModelRetryRepor
 type ProviderSource = ModelProviderPort | (() => ModelProviderPort | Promise<ModelProviderPort>);
 
 /** Private Router-to-Host transport. It is not exposed as a browser API. */
-export function createRuntimeHostHttpServer(host: RuntimeHostService, options: { readonly executorVerification?: RuntimeExecutorVerification; readonly dispatchToken?: string; readonly models?: ModelCatalogSource; readonly providers?: ProviderSource; readonly refresh?: () => void | Promise<void>; readonly capabilityCatalog?: () => AgentCapabilityCatalog | Promise<AgentCapabilityCatalog>; readonly integrationProbe?: { runtimeId: string; binding?: unknown } } = {}): Server {
+export function createRuntimeHostHttpServer(defaultHost: RuntimeHostService, options: {
+  readonly instances?: {
+    forBinding(value:unknown): {host:RuntimeHostService; capabilityCatalog:()=>Promise<AgentCapabilityCatalog>; refresh:()=>Promise<unknown>};
+    forRun(id:string):Promise<{host:RuntimeHostService;refresh:()=>Promise<unknown>}>;
+  }; readonly executorVerification?: RuntimeExecutorVerification; readonly dispatchToken?: string; readonly models?: ModelCatalogSource; readonly providers?: ProviderSource; readonly refresh?: () => void | Promise<void>; readonly capabilityCatalog?: () => AgentCapabilityCatalog | Promise<AgentCapabilityCatalog>; readonly integrationProbe?: { runtimeId: string; binding?: unknown } } = {}): Server {
   return createServer(async (request, response) => {
     try {
+      let host = defaultHost;
       if (request.method === "GET" && request.url === "/healthz") return json(response, 200, { status: "ok",
         ...(options.executorVerification ? { executor: { executorId: options.executorVerification.executorId,
           backend: options.executorVerification.backend, checkedAt: options.executorVerification.checkedAt,
@@ -24,20 +29,27 @@ export function createRuntimeHostHttpServer(host: RuntimeHostService, options: {
       if (request.method === "POST" && request.url === "/v1/agent-capabilities") {
         if (!options.capabilityCatalog || !options.dispatchToken || !options.integrationProbe) return json(response, 404, { error: "agent_capabilities_not_supported" });
         const body = readRecord(await readBoundedJson(request, 4096));
-        if (Object.keys(body).some(key => key !== "binding") || canonicalJson(body.binding) !== canonicalJson(options.integrationProbe.binding)) return json(response, 403, { error: "agent_capabilities_binding_denied" });
+        if (Object.keys(body).some(key => key !== "binding") || !options.instances && canonicalJson(body.binding) !== canonicalJson(options.integrationProbe.binding)) return json(response, 403, { error: "agent_capabilities_binding_denied" });
         response.setHeader("cache-control", "no-store");
-        return json(response, 200, await options.capabilityCatalog());
+        return json(response, 200, await (options.instances?.forBinding(body.binding).capabilityCatalog ?? options.capabilityCatalog)());
       }
       if (request.method === "POST" && request.url === "/v1/integration-probes") {
         if (!options.integrationProbe || !options.dispatchToken) return json(response, 404, { error: "integration_probe_not_supported" });
         const body = readRecord(await readBoundedJson(request, 256 * 1024));
-        if (Object.keys(body).some(key => !["binding", "probe"].includes(key)) || canonicalJson(body.binding) !== canonicalJson(options.integrationProbe.binding)) return json(response, 403, { error: "integration_probe_binding_denied" });
+        if (Object.keys(body).some(key => !["binding", "probe"].includes(key)) || !options.instances && canonicalJson(body.binding) !== canonicalJson(options.integrationProbe.binding)) return json(response, 403, { error: "integration_probe_binding_denied" });
         response.setHeader("cache-control", "no-store");
+        options.instances?.forBinding(body.binding);
         return json(response, 200, await probeHostIntegration(options.integrationProbe.runtimeId, body.probe));
       }
       const protectedRun = request.url?.match(/^\/v1\/runtime-runs\/([^/?]+)/);
+      if (protectedRun && options.instances) {
+        const instance = await options.instances.forRun(decodeURIComponent(protectedRun[1]));
+        host = instance.host;
+        await instance.refresh();
+      }
       if (protectedRun) await host.assertControlBinding?.(decodeURIComponent(protectedRun[1]), typeof request.headers["x-agentloop-binding"] === "string" ? request.headers["x-agentloop-binding"] : undefined);
-      await options.refresh?.();
+      if (!options.instances) await options.refresh?.();
+      if (options.instances && request.url === "/v1/model-completions") throw new Error("bound_model_required");
       if (request.method === "GET" && request.url === "/v1/models") return json(response, 200, { models: await resolveModels(options.models) });
       if (request.method === "POST" && request.url === "/v1/model-completions") {
         if (options.dispatchToken !== undefined && request.headers.authorization !== `Bearer ${options.dispatchToken}`) return json(response, 401, { error: "runtime_dispatch_unauthorized" });
@@ -184,6 +196,11 @@ export function createRuntimeHostHttpServer(host: RuntimeHostService, options: {
       }
       const envelope = await readJson(request);
       assertRuntimeDispatchEnvelope(envelope);
+      if (options.instances) {
+        const instance = options.instances.forBinding(envelope.binding);
+        await instance.refresh();
+        host = instance.host;
+      }
       const result = await host.dispatch(envelope);
       return json(response, 202, result);
     } catch (error) {

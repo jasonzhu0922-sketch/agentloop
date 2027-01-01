@@ -1,5 +1,6 @@
 {
-  "schema": "agentloop.platformConfig/v2",
+  "schema": "agentloop.platformConfig/v3",
+  "runtimes": [],
   "legacyGeneral": true,
   "agents": [
     {

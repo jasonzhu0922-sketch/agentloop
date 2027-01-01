@@ -82,7 +82,7 @@ await runSettings.migratePolicy();
 const artifactsCatalog = new SharedWorkspaceArtifactCatalog(database, sharedWorkspaceRoot);
 await artifactsCatalog.ready();
 await store.seedRuntimes(config.runtimes.map((runtime) => ({ ...toRuntimeInstance(runtime), endpoint: runtime.endpoint })));
-if (platformConfig) await store.seedRuntimes(platformConfig.deployments.map(d => ({ id: d.runtimeId, endpoint: d.endpoint, profile: "general", capabilities: d.capabilities, maxConcurrentRuns: d.maxConcurrentRuns, status: "ready", activeRunCount: 0 })));
+if (platformConfig) await store.seedRuntimes(platformConfig.runtimes.map(d => ({ id: d.runtimeId, endpoint: d.endpoint, profile: "general", capabilities: [...new Set(platformConfig.deployments.filter(i=>i.runtimeId===d.runtimeId).flatMap(i=>i.capabilities))], maxConcurrentRuns: d.maxConcurrentRuns, status: "ready", activeRunCount: 0 })));
 const runtimeServices = createRuntimeServices({
   deployments, environment: process.env, legacyGeneral: platformConfig?.legacyGeneral ?? true,
   dispatchToken: runtimeDispatchToken, attachmentToken: runtimeAttachmentToken, store, registry,
@@ -111,7 +111,7 @@ const server = createRouterHttpServer(router, {
   runtimeAttachmentToken,
   runtimeDispatchToken,
   platformAdmin: (principal, method, path, body, authorization) => platformAdminRequest(registry, principal, administrators, method, path, body,
-    async (agentId, releaseId) => { for (const deployment of deployments.filter(d => d.agentId === agentId && d.releaseId === releaseId)) if (await store.deploymentReady(deployment.runtimeId)) return true; return false; },
+    async (agentId, releaseId) => { for (const deployment of deployments.filter(d => d.agentId === agentId && d.releaseId === releaseId)) if (await store.deploymentReady(deployment)) return true; return false; },
     accountUsers ? { client: accountUsers, authorization } : undefined,
     () => store.adminOperations(positiveInteger(process.env.RUNTIME_HEARTBEAT_TTL_MS, 15_000)), modelCatalog, runSettings, integrations, integrationProbes, new RunTrackingService(store, router), new AgentCapabilityService(registry, () => store.adminOperations(positiveInteger(process.env.RUNTIME_HEARTBEAT_TTL_MS, 15_000)), runtimeServices.agentCapabilities), skillAssets),
   authorizeConversation: (tenant, user, conversation, agent, bind) => bind ? store.bindUploadSession(tenant, user, conversation, agent ?? "general-agent") : store.authorizeConversation(tenant, user, conversation, agent),

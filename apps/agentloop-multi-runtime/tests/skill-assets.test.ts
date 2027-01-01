@@ -246,8 +246,8 @@ test("Applying an Agent binding starts a real isolated Host and activates only a
   const restored=new ProcessSkillDeployment(f.assets,f.store,deployments,fileURLToPath(new URL("../",import.meta.url)),controller.templates.map(template=>({...template,environment:{...template.environment,WORKSPACE_ROOT:join(f.root,"wrong-workspace")}})));f.cleanups.push(()=>restored.close());
   await restored.restore();
   const activeRuntime=deployments.find(d=>d.releaseId===stable)!;
-  for(let attempt=0;attempt<100&&!await f.store.deploymentReady(activeRuntime.runtimeId);attempt++)await new Promise(resolve=>setTimeout(resolve,100));
-  assert.equal(await f.store.deploymentReady(activeRuntime.runtimeId),true);assert.equal((await f.registry.get<any>("active",agentId)).releaseId,stable);await assert.rejects(lstat(join(f.root,"wrong-workspace")),{code:"ENOENT"});
+  for(let attempt=0;attempt<100&&!await f.store.deploymentReady(activeRuntime);attempt++)await new Promise(resolve=>setTimeout(resolve,100));
+  assert.equal(await f.store.deploymentReady(activeRuntime),true);assert.equal((await f.registry.get<any>("active",agentId)).releaseId,stable);await assert.rejects(lstat(join(f.root,"wrong-workspace")),{code:"ENOENT"});
 
 
 });

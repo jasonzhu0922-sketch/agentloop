@@ -19,6 +19,9 @@ import type { RuntimeDispatchEnvelope } from "../shared/contracts.ts";
 
 /** Single-Agent composition root shared by built-in and trusted external modules. */
 export async function createAgentRuntime(input: {
+  node?: import("../runtime-host/service/runtime-host-service.ts").NodeAdmission;
+  shared?: { history: ReturnType<typeof createRuntimeHistory>; maintenance: RuntimeRecordMaintenance; archive: FileRuntimeArchiveStore };
+  maintenanceReader?(id:string):Promise<RunService>;
   runtimeId: string; state: RuntimePersistence; catalogue: SqlConnection; namespace: string;
   workspaceRoot: string; archiveRoot: string; skillOptions: SkillOptions;
   resolver?: RunOptions["decisions"]["resolver"];
@@ -71,7 +74,7 @@ export async function createAgentRuntime(input: {
     return input.moduleAccess(subject);
   };
   await mkdir(input.workspaceRoot, { recursive: true, mode: 0o700 });
-  const archive = new FileRuntimeArchiveStore(input.archiveRoot);
+  const archive = input.shared?.archive ?? new FileRuntimeArchiveStore(input.archiveRoot);
   const skillSources = new Map<string, { packageHash: string; origin: "agent" | "kernel" | "host" }>();
   const skills = new SkillService(input.catalogue, { ...(input.preparedSkills ? { packageStoreRoot: input.skillOptions?.packageStoreRoot, skillPackageRoots: input.preparedSkills.map(s => s.packageRoot) } : mergeAgentSkillOptions(input.skillOptions, contributions.skillOptions)),
     ...(input.deployment ? { selectVisibleSkills: async ({ userId, skills: candidates }) => {
@@ -167,11 +170,11 @@ export async function createAgentRuntime(input: {
       if (!capabilities.has(id)) throw new PlatformError(`skill_tool_capability_missing:${skill.name}:${id}`, 503);
     }
   }
-  const history = createRuntimeHistory({ state: input.state, namespace: input.namespace, content: archive, ...(input.historyConfig ? { config: input.historyConfig } : {}) });
+  const history = input.shared?.history ?? createRuntimeHistory({ state: input.state, namespace: input.namespace, content: archive, ...(input.historyConfig ? { config: input.historyConfig } : {}) });
   const historyView = new RuntimeHistoryView(input.state, history.reader, runs, archive);
-  const maintenance = new RuntimeRecordMaintenance({ state: input.state, namespace: input.namespace, archive,
-    artifacts: async runId => { const row = (await input.state.records.find("runs", { id: runId }))[0]; return row ? runs.processArtifacts(row.owner_user_id, runId) : []; },
-    artifactContent: async artifact => { const row = (await input.state.records.find("runs", { id: artifact.runId }))[0]; if (!row) throw new Error("Run unavailable"); return (await runs.readProcessArtifact(row.owner_user_id, artifact.runId, artifact.id)).content; },
+  const maintenance = input.shared?.maintenance ?? new RuntimeRecordMaintenance({ state: input.state, namespace: input.namespace, archive,
+    artifacts: async runId => { const row = (await input.state.records.find("runs", { id: runId }))[0]; return row ? (await input.maintenanceReader?.(runId) ?? runs).processArtifacts(row.owner_user_id, runId) : []; },
+    artifactContent: async artifact => { const row = (await input.state.records.find("runs", { id: artifact.runId }))[0]; if (!row) throw new Error("Run unavailable"); return (await (await input.maintenanceReader?.(artifact.runId) ?? runs).readProcessArtifact(row.owner_user_id, artifact.runId, artifact.id)).content; },
   });
   await contributions.startup?.();
   const agentTools = new Set((contributions.tools ?? []).map(tool => tool.name));
@@ -191,11 +194,11 @@ export async function createAgentRuntime(input: {
   };
   await runs.reconcileInterruptedRuns(await ledger.ownedRunIds());
   const host = new RuntimeHostService(new AgentLoopRuntimeRunPort(runs, historyView), input.resourceImporter?.(runs) ?? new HttpResourceImporter(runs, input.attachmentToken, input.attachmentBaseUrl),
-    { maxConcurrentRuns: input.maxConcurrentRuns, activeRunCount: () => ledger.activeRunCount() }, ledger,
+    { node: input.node, maxConcurrentRuns: input.maxConcurrentRuns, activeRunCount: () => ledger.activeRunCount() }, ledger,
     input.deployment ? { deployment: input.deployment, modelKeys: input.modelKeys ?? (() => input.deployment!.modelKeys), authorize: input.authorize! } : undefined);
-  history.worker?.start(); maintenance.start();
+  if (!input.node) {history.worker?.start(); maintenance.start();}
   const canRetire = async (): Promise<boolean> => {
-    if (await ledger.hasPendingAdmission()) return false;
+    if (host.pending || await ledger.hasPendingAdmission()) return false;
     for (const id of await ledger.ownedRunIds()) {
       const run = (await input.state.records.find("runs", { id }))[0];
       if (run?.status === "running" || (await input.state.records.find("human_loop_requests", { run_id: id, status: "open" })).length
@@ -208,6 +211,6 @@ export async function createAgentRuntime(input: {
     skillCatalog: agentSkillCatalog(skills.discovered()).map(skill => { const prepared = input.preparedSkills?.find(s => s.name === skill.name); return { ...skill, ...(prepared ? { versionId: prepared.versionId, packageHash: prepared.packageHash } : {}) }; }),
     /** Stop admissions first while retaining the original control endpoint until all recovery/HIL is settled. */
     drain: () => host.drain(),
-    close: async () => { host.drain(); if (!await canRetire()) throw new PlatformError("runtime_not_drained"); await runs.closeRunEvents(); await maintenance.close(); await history.close(); await contributions.close?.(); },
+    close: async () => { host.drain(); if (!await canRetire()) throw new PlatformError("runtime_not_drained"); await runs.closeRunEvents(); if (!input.node) {await maintenance.close(); await history.close();} await contributions.close?.(); },
   };
 }

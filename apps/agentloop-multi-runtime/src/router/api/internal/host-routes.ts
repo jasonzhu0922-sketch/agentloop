@@ -52,9 +52,12 @@ export async function handleHostRoutes(context: HostRouterHttpContext): Promise<
       return json(response, 401, { error: "runtime_heartbeat_unauthorized" });
     }
     const body = record(await readJson(request), "request body");
-    await options.authorizeRuntime?.(decodeURIComponent(heartbeatMatch[1]), request.headers.authorization, body.binding);
+    await options.authorizeRuntime?.(decodeURIComponent(heartbeatMatch[1]), request.headers.authorization, body.instances);
     await router.heartbeat({
       runtimeId: decodeURIComponent(heartbeatMatch[1]),
+      ...(body.instances === undefined ? {} : {
+        instances: body.instances as import("../../ports/control-plane-contracts.ts").InstanceHeartbeat[],
+        generation:positiveInteger(body.generation,"generation"), sequence: positiveInteger(body.sequence,"sequence") }),
       status: runtimeStatus(body.status),
       activeRunCount: nonNegativeInteger(body.activeRunCount, "activeRunCount"),
       queuedRunCount: nonNegativeInteger(body.queuedRunCount, "queuedRunCount"),

@@ -159,3 +159,38 @@ test("Agent creation unites Host kernel Skills and module Skills and derives the
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("same node interleaves two real RunServices, drains and revokes independently",async t=>{
+  const {HostDispatchStore}=await import("../src/runtime-host/persistence/host-dispatch-store.ts");
+  const {NodeAdmission}=await import("../src/runtime-host/service/runtime-host-service.ts");
+  const root=await mkdtemp(join(tmpdir(),"shared-instance-")),db=new AppDatabase(":memory:");
+  const state=runtimePersistence(db),node=new NodeAdmission(2,new HostDispatchStore(state,"R1"));
+  let revoked=false;
+  const create=(agentId:string,shared?:Awaited<ReturnType<typeof createAgentRuntime>>)=>{
+    const binding={agentId,runtimeId:"R1",releaseId:"v1",storageDomainId:"domain",protocolVersion:2 as const};
+    const dispatch={schema:"agentloop.runtimeDispatch/v2" as const,binding,assignmentId:agentId,dispatchKey:agentId,conversationId:agentId,
+      subject:{tenantId:"test",userId:"user"},input:"hello",allowDangerousTools:false,requestedModelKey:"fixture",resourceRefs:[]};
+    return createAgentRuntime({state,node,shared,runtimeId:"R1",catalogue:db,namespace:"fixture",workspaceRoot:root,archiveRoot:join(root,"archive"),
+      skillOptions:{skillDirectories:[],packageStoreRoot:join(root,"skills")},maxConcurrentRuns:1,attachmentToken:"unused",
+      runOptions:{modelFactory:()=>model,modelKeys:["fixture"]},resourceImporter:()=>({importForRun:async()=>[]}),
+      module:{manifest:{schema:"agentloop.agentManifest/v1",agentId,displayName:agentId,description:"fixture",capabilities:[]},prepare:()=>({})},
+      deployment:{...binding,endpoint:"http://fixture",serviceTokenEnv:"FIXTURE",modelKeys:["fixture"],capabilities:[]},
+      release:{schema:"agentloop.agentRelease/v1",agentId,releaseId:"v1",module:{specifier:"fixture",sha256:"1".repeat(64)},kernel:"fixture",skills:"none",python:"none",executionConfig:"fixture",modelKeys:["fixture"]},
+      authorize:async()=>{if(revoked && agentId==="report") throw Error("revoked")}
+    }).then(runtime=>({...runtime,dispatch}));
+  };
+  const a=await create("general"),b=await create("report",a);
+  t.after(async()=>{await Promise.all([a.close(),b.close()]);await a.maintenance.close();await a.history.close();await db.close();await rm(root,{recursive:true,force:true})});
+  const [x,y]=await Promise.all([a.host.dispatch(a.dispatch),b.host.dispatch(b.dispatch)]);
+  await Promise.all([a.runs.whenRunIdle(x.remoteRunId),b.runs.whenRunIdle(y.remoteRunId)]);
+  assert.deepEqual(await a.ledger.ownedRunIds(),[x.remoteRunId]);
+  assert.deepEqual(await b.ledger.ownedRunIds(),[y.remoteRunId]);
+  await assert.rejects(a.host.getRun(y.remoteRunId),/binding/);
+  await assert.rejects(b.host.cancelRun(x.remoteRunId),/binding/);
+  b.drain();
+  assert.deepEqual(await b.host.dispatch(b.dispatch),y);
+  await assert.rejects(b.host.dispatch({...b.dispatch,assignmentId:"new",dispatchKey:"new"}),/draining/);
+  revoked=true;
+  await assert.rejects(b.host.getRun(y.remoteRunId),/revoked/);
+  assert.equal((await a.host.getRun(x.remoteRunId)).status,"completed");
+});

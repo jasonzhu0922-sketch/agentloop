@@ -28,8 +28,12 @@ export function createRuntimeServices(input: {
   runSettings?: { snapshot(): Promise<unknown> };
 }) {
   const { deployments, environment, legacyGeneral, dispatchToken, attachmentToken, store, registry } = input;
-  function authenticate(runtimeId: string, authorization: string | undefined) {
-    const deployment = deployments.find(d => d.runtimeId === runtimeId);
+  function authenticate(runtimeId: string, authorization: string | undefined, binding?:unknown) {
+    const candidates = deployments.filter(d=>d.runtimeId===runtimeId);
+    const deployment = binding===undefined ? candidates[0] : candidates.find(d=>
+      canonicalJson({...executionScope(d),runtimeId,protocolVersion:2})===canonicalJson(binding));
+    if (!deployment && (candidates.length || binding!==undefined || !input.legacyRuntimeIds?.includes(runtimeId)))
+      throw new PlatformError("deployment_binding_denied",403);
     const token = deployment ? environment[deployment.serviceTokenEnv] : legacyGeneral ? dispatchToken : undefined;
     if (!token || token.length < 16 || authorization !== `Bearer ${token}`) throw new PlatformError("runtime_identity_denied", 403);
     return deployment;
@@ -37,7 +41,7 @@ export function createRuntimeServices(input: {
 
   async function authorizeEnvelope(envelope: RuntimeDispatchEnvelope, authorization: string | undefined) {
     if (envelope.schema !== "agentloop.runtimeDispatch/v2") throw new PlatformError("v2_binding_required", 400);
-    const deployment = authenticate(envelope.binding.runtimeId, authorization);
+    const deployment = authenticate(envelope.binding.runtimeId, authorization, envelope.binding);
     if (!deployment || deployment.agentId !== envelope.binding.agentId || deployment.releaseId !== envelope.binding.releaseId || deployment.storageDomainId !== envelope.binding.storageDomainId) throw new PlatformError("deployment_binding_denied", 403);
     await store.authorizeDispatch(envelope);
     await input.authorizeSubject?.(envelope.subject);
@@ -61,7 +65,7 @@ export function createRuntimeServices(input: {
     async registerRuntimeSkills(body, authorization) {
       const value = body as { runtimeId?: string; binding?: unknown; skills?: unknown };
       if (!value || typeof value.runtimeId !== "string" || Object.keys(value).some(key => !["runtimeId", "binding", "skills"].includes(key))) throw new PlatformError("invalid_skill_catalog_request", 400);
-      const deployment = authenticate(value.runtimeId, authorization);
+      const deployment = authenticate(value.runtimeId, authorization,value.binding);
       if (!deployment || canonicalJson({ ...executionScope(deployment), runtimeId: deployment.runtimeId, protocolVersion: 2 }) !== canonicalJson(value.binding)) throw new PlatformError("deployment_binding_denied", 403);
       await registry.registerRuntimeSkills({ ...executionScope(deployment), runtimeId: deployment.runtimeId, protocolVersion: 2 }, value.skills);
       return { updated: true };
@@ -69,7 +73,7 @@ export function createRuntimeServices(input: {
     async integrationConfiguration(body, authorization) {
       const value = body as { runtimeId: string; binding?: unknown; accessOnly?: boolean; capabilities?: string[]; execution?: { dispatch: RuntimeDispatchEnvelope; serverKey: string; stamp: string } };
       if (!value || typeof value.runtimeId !== "string" || Object.keys(value).some(key => !["runtimeId", "binding", "accessOnly", "capabilities", "execution"].includes(key)) || value.accessOnly !== undefined && typeof value.accessOnly !== "boolean" || value.capabilities !== undefined && (!Array.isArray(value.capabilities) || value.capabilities.length > 16 || value.capabilities.some(cap => typeof cap !== "string"))) throw new PlatformError("invalid_integration_request", 400);
-      const deployment = authenticate(value.runtimeId, authorization);
+      const deployment = authenticate(value.runtimeId, authorization,value.binding);
       if (deployment ? canonicalJson({ ...executionScope(deployment), runtimeId: deployment.runtimeId, protocolVersion: 2 }) !== canonicalJson(value.binding)
         : !input.legacyRuntimeIds?.includes(value.runtimeId)) throw new PlatformError("deployment_binding_denied", 403);
       if (!input.integrations) throw new PlatformError("integrations_not_configured", 503);
@@ -77,7 +81,7 @@ export function createRuntimeServices(input: {
       const current = await input.integrations.forHost(agentId, value.accessOnly, value.capabilities?.includes("mcp-request-headers-v1"), value.capabilities?.includes("search-http-configuration-v2"));
       if (value.execution !== undefined) {
         const execution = value.execution;
-        if (!execution || typeof execution.serverKey !== "string" || typeof execution.stamp !== "string" || !execution.dispatch || execution.dispatch.binding?.runtimeId !== value.runtimeId) throw new PlatformError("invalid_integration_execution", 400);
+        if (!execution || typeof execution.serverKey !== "string" || typeof execution.stamp !== "string" || !execution.dispatch || execution.dispatch.binding?.runtimeId !== value.runtimeId || canonicalJson(execution.dispatch.binding)!==canonicalJson(value.binding)) throw new PlatformError("invalid_integration_execution", 400);
         await authorizeEnvelope(execution.dispatch, authorization);
         if (!input.subjectAttributes) throw new PlatformError("account_attributes_unavailable", 503);
         const attributes = await input.subjectAttributes(execution.dispatch.subject);
@@ -89,7 +93,7 @@ export function createRuntimeServices(input: {
     async runSettingsConfiguration(body, authorization) {
       const value = body as { runtimeId: string; binding?: unknown };
       if (!value || typeof value.runtimeId !== "string" || Object.keys(value).some(key => !["runtimeId", "binding"].includes(key))) throw new PlatformError("invalid_run_settings_request", 400);
-      const deployment = authenticate(value.runtimeId, authorization);
+      const deployment = authenticate(value.runtimeId, authorization,value.binding);
       if (deployment ? canonicalJson({ ...executionScope(deployment), runtimeId: deployment.runtimeId, protocolVersion: 2 }) !== canonicalJson(value.binding)
         : !input.legacyRuntimeIds?.includes(value.runtimeId)) throw new PlatformError("deployment_binding_denied", 403);
       if (!input.runSettings) throw new PlatformError("run_settings_not_configured", 503);
@@ -98,7 +102,7 @@ export function createRuntimeServices(input: {
     async modelConfiguration(body, authorization) {
       const value = body as { runtimeId?: string; revision?: number; binding?: unknown; imageExecution?: RuntimeDispatchEnvelope };
       if (!value || typeof value.runtimeId !== "string" || Object.keys(value).some(k => !["runtimeId", "revision", "binding", "imageExecution"].includes(k)) || value.revision !== undefined && (!Number.isSafeInteger(value.revision) || value.revision < 1)) throw new PlatformError("invalid_model_configuration_request", 400);
-      const deployment = authenticate(value.runtimeId, authorization);
+      const deployment = authenticate(value.runtimeId, authorization,value.binding);
       if (!input.models) throw new PlatformError("model_catalog_not_configured", 503);
       if (value.imageExecution !== undefined) {
         if (!deployment?.capabilities.includes("image") || !input.models.images || value.revision !== undefined
@@ -117,14 +121,16 @@ export function createRuntimeServices(input: {
       if (!input.legacyRuntimeIds?.includes(value.runtimeId)) throw new PlatformError("runtime_identity_denied", 403);
       return input.models.forHost(value.revision);
     },
-    authorizeRuntime(runtimeId, authorization, binding) {
-      const deployment = authenticate(runtimeId, authorization);
-      if (deployment && canonicalJson({ ...executionScope(deployment), runtimeId: deployment.runtimeId, protocolVersion: 2 }) !== canonicalJson(binding)) throw new PlatformError("heartbeat_binding_mismatch", 403);
+    authorizeRuntime(runtimeId, authorization, instances) {
+      const deployment=authenticate(runtimeId,authorization);
+      if (deployment && !Array.isArray(instances)) throw new PlatformError("heartbeat_binding_mismatch",403);
+      if(Array.isArray(instances)) for(const item of instances) authenticate(runtimeId,authorization,item.binding);
     },
     authorizeRuntimeDispatch: authorizeEnvelope,
     async moduleAccess(body, authorization) {
-      const request = body as { runtimeId: string; subject: { tenantId: string; userId: string } };
-      const deployment = authenticate(request.runtimeId, authorization);
+      const request = body as { runtimeId: string; binding?:unknown; subject: { tenantId: string; userId: string } };
+      const deployment = authenticate(request.runtimeId, authorization,request.binding);
+      if (!request.binding) throw new PlatformError("module_binding_required",403);
       if (!deployment || !request.subject?.tenantId || !request.subject.userId) throw new PlatformError("module_subject_denied", 403);
       await input.authorizeSubject?.(request.subject);
       return registry.moduleAccess(request.subject.tenantId, request.subject.userId, deployment);
@@ -154,8 +160,10 @@ export function createRuntimeServices(input: {
     const text = await response.text(); if (text.length > 64000) throw new Error("integration_probe_response_oversize");
     return JSON.parse(text) as IntegrationProbeResult;
   }
-  async function agentCapabilities(node: AdminRuntimeNode): Promise<unknown> {
-    const deployment = deployments.find(value => value.runtimeId === node.id);
+  async function agentCapabilities(node: AdminRuntimeNode, target?: AgentDeployment): Promise<unknown> {
+    const candidates=deployments.filter(d=>d.runtimeId===node.id);
+    const deployment=target ? candidates.find(d=>canonicalJson(executionScope(d))===canonicalJson(executionScope(target))) : candidates.length===1 ? candidates[0] : undefined;
+    if (candidates.length && !deployment) throw new PlatformError("deployment_binding_required",403);
     if (!deployment && (!legacyGeneral || !input.legacyRuntimeIds?.includes(node.id))) throw new PlatformError("runtime_identity_denied", 403);
     const token = deployment ? environment[deployment.serviceTokenEnv] : dispatchToken;
     if (!token || token.length < 16) throw new PlatformError("service_identity_unavailable", 503);

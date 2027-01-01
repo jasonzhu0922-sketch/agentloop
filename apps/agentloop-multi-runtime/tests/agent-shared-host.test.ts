@@ -52,3 +52,29 @@ test("deployment migration preview, collision refusal, transactional retry and i
     assert.equal((await migrateDeploymentKeys(db,true)).changes,0);
   } finally {await db.close()}
 });
+
+test("instance missing, draining, stale and exhausted snapshots cannot admit on a healthy node",async()=>{
+  const {store,db,registry,task}=await fixture();
+  try {
+    const a=deployment("third","shared"), b=deployment("report","shared");
+    for (const item of [a,b]) await registry.registerDeployment(item);
+    for (const id of ["third-a","report-a","report-b"]) await registry.setRuntimeState(id,"offline","test");
+    await store.seedRuntimes([{id:"shared",profile:"general",endpoint:a.endpoint,status:"ready",maxConcurrentRuns:2,activeRunCount:0,capabilities:a.capabilities}],100);
+    const general={binding:a,status:"ready" as const,activeRunCount:0,maxConcurrentRuns:1};
+    const report={...general,binding:b};
+    const snapshot={runtimeId:"shared",status:"ready" as const,activeRunCount:0,queuedRunCount:0,generation:1,sequence:1,observedAt:100,instances:[general]};
+    const options={heartbeatTtlMs:1000,reservationTtlMs:100,now:101};
+    await store.heartbeat(snapshot);
+    assert.equal(await store.deploymentReady(b,101),false);
+    await assert.rejects(store.reserve(task("missing"),options),/capacity/);
+    await store.heartbeat({...snapshot,sequence:2,instances:[general,{...report,status:"draining"}]});
+    await assert.rejects(store.heartbeat(snapshot),/stale/);
+    await assert.rejects(store.reserve(task("drained"),options),/capacity/);
+    const accepted=await store.reserve(task("one","third"),options);
+    assert.equal(accepted.runtimeId,"shared");
+    await assert.rejects(store.reserve(task("two","third"),options),/capacity/);
+    await store.heartbeat({...snapshot,sequence:3,instances:[general,report]});
+    assert.equal((await store.reserve(task("three"),options)).runtimeId,"shared");
+    assert.equal((await store.reserve(task("one","third"),options)).id,accepted.id);
+  }finally{await db.close()}
+});

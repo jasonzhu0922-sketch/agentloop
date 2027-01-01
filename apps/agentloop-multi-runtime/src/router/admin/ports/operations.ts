@@ -1,4 +1,5 @@
 export interface AdminRuntimeNode {
+  instances?: import("../../ports/control-plane-contracts.ts").RuntimeHeartbeat["instances"];
   runSettings?: import("../../../shared/run-settings-contracts.ts").ActiveRunSettings;
   id: string;
   endpoint: string;

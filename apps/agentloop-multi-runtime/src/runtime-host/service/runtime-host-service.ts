@@ -1,4 +1,3 @@
-import { bindingKey } from "@zhujun/agentloop-agent";
 import type { RuntimeHumanLoopSubmission } from "../../shared/contracts.ts";
 import { controlBinding } from "../../shared/runtime-binding.ts";
 import { canonicalJson, executionScope, PlatformError, assertScope, type AgentExecutionBinding } from "../../platform/contracts.ts";
@@ -15,7 +14,26 @@ export interface ResourceImporter {
   }): Promise<readonly string[]>;
 }
 
+/** One admission critical section per node, shared by new work and resumed work. */
+export class NodeAdmission {
+  private tail = Promise.resolve();
+  private readonly limit:number;
+  private readonly ledger:HostDispatchStore;
+  constructor(limit:number, ledger:HostDispatchStore) {this.limit=limit; this.ledger=ledger;}
+  async enter<T>(operation:()=>Promise<T>):Promise<T> {
+    let release!:()=>void;
+    const previous=this.tail;
+    this.tail=new Promise<void>(resolve=>{release=resolve});
+    await previous;
+    try {
+      if (await this.ledger.activeRunCount() >= this.limit) throw new RuntimeHostCapacityError("runtime_full");
+      return await operation();
+    } finally { release(); }
+  }
+}
+
 export interface RuntimeCapacityGate {
+  readonly node?: NodeAdmission;
   readonly maxConcurrentRuns: number;
   activeRunCount(): Promise<number>;
 }
@@ -53,12 +71,15 @@ export class RuntimeHostService implements RuntimeControlPort {
   }
 
   drain(): void { this.draining = true; }
+  get isDraining() {return this.draining;}
+  get pending() {return this.pendingCount;}
+  private pendingCount = 0;
 
   async assertControlBinding(remoteRunId: string, header: string | undefined): Promise<void> {
     const envelope = await this.dispatchStore?.envelopeForRun(remoteRunId);
     if (!this.deployment && !envelope) return; // Explicit legacy host adapter only.
     if (!envelope || envelope.schema !== "agentloop.runtimeDispatch/v2" || !header) throw new PlatformError("run_binding_required", 403);
-    if (!this.deployment || bindingKey(envelope.binding) !== bindingKey(this.deployment)) throw new PlatformError("run_binding_mismatch",403);
+    if (!this.deployment || canonicalJson(envelope.binding) !== canonicalJson(this.deployment)) throw new PlatformError("run_binding_mismatch",403);
     const expected = controlBinding(envelope);
     if (header !== expected) throw new PlatformError("run_binding_mismatch", 403);
     await this.authorize?.(envelope);
@@ -67,7 +88,7 @@ export class RuntimeHostService implements RuntimeControlPort {
   private async owner(id:string) {
     if (!this.deployment) return this.ownersByRunId.get(id) ?? this.dispatchStore?.ownerForRun(id);
     const receipt = await this.dispatchStore?.envelopeForRun(id);
-    if (!receipt?.binding || bindingKey(receipt.binding) !== bindingKey(this.deployment)) throw new PlatformError("run_binding_mismatch",403);
+    if (!receipt?.binding || canonicalJson(receipt.binding) !== canonicalJson(this.deployment)) throw new PlatformError("run_binding_mismatch",403);
     await this.authorize!(receipt);
     return this.dispatchStore!.ownerForRun(id);
   }
@@ -266,7 +287,8 @@ export class RuntimeHostService implements RuntimeControlPort {
     this.fingerprints.set(envelope.dispatchKey, fingerprint);
     const existing = this.dispatches.get(envelope.dispatchKey);
     if (existing !== undefined) return this.authorize ? this.authorize(envelope).then(() => existing) : existing;
-    const started = this.start(envelope).catch(error => { this.dispatches.delete(envelope.dispatchKey); throw error; });
+    this.pendingCount++;
+    const started = this.start(envelope).finally(()=>{this.pendingCount--;}).catch(error => { this.dispatches.delete(envelope.dispatchKey); throw error; });
     this.dispatches.set(envelope.dispatchKey, started);
     return started;
   }
@@ -329,9 +351,12 @@ export class RuntimeHostService implements RuntimeControlPort {
     this.admissionTail = new Promise<void>((resolve) => { release = resolve; });
     await previous;
     try {
-      const active = await this.capacity.activeRunCount();
-      if (active >= this.capacity.maxConcurrentRuns) throw new RuntimeHostCapacityError("Runtime Host has no remaining capacity");
+      const check = async () => {
+      const active = await this.capacity!.activeRunCount();
+      if (active >= this.capacity!.maxConcurrentRuns) throw new RuntimeHostCapacityError("Runtime Host has no remaining capacity");
       return await operation();
+      };
+      return this.capacity.node ? await this.capacity.node.enter(check) : await check();
     } finally {
       release();
     }
