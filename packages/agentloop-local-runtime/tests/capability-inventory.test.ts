@@ -86,3 +86,59 @@ for (const needsCatalog of [false, true]) test(needsCatalog
   assert.equal(events.some(event => event.type === "tool.dispatched"), false);
   assert.deepEqual(requests, ["initialize", "notifications/initialized", "tools/list"]);
 });
+
+for (const check of ["discovery","operations","skills","revocation"]) test("same node isolates " + check, async t => {
+  const { writeFile, chmod, readdir } = await import("node:fs/promises");
+  const root = await mkdtemp(join(tmpdir(),"local-agent-scope-"));
+  const folder=join(root,"hidden");
+  await mkdir(folder);await mkdir(join(root,"empty"));
+  await writeFile(join(folder,"SKILL.md"),"---\nname: hidden\ndescription: Hidden practice\n---\nHIDDEN_BODY");
+  const seen:string[]=[];
+  t.mock.method(globalThis,"fetch",async (url:unknown, init?:RequestInit)=>{
+    const {method,id}=JSON.parse(String(init?.body));
+    if(method==="notifications/initialized") return new Response(null,{status:202});
+    if(method==="tools/list") seen.push(new URL(String(url)).pathname);
+    const result=method==="tools/list"?{tools:["read","export"].map(name=>({name,inputSchema:{type:"object"}}))}:{protocolVersion:"2025-06-18"};
+    return Response.json({jsonrpc:"2.0",id,result});
+  });
+  let revision=1,requests=0;
+  const base=greetingModel();
+  const factory=new LocalRuntimeFactory({databasePath:join(root,"db"),skillPackageStoreRoot:join(root,"packages"),
+    environment:{AGENTLOOP_BUNDLED_SKILL_DIRECTORIES:join(root,"empty")},
+    models:modelPort({...base,async complete(input,signal){
+      requests++;
+      if(check==="revocation") revision++;
+      return base.complete(input,signal);
+    }}),
+    agentAccess:(_runtime,binding)=>({revision:binding.agentId==="studio"?revision:1,
+      mcpBindings:[{key:"shared",toolAllowlist:[binding.agentId==="studio"?"read":"export"]},
+        {key:binding.agentId==="studio"?"left":"right",toolAllowlist:"*"}]}),
+    agents:()=>[{releaseId:"v1",enabled:()=>true,module:{manifest:{schema:"agentloop.agentManifest/v1",agentId:"studio",displayName:"Studio",description:"test",capabilities:[]},
+      prepare:()=>({skillSelection:[],skillOptions:{skillPackageRoots:[folder]}})}}]});
+  const control=await factory.create({id:"host",displayName:"Host",storageKey:"default",isDefault:true},{
+    customSkillDirectories:[],integrationEnvironment:{WEB_SEARCH_DISABLED:"1"},
+    mcpServers:["left","shared","right","unbound"].map(key=>({key,url:"https://fixture.invalid/"+key,transport:"http" as const})),
+  },join(root,"workspace"),join(root,"uploads"));
+  t.after(async()=>{
+    await control.close?.();await control.database.close();
+    async function writable(path:string){await chmod(path,0o700);for(const e of await readdir(path,{withFileTypes:true}))if(e.isDirectory())await writable(join(path,e.name))}
+    await writable(root);await rm(root,{recursive:true,force:true});
+  });
+  const a=control.agents!.get("studio")!,b=control.agents!.get("general-agent")!;
+  const names=(c:typeof a)=>c.runs.configuredToolCatalog().map(t=>t.name).filter(n=>n.startsWith("mcp_")).sort();
+  if(check==="discovery") assert.deepEqual(seen.sort(),["/left","/right","/shared","/shared"]);
+  if(check==="operations"){
+    assert.deepEqual(names(a),["mcp_left_export","mcp_left_read","mcp_shared_read"]);
+    assert.deepEqual(names(b),["mcp_right_export","mcp_right_read","mcp_shared_export"]);
+  }
+  if(check==="skills"){
+    const skills=(a.runs as any).skills;
+    await skills.create("owner",{name:"personal",description:"personal",instructions:"PRIVATE"});
+    assert.deepEqual((await skills.resolveForConversation("owner")).map((s:any)=>s.name),[]);
+  }
+  if(check==="revocation"){
+    const run=await a.runs.executeConversation("owner","你好",{modelKey:"local:test"});
+    assert.equal(requests,1);assert.notEqual(run.status,"completed");
+    assert.equal((await b.runs.executeConversation("owner","你好",{modelKey:"local:test"})).status,"completed");
+  }
+});

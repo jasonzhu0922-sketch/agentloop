@@ -135,7 +135,7 @@ test("Agent creation unites Host kernel Skills and module Skills and derives the
   const binding = { agentId: "third-module", releaseId: "r1", runtimeId: "catalog-host", storageDomainId: "private", protocolVersion: 2 as const };
   const module: AgentModule = {
     manifest: { schema: "agentloop.agentManifest/v1", agentId: "third-module", displayName: "Synthetic", description: "Synthetic", capabilities: [] },
-    prepare: () => ({ skillOptions: { skillDirectories: [join(root, "business"), join(root, "kernel")], skillPackageRoots: [explicit] } }),
+    prepare: () => ({ skillSelection:[{name:"business-skill",origin:"agent"}], skillOptions: { skillDirectories: [join(root, "business")], skillPackageRoots: [explicit] } }),
   };
   let runtime: Awaited<ReturnType<typeof createAgentRuntime>> | undefined;
   try {
@@ -148,7 +148,7 @@ test("Agent creation unites Host kernel Skills and module Skills and derives the
       release: { schema: "agentloop.agentRelease/v1", agentId: binding.agentId, releaseId: "r1", module: { specifier: "synthetic", sha256: "1".repeat(64) }, kernel: "fixture", skills: "fixture", python: "none", executionConfig: "fixture", modelKeys: ["fixture"] },
       authorize: async () => {}, resourceImporter: () => ({ importForRun: async () => [] }),
     });
-    assert.deepEqual(runtime.skillCatalog.map(skill => skill.name), ["business-skill", "core-skill", "explicit-skill"]);
+    assert.deepEqual(runtime.skillCatalog.map(skill => skill.name), ["business-skill"]);
     assert.deepEqual(runtime.skillCatalog.map(skill => skill.name), runtime.skills.discovered().map(skill => skill.name).sort());
     assert.ok(!JSON.stringify(runtime.skillCatalog).includes(root));
     assert.ok(!JSON.stringify(runtime.skillCatalog).includes("Private instructions"));

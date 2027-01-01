@@ -154,7 +154,7 @@ test("admin HTTP registration and Agent selection reach real Host MCP handshake,
   const context = { grant: { runId: "integration-consumer" } } as ToolExecutionContext;
   try {
     const legacy = await loadHostIntegrationTools({ client, mcpConfigPath: legacyPath, webDisabled: true, webOptions: {}, warn: () => {} });
-    assert.equal(legacy.mcp.loadedServers[0].key, "legacy-file", "new unsaved Router preserves deployment MCP file");
+    assert.deepEqual(legacy.mcp.loadedServers, []); assert.equal(calls.length,0,"no discovery without a binding");
     assert.equal(legacy.tools.some(tool => tool.name === "websearch"), false, "unsaved Router preserves disabled search environment");
     calls.length = 0;
     assert.equal((await api("/integrations", undefined, user.token)).status, 403);
@@ -453,4 +453,16 @@ test("MCP registry exposes and forwards the 2025-11-25 protocol version", async 
     const host = await integrations.forHost("example");
     assert.equal(host.mcpServers?.[0]?.protocolVersion, "2025-11-25");
   } finally { await database.close(); }
+});
+
+test("same Host settings limit native operations and invalidate a removed then restored binding",async t=>{
+  const f=await integrationFixture();t.after(()=>f.database.close());
+  await f.integrations.save({expectedRevision:0,mcpServers:[{...mcp,authKind:"none",authName:undefined}]},"admin");
+  const bind=(expectedRevision:number, tools:string[])=>f.registry.saveAgentSettings({agentId:"example",expectedRevision,
+    mcpBindings:[{key:mcp.key,toolAllowlist:tools}]},"admin");
+  await bind(0,["read"]);
+  const first=await f.integrations.forHost("example");
+  assert.deepEqual(first.mcpServers?.[0]?.toolAllowlist,["read"]);
+  await bind(1,[]);assert.deepEqual((await f.integrations.forHost("example")).mcpServers,[]);
+  await bind(2,["read"]);assert.notDeepEqual((await f.integrations.forHost("example")).stamps,first.stamps);
 });
