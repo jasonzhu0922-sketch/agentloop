@@ -16,6 +16,7 @@ ARG NPM_REGISTRY=https://registry.npmmirror.com
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY packages/agentloop/package.json ./packages/agentloop/package.json
+COPY packages/agentloop-agent/package.json ./packages/agentloop-agent/package.json
 COPY packages/agentloop-artifact-preview/package.json ./packages/agentloop-artifact-preview/package.json
 COPY packages/agentloop-resolver-default/package.json ./packages/agentloop-resolver-default/package.json
 COPY packages/agentloop-planner-default/package.json ./packages/agentloop-planner-default/package.json
@@ -45,6 +46,7 @@ COPY packages ./packages
 COPY apps/agentloop-account-service ./apps/agentloop-account-service
 COPY apps/agentloop-multi-runtime ./apps/agentloop-multi-runtime
 RUN npm run build --workspace @zhujun/agentloop \
+  && npm run build --workspace @zhujun/agentloop-agent \
   && npm run build --workspace @zhujun/agentloop-artifact-preview \
   && npm run build --workspace @zhujun/agentloop-resolver-default \
   && npm run build --workspace @zhujun/agentloop-planner-default \

@@ -63,7 +63,7 @@ test.skip('df70bc47: archived draft uses the retired ledger-directory Skill and 
           { pointer: '/leaves/0/resultRequirements', value: [] }, { pointer: '/leaves/1/receipts/3', remove: true }],
       } }] };
     },
-  } as any, { }).plan({ ...task, planningExtensionContexts: [domain.planningKnowledge!.forSkills(selected as any)] }, undefined, async (event: any) => { events.push(event); });
+  } as any, { }).plan({ ...task, planningExtensionContexts: [domain.planningKnowledge!.forSkills!(selected as any)] }, undefined, async (event: any) => { events.push(event); });
   assert.equal(requests.length, 2);
   assert.equal(events.find(row => row.type === 'planning.started').data.availableSkillCount, 3);
   assert.equal(events.filter(row => row.type === 'planning.outcome_plan.admitted').length, 1);

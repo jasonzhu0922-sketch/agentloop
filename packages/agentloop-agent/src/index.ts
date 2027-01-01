@@ -46,7 +46,7 @@ export interface AgentModuleContext {
 /** Knowledge projection only: no model, Planner, Run identity or persistence access. */
 export interface AgentPlanningKnowledge {
   readonly name: string;
-  forSkills(skills: readonly PrivateSkill[]): PlanningExtensionContext;
+  forSkills?(skills: readonly PrivateSkill[]): PlanningExtensionContext;
   readonly resolverGuidance?: string;
 }
 export interface AgentSkillSelection {
@@ -88,7 +88,8 @@ export function assertAgentContributions(value: AgentContributions, expectedAgen
   if (value.skillSelection !== undefined && (!Array.isArray(value.skillSelection)
     || value.skillSelection.some(item => !item || typeof item.name !== "string" || !item.name || !["agent", "kernel", "host"].includes(item.origin)
       || item.invocationMode !== undefined && item.invocationMode !== "named-actions"))) throw new AgentContractError("invalid_agent_skill_selection", 400);
-  if (value.planningKnowledge && (typeof value.planningKnowledge.name !== "string" || !value.planningKnowledge.name || typeof value.planningKnowledge.forSkills !== "function"
+  if (value.planningKnowledge && (typeof value.planningKnowledge.name !== "string" || !value.planningKnowledge.name || (value.planningKnowledge.forSkills !== undefined && typeof value.planningKnowledge.forSkills !== "function")
+    || (!value.planningKnowledge.forSkills && !value.planningKnowledge.resolverGuidance)
     || value.planningKnowledge.resolverGuidance !== undefined && typeof value.planningKnowledge.resolverGuidance !== "string")) throw new AgentContractError("invalid_agent_planning_knowledge", 400);
   if (value.domainContext !== undefined) {
     const domain = value.domainContext;
@@ -181,7 +182,7 @@ export function assembleAgentInstance(module: AgentModule, contribution: AgentCo
     domainContextMode: domainContext?.mode ?? host.domainContextMode,
     domainContextProvider: domainContext?.provider ?? host.domainContextProvider,
     decisions: { ...host.decisions, resolverKnowledge: resolverKnowledge(planningKnowledge) ?? host.decisions.resolverKnowledge },
-    ...(planningKnowledge && host.decisionHost ? {decisionHost: { ...host.decisionHost,
+    ...(planningKnowledge?.forSkills && host.decisionHost ? {decisionHost: { ...host.decisionHost,
       planningKnowledge: planningKnowledge.forSkills.bind(planningKnowledge) }} : {}),
   });
   return { runs, skills: host.skills };

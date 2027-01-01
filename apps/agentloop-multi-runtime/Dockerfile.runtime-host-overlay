@@ -43,6 +43,7 @@ WORKDIR /app
 # entrypoint active.
 COPY package.json package-lock.json ./
 COPY packages/agentloop ./packages/agentloop
+COPY packages/agentloop-agent ./packages/agentloop-agent
 COPY packages/agentloop-artifact-preview ./packages/agentloop-artifact-preview
 COPY packages/agentloop-resolver-default ./packages/agentloop-resolver-default
 COPY packages/agentloop-planner-default ./packages/agentloop-planner-default
@@ -55,6 +56,7 @@ COPY apps/agentloop-multi-runtime ./apps/agentloop-multi-runtime
 RUN npm install --workspace agentloop-multi-runtime --ignore-scripts --no-audit --no-fund \
   && npm rebuild sharp --workspace agentloop-multi-runtime --foreground-scripts \
   && npm run build --workspace @zhujun/agentloop \
+  && npm run build --workspace @zhujun/agentloop-agent \
   && npm run build --workspace @zhujun/agentloop-artifact-preview \
   && npm run build --workspace @zhujun/agentloop-resolver-default \
   && npm run build --workspace @zhujun/agentloop-planner-default \

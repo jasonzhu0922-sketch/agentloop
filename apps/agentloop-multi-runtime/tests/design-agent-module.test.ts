@@ -155,7 +155,7 @@ test('formal PNG delivery through packaged design-export action, registration an
   const selection = { skillIds: ['discovered:vector-illustration', 'discovered:design-export'],
     capabilityIds: ['skill_operation:discovered%3Adesign-export:artboard:png'] };
   const knowledge = (await module.prepare({})).planningKnowledge!;
-  const policy = (knowledge.forSkills([]).content as { creativeMethods: string }).creativeMethods;
+  const policy = (knowledge.forSkills!([]).content as { creativeMethods: string }).creativeMethods;
   assert.ok(knowledge.resolverGuidance?.includes(policy));
   assert.match(policy, /design\.generate_image/);
   let openingPolicySeen = false, generationOffered = false;

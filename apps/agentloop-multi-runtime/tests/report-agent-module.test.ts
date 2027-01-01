@@ -64,6 +64,7 @@ test('Report Skills declare no platform Connectors or upstream credential config
 });
 
 test('report-agent package no longer includes the legacy ledger-directory Skill or executor', async t => {
+  await mkdir(resolve('.private-agent-modules'), { recursive:true });
   const root = await mkdtemp(resolve('.private-agent-modules/report-mcp-directory-test-'));
   t.after(async () => { await exec('/bin/chmod', ['-R', 'u+w', root]); await rm(root, { recursive: true, force: true }); });
   const packaged = await packageReportAgent(join(root, 'package'));
