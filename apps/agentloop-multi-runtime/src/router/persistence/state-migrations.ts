@@ -1,4 +1,6 @@
-import { installPlatformSchema } from "../../platform/registry.ts";
+import { validateMcpBindings } from "@zhujun/agentloop-agent";
+import { installPlatformSchema, deploymentKey } from "../../platform/registry.ts";
+import {canonicalJson} from "../../platform/contracts.ts";
 import { upgradeAgentAccess } from "../../platform/agent-access-upgrade.ts";
 import type { SqlConnection } from "@zhujun/agentloop";
 import { installArtifactCatalogSchema } from "../artifacts/shared-workspace-artifact-catalog.ts";
@@ -146,7 +148,76 @@ const MIGRATIONS: readonly SchemaMigration[] = [{
   id: "router/0011_unified_agent_access",
   definition: "upgrade-grant-to-agent-access;remove-legacy-grants:v1",
   apply: upgradeAgentAccess,
+}, {
+  id: "router/0012_deployment_binding",
+  definition: "agent-deployment:immutable-full-binding-key/v1",
+  apply: async database => { await migrateDeploymentKeys(database, true); },
+}, {
+  id: "router/0013_deployment_node_capacity",
+  definition: "capacity-owned-by-runtime-node/v1",
+  apply: normalizeDeploymentCapacity,
+}, {
+  id: "router/0014_agent_mcp_bindings",
+  definition: "explicit-service-selection-to-native-operations/v1",
+  apply: async database => { await migrateAgentMcpBindings(database,true); },
 }];
+
+export async function migrateAgentMcpBindings(database: SqlConnection, apply = false) {
+  const rows = await database.prepare("SELECT id,payload FROM mr_platform_records WHERE kind='agent-settings'").all<{id:string;payload:string}>();
+  const updates = [];
+  for (const {id,payload} of rows) {
+    const settings = JSON.parse(payload);
+    if (!Object.hasOwn(settings,"mcpServerKeys")) continue;
+    if (settings.agentId !== id || !Array.isArray(settings.mcpServerKeys) || Object.hasOwn(settings,"mcpBindings")
+      || !Number.isSafeInteger(settings.revision)) throw Error("agent_mcp_migration_conflict:"+id);
+    const {mcpServerKeys,...rest}=settings;
+    const mcpBindings = mcpServerKeys.map((key:string)=>({key,toolAllowlist:"*"}));
+    validateMcpBindings(mcpBindings);
+    updates.push({id,payload,after:canonicalJson({...rest,mcpBindings,revision:settings.revision+1})});
+  }
+  if (apply) for (const {id,payload,after} of updates) {
+    const result=await database.prepare("UPDATE mr_platform_records SET payload=? WHERE kind='agent-settings' AND id=? AND payload=?").run(after,id,payload);
+    if (Number(result.changes)!==1) throw Error("agent_mcp_migration_conflict:"+id);
+  }
+  const reviewSkills = [];
+  if (!apply) {
+    const catalogs=await database.prepare("SELECT payload FROM mr_platform_records WHERE kind='skill-catalog'").all<{payload:string}>();
+    for(const {payload} of catalogs) {
+      const {agentId,releaseId,skills}=JSON.parse(payload);
+      const names=skills.filter((s:{packageHash?:string;origin?:string;versionId?:string})=>!s.packageHash || (!s.versionId && !s.origin))
+        .map((s:{name:string})=>s.name);
+      if(names.length)reviewSkills.push({agentId,releaseId,names});
+    }
+  }
+  return {total:rows.length,affected:updates.map(row=>row.id),reviewSkills};
+}
+
+export async function normalizeDeploymentCapacity(database: SqlConnection) {
+  const rows = await database.prepare("SELECT id,payload FROM mr_platform_records WHERE kind='deployment'").all<{id:string;payload:string}>();
+  for (const {id,payload} of rows) {
+    const deployment = JSON.parse(payload);
+    if (!Object.hasOwn(deployment, "maxConcurrentRuns")) continue;
+    delete deployment.maxConcurrentRuns;
+    await database.prepare("UPDATE mr_platform_records SET payload=? WHERE kind='deployment' AND id=?").run(canonicalJson(deployment),id);
+  }
+}
+
+export async function migrateDeploymentKeys(database: SqlConnection, apply = false) {
+  const rows = await database.prepare("SELECT id,payload FROM mr_platform_records WHERE kind='deployment'").all<{id:string;payload:string}>();
+  const keys = new Set<string>(), endpoints = new Map<string,string>(), nodes = new Map<string,string>();
+  const changes: {id:string; key:string}[] = [];
+  for (const {id,payload} of rows) {
+    const deployment = JSON.parse(payload), key = deploymentKey(deployment);
+    const {runtimeId,endpoint,serviceTokenEnv} = deployment, identity = JSON.stringify([endpoint,serviceTokenEnv]);
+    if (!endpoint || !serviceTokenEnv || (id !== key && id !== runtimeId) || keys.has(key)
+      || endpoints.has(endpoint) && endpoints.get(endpoint)!==runtimeId
+      || nodes.has(runtimeId) && nodes.get(runtimeId)!==identity) throw new Error("deployment_migration_conflict");
+    nodes.set(runtimeId,identity); endpoints.set(endpoint,runtimeId); keys.add(key);
+    if (id !== key) changes.push({id,key});
+  }
+  if (apply) for (const {id,key} of changes) await database.prepare("UPDATE mr_platform_records SET id=? WHERE kind='deployment' AND id=?").run(key,id);
+  return {total: rows.length, changes: changes.length};
+}
 
 async function detachPostgresDeviceIdentityForeignKeys(database: SqlConnection): Promise<void> {
   const constraints = await database.prepare(`

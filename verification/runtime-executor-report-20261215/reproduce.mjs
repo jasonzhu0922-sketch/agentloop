@@ -3,7 +3,7 @@ import { dirname, resolve, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { ComputerExecutor, prepareRuntimeExecutor, runtimeExecutorOptions, buildCommandEnvironment } from '../../packages/agentloop/dist/index.js';
 import reportModule from '../../apps/agentloop-multi-runtime/agents/report-agent/module.mjs';
-import { localRuntimeHostEnvironment } from '../../apps/agentloop-multi-runtime/scripts/local-runtime-tools.mjs';
+import { localRuntimeHostEnvironment } from '../../packages/agentloop-agent/runtime-tools/local-runtime-tools.mjs';
 const root = resolve('verification/runtime-executor-report-20261215');
 const workspace = join(root, 'workspace'); await mkdir(workspace, { recursive: true });
 const python = resolve('apps/agentloop-multi-runtime/data/report-runtime-python/bin/python');

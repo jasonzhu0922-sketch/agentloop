@@ -20,6 +20,8 @@ export interface DesktopOptions {
   readonly dataDirectory: string;
   readonly runtimeEnvironmentDirectory?: string;
   readonly runtimeTurnDefaults?: Pick<LocalRuntimeManagerOptions, "planningMaxTurns" | "stepMaxTurns" | "webSearch">;
+  readonly agentAccess?: ConstructorParameters<typeof DesktopAccountManagers>[0]["agentAccess"];
+  readonly agents?: LocalRuntimeManagerOptions["agents"];
   readonly models?: LocalModelProviderPort;
   readonly cloudAuth?: CloudAuthPort;
   readonly port?: number;
@@ -28,6 +30,7 @@ export interface DesktopOptions {
   readonly directoryPicker?: () => Promise<string | undefined>;
   readonly bundledSkillDirectories?: readonly string[];
   /** Non-secret tool paths and settings supplied by the native host. */
+  readonly executorRequirements?: LocalRuntimeManagerOptions["executorRequirements"];
   readonly computerCommandEnvironment?: Readonly<Record<string, string>>;
   readonly connectorModules?: readonly ConnectorModuleRegistration[];
   /** Optional development-only operational summary sink; request bodies are never logged. */
@@ -118,10 +121,10 @@ export async function startDesktop(options: DesktopOptions): Promise<DesktopAppl
     const accounts = new DesktopAccountManagers({ browser: options.browser, dataDirectory: lock.dataDirectory, defaultRuntimeId: DEFAULT_RUNTIME_ID,
       runtimeEnvironmentDirectory: options.runtimeEnvironmentDirectory,
       runtimeTurnDefaults: options.runtimeTurnDefaults,
-      models: options.models, bundledSkillDirectories: options.bundledSkillDirectories,
+      agentAccess:options.agentAccess,agents:options.agents, models: options.models, bundledSkillDirectories: options.bundledSkillDirectories,
       runEventLogSink: options.log === undefined ? undefined : (_runtime, line) => options.log!(line),
       connectorModules: options.connectorModules ?? [],
-      computerCommandEnvironment: options.computerCommandEnvironment,
+      executorRequirements:options.executorRequirements,computerCommandEnvironment: options.computerCommandEnvironment,
       identity: { installationId: async () => lock.installationId } });
     await accounts.ready(); api.accounts = accounts;
     await lock.publish(api.origin);

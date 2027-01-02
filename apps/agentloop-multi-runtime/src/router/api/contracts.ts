@@ -52,7 +52,7 @@ export interface RouterTaskApi {
   rounds?(id: string): Promise<{ readonly assignment: { readonly tenantId: string; readonly ownerUserId: string }; readonly rounds: readonly RuntimeRoundHistoryEntry[] } | undefined>;
   readArtifact?(id: string, artifactId: string): Promise<{ readonly assignment: { readonly tenantId: string; readonly ownerUserId: string }; readonly artifact: RuntimeArtifact; readonly content: Uint8Array } | undefined>;
   previewArtifact?(id: string, artifactId: string): Promise<{ readonly assignment: { readonly tenantId: string; readonly ownerUserId: string }; readonly preview: RuntimeArtifactPreview } | undefined>;
-  heartbeat?(input: { readonly runtimeId: string; readonly status: "ready" | "draining" | "offline"; readonly activeRunCount: number; readonly queuedRunCount: number; readonly maxConcurrentRuns?: number; readonly observedAt: number; readonly runSettings?: import("../../shared/run-settings-contracts.ts").ActiveRunSettings }): Promise<void>;
+  heartbeat?(input: import("../ports/control-plane-contracts.ts").RuntimeHeartbeat): Promise<void>;
   cancel?(id: string): Promise<{ readonly assignment: { readonly tenantId: string; readonly ownerUserId: string }; readonly run: RuntimeRunStatus }>;
   events?(id: string, afterSeq: number): Promise<{ readonly assignment: { readonly tenantId: string; readonly ownerUserId: string }; readonly events: readonly RuntimeRunEvent[] } | undefined>;
   latestEvent?(id: string): Promise<{ readonly assignment: { readonly tenantId: string; readonly ownerUserId: string }; readonly event?: RuntimeRunEvent } | undefined>;
@@ -71,6 +71,7 @@ export type RouterHttpOptions = {
   readonly modelConfiguration?: (body: unknown, authorization: string | undefined) => Promise<unknown>;
   readonly platformAdmin?: (principal: Principal, method: string | undefined, path: string, body?: unknown, authorization?: string) => Promise<unknown>;
   readonly authorizeConversation?: (tenantId: string, userId: string, conversationId: string, agentId?: string, bind?: boolean) => Promise<unknown>;
+  readonly builtinDeployment?: (runtimeId:string,authorization?:string)=>unknown;
   readonly registerRuntimeSkills?: (body: unknown, authorization: string | undefined) => Promise<unknown>;
   readonly moduleAccess?: (body: unknown, authorization: string | undefined) => Promise<unknown>;
   readonly authorizeRuntime?: (runtimeId: string, authorization: string | undefined, binding: unknown) => void | Promise<void>;
@@ -102,5 +103,5 @@ export interface AdminRouterHttpContext extends RouterHttpContext {
 }
 
 export interface HostRouterHttpContext extends RouterHttpContext {
-  options: Pick<RouterHttpOptions, "integrationConfiguration" | "runSettingsConfiguration" | "modelConfiguration" | "attachments" | "registerRuntimeSkills" | "moduleAccess" | "authorizeRuntime" | "authorizeRuntimeDispatch" | "authorizeRuntimeAttachment" | "runtimeAttachmentToken" | "runtimeDispatchToken">;
+  options: Pick<RouterHttpOptions, "builtinDeployment" | "integrationConfiguration" | "runSettingsConfiguration" | "modelConfiguration" | "attachments" | "registerRuntimeSkills" | "moduleAccess" | "authorizeRuntime" | "authorizeRuntimeDispatch" | "authorizeRuntimeAttachment" | "runtimeAttachmentToken" | "runtimeDispatchToken">;
 }

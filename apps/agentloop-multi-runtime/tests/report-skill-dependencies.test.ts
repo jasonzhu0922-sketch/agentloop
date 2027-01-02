@@ -77,7 +77,7 @@ for (const via of ["planning", "transition", "no-observation", "denied"] as cons
   runtime = await createAgentRuntime({ runtimeId: "report-host", state, catalogue: db, namespace: "fixture",
     workspaceRoot: join(root, "workspace"), archiveRoot: join(root, "archive"),
     skillOptions: { skillDirectories: [], packageStoreRoot: join(root, "skills") },
-    module: reportModule, moduleConfig: { python: process.env.REPORT_MODULE_PYTHON ?? resolve(import.meta.dirname, "../data/report-runtime-python/bin/python") },
+    moduleRoot: resolve(import.meta.dirname, "../agents/report-agent"), module: reportModule, moduleConfig: { python: process.env.REPORT_MODULE_PYTHON ?? resolve(import.meta.dirname, "../data/report-runtime-python/bin/python") },
     runOptions: { modelFactory: () => adapter, modelKeys: ["fixture"], requireExplicitModel: true, assessmentMode: "auto_approve", stepCandidateControl: true, maxSteps: 8 },
     platformTools, maxConcurrentRuns: 1, attachmentToken: "unused", resourceImporter: () => ({ importForRun: async () => [] }) });
   await runtime.history.worker?.close();
@@ -94,7 +94,11 @@ for (const via of ["planning", "transition", "no-observation", "denied"] as cons
     assert.equal(offered, false, diagnostic);
     const rejected = events.filter(e => e.type === "work.transition.rejected");
     assert.equal(rejected.length, 2, diagnostic);
-    assert.match(String(rejected[0]?.data.reason), /report_data\.call/);
+    assert.match(String(rejected[0]?.data.reason), /Skill IDs unavailable under the current grant: discovered:banned-supplier-report/);
+    const inventory = await runtime.capabilityCatalog();
+    assert.equal(inventory.skills.find(s => s.name === "banned-supplier-report")?.unavailable,
+      "skill_tool_capability_missing:banned-supplier-report:report_data.call");
+    assert.ok(!inventory.tools.some(tool => tool.skillName === "banned-supplier-report"));
     assert.ok(events.some(e => e.type === "runtime.review_snapshot.created"), diagnostic);
     assert.deepEqual(operations, []);
     assert.ok(catalogs.every(names => !names.some(name => name.startsWith("skill_") || name === "mcp_registered_report_data_call")));
@@ -179,7 +183,7 @@ for (const emptyFile of [false, true]) test("prepay complete zero rows: " +
   runtime = await createAgentRuntime({ runtimeId: "report-host", state, catalogue: db, namespace: "fixture",
     workspaceRoot: join(root, "workspace"), archiveRoot: join(root, "archive"),
     skillOptions: { skillDirectories: [], packageStoreRoot: join(root, "skills") },
-    module: reportModule, moduleConfig: { python: process.env.REPORT_MODULE_PYTHON ?? resolve(import.meta.dirname, "../data/report-runtime-python/bin/python") },
+    moduleRoot: resolve(import.meta.dirname, "../agents/report-agent"), module: reportModule, moduleConfig: { python: process.env.REPORT_MODULE_PYTHON ?? resolve(import.meta.dirname, "../data/report-runtime-python/bin/python") },
     runOptions: { modelFactory: () => adapter, modelKeys: ["fixture"], requireExplicitModel: true, assessmentMode: "auto_approve", stepCandidateControl: true, maxSteps: 8 },
     platformTools, maxConcurrentRuns: 1, attachmentToken: "unused", resourceImporter: () => ({ importForRun: async () => [] }) });
   const run = await runtime.runs.executeConversation("fixture", goal, { modelKey: "fixture", allowDangerousTools: true });

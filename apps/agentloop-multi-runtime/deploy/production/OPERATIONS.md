@@ -28,7 +28,7 @@
 | `/opt/agentloop/.env` | Compose 插值：镜像、端口、URL、身份令牌、数据库、容量、配置文件路径 | Docker Compose；只有显式映射的值进入服务 |
 | `/opt/agentloop/secrets/runtime.env` | 模型、MCP 等 Runtime 环境变量；权限 `600` | 所有已部署 Runtime 的 `env_file`；不注入 Router / Web |
 | `/opt/agentloop/config/llm-providers.json` | Provider / 模型定义；`apiKeyEnv` 引用变量名 | 只读挂载到 Runtime 的 `/run/config/llm-providers.json` |
-| `/opt/agentloop/config/mcp-servers.json` | MCP Server 注册、策略与认证引用 | 只读挂载到 Runtime 的 `/run/config/mcp-servers.json` |
+| Router 集成目录 | MCP 注册与认证 | 在 Agent 设置中按服务选择原生操作。旧 Host 文件仅供迁移核对 |
 | `/opt/agentloop/config/custom-skills/` | 当前代码发布提交审核后的自定义 Skills；Skill 自有 `.env` 由服务器保留维护 | 只读挂载到各 Runtime |
 | `/opt/agentloop/data/workspace/` | 云端任务共享文件；实际路径由 `RUNTIME_WORKSPACE_HOST_PATH` 指定 | 各 Runtime |
 | `/opt/agentloop/releases/<SHA>/` | 不可变发布源码（含 `custom-skills.zip`）、镜像 manifest、构建记录 | 发布脚本 |
@@ -41,7 +41,7 @@
 
 `/opt/agentloop/.env` 用于解析 Compose，**不会整份注入容器**。`RUNTIME_COUNT` 是部署生成器的输入，默认 2，必须在该文件填写 1–256 的整数字面值；`MAX_CONCURRENT_RUNS` 默认 20，同样要求正整数字面值。二者不接受 shell 表达式或 `${…}` 引用，重复定义会拒绝。修改后执行第 6 节部署命令，自动同步 Compose 与 Router 清单。其他变量仍须有 Compose 映射才能进入相应服务。
 
-Runtime 的有效环境中，Compose `environment` 中的同名字段覆盖 `env_file`。因此 `MAX_CONCURRENT_RUNS`、数据库连接等已显式映射的字段应在部署 `.env` 或 Compose 中维护，不要试图通过 `runtime.env` 覆盖。未显式映射的 Runtime 环境设置，例如 `WEB_SEARCH_DISABLED`、`MCP_SERVERS_CONFIG_PATH`，可放进 `runtime.env`；路径指向的文件必须实际存在于容器内。
+Runtime 的有效环境中，Compose `environment` 中的同名字段覆盖 `env_file`。因此 `MAX_CONCURRENT_RUNS`、数据库连接等已显式映射的字段应在部署 `.env` 或 Compose 中维护，不要试图通过 `runtime.env` 覆盖。未显式映射的 Runtime 环境设置，例如 `WEB_SEARCH_DISABLED`，可放进 `runtime.env`；路径指向的文件必须实际存在于容器内。
 
 Router 未使用 Runtime 的 `env_file`。例如要调整 `RUNTIME_HEARTBEAT_TTL_MS`，须在 Compose 的 Router `environment` 中增加映射，再设置部署 `.env` 并重建 Router；只在 `.env` 增加名字不会生效。
 

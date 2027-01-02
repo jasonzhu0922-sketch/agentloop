@@ -26,7 +26,7 @@ if (update?.sequence > 1 && !nativeBaseline) throw new Error('Desktop updates re
 if (nativeBaseline && !isAbsolute(nativeBaseline)) throw new Error('Desktop native baseline must be an absolute application path');
 // macOS must distinguish two native installs with the same product version.
 const buildVersion = String(update?.sequence ?? manifest.version);
-const pythonRequirements = join(repositoryRoot, 'apps/agentloop-desktop/requirements.txt');
+const pythonRequirements = join(repositoryRoot, 'packages/agentloop-agent/runtime-tools/requirements.txt');
 const customOutput = process.env.AGENTLOOP_DESKTOP_PACKAGE_OUTPUT;
 if (customOutput && (!isAbsolute(customOutput) || existsSync(customOutput))) throw new Error('Desktop custom output must be a new absolute directory');
 const output = customOutput
@@ -78,7 +78,7 @@ async function nodeRuntime(destination) {
   return { version: nodeVersion, archive: archiveName, sha256: actual };
 }
 try {
-  for (const workspace of ['@zhujun/agentloop', '@zhujun/agentloop-resolver-default', '@zhujun/agentloop-planner-default', '@zhujun/agentloop-identity', '@zhujun/agentloop-artifact-preview', '@zhujun/agentloop-skills', '@zhujun/agentloop-memory', '@zhujun/agentloop-connector-sdk', '@zhujun/connector-feishu', '@zhujun/connector-126-mail', '@zhujun/connector-wps', '@zhujun/agentloop-local-runtime', '@zhujun/agentloop-browser', 'agentloop-desktop']) npm(['run', 'build', '--workspace', workspace]);
+  for (const workspace of ['@zhujun/agentloop', '@zhujun/agentloop-agent', '@zhujun/agentloop-resolver-default', '@zhujun/agentloop-planner-default', '@zhujun/agentloop-identity', '@zhujun/agentloop-artifact-preview', '@zhujun/agentloop-skills', '@zhujun/agentloop-memory', '@zhujun/agentloop-connector-sdk', '@zhujun/connector-feishu', '@zhujun/connector-126-mail', '@zhujun/connector-wps', '@zhujun/agentloop-local-runtime', '@zhujun/agentloop-browser', 'agentloop-desktop']) npm(['run', 'build', '--workspace', workspace]);
   const backend = join(staging, 'desktop');
   await mkdir(backend);
   await cp(join(appRoot, 'distribution/backend.mjs'), join(backend, 'backend.mjs'));
@@ -95,7 +95,7 @@ try {
   await cp(join(repositoryRoot, 'packages/agentloop-conversation-ui'), join(backend, 'web/conversation-ui'), { recursive: true });
   await bundle({ stdin: { contents: 'export { renderMarkdown, artifactPreviewMode, renderBlobPreview, renderStructuredPreview, updateArtifactPreviewMarkup } from "@zhujun/agentloop-artifact-preview";', resolveDir: appRoot, loader: 'js' }, bundle: true, format: 'esm', platform: 'browser', minify: true, outfile: join(backend, 'web/markdown.js') });
   await cp(join(repositoryRoot, 'packages/agentloop-artifact-preview/markdown.css'), join(backend, 'web/markdown.css'));
-  await copyRuntimeDependencies(repositoryRoot, backend, ['@zhujun/agentloop', '@zhujun/agentloop-identity', '@zhujun/agentloop-local-runtime', '@zhujun/agentloop-browser', '@zhujun/connector-feishu', '@zhujun/connector-126-mail', '@zhujun/connector-wps']);
+  await copyRuntimeDependencies(repositoryRoot, backend, ['@zhujun/agentloop', '@zhujun/agentloop-agent', '@zhujun/agentloop-identity', '@zhujun/agentloop-local-runtime', '@zhujun/agentloop-browser', '@zhujun/connector-feishu', '@zhujun/connector-126-mail', '@zhujun/connector-wps']);
   const node = await nodeRuntime(join(backend, 'runtime'));
   const python = await packagePython(pythonSourceRoot, join(backend, 'runtime-python'), pythonRequirements);
   await cp(pythonRequirements, join(backend, 'requirements.txt'));

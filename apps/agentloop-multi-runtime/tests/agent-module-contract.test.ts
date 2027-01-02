@@ -6,8 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AppDatabase, runtimePersistence, type ModelAdapter, type ModelResponse, type RuntimeTool } from "@zhujun/agentloop";
 import { createAgentRuntime } from "../src/platform/runtime-factory.ts";
-import type { AgentContributions } from "../src/platform/agent-module.ts";
-import { assertAgentContributions } from "../src/platform/module-contributions.ts";
+import type { AgentContributions } from "@zhujun/agentloop-agent";
+import { assertAgentContributions } from "@zhujun/agentloop-agent";
 import { model } from "./fixtures/platform-synthetic-model.ts";
 
 async function fixture(t: test.TestContext, contributions: AgentContributions, adapter: ModelAdapter = model, agentId = "example") {
@@ -19,7 +19,7 @@ async function fixture(t: test.TestContext, contributions: AgentContributions, a
     workspaceRoot: join(root, "workspace"), archiveRoot: join(root, "archive"), skillOptions: { skillDirectories: [] },
     runOptions: { modelFactory: () => adapter, modelKeys: ["fixture"], requireExplicitModel: true, assessmentMode: "auto_approve" },
     module: { manifest: { schema: "agentloop.agentManifest/v1", agentId, displayName: "Fixture", description: "Contract fixture", capabilities: [] }, prepare(context) {
-      assert.deepEqual(Object.keys(context).sort(), ["deployment", "moduleConfig", "preparedSkills", "release", "workspaceRoot"]);
+      assert.deepEqual(Object.keys(context).sort(), ["moduleConfig", "preparedSkills"]);
       assert.equal(context.preparedSkills, undefined);
       return contributions;
     } },
@@ -71,7 +71,7 @@ test("missing selected packages and sandbox weakening fail at assembly", async t
   const missing = await fixture(t, { skillSelection: [{ name: "missing", origin: "kernel" }] });
   await assert.rejects(createAgentRuntime(missing.options), /selected_agent_skill_unavailable:kernel:missing/);
   const unsafe = await fixture(t, { runOptions: { computerCommandSandbox: { mode: "disabled" } } } as never);
-  await assert.rejects(createAgentRuntime(unsafe.options), /agent_sandbox_required/);
+  await assert.rejects(createAgentRuntime(unsafe.options), /unsupported_agent_contribution/);
 });
 
 for (const agentId of ["general-agent", "report-agent", "third-agent"]) for (const allowed of [true, false]) test(`${agentId} preserves trusted command policy (${allowed}) without module authorization or Skill action binding`, async t => {

@@ -1,3 +1,5 @@
+import { HostDispatchStore } from "../persistence/host-dispatch-store.ts";
+import type { AgentExecutionBinding } from "../../platform/contracts.ts";
 import { LlmProviderRegistry, type ModelAdapter, type ModelInvocation, type ModelRetryReporter, type RuntimePersistence } from "@zhujun/agentloop";
 import type { HostModelConfiguration } from "../../shared/model-catalog-contracts.ts";
 
@@ -10,7 +12,7 @@ export class RouterModelCatalog {
   private readonly configurations = new Map<number, HostModelConfiguration>();
   private readonly pinning = new Map<string, Promise<number>>();
   private readonly options: {
-    routerUrl: string; runtimeId: string; token: string; binding?: unknown; revision?: number;
+    routerUrl: string; runtimeId: string; token: string; binding?: AgentExecutionBinding; revision?: number;
     state: RuntimePersistence;
     fetchImpl?: typeof fetch;
   };
@@ -21,7 +23,10 @@ export class RouterModelCatalog {
   async refresh() {
     this.current = await this.fetch(this.options.revision);
     this.configurations.set(this.current.revision, this.current);
+    const { binding, state, runtimeId } = this.options;
+    const owned = binding ? new Set(await new HostDispatchStore(state, runtimeId, binding).ownedRunIds()) : undefined;
     for (const observation of await this.options.state.records.find("runtime_observations", { scope: "platform.run-model-catalog/v1" })) {
+      if (owned && !owned.has(observation.id)) continue;
       const revision = JSON.parse(observation.payload_json).revision;
       this.pinned.set(observation.id, revision);
       if (!this.configurations.has(revision)) this.configurations.set(revision, await this.fetch(revision));

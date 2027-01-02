@@ -1,3 +1,4 @@
+import { LEGACY_GENERAL_SCOPE } from "../../platform/contracts.ts";
 import type { RuntimeHumanLoopSubmission } from "../../shared/contracts.ts";
 import type { AgentRegistry } from "../../platform/registry.ts";
 import { controlBinding } from "../../shared/runtime-binding.ts";
@@ -104,8 +105,14 @@ export class RouterService {
     const matching = scope ? deployments.filter(d => d.agentId === scope.agentId && d.releaseId === scope.releaseId && d.storageDomainId === scope.storageDomainId) : [];
     const seen = new Map<string, RuntimeModelSummary>();
     // Only cloud Host catalogs participate in the Web model selection.
-    const catalogs = await Promise.all((await this.store.runtimeEndpoints()).filter(runtime => matching.some(d => d.runtimeId === runtime.id) || (agentId === "general-agent" && !deployments.some(d => d.runtimeId === runtime.id))).map(async (runtime) => {
-      try { return await this.endpointFactory(runtime.endpoint).models?.() ?? []; } catch { return []; }
+    const catalogs = await Promise.all((await this.store.runtimeEndpoints()).filter(runtime => matching.some(d => d.runtimeId === runtime.id) || (agentId === "general-agent" && (!this.registry || scope?.releaseId === LEGACY_GENERAL_SCOPE.releaseId) && !deployments.some(d => d.runtimeId === runtime.id))).map(async (runtime) => {
+      const d = matching.find(item=>item.runtimeId===runtime.id && item.endpoint===runtime.endpoint);
+      if (!d && deployments.some(item=>item.runtimeId===runtime.id)) return [];
+      try {
+        return await this.endpointFactory(runtime.endpoint).models?.(d && {
+          agentId:d.agentId,releaseId:d.releaseId,storageDomainId:d.storageDomainId,runtimeId:d.runtimeId,protocolVersion:2
+        }) ?? [];
+      } catch { return []; }
     }));
     for (const models of catalogs) for (const model of models) if (!seen.has(model.key)) seen.set(model.key, model);
     return [...seen.values()].sort((left, right) => left.key.localeCompare(right.key));

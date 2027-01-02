@@ -5,7 +5,7 @@ import { AppDatabase, runtimePersistence } from '../../packages/agentloop/dist/i
 import { createAgentRuntime } from '../../apps/agentloop-multi-runtime/src/platform/runtime-factory.ts';
 import { createRuntimeHostHttpServer } from '../../apps/agentloop-multi-runtime/src/runtime-host/api/runtime-host-api.ts';
 import reportModule from '../../apps/agentloop-multi-runtime/agents/report-agent/module.mjs';
-import { localRuntimeHostEnvironment, requiredLocalRuntimePythonModules } from '../../apps/agentloop-multi-runtime/scripts/local-runtime-tools.mjs';
+import { localRuntimeHostEnvironment, requiredLocalRuntimePythonModules } from '../../packages/agentloop-agent/runtime-tools/local-runtime-tools.mjs';
 const root = resolve('verification/runtime-executor-report-20261215/report-startup');
 await mkdir(root, { recursive: true });
 const configuration = JSON.parse(await readFile('apps/agentloop-multi-runtime/data/private/report-agent/host-report-06-20261213.json', 'utf8'));

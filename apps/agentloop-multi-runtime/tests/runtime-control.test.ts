@@ -114,20 +114,12 @@ printf '%s' '[{"key":"fixture","displayName":"Fixture"}]' > "$2/applied-models.j
   assert.deepEqual(mcpState.mcpServers, [{ key: "fixture-mcp", displayName: "Fixture MCP" }]);
   const skillUrl = url.replace("runtime-reload", "skill-configuration");
   const skillRead = await fetch(skillUrl, { headers: { authorization: `Bearer ${token}` } });
-  assert.equal(skillRead.status, 200);
-  assert.equal((await skillRead.json()).skills[0].name, "fixture-skill");
-  const archive = Buffer.from("PK\\x03\\x04fixture").toString("base64");
-  const skillApply = await fetch(skillUrl, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ archiveName: "custom-skills.zip", archiveBase64: archive }) });
-  assert.equal(skillApply.status, 202);
-  const skillState = await until(async () => (await call()).json(), s => s.operation === "skills" && s.status !== "running");
-  assert.equal(skillState.status, "succeeded");
-  assert.deepEqual(skillState.skills, [{ name: "fixture-skill", packageHash: "hash" }]);
-  assert.equal((await readFile(join(root, "captured-skills.zip"))).toString(), "PK\\x03\\x04fixture");
-  const removeSkill = await fetch(skillUrl, { method: "DELETE", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ skillName: "fixture-skill" }) });
-  assert.equal(removeSkill.status, 202);
-  const removeState = await until(async () => (await call()).json(), s => s.operation === "skills-remove" && s.status !== "running");
-  assert.equal(removeState.status, "succeeded");
-  assert.equal(await readFile(join(root, "removed-skill"), "utf8"), "fixture-skill");
+  assert.equal(skillRead.status,410);
+  assert.equal((await skillRead.json()).error,"skill_configuration_protocol_retired");
+  for (const method of ["POST","DELETE"]) {
+    const denied = await fetch(skillUrl,{method,headers:{authorization:"Bearer "+token}});
+    assert.equal(denied.status,410);
+  }
   await stop();
   assert.equal((await call()).status, 503);
   assert.equal(stderr, "");

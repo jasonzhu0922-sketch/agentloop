@@ -27,17 +27,11 @@ for (const via of ["initial", "transition"] as const) test(`Report export via ${
     await rm(root, { force: true, recursive: true });
   });
   const python = process.env.REPORT_EXPORT_TEST_PYTHON ?? (process.platform === "darwin" ? "/opt/homebrew/bin/python3" : "/usr/bin/python3");
-  const deployment = { agentId: "report-agent", releaseId: "fixture", storageDomainId: "fixture",
-    runtimeId: "report-export-fixture", protocolVersion: 2 as const };
-  const domain = await reportModule.prepare({ moduleConfig: { python }, workspaceRoot: join(root, "workspace"), deployment,
-    release: { schema: "agentloop.agentRelease/v1", agentId: deployment.agentId, releaseId: deployment.releaseId,
-      module: { specifier: "fixture", sha256: "1".repeat(64) }, kernel: "fixture", skills: "fixture", python,
-      executionConfig: "fixture", modelKeys: ["fixture"] } });
-  assert.ok(domain.runOptions);
-  const { computerExecutableAliases, computerCommandEnvironment, computerCommandSandbox, ...runOptions } = domain.runOptions;
+  const domain = await reportModule.prepare({});
+  const runOptions = { ...domain.runOptions, timeZone: "Asia/Shanghai" };
+  const library = resolve(import.meta.dirname, "../agents/report-agent/python");
   const runtimeExecutor = await prepareRuntimeExecutor({ id: "report-export-fixture", python,
-    executableAliases: computerExecutableAliases, environment: computerCommandEnvironment,
-    sandbox: computerCommandSandbox });
+    environment: { PYTHONPATH: library }, sandbox: {mode:"required",readOnlyRoots:[library]} });
   await verifyRuntimeExecutor(runtimeExecutor, { workspaceRoot: root });
   const skills = new SkillService(database, {
     skillPackageRoots: [resolve(import.meta.dirname, "../agents/report-agent/skills/company-accounts-export")],
@@ -81,7 +75,7 @@ for (const via of ["initial", "transition"] as const) test(`Report export via ${
           planned++;
           assert.ok(request.tools.some(tool => tool.name === "submit_first_decision"));
           return call("submit_first_decision", conversationDecisionArguments(request, { skillIds: [], capabilityIds: via === "initial" ? [capability] : ["company_accounts.list"],
-            evidenceStrategy: "source_grounded", taskIntent: { fileRequests: [{ targetId: "accounts",
+            evidenceStrategy: "source_grounded", taskIntent: { fileRequests: [{ targetId: "accounts", ifMatches: false,
               purpose: "导出 2026 年10月全部账套清单", kind: "spreadsheet", format: "xlsx", requestQuote: "导出 2026 年10月全部账套清单为 XLSX" }] } }));
         }
         const events = await runs.events("fixture", request.runId);

@@ -1,3 +1,4 @@
+import {builtinRelease} from "../builtin-general.ts";
 import { createHash } from "node:crypto";
 import { localServiceEnvironment } from "../../shared/service-environment.mjs";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -32,6 +33,11 @@ export class ProcessSkillDeployment implements SkillDeploymentPort {
         const deployments = this.deployments.filter(value => value.agentId === template.agentId && value.releaseId === active.releaseId);
         for (const deployment of deployments) { const launch = await this.assets.registry.get<Launch>("skill-runtime-launch", deployment.runtimeId); if (launch) { raw = JSON.parse(await readFile(launch.configPath, "utf8")); break; } }
       }
+      if (raw) {
+        const entries = raw.instances?.filter((entry: any) => entry.deployment.agentId===template.agentId && (!managed || entry.deployment.releaseId===active?.releaseId));
+        if (raw.schema!=="agentloop.agentHost/v2" || entries?.length!==1) throw new PlatformError("skill_host_template_mismatch",500);
+        raw=entries[0];
+      }
       if (raw && raw.deployment.agentId !== template.agentId) throw new PlatformError("skill_host_template_mismatch", 500);
       if (!raw && template.agentId !== "general-agent") throw new PlatformError("skill_host_template_required", 500);
       const modulePath = raw?.modulePath ? resolve(dirname(resolve(this.appRoot, template.hostConfigPath ?? "host.json")), raw.modulePath) : undefined;
@@ -42,14 +48,18 @@ export class ProcessSkillDeployment implements SkillDeploymentPort {
       for (const root of template.skillDirectories ?? []) for (const item of await discoverSkillDirectory(resolve(this.appRoot, root))) sources.push({ path: item.sourceDirectory, namespace: "platform", origin: "host" });
       if (raw && modulePath) for (const item of await discoverSkillDirectory(join(dirname(modulePath), "skills")).catch(() => [])) sources.push({ path: item.sourceDirectory, namespace: `agent-${template.agentId}`, origin: "agent" });
       const settings = await this.assets.registry.agentSettings(template.agentId);
+      const catalog = raw ? await this.assets.registry.get<{skills:{name:string;packageHash?:string;origin?:string}[]}>(
+        "skill-catalog", hash([template.agentId,raw.release.releaseId])) : undefined;
       const versions = [];
       for (const source of sources) {
         const version = await this.assets.registerSource(source.path, source.namespace, source.origin);
-        const selected = template.agentId === "general-agent" || !raw || source.origin === "agent" || source.origin === "kernel" && (raw.moduleConfig?.kernelSkillNames ?? []).includes(version.declaration.identity.name);
+        const selected = raw
+          ? catalog?.skills.some(item => item.origin === source.origin && item.name === version.declaration.identity.name && item.packageHash === version.sourceHash)
+          : source.origin === "kernel";
         if (selected && (settings.skillNames.includes("*") || settings.skillNames.includes(version.declaration.identity.name))) versions.push(version);
       }
-      const module = raw?.release.module ?? { specifier: "builtin:general-agent", sha256: hash("builtin:general-agent") };
-      this.baselines.set(template.agentId, { ...(raw?.release ?? { schema: "agentloop.agentRelease/v1", agentId: template.agentId, releaseId: "", module, kernel: "installed", skills: "imported", python: "host", executionConfig: "host", modelKeys: [] }), skillBindings: versions.map(v => ({ versionId: v.versionId })) });
+      const module = raw?.release.module ?? (await builtinRelease()).module;
+      this.baselines.set(template.agentId, { ...(raw?.release ?? { schema: "agentloop.agentRelease/v1", agentId: template.agentId, releaseId: "", module, kernel: "installed", skills: "imported", python: "host", executionConfig: "host", modelKeys: [] }), skillBindings: raw?.release.skillBindings ?? versions.map(v => ({ versionId: v.versionId })) });
     }
   }
   supports(agentId: string) { return this.templates.some(template => template.agentId === agentId); }
@@ -90,7 +100,7 @@ export class ProcessSkillDeployment implements SkillDeploymentPort {
       await this.store.seedRuntimes([{ id: runtimeId, endpoint: deployment.endpoint, profile: "general", capabilities: deployment.capabilities, maxConcurrentRuns: Number(template.environment.MAX_CONCURRENT_RUNS ?? 2), status: "ready", activeRunCount: 0 }]);
       const directory = join(this.assets.root, "runtimes", runtimeId); await mkdir(directory, { recursive: true, mode: 0o700 });
       const configPath = join(directory, "host.json");
-      await writeFile(configPath, JSON.stringify({ schema: "agentloop.agentHost/v1", deployment, release: prior ?? release, modulePath: raw?.modulePath, moduleConfig: raw?.moduleConfig, preparedSkills: prepared }), { mode: 0o600, flag: "wx" });
+      await writeFile(configPath, JSON.stringify({ schema: "agentloop.agentHost/v2", runtimeId, instances:[{deployment, release: prior ?? release, modulePath: raw?.modulePath, moduleConfig: raw?.moduleConfig, serviceConnectionIds:raw?.serviceConnectionIds, preparedSkills: prepared }] }), { mode: 0o600, flag: "wx" });
       const launch: Launch = { runtimeId, agentId: draft.agentId, configPath, port, operationId: operation.operationId, workspaceRoot: template.environment.WORKSPACE_ROOT ?? join(directory, "workspace") };
       await this.assets.registry.put("skill-runtime-launch", runtimeId, launch, true);
       await this.launch(launch, prepared);
@@ -100,7 +110,7 @@ export class ProcessSkillDeployment implements SkillDeploymentPort {
           const diagnostic = await readFile(join(directory, "startup-failure.json"), "utf8").then(raw => JSON.parse(raw), () => undefined);
           throw new PlatformError(typeof diagnostic?.code === "string" && /^[A-Za-z0-9_.:-]{1,500}$/.test(diagnostic.code) ? diagnostic.code : "skill_runtime_start_failed", 503);
         }
-        if (await this.store.deploymentReady(runtimeId)) break;
+        if (await this.store.deploymentReady(deployment)) break;
         if (attempt === 119) throw new PlatformError("release_readiness_failed", 503);
         await new Promise(resolve => setTimeout(resolve, 500));
       }
@@ -140,8 +150,9 @@ export class ProcessSkillDeployment implements SkillDeploymentPort {
       }
       operation = await this.assets.registry.get<SkillDeploymentOperation>("skill-deployment-operation", launch.operationId);
       if (operation?.status !== "succeeded") continue;
-      if (await this.store.deploymentReady(launch.runtimeId)) continue;
-      const config = JSON.parse(await readFile(launch.configPath, "utf8")); await this.launch(launch, config.preparedSkills);
+      const config = JSON.parse(await readFile(launch.configPath, "utf8"));
+      if (await this.store.deploymentReady(config.instances[0].deployment)) continue;
+      await this.launch(launch, config.instances[0].preparedSkills);
     }
   }
   private async stopChild(id: string, force = true) {

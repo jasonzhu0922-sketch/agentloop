@@ -39,7 +39,7 @@ async function fixture(t: test.TestContext) {
 test('isolated packaged Host loads only its selected skills and applies current access', async t => {
   const { module, root, dir, pkg, context } = await fixture(t);
   await assert.rejects(packageDesignAgent(dir), /EEXIST/);
-  assert.equal((await module.prepare(context)).tools, undefined);
+  assert.equal((await module.prepare({})).tools, undefined);
   let enabled = true;
   const prepared = await module.prepare({ ...context, imageGeneration: { enabled: () => enabled, request: async () => { throw Error('unexpected'); } } });
   const image = prepared.tools!.find(tool => tool.name === 'design_generate_image')!;
@@ -59,7 +59,7 @@ test('isolated packaged Host loads only its selected skills and applies current 
     namespace: 'design', workspaceRoot: join(root, 'work'), archiveRoot: join(root, 'archive'),
     skillOptions: { skillDirectories: bundledSkillDirectories(), packageStoreRoot: join(root, 'store') },
     runOptions: { modelFactory: () => { throw Error('unexpected_model'); }, modelKeys: ['test'] },
-    executorRequirements: { nodeModules: ['sharp'] }, maxConcurrentRuns: 1, attachmentToken: 'test',
+    maxConcurrentRuns: 1, attachmentToken: 'test',
     moduleAccess: async () => ({ skillNames }), authorize: async () => {} });
   t.after(async () => { await host.close(); await db.close(); });
   const actor = await host.ledger.actorFor({ schema: 'agentloop.runtimeDispatch/v2', subject: { tenantId: 't', userId: 'designer' }, binding: context.deployment } as any);
@@ -391,7 +391,7 @@ test('general and Report deployments retain the original module and standard MCP
     const client=new RouterIntegrations({runtimeId:deployment.runtimeId,routerUrl:'https://router.invalid',token:'test',
       fetchImpl: async()=>Response.json({schema:'agentloop.hostIntegrations/v1',revision:1,stamps:{},mcpServers:[]})});
     const host=await loadAgentServices({deployment,module:original},{runtimeId:deployment.runtimeId,
-      state:runtimePersistence(db),executionForRun:async()=>undefined},{client,mcpConfigPath:'/missing',webDisabled:true,webOptions:{},warn(){}});
+      state:runtimePersistence(db),executionForRun:async()=>undefined},{client,webDisabled:true,webOptions:{},warn(){}});
     assert.equal(host.module, original);
     assert.equal(host.tools.length,0);
     await host.mcp.close?.();
@@ -403,11 +403,14 @@ async function mcpFixture(t: test.TestContext, f: Awaited<ReturnType<typeof fixt
   const key = 'seektoken-image', stamp = 'a'.repeat(64);
   const server = { key, url:'https://art.invalid/v1/mcp', transport:'http', protocolVersion:'2025-06-18',
     auth:{kind:'custom_headers',headers:{Authorization:'Bearer dummy'}},
+    toolAllowlist:['generate_image','get_image'],
     operationCapabilities:[{toolName:'generate_image', capabilities:[{id:'design.generate_image', category:'design', label:'AI 生图'}]}] };
   const testState = { revoked:false, missing:false, fail:'', calls:0, id:'', gets:[] as string[], prompts:[] as unknown[] };
-  const client = new RouterIntegrations({ runtimeId, routerUrl:'https://router.invalid',token:'test',fetchImpl:async (_,init)=>{
+  const client = new RouterIntegrations({ runtimeId, routerUrl:'https://router.invalid',token:'test',binding:envelope.binding,
+    executionForRun:async()=>envelope,fetchImpl:async (_,init)=>{
     const body = JSON.parse(String(init?.body));
-    if (body.accessOnly) {
+    assert.deepEqual(body.binding,envelope.binding);
+    if (body.accessOnly && body.execution) {
       assert.equal(body.execution.dispatch.assignmentId,envelope.assignmentId);
       assert.equal(body.execution.serverKey,key);
       assert.equal(body.execution.stamp,stamp);
@@ -464,10 +467,10 @@ async function mcpFixture(t: test.TestContext, f: Awaited<ReturnType<typeof fixt
   const load = async () => {
     const host = await loadAgentServices({module:f.module,deployment:f.context.deployment},
       {runtimeId,state:runtimePersistence(db),executionForRun:async()=>envelope},{client,
-      mcpConfigPath:'/missing', webDisabled:true, webOptions:{},warn(){}});
+      webDisabled:true, webOptions:{},warn(){}});
     t.after(async()=>{await host.mcp.close?.();});
     assert.equal(host.tools.length,0);
-    const prepared=await host.module!.prepare(f.context);
+    const prepared=await host.module!.prepare({});
     assert.equal(prepared.tools!.length,1);
     assert.equal(prepared.tools![0]!.isAvailableInGrant!({} as any),!testState.missing);
     return host.module!;
@@ -483,7 +486,7 @@ test('MCP image recovery reads only the original job and respects authorization 
   const {load,testState}=await mcpFixture(t,f,db,{binding:context.deployment,subject:{tenantId:'t',userId:'u'},
     schema:'agentloop.runtimeDispatch/v2', assignmentId:'assignment',conversationId:'conversation',dispatchKey:'test',
     input:'blue',allowDangerousTools:false,resourceRefs:[]},await bitmap());
-  const tool=(await (await load()).prepare(context)).tools![0]!;
+  const tool=(await (await load()).prepare({})).tools![0]!;
   assert.equal(tool.source?.toolName,'generate_image');
   const execute=(runId:string)=>tool.execute({grant:{runId,actorUserId:'artist',workspaceRoot:root,allowedToolNames:new Set([tool.name])},
     execution:{actionId:'act'}} as any,tool.parse({prompt:'blue'})) as Promise<any>;
@@ -544,8 +547,8 @@ for (const method of ['export','jobs','mcp']) test('formal PNG delivery through 
     toolCalls: [{ id: 'call-' + ++turn, name, arguments: args }] });
   const selection = jobs ? { skillIds: [], capabilityIds: ['design.generate_image'] } : { skillIds: ['discovered:vector-illustration', 'discovered:design-export'],
     capabilityIds: ['skill_operation:discovered%3Adesign-export:artboard:png'] };
-  const knowledge = (await module.prepare(context)).planningKnowledge!;
-  const policy = (knowledge.forSkills([]).content as { creativeMethods: string }).creativeMethods;
+  const knowledge = (await module.prepare({})).planningKnowledge!;
+  const policy = (knowledge.forSkills!([]).content as { creativeMethods: string }).creativeMethods;
   assert.ok(knowledge.resolverGuidance?.includes(policy));
   assert.match(policy, /design\.generate_image/);
   let openingPolicySeen = false, generationOffered = false;
@@ -601,7 +604,7 @@ for (const method of ['export','jobs','mcp']) test('formal PNG delivery through 
     namespace: 'design-delivery', workspaceRoot: join(root, 'work'), archiveRoot: join(root, 'archive'),
     skillOptions: { skillDirectories: bundledSkillDirectories(), packageStoreRoot: join(root, 'store') },
     runOptions: { modelFactory: () => model, modelKeys: ['test'], stepCandidateControl: true, assessmentMode: 'auto_approve', maxSteps: 8 },
-    executorRequirements: { nodeModules: ['sharp'] }, maxConcurrentRuns: 1, attachmentToken: 'test',
+    maxConcurrentRuns: 1, attachmentToken: 'test',
     moduleAccess: async () => ({ skillNames: ['*'] }), authorize: async () => {},
     resourceImporter: () => ({ importForRun: async () => [] }) });
   t.after(async () => { await runtime.close(); await db.close(); });

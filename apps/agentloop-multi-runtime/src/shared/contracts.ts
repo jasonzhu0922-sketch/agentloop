@@ -290,7 +290,7 @@ export interface RuntimeModelSummary {
 /** Router's transport-neutral control port for any Runtime execution target. */
 export interface RuntimeControlPort {
   dispatch(envelope: RuntimeDispatchEnvelope): Promise<RuntimeDispatchResult>;
-  models?(): Promise<readonly RuntimeModelSummary[]>;
+  models?(binding?:AgentExecutionBinding): Promise<readonly RuntimeModelSummary[]>;
   getRun?(remoteRunId: string): Promise<RuntimeRunStatus>;
   submitInput?(remoteRunId: string, input: { readonly requestId: string; readonly text: string }): Promise<RuntimeRunInputMessage>;
   inputMessages?(remoteRunId: string): Promise<readonly RuntimeRunInputMessage[]>;

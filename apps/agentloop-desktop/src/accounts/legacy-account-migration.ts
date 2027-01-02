@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { backup, DatabaseSync } from "node:sqlite";
 import { cp, lstat, mkdir, readdir, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -47,6 +48,16 @@ async function ownerDatabase(source: string, destination: string, owner: string)
     if (table(db, "audit_events")) db.prepare("DELETE FROM audit_events WHERE actor_user_id IS NULL OR actor_user_id <> ?").run(owner);
     for (const name of ["discovered_skills", "local_directory_scopes"]) if (table(db, name)) db.exec(`DELETE FROM "${name}"`);
     if (table(db, "local_memory_revisions")) db.exec("DELETE FROM local_memory_revisions WHERE memory_id NOT IN (SELECT id FROM local_memory_items)");
+    if (table(db, "runtime_observations") && table(db, "local_run_admissions")) {
+      const requests = db.prepare("SELECT request_id FROM local_run_admissions WHERE owner_user_id=?").all(owner);
+      const keys = new Set(requests.map(row => createHash("sha256").update(JSON.stringify([owner,row.request_id])).digest("hex")));
+      db.prepare("DELETE FROM runtime_observations WHERE scope='local-agent-binding/v1' AND id NOT IN (SELECT run_id FROM local_run_admissions WHERE owner_user_id=? AND run_id IS NOT NULL)").run(owner);
+      for (const row of db.prepare("SELECT id FROM runtime_observations WHERE scope='local-agent-request/v1'").all()) {
+        if (!keys.has(String(row.id))) db.prepare("DELETE FROM runtime_observations WHERE scope='local-agent-request/v1' AND id=?").run(row.id!);
+      }
+      if (db.prepare("SELECT 1 FROM runtime_observations WHERE scope NOT IN ('local-agent-binding/v1','local-agent-request/v1') LIMIT 1").get()) throw new Error("legacy_account_unscoped_table");
+      names.splice(names.indexOf("runtime_observations"), 1);
+    }
     // Unknown unscoped tables must never be copied into a personal namespace.
     for (const name of names) {
       if (["discovered_skills", "local_directory_scopes", "audit_events", "local_memory_revisions"].includes(name)) continue;

@@ -1,3 +1,4 @@
+import { bindingKey, validateMcpBindings } from "@zhujun/agentloop-agent";
 import { parseSkillVersionPolicy } from "./skills/contracts.ts";
 import { createHash, randomUUID } from "node:crypto";
 import type { SqlConnection } from "@zhujun/agentloop";
@@ -50,7 +51,12 @@ export class AgentRegistry {
       // Explicit platform deployments own their identity and are never replaced by defaults.
       if (!prior && await this.get("manifest", "general-agent")) return;
       await this.registerAgent({ schema: "agentloop.agentManifest/v1", agentId: "general-agent", displayName: "通用助手", description: "处理写作、资料整理与日常工作。", capabilities: [] });
-      const registered = new Set((await this.list<AgentDeployment>("deployment")).map(d => d.runtimeId));
+      const registered = new Set<string>();
+      for (const d of await this.list<AgentDeployment>("deployment")) {
+        if (prior?.runtimeIds.includes(d.runtimeId) && d.agentId==="general-agent" &&
+            d.storageDomainId==="general-managed" && (await this.release(d.agentId,d.releaseId)).module.specifier==="builtin:general-agent") continue;
+        registered.add(d.runtimeId);
+      }
       const next: BuiltinAgentRegistration = { schema: "agentloop.builtinAgent/v1", agentId: "general-agent", scope: LEGACY_GENERAL_SCOPE,
         runtimeIds: [...new Set(runtimeIds)].filter(id => !registered.has(id)).sort(), defaultAccess: true };
       await this.put("builtin-agent", "general-agent", next);
@@ -72,9 +78,11 @@ export class AgentRegistry {
     assertScope(deployment);
     const release = await this.release(deployment.agentId, deployment.releaseId);
     if (deployment.protocolVersion !== 2 || !/^https?:\/\//.test(deployment.endpoint) || !/^[A-Z][A-Z0-9_]+$/.test(deployment.serviceTokenEnv)) throw new PlatformError("invalid_deployment", 400);
-        const existing = await this.list<AgentDeployment>("deployment");
+    const existing = await this.list<AgentDeployment>("deployment");
     if (existing.some(d => d.runtimeId !== deployment.runtimeId && d.endpoint === deployment.endpoint)) throw new PlatformError("runtime_endpoint_reused");
-    await this.put("deployment", deployment.runtimeId, deployment, true);
+    if (existing.some(d => d.runtimeId === deployment.runtimeId && (d.endpoint !== deployment.endpoint || d.serviceTokenEnv !== deployment.serviceTokenEnv)))
+      throw new PlatformError("runtime_identity_conflict");
+    await this.put("deployment", deploymentKey(deployment), deployment, true);
   }
   async release(agentId: string, releaseId: string): Promise<AgentRelease> {
     const release = await this.get<AgentRelease>("release", releaseKey(agentId, releaseId));
@@ -115,7 +123,7 @@ export class AgentRegistry {
   async agentSettings(agentId: string): Promise<AgentSettings> {
     return await this.get<AgentSettings>("agent-settings", agentId) ?? { agentId, skillNames: ["*"], revision: 0 };
   }
-  async saveAgentSettings(input: { agentId: string; storageDomainId?: string; skillNames?: readonly string[]; suspendedSkillIds?: readonly string[]; mcpServerKeys?: readonly string[]; expectedRevision: number; catalogReleaseId?: string }, actor: string): Promise<void> {
+  async saveAgentSettings(input: { agentId: string; storageDomainId?: string|null; skillNames?: readonly string[]; suspendedSkillIds?: readonly string[]; mcpBindings?: AgentSettings["mcpBindings"]; expectedRevision: number; catalogReleaseId?: string }, actor: string): Promise<void> {
     if (!await this.get("manifest", input.agentId)) throw new PlatformError("unknown_agent", 404);
     const prior = await this.agentSettings(input.agentId);
     const names = input.skillNames ?? prior.skillNames;
@@ -132,13 +140,14 @@ export class AgentRegistry {
     if (await this.builtinAgent(input.agentId) && (input.storageDomainId !== undefined || canonicalJson([...names].sort()) !== canonicalJson([...prior.skillNames].sort()))) throw new PlatformError("builtin_agent_policy_unsupported", 400);
     const available = new Set(options.skills?.map(skill => skill.name) ?? []);
     if (names.some(name => name !== "*" && !retained.has(name) && !available.has(name))) throw new PlatformError(options.skills === undefined ? "agent_skill_catalog_unavailable" : "unknown_agent_skill", 400);
-    if (input.mcpServerKeys !== undefined) {
+    if (input.mcpBindings !== undefined) {
       const index = await this.get<{ mcpServers: { key: string; enabled: boolean }[] }>("integration-index", "current");
-      const retainedMcp = new Set(prior.mcpServerKeys ?? []);
+      const retainedMcp = new Set(prior.mcpBindings?.map(b=>b.key) ?? []);
       const availableMcp = new Set(index?.mcpServers.filter(server => server.enabled).map(server => server.key) ?? []);
-      if (!Array.isArray(input.mcpServerKeys) || input.mcpServerKeys.length > 128 || input.mcpServerKeys.some(key => typeof key !== "string" || !availableMcp.has(key) && !retainedMcp.has(key))) throw new PlatformError("invalid_agent_mcp_selection", 400);
+      validateMcpBindings(input.mcpBindings);
+      if (input.mcpBindings.some(({key}) => !availableMcp.has(key) && !retainedMcp.has(key))) throw new PlatformError("invalid_agent_mcp_selection", 400);
     }
-    if (input.storageDomainId !== undefined) {
+    if (input.storageDomainId != null) {
       assertScope({ agentId: input.agentId, releaseId: "check", storageDomainId: input.storageDomainId });
       const deployments = await this.list<AgentDeployment>("deployment");
       if (!deployments.some(d => d.agentId === input.agentId && d.storageDomainId === input.storageDomainId && (!options.releaseId || d.releaseId === options.releaseId))) throw new PlatformError("agent_storage_not_deployed", 400);
@@ -146,7 +155,7 @@ export class AgentRegistry {
     await this.db.transaction(async () => {
       const current = await this.agentSettings(input.agentId);
       if (!Number.isSafeInteger(input.expectedRevision) || input.expectedRevision !== current.revision) throw new PlatformError("agent_settings_revision_conflict");
-      const settings: AgentSettings = { agentId: input.agentId, ...(input.storageDomainId ? { storageDomainId: input.storageDomainId } : {}), skillNames: [...new Set(names)], ...((input.suspendedSkillIds ?? current.suspendedSkillIds) === undefined ? {} : { suspendedSkillIds: [...new Set(input.suspendedSkillIds ?? current.suspendedSkillIds)] }), ...((input.mcpServerKeys ?? current.mcpServerKeys) === undefined ? {} : { mcpServerKeys: [...new Set(input.mcpServerKeys ?? current.mcpServerKeys)] }), revision: current.revision + 1 };
+      const settings: AgentSettings = { agentId: input.agentId, storageDomainId: input.storageDomainId === null ? undefined : input.storageDomainId ?? current.storageDomainId, skillNames: [...new Set(names)], ...((input.suspendedSkillIds ?? current.suspendedSkillIds) === undefined ? {} : { suspendedSkillIds: [...new Set(input.suspendedSkillIds ?? current.suspendedSkillIds)] }), ...((input.mcpBindings ?? current.mcpBindings) === undefined ? {} : { mcpBindings: input.mcpBindings ?? current.mcpBindings }), revision: current.revision + 1 };
       const stored = await this.get<AgentSettings>("agent-settings", input.agentId);
       if (stored) {
         const updated = await this.db.prepare("UPDATE mr_platform_records SET payload = ? WHERE kind = ? AND id = ? AND payload = ?").run(canonicalJson(settings), "agent-settings", input.agentId, canonicalJson(stored));
@@ -193,13 +202,15 @@ export class AgentRegistry {
   }
   /** Metadata projection of the Skills loaded at Agent creation. One set for all replicas of a Release. */
   async registerRuntimeSkills(binding: AgentExecutionBinding, skills: unknown): Promise<void> {
-    const deployment = await this.get<AgentDeployment>("deployment", binding.runtimeId);
+    const deployment = await this.get<AgentDeployment>("deployment", deploymentKey(binding));
     if (!deployment || canonicalJson({ ...executionScope(deployment), runtimeId: deployment.runtimeId, protocolVersion: 2 }) !== canonicalJson(binding)) throw new PlatformError("deployment_binding_denied", 403);
     if (!Array.isArray(skills) || skills.length > 512 || skills.some(skill =>
       !skill || typeof skill.name !== "string" || !skill.name.trim() || skill.name !== skill.name.trim() || skill.name === "*" || skill.name.length > 191 ||
       typeof skill.description !== "string" || skill.description.length > 4000 ||
       (skill.displayName !== undefined && (typeof skill.displayName !== "string" || !skill.displayName.trim() || skill.displayName.length > 200)) ||
-      Object.keys(skill).some(key => !["name", "description", "displayName", "versionId", "packageHash"].includes(key))) ||
+      (skill.origin !== undefined && !["host","kernel","agent"].includes(skill.origin)) ||
+      (skill.packageHash !== undefined && (typeof skill.packageHash !== "string" || !/^[0-9a-f]{64}$/.test(skill.packageHash))) ||
+      Object.keys(skill).some(key => !["name", "description", "displayName", "versionId", "packageHash", "origin"].includes(key))) ||
       new Set(skills.map(skill => skill.name)).size !== skills.length) throw new PlatformError("invalid_skill_catalog", 400);
     const release = await this.release(binding.agentId, binding.releaseId);
     if (release.schema === "agentloop.agentRelease/v2") {
@@ -263,8 +274,22 @@ export class AgentRegistry {
     if (this.legacyGeneral && !await this.get("manifest", "general-agent")) result.push({ schema: "agentloop.agentManifest/v1", agentId: "general-agent", displayName: "通用助手", description: "处理写作、资料整理与日常工作。", capabilities: [], activeReleaseId: LEGACY_GENERAL_SCOPE.releaseId });
     return result;
   }
+  async deploymentEnabled(binding:AgentExecutionBinding) {
+    const policy=await this.get<{status:string}>("deployment-state",deploymentKey(binding));
+    return !policy || policy.status==="ready";
+  }
+  async setDeploymentState(binding:AgentExecutionBinding,status:string,actor:string) {
+    const key=deploymentKey(binding);
+    if(!["ready","draining"].includes(status)) throw new PlatformError("invalid_deployment_status",400);
+    if(!await this.get("deployment",key)) throw new PlatformError("unknown_deployment",404);
+    const record={...executionScope(binding),runtimeId:binding.runtimeId,protocolVersion:2,status};
+    await this.db.transaction(async()=>{
+      await this.put("deployment-state",key,record);
+      await this.audit(actor,"deployment.state",binding.agentId,record);
+    });
+  }
   async setRuntimeState(runtimeId: string, status: "ready" | "draining" | "offline", actor: string): Promise<void> {
-    if (!await this.get("deployment", runtimeId)) throw new PlatformError("unknown_runtime", 404);
+    if (!(await this.list<AgentDeployment>("deployment")).some(d=>d.runtimeId===runtimeId)) throw new PlatformError("unknown_runtime", 404);
     if (!["ready", "draining", "offline"].includes(status)) throw new PlatformError("invalid_runtime_status", 400);
     await this.db.transaction(async () => { await this.put("runtime-state", runtimeId, { runtimeId, status }); await this.audit(actor, "runtime.state", runtimeId, { runtimeId, status }); });
   }
@@ -283,4 +308,8 @@ export async function installPlatformSchema(db: SqlConnection): Promise<void> {
     CREATE TABLE IF NOT EXISTS mr_platform_task_bindings (task_id ${key} PRIMARY KEY REFERENCES mr_tasks(id) ON DELETE CASCADE, scope_json ${payload} NOT NULL, request_hash ${key} NOT NULL);
     CREATE TABLE IF NOT EXISTS mr_platform_assignment_bindings (assignment_id ${key} PRIMARY KEY REFERENCES mr_assignments(id) ON DELETE CASCADE, binding_json ${payload} NOT NULL, endpoint ${payload} NOT NULL);
     CREATE TABLE IF NOT EXISTS mr_platform_sessions (tenant_id ${key} NOT NULL, owner_user_id ${key} NOT NULL, conversation_id ${key} NOT NULL, scope_json ${payload} NOT NULL, PRIMARY KEY(tenant_id,owner_user_id,conversation_id));`);
+}
+
+export function deploymentKey(binding: AgentExecutionBinding) {
+  return createHash("sha256").update(bindingKey(binding)).digest("hex");
 }

@@ -1,4 +1,4 @@
-import { assertModelRequestCurrent, ModelRequestInvalidated } from "./model-request-guard.ts";
+import { authorizeProviderRetry, assertModelRequestCurrent, ModelRequestInvalidated } from "./model-request-guard.ts";
 import { decodeToolContainers } from "./tool-container-decoding.ts";
 import { assertSameToolCall, coalesceProviderToolCalls } from "./tool-call-protocol.ts";
 import { PromptCacheDiagnostics, providerCacheUsage, attachPromptDiagnostics } from "./prompt-cache-diagnostics.ts";
@@ -421,7 +421,7 @@ class AiSdkModel implements ModelAdapter {
     const attempts: Record<string, unknown>[] = [];
     const maxAttempts = invocation.phase === "assessment" ? 1 : this.maxAttempts;
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-      if (attempt > 1) assertModelRequestCurrent(invocation);
+      if (attempt > 1) { await authorizeProviderRetry(invocation); assertModelRequestCurrent(invocation); }
       const timeout = policy.createStreamingModelTimeout(this.timeoutMs, signal);
       const budget = policy.createModelResponseBudget(invocation, this.limits);
       const transport = new ProviderTransport({ ...this.wireOptions(invocation,request), request, apiKey:this.apiKey, model:this.model,

@@ -181,3 +181,23 @@ test("startup diagnostics retain the failing instance and error category without
   });
   assert.deepEqual(await readdir(root), []);
 });
+
+test("protecting a shared Skill store grants read access only to the activated command root", {skip:process.platform!=="darwin"}, async t=>{
+  const root=await mkdtemp(join(tmpdir(),"skill-read-"));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const store=join(root,"store"),allowed=join(store,"allowed"),workspace=join(root,"workspace");
+  await mkdir(allowed,{recursive:true});await mkdir(workspace);
+  await writeFile(join(allowed,"value"),"yes");await writeFile(join(store,"sibling"),"private");
+  const binding=await prepareRuntimeExecutor({id:"skill-test",sandbox:{mode:"required"}});
+  const executor=new ComputerExecutor(workspace,{...runtimeExecutorOptions(binding),writeProtectedRoots:[store],
+    commandRoots:[{id:"@skills/allowed",path:allowed}]});
+  await assert.rejects(executor.runCommand({command:"node",cwd:".",timeoutMs:10000,
+    args:["-e","",join(store,"sibling")]}),{code:"FORBIDDEN"});
+  const result=await executor.runCommand({command:"node",cwd:".",timeoutMs:10000,args:["-e",`
+    const fs=require("fs");
+    console.log(fs.readFileSync(process.argv[1],"utf8"));
+    try {fs.readFileSync(require("path").resolve(process.argv[1],"..","..","sibling"));process.exitCode=1} catch(e) {if(!["EPERM","EACCES"].includes(e.code))throw e}
+    `,join(await realpath(allowed),"value")]});
+  assert.equal(result.exitCode,0,result.stderr);
+  assert.equal(result.stdout.trim(),"yes");
+});

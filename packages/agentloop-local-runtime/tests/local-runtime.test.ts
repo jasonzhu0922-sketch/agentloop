@@ -18,7 +18,7 @@ test("Local Runtime records its standard executor binding and preserves it on re
   const run = await settle(runtime, started.id);
   assert.equal(run.status, "completed", run.errorCode);
   const events = await runtime.events(owner, run.id);
-  assert.deepEqual(events.find(event => event.type === "run.started")?.data.runtimeExecutor, { id: "local:standalone", backend: "native" });
+  assert.deepEqual(events.find(event => event.type === "run.started")?.data.runtimeExecutor, { id: "local:standalone", backend: "sandbox" });
   const restored = await reopen();
   assert.deepEqual(await restored.events(owner, run.id), events);
 });

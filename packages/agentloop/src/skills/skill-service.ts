@@ -63,6 +63,8 @@ export interface PrivateSkill extends SkillSummary {
 }
 
 export interface SkillServiceOptions {
+  /** Immutable instance catalog. Never reconcile a shared account store from one deployment's subset. */
+  readonly packageBindings?: readonly { name:string; packageRoot:string; packageHash:string }[];
   readonly packageStoreRoot?: string;
   readonly allowedImportRoots?: readonly string[];
   /**
@@ -144,6 +146,7 @@ interface ResolvedSkillDirectoryEntry extends SkillDirectoryEntry {
 
 export class SkillService {
   private readonly store: SkillStore;
+  private readonly packageBindings?: SkillServiceOptions["packageBindings"];
   private readonly packageStore?: string;
   private readonly allowedImportRoots: readonly string[];
   private readonly configuredSkillDirectories: readonly string[];
@@ -165,6 +168,9 @@ export class SkillService {
     } else {
       throw new TypeError("SkillService requires either a database connection or a skillStore");
     }
+    this.packageBindings = options.packageBindings;
+    if (this.packageBindings && (options.skillDirectories?.length || options.skillDirectory || options.skillPackageRoots?.length || options.liveSkillPackageRoots))
+      throw conflict("bound_skill_sources_conflict");
     this.selectVisibleSkills = options.selectVisibleSkills;
     this.liveSkillPackageRoots = options.liveSkillPackageRoots;
     this.packageDeclarations = new Map((options.skillPackageDeclarations ?? [])
@@ -185,7 +191,7 @@ export class SkillService {
     }
     this.configuredSkillDirectories = [...directoriesByPath.values()];
     const packageRootsByPath = new Map<string, string>();
-    for (const packageRoot of options.skillPackageRoots ?? []) {
+    for (const packageRoot of this.packageBindings?.map(b => b.packageRoot) ?? options.skillPackageRoots ?? []) {
       const canonical = discoveryPath(packageRoot);
       if (!packageRootsByPath.has(canonical)) packageRootsByPath.set(canonical, canonical);
     }
@@ -262,7 +268,11 @@ export class SkillService {
     const materialized = await this.materializeDirectoryExecutionRoots(resolved, diagnostics);
     // Persist only usable entries. A previously valid package must disappear
     // from both planning and the persisted catalog when it becomes invalid.
-    await this.syncDiscoveryPersistence(materialized);
+    if (this.packageBindings) {
+      if (materialized.length !== this.packageBindings.length || this.packageBindings.some(binding => !materialized.some(entry =>
+        entry.sourceDirectory === discoveryPath(binding.packageRoot) && entry.inspection.packageHash === binding.packageHash && entry.inspection.name === binding.name)))
+        throw conflict("bound_skill_package_changed");
+    } else await this.syncDiscoveryPersistence(materialized);
     this.directoryEntries = materialized;
     this.discoveryDiagnostics = diagnostics;
     return this.discovered();
@@ -325,6 +335,7 @@ export class SkillService {
    */
   async syncSkillDirectories(): Promise<SkillDirectorySyncResult> {
     const discoveredSkills = await this.refreshSkillDirectory();
+    if (this.packageBindings) return { discoveredSkills, diagnostics: this.loadDiagnostics(), prunedLegacySkillCount: 0, refreshedInstalledSkillCount: 0 };
     const prunedLegacySkillCount = await this.pruneLegacyDirectoryPackageSkills();
     const refreshedInstalledSkillCount = await this.refreshInstalledPackageMetadata();
     return { discoveredSkills, diagnostics: this.loadDiagnostics(), prunedLegacySkillCount, refreshedInstalledSkillCount };
@@ -352,6 +363,7 @@ export class SkillService {
   }
 
   async pruneLegacyDirectoryPackageSkills(): Promise<number> {
+    if (this.packageBindings) return 0;
     const discoveredNames = new Set(this.directoryEntries.map((entry) => entry.inspection.name));
     const staleRecords: SkillRecord[] = [];
     for (const record of await this.store.listPackageSkillsWithoutSourceProvenance()) {
@@ -394,6 +406,12 @@ export class SkillService {
     return fs.stat(resolve(packageRoot))
       .then((stat) => !stat.isDirectory())
       .catch(() => true);
+  }
+
+  discoveredDeclarations() {
+    return this.directoryEntries.map(({sourceDirectory,inspection}) => ({
+      name: inspection.name, declaration: this.packageDeclarations.get(sourceDirectory)?.declaration ?? inspection.declaration,
+    }));
   }
 
   discovered(): DiscoveredSkillSummary[] {
@@ -459,6 +477,7 @@ export class SkillService {
       instructions: unknown;
     },
   ): Promise<PrivateSkill> {
+    if (this.packageBindings) throw forbidden("Bound catalog is read-only");
     const name = requireString(input.name, "name", { max: 80, pattern: SKILL_NAME_PATTERN });
     this.assertNotDiscoveredSkillName(name);
     const description = requireString(input.description, "description", { max: 500 });
@@ -500,6 +519,7 @@ export class SkillService {
       expectedPackageHash: unknown;
     },
   ): Promise<PrivateSkill> {
+    if (this.packageBindings) throw forbidden("Bound catalog is read-only");
     if (this.packageStore === undefined) {
       throw new AppError("SKILL_PACKAGE_INVALID", "Skill package storage is not configured", 503);
     }
@@ -577,10 +597,12 @@ export class SkillService {
   }
 
   async list(ownerUserId: string): Promise<SkillSummary[]> {
+    if (this.packageBindings) return [];
     return (await this.store.listByOwner(ownerUserId)).map(toSummary);
   }
 
   async get(ownerUserId: string, skillId: string): Promise<PrivateSkill> {
+    if (this.packageBindings) throw notFound("Skill");
     const record = await this.store.findByIdAndOwner(skillId, ownerUserId);
     // Return the same response for a missing and a foreign-owned skill to avoid
     // turning identifiers into an ownership oracle.
@@ -621,6 +643,7 @@ export class SkillService {
   }
 
   async refreshInstalledPackageMetadata(): Promise<number> {
+    if (this.packageBindings) return 0;
     let updated = 0;
     const diagnostics: SkillLoadDiagnostic[] = [];
     this.rejectedInstalledSkillIds.clear();
@@ -664,7 +687,7 @@ export class SkillService {
 
   private async availableForOwner(ownerUserId: string): Promise<PrivateSkill[]> {
     const discoveredNames = new Set(this.directoryEntries.map((entry) => entry.inspection.name));
-    const privateSkills = await this.getMany(ownerUserId, (await this.store.listByOwner(ownerUserId))
+    const privateSkills = this.packageBindings ? [] : await this.getMany(ownerUserId, (await this.store.listByOwner(ownerUserId))
       .filter((skill) => !discoveredNames.has(skill.name) && !this.rejectedInstalledSkillIds.has(skill.id)
         && !this.discoveryDiagnostics.some(issue => issue.skillName === skill.name))
       .map((skill) => skill.id));

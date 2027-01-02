@@ -53,6 +53,7 @@ async function fixture(preferencesStorage = new Map(), running = false, runtimeC
       const rejected = recovery.failures?.get(url.pathname);
       if (rejected) return { ok: false, status: rejected.status, json: async () => ({ error: rejected.error }) };
       if (url.pathname === '/api/session') data = { csrfToken: 'fixture-csrf', accountId: 'fixture', user: { email: 'test@example.test' } };
+      else if (url.pathname === '/api/agents') data = { agents: recovery.agents ?? [{ agentId: 'general-agent', displayName: '通用助手', connections: recovery.connections ?? [{id:'mail',displayName:'Mail',enabled:true,moduleAvailable:true}] }] };
       else if (url.pathname === '/api/runtimes') data = { runtimes: runtimeRows };
       else if (url.pathname === '/api/connectors') data = { connections: recovery.connections ?? [{ id: 'mail', displayName: 'Mail', enabled: true, moduleAvailable: true }] };
       else if (url.pathname === '/api/models') data = { models: ['model-a', 'model-b'], displayNames: { 'model-a': '日常助手' } };
@@ -325,4 +326,16 @@ test('composer restores conversation connectors after reload and keeps the chose
   assert.equal(reloaded.element('run-connectors').querySelectorAll('input')[0].checked, true);
   await reloaded.rows()[1].children[0].onclick();
   assert.equal(reloaded.element('run-connectors').querySelectorAll('input')[0].checked, false);
+});
+
+test('changing the assistant scopes subsequent history', async () => {
+  const {element, requests} = await fixture(new Map(), false, 1, {agents: [
+    {agentId:'general-agent', displayName:'General',connections:[{id:'mail',displayName:'Mail',enabled:true,moduleAvailable:true}]}, {agentId:'design', displayName:'Design'}
+  ]});
+  const picker = element('agent-select');
+  assert.equal(picker.hidden, false);
+  assert.equal(element('run-connectors').querySelectorAll('input').length,1);
+  await picker.onchange({target:{value:'design'}});
+  assert.equal(element('run-connectors').querySelectorAll('input').length,0);
+  assert.ok(requests.some(item => item.path === '/api/conversations?agentId=design'));
 });

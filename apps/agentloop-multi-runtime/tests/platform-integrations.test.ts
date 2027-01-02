@@ -82,9 +82,9 @@ test("encrypted integration settings survive reopen, retain only same-target sec
       { webSearch: { ...search, searchEndpoint: "https://user:pass@fixture.invalid/search" } },
       { mcpServers: [{ ...mcp, command: "sh" }] },
     ]) await assert.rejects(integrations.save({ expectedRevision: 2, ...payload }, "admin"), /invalid_integration/);
-    await registry.saveAgentSettings({ agentId: "example", expectedRevision: 0, skillNames: ["*"], mcpServerKeys: [mcp.key] }, "admin");
+    await registry.saveAgentSettings({ agentId: "example", expectedRevision: 0, skillNames: ["*"], mcpBindings: [{key:mcp.key,toolAllowlist:"*"}] }, "admin");
     await registry.saveAgentSettings({ agentId: "example", expectedRevision: 1, skillNames: [] }, "old-client");
-    assert.deepEqual((await registry.agentSettings("example")).mcpServerKeys, [mcp.key], "old clients preserve MCP selection");
+    assert.deepEqual((await registry.agentSettings("example")).mcpBindings?.map(b=>b.key), [mcp.key], "old clients preserve MCP selection");
     const snapshot = await integrations.adminSnapshot(); await db.close(); db = new AppDatabase(join(root, "control.db"));
     const reopened = new IntegrationSettingsService(db, new AgentRegistry(db), Buffer.alloc(32, 1));
     assert.deepEqual(await reopened.adminSnapshot(), snapshot);
@@ -150,11 +150,11 @@ test("admin HTTP registration and Agent selection reach real Host MCP handshake,
   const routerUrl = await listen(router);
   const api = (path: string, body?: unknown, bearer = owner.token) => fetch(routerUrl + "/v1/platform/admin" + path, { method: body ? "POST" : "GET", headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
   const client = new RouterIntegrations({ routerUrl, runtimeId: "host", binding: f.binding, token });
-  const load = () => loadHostIntegrationTools({ client, mcpConfigPath: "/nonexistent/deployment-mcp.json", webDisabled: true, webOptions: {}, warn: () => {} });
-  const context = { grant: { runId: "integration-consumer" } } as ToolExecutionContext;
+  const load = () => loadHostIntegrationTools({ client, webDisabled: true, webOptions: {}, warn: () => {} });
+  const context = { grant: { runId: "integration-consumer", actorUserId:"test" } } as ToolExecutionContext;
   try {
-    const legacy = await loadHostIntegrationTools({ client, mcpConfigPath: legacyPath, webDisabled: true, webOptions: {}, warn: () => {} });
-    assert.equal(legacy.mcp.loadedServers[0].key, "legacy-file", "new unsaved Router preserves deployment MCP file");
+    const legacy = await loadHostIntegrationTools({ client, webDisabled: true, webOptions: {}, warn: () => {}, ...{mcpConfigPath: legacyPath} });
+    assert.deepEqual(legacy.mcp.loadedServers, []); assert.equal(calls.length,0,"no discovery without a binding");
     assert.equal(legacy.tools.some(tool => tool.name === "websearch"), false, "unsaved Router preserves disabled search environment");
     calls.length = 0;
     assert.equal((await api("/integrations", undefined, user.token)).status, 403);
@@ -164,8 +164,8 @@ test("admin HTTP registration and Agent selection reach real Host MCP handshake,
     await assert.rejects(new RouterIntegrations({ routerUrl, runtimeId: "host", token }).load(), /denied/);
     await assert.rejects(new RouterIntegrations({ routerUrl, runtimeId: "host", token, binding: { ...f.binding, agentId: "other" } }).load(), /denied/);
     assert.deepEqual((await load()).mcp.loadedServers, [], "new catalog grants nothing by default");
-    assert.equal((await api("/agent-settings", { agentId: "example", expectedRevision: 0, skillNames: ["*"], mcpServerKeys: ["invented"] })).status, 400);
-    assert.equal((await api("/agent-settings", { agentId: "example", expectedRevision: 0, skillNames: ["*"], mcpServerKeys: [mcp.key] })).status, 200);
+    assert.equal((await api("/agent-settings", { agentId: "example", expectedRevision: 0, skillNames: ["*"], mcpBindings: [{key:"invented",toolAllowlist:"*"}] })).status, 400);
+    assert.equal((await api("/agent-settings", { agentId: "example", expectedRevision: 0, skillNames: ["*"], mcpBindings: [{key:mcp.key,toolAllowlist:"*"}] })).status, 200);
     const host = await load(); assert.deepEqual(host.mcp.failedServers, []); assert.equal(host.mcp.loadedServers[0].toolCount, 1);
     assert.ok(!JSON.stringify(await client.load(true)).includes("synthetic-"), "live access response never carries secrets");
     const maps = host.tools.find(tool => tool.source?.id === mcp.key)!;
@@ -188,7 +188,7 @@ test("admin HTTP registration and Agent selection reach real Host MCP handshake,
     const refreshed = (await load()).tools.find(tool => tool.source?.id === mcp.key)!;
     await refreshed.execute(context, refreshed.parse({}));
     assert.equal(calls.filter(call => call.body.method === "tools/call").at(-1)!.key, "rotated-mcp-key");
-    assert.equal((await api("/agent-settings", { agentId: "example", expectedRevision: 1, skillNames: ["*"], mcpServerKeys: [] })).status, 200);
+    assert.equal((await api("/agent-settings", { agentId: "example", expectedRevision: 1, skillNames: ["*"], mcpBindings: [] })).status, 200);
     const count = calls.length; await assert.rejects(refreshed.execute(context, refreshed.parse({})), /revoked/); assert.equal(calls.length, count);
     await f.integrations.save({ expectedRevision: 2, webSearch: { ...search, enabled: false, searchEndpoint: origin + "/search" } }, "admin");
     await assert.rejects(web.execute(context, web.parse({ query: "Fixture evidence" })), /revoked/);
@@ -203,7 +203,7 @@ test("old Router and unsaved settings preserve deployment behavior; denied and m
   try {
     let warned = false;
     const client = new RouterIntegrations({ ...options, fetchImpl: async () => new Response("", { status: 404 }) });
-    const tools = await loadHostIntegrationTools({ client, mcpConfigPath: join(root, "absent.json"), webDisabled: false, webOptions: {}, warn: () => { warned = true; } });
+    const tools = await loadHostIntegrationTools({ client, webDisabled: false, webOptions: {}, warn: () => { warned = true; } });
     assert.equal(warned, true); assert.ok(tools.tools.some(tool => tool.name === "websearch"));
     await assert.rejects(new RouterIntegrations({ ...options, fetchImpl: async () => new Response("", { status: 403 }) }).load(), /denied/);
     await assert.rejects(new RouterIntegrations({ ...options, fetchImpl: async () => Response.json({ schema: "unknown" }) }).load(), /invalid/);
@@ -395,7 +395,7 @@ test("MCP metadata validates the loader contract and supports explicit clearing 
     assert.equal((await integrations.adminSnapshot()).revision, 1);
     await integrations.save({ expectedRevision: 1, mcpServers: [{ ...base, ...mcpMetadata,
       operationCapabilities: [{ toolName: "maps", capabilities: [{ ...routeCapability, producesEvidenceKinds: ["route_options"], sourceKinds: ["map_service"] }] }] }] }, "admin");
-    await registry.saveAgentSettings({ agentId: "example", expectedRevision: 0, skillNames: ["*"], mcpServerKeys: [mcp.key] }, "admin");
+    await registry.saveAgentSettings({ agentId: "example", expectedRevision: 0, skillNames: ["*"], mcpBindings: [{key:mcp.key,toolAllowlist:"*"}] }, "admin");
     let host = await integrations.forHost("example");
     assert.deepEqual(host.mcpServers![0].operationCapabilities![0].capabilities[0].producesEvidenceKinds, ["route_options"]);
     const stamp = host.stamps[`mcp:${mcp.key}`];
@@ -423,10 +423,10 @@ test("dynamic MCP request headers resolve the authorized Run subject, fail close
       dispatchToken: "synthetic-dispatch-token", attachmentToken: "synthetic-attachment-token", store: f.store, registry: f.registry, integrations: f.integrations,
       authorizeSubject: accounts.assertEnabled, subjectAttributes: accounts.attributes });
     await f.integrations.save({ expectedRevision: 0, mcpServers: [{ key: "employee-ask", displayName: "Employee ask", enabled: true, authKind: "bearer", secret: "synthetic-app-token", trust: "untrusted", url: "https://fixture.invalid/mcp", requestHeaders: [{ name: "X-XAgent-Employee-No", source: "userAttribute", attribute: "userNumber" }] }] }, "admin");
-    await f.registry.saveAgentSettings({ agentId: "example", expectedRevision: 0, skillNames: [], mcpServerKeys: ["employee-ask"] }, "admin");
+    await f.registry.saveAgentSettings({ agentId: "example", expectedRevision: 0, skillNames: [], mcpBindings: [{key:"employee-ask",toolAllowlist:"*"}] }, "admin");
     await f.registry.setUserAgents({ tenantId: user.principal.tenantId, userId: user.principal.userId, agentIds: ["example"] }, "admin");
     await f.store.seedRuntimes([{ id: "host", endpoint: "http://fixture", profile: "general", capabilities: [], status: "ready", maxConcurrentRuns: 1, activeRunCount: 0 }]);
-    await f.store.heartbeat({ runtimeId: "host", status: "ready", activeRunCount: 0, queuedRunCount: 0, observedAt: Date.now() });
+    await f.store.heartbeat({ generation:1,sequence:1,instances:[{binding:f.deployment,status:"ready",activeRunCount:0}],runtimeId: "host", status: "ready", activeRunCount: 0, queuedRunCount: 0, observedAt: Date.now() });
     const assignment = await f.store.reserve({ ...user.principal, ownerUserId: user.principal.userId, conversationId: "conversation-headers", clientMessageId: "message-headers", input: "query", agentId: "example", requestedModelKey: "fixture" }, { heartbeatTtlMs: 60_000, reservationTtlMs: 30_000 });
     const dispatch = { schema: "agentloop.runtimeDispatch/v2" as const, assignmentId: assignment.id, dispatchKey: assignment.dispatchKey, subject: { tenantId: user.principal.tenantId, userId: user.principal.userId }, conversationId: assignment.conversationId, input: "query", requestedModelKey: "fixture", allowDangerousTools: false, resourceRefs: [], binding: assignment.binding! };
     const router = createRuntimeServices({ deployments: [f.deployment], environment: { HOST_TOKEN: "synthetic-host-token" }, legacyGeneral: false,
@@ -449,8 +449,47 @@ test("MCP registry exposes and forwards the 2025-11-25 protocol version", async 
   try {
     await integrations.save({ expectedRevision: 0, mcpServers: [{ ...mcp, secret: "synthetic-protocol-key", protocolVersion: "2025-11-25" }] }, "admin");
     assert.ok((await integrations.adminSnapshot()).mcpProtocolVersions.includes("2025-11-25"));
-    await registry.saveAgentSettings({ agentId: "example", expectedRevision: 0, skillNames: ["*"], mcpServerKeys: [mcp.key] }, "admin");
+    await registry.saveAgentSettings({ agentId: "example", expectedRevision: 0, skillNames: ["*"], mcpBindings: [{key:mcp.key,toolAllowlist:"*"}] }, "admin");
     const host = await integrations.forHost("example");
     assert.equal(host.mcpServers?.[0]?.protocolVersion, "2025-11-25");
   } finally { await database.close(); }
+});
+
+test("same Host settings limit native operations and invalidate a removed then restored binding",async t=>{
+  const f=await integrationFixture();t.after(()=>f.database.close());
+  await f.integrations.save({expectedRevision:0,mcpServers:[{...mcp,authKind:"none",authName:undefined}]},"admin");
+  const bind=(expectedRevision:number, tools:string[])=>f.registry.saveAgentSettings({agentId:"example",expectedRevision,
+    mcpBindings:[{key:mcp.key,toolAllowlist:tools}]},"admin");
+  await bind(0,["read"]);
+  const first=await f.integrations.forHost("example");
+  assert.deepEqual(first.mcpServers?.[0]?.toolAllowlist,["read"]);
+  await bind(1,[]);assert.deepEqual((await f.integrations.forHost("example")).mcpServers,[]);
+  await bind(2,["read"]);assert.notDeepEqual((await f.integrations.forHost("example")).stamps,first.stamps);
+});
+
+test("endpoint and credential rotation invalidate only consumers and never revive earlier stamps",async t=>{
+  const {database,registry,integrations}=await integrationFixture();
+  t.after(()=>database.close());
+  await registry.registerAgent({schema:"agentloop.agentManifest/v1",agentId:"second",displayName:"Second",description:"second",capabilities:[]});
+  const original={...mcp,secret:"fixture-key"},other={...original,key:"other"};
+  const save=(expectedRevision:number,left:typeof original)=>integrations.save({expectedRevision,mcpServers:[left,other]},"test");
+  await save(0,original);
+  for(const [agentId,key] of [["example",original.key],["second",other.key]]) {
+    await registry.saveAgentSettings({agentId,expectedRevision:0,mcpBindings:[{key,toolAllowlist:["maps"]}]},"test");
+  }
+  const stamp=async(id:string)=>Object.values((await integrations.forHost(id,true)).stamps)[0];
+  const initial=await stamp("example"),stable=await stamp("second");
+  const unique=new Set([initial]);
+  let revision=1;
+  for(const left of [{...original,secret:"fixture-key-2"},original,{...original,url:"https://other.invalid/mcp"},original]){
+    await save(revision++,left);
+    unique.add(await stamp("example"));
+    assert.equal(await stamp("second"),stable);
+    await assert.rejects(integrations.executionHeaders("example",original.key,initial,{userId:"owner"}),/revoked/);
+  }
+  assert.equal(unique.size,5);
+  const current=await integrations.forHost("example");
+  const client=new RouterIntegrations({routerUrl:"http://fixture.invalid",runtimeId:"host",token:"test",
+    fetchImpl:async()=>Response.json({...current,stamps:{}})});
+  await assert.rejects(client.load(),/stamp_missing/);
 });

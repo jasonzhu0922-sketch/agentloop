@@ -149,7 +149,7 @@ for (const saved of [false,true]) test(saved
   if(turn===(saved?9:5))return call('computer_run_command',{command:'python3',args:['export.py'],cwd:'.',outputBindings:[{targetId:'sheet',path:'report.xlsx'}]});
   return {content:'已按名称去重，表格包含页面数值、变化、百分比、来源及采集时间。',finishReason:'stop',toolCalls:[]};
  }};
- const factory=new LocalRuntimeFactory({databasePath:join(root,'runtime.db'),skillPackageStoreRoot:join(root,'packages'),models:modelPort(model),environment:{AGENTLOOP_BUNDLED_SKILL_DIRECTORIES:join(root,'skills')},createToolContribution:async(_,results)=>host.contribution('browser-run',results)});
+ const factory=new LocalRuntimeFactory({databasePath:join(root,'runtime.db'),skillPackageStoreRoot:join(root,'packages'),models:modelPort(model),executorRequirements:{pythonModules:["openpyxl"]},environment:{AGENTLOOP_BUNDLED_SKILL_DIRECTORIES:join(root,'skills')},createToolContribution:async(_,results)=>host.contribution('browser-run',results)});
  await host.save({enabled:true,origins:[origin],revision:0});
  runtime=await factory.create({id:'browser-run',displayName:'Browser test',storageKey:'default',isDefault:true},{customSkillDirectories:[],mcpServers:[],integrationEnvironment:{WEB_SEARCH_DISABLED:'1'}},join(root,'workspace'),join(root,'uploads'));
  const started=await runtime.runs.startConversation('owner',goal,{modelKey:'local:test',allowDangerousTools:true});
@@ -167,7 +167,7 @@ for (const saved of [false,true]) test(saved
  const {content}=await runtime.runs.readProcessArtifact('owner',started.id,artifact.id);
  assert.equal(createHash('sha256').update(content).digest('hex'),artifact.sha256);
  await assert.rejects(runtime.runs.readProcessArtifact('another',started.id,artifact.id));
- const rows=JSON.parse(execFileSync('python3',['-c','import io,sys,openpyxl,json;print(json.dumps(list(openpyxl.load_workbook(io.BytesIO(sys.stdin.buffer.read()),read_only=True).active.values)))'],{input:content,encoding:'utf8'}));
+ const rows=JSON.parse(execFileSync('python3',['-I','-c','import io,sys,openpyxl,json;print(json.dumps(list(openpyxl.load_workbook(io.BytesIO(sys.stdin.buffer.read()),read_only=True).active.values)))'],{input:content,encoding:'utf8'}));
  assert.ok(Number.isFinite(Date.parse(observedAt)));
  assert.deepEqual(rows.slice(1),[['East',10,-2,-0.125,origin+'/',observedAt],['West',20,1,0.05,origin+'/',observedAt]]);
 });

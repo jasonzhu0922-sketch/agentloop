@@ -47,7 +47,7 @@ test("only unified Agent access and shared policy control authorization", async 
 test("platform config v2 rejects old grants instead of reviving access on restart", async t => {
   const { registry } = await fixture(t), root = await mkdtemp(join(tmpdir(), "agent-access-config-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const config = { schema: "agentloop.platformConfig/v2" as const, legacyGeneral: false, agents: [], releases: [], deployments: [], initialActive: [] };
+  const config = { schema: "agentloop.platformConfig/v3" as const, legacyGeneral: false, agents: [], releases: [], runtimes:[], deployments: [], initialActive: [] };
   const path = join(root, "platform.json");
   await writeFile(path, JSON.stringify(config)); assert.equal((await readPlatformConfig(path)).schema, config.schema);
   await writeFile(path, JSON.stringify({ ...config, schema: "agentloop.platformConfig/v1" }));
@@ -143,7 +143,7 @@ test("actual task admission follows Agent storage configuration for new sessions
   await registry.registerDeployment(deployment("alternate-host", "alternate"));
   for (const runtime of [deployment("host"), deployment("alternate-host", "alternate")]) {
     await store.seedRuntimes([{ id: runtime.runtimeId, endpoint: runtime.endpoint, profile: "general", capabilities: [], activeRunCount: 0, status: "ready", maxConcurrentRuns: 4 }], 100);
-    await store.heartbeat({ runtimeId: runtime.runtimeId, status: "ready", activeRunCount: 0, queuedRunCount: 0, observedAt: 100 });
+    await store.heartbeat({ generation:1,sequence:1,instances:[{binding:runtime,status:"ready",activeRunCount:0,capabilities:runtime.capabilities}],runtimeId: runtime.runtimeId, status: "ready", activeRunCount: 0, queuedRunCount: 0, observedAt: 100 });
   }
   await registry.setUserAgents({ tenantId: "tenant", userId: "new-user", agentIds: ["example"] }, "fixture");
   await registry.saveAgentSettings({ agentId: "example", storageDomainId: "private", skillNames: ["*"], expectedRevision: 0 }, "fixture");

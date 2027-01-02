@@ -4,14 +4,29 @@
   "description": "Shared device-local AgentLoop runtime with host-provided identity and model ports",
   "license": "Apache-2.0",
   "type": "module",
-  "engines": { "node": ">=26" },
+  "engines": {
+    "node": ">=26"
+  },
   "exports": {
-    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
-    "./host": { "types": "./dist/host.d.ts", "default": "./dist/host.js" },
-    "./connectors": { "types": "./dist/connectors/index.d.ts", "default": "./dist/connectors/index.js" },
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./host": {
+      "types": "./dist/host.d.ts",
+      "default": "./dist/host.js"
+    },
+    "./connectors": {
+      "types": "./dist/connectors/index.d.ts",
+      "default": "./dist/connectors/index.js"
+    },
     "./package.json": "./package.json"
   },
-  "files": ["dist", "README.md", "scripts/migrate-mcp-operation-capabilities.mjs"],
+  "files": [
+    "dist",
+    "README.md",
+    "scripts/migrate-mcp-operation-capabilities.mjs"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
@@ -23,7 +38,11 @@
     "@zhujun/agentloop": "*",
     "@zhujun/agentloop-connector-sdk": "*",
     "@zhujun/agentloop-memory": "*",
-    "@zhujun/agentloop-skills": "*"
+    "@zhujun/agentloop-skills": "*",
+    "@zhujun/agentloop-agent": "0.1.0"
   },
-  "devDependencies": { "@types/node": "^26.3.0", "typescript": "^7.0.2" }
+  "devDependencies": {
+    "@types/node": "^26.3.0",
+    "typescript": "^7.0.2"
+  }
 }

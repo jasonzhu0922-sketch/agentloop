@@ -1,5 +1,5 @@
 import type { RuntimeTool, ToolExecutionContext } from "@zhujun/agentloop";
-import type { AgentModule, AgentModuleContext } from "../../../src/platform/agent-module.ts";
+import type { AgentModule, AgentModuleContext } from "@zhujun/agentloop-agent";
 import type { ImageConnection } from "../../../src/shared/model-catalog-contracts.ts";
 import type { RuntimeServicesContext } from "../../runtime-services.ts";
 import type { AgentDeployment } from "../../../src/platform/contracts.ts";

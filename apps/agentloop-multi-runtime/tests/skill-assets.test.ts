@@ -1,3 +1,4 @@
+import {builtinRelease} from "../src/platform/builtin-general.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, lstat } from "node:fs/promises";
@@ -21,7 +22,7 @@ async function fixture(t: test.TestContext) {
 test("Adopting general-agent preserves existing pool scope while current user and Agent revocation still apply", async t => {
   const f=await fixture(t), registry=new AgentRegistry(f.db,true), {LEGACY_GENERAL_SCOPE}=await import("../src/platform/contracts.ts");
   await registry.registerBuiltinGeneral(["old-host"]);
-  const release={schema:"agentloop.agentRelease/v2" as const,agentId:"general-agent",releaseId:"managed",module:{specifier:"builtin:general-agent",sha256:"1".repeat(64)},kernel:"fixture",skills:"fixture",python:"host",executionConfig:"fixture",modelKeys:[],skillBindings:[]};
+  const release={schema:"agentloop.agentRelease/v2" as const,agentId:"general-agent",releaseId:"managed",module:(await builtinRelease()).module,kernel:"fixture",skills:"fixture",python:"host",executionConfig:"fixture",modelKeys:[],skillBindings:[]};
   await registry.registerRelease(release);await registry.activate("general-agent","managed","admin");
   await registry.authorize("tenant","user",LEGACY_GENERAL_SCOPE);
   await registry.setUserAgents({tenantId:"tenant",userId:"user",agentIds:[]},"admin");await assert.rejects(registry.authorize("tenant","user",LEGACY_GENERAL_SCOPE),/agent_not_authorized/);
@@ -106,7 +107,7 @@ test("Applying an Agent binding starts a real isolated Host and activates only a
   const oldToken=process.env.SKILL_TEST_HOST_TOKEN;process.env.SKILL_TEST_HOST_TOKEN=token;
   t.after(()=>{if(oldToken===undefined)delete process.env.SKILL_TEST_HOST_TOKEN;else process.env.SKILL_TEST_HOST_TOKEN=oldToken;});
   await f.registry.registerAgent({schema:"agentloop.agentManifest/v1",agentId,displayName:"General",description:"Synthetic",capabilities:[]});
-  const initial={schema:"agentloop.agentRelease/v2" as const,agentId,releaseId:"initial",module:{specifier:"builtin:general-agent",sha256:"1".repeat(64)},kernel:"fixture",skills:"fixture",python:"host",executionConfig:"fixture",modelKeys:["fixture"],skillBindings:[]};
+  const initial={schema:"agentloop.agentRelease/v2" as const,agentId,releaseId:"initial",module:(await builtinRelease()).module,kernel:"fixture",skills:"fixture",python:"host",executionConfig:"fixture",modelKeys:["fixture"],skillBindings:[]};
   const deployments=[{agentId,releaseId:"initial",runtimeId:"old-host",storageDomainId:"general-managed",protocolVersion:2 as const,endpoint:"http://127.0.0.1:1",serviceTokenEnv:"SKILL_TEST_HOST_TOKEN",modelKeys:["fixture"],capabilities:[]}];
   await f.registry.registerRelease(initial);await f.registry.registerDeployment(deployments[0]);await f.registry.activate(agentId,"initial","admin");
   const services=createRuntimeServices({deployments,environment:process.env,registry:f.registry,store:f.store,legacyGeneral:false,dispatchToken:token,attachmentToken:token,runSettings:new RunSettingsService(f.db,f.registry)});
@@ -138,7 +139,7 @@ test("Applying an Agent binding starts a real isolated Host and activates only a
   for (const name of ["available-one", "available-two", "available-three"]) { const candidate=await f.upload(name); await f.assets.publish(candidate.draftId,{expectedRevision:candidate.revision,version:"1.0.0"},"admin"); }
   await page.addInitScript(token=>sessionStorage.setItem("agentloop.multi-runtime.auth-token.v1",token),admin.token);
   await page.goto(webUrl+"/admin/skills");await page.getByRole("button",{name:"上传 Skill",exact:true}).click();
-  const uploadOutput=fileURLToPath(new URL("../../../docs/verification/skill-upload-ui-20261227/",import.meta.url));await mkdir(uploadOutput,{recursive:true});
+  const uploadOutput=join(f.root,"skill-upload-ui-20261227/");await mkdir(uploadOutput,{recursive:true});
   const uploadDialog=page.locator("#skill-upload-dialog"), uploadButton=uploadDialog.getByRole("button",{name:"上传并检查",exact:true});
   assert.equal(await uploadButton.isDisabled(),true);await page.screenshot({path:join(uploadOutput,"upload-empty-desktop.png")});
   await page.setViewportSize({width:390,height:844});assert.equal(await uploadDialog.evaluate(element=>element.scrollWidth<=element.clientWidth),true);
@@ -166,7 +167,7 @@ test("Applying an Agent binding starts a real isolated Host and activates only a
   assert.ok(metadataBounds.bottom<=metadataBounds.height,JSON.stringify(metadataBounds));
   await page.locator(".skill-metadata-body").evaluate(element=>element.scrollTop=0);
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
-  const output=fileURLToPath(new URL("../../../docs/verification/skill-assets-20261227/",import.meta.url));await mkdir(output,{recursive:true});await page.screenshot({path:join(output,"metadata-desktop.png")});
+  const output=join(f.root,"skill-assets-20261227/");await mkdir(output,{recursive:true});await page.screenshot({path:join(output,"metadata-desktop.png")});
   await page.screenshot({path:join(uploadOutput,"metadata-desktop.png")});
   await page.getByRole("button",{name:"发布版本",exact:true}).click();await page.locator("#form-dialog").waitFor({state:"hidden"});
   const published=(await f.assets.snapshot()).versions.find(v=>v.declaration.identity.name==="browser-example")!;assert.ok(published);assert.equal(published.version,"2.0.0");
@@ -182,7 +183,7 @@ test("Applying an Agent binding starts a real isolated Host and activates only a
   await page.screenshot({path:join(output,"agent-bindings-desktop.png")});await page.setViewportSize({width:390,height:844});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);assert.equal(await page.locator("#agent-dialog").evaluate(element=>element.scrollWidth<=element.clientWidth),true);
   await page.screenshot({path:join(output,"agent-bindings-mobile.png")});assert.deepEqual(errors,[]);
-  const detailOutput=fileURLToPath(new URL("../../../docs/verification/skill-detail-drawer-20261227/",import.meta.url));await mkdir(detailOutput,{recursive:true});
+  const detailOutput=join(f.root,"skill-detail-drawer-20261227/");await mkdir(detailOutput,{recursive:true});
   const newerDraft=await f.upload("browser-example", "# 新版本说明\n\n支持 **清晰的版本阅读**。\n\n## 使用方法\n\n- 选择需要的版本\n- 查看运行条件与 Agent 绑定\n\n## 版本说明\n\n当前版本完善了信息阅读体验，发布后可由管理员绑定到需要的 Agent。\n");
   const newer=await f.assets.publish(newerDraft.draftId,{expectedRevision:0,version:"2.1.0"},"admin");
   await page.setViewportSize({width:1440,height:1000});await page.goto(webUrl+"/admin/skills");
@@ -246,8 +247,8 @@ test("Applying an Agent binding starts a real isolated Host and activates only a
   const restored=new ProcessSkillDeployment(f.assets,f.store,deployments,fileURLToPath(new URL("../",import.meta.url)),controller.templates.map(template=>({...template,environment:{...template.environment,WORKSPACE_ROOT:join(f.root,"wrong-workspace")}})));f.cleanups.push(()=>restored.close());
   await restored.restore();
   const activeRuntime=deployments.find(d=>d.releaseId===stable)!;
-  for(let attempt=0;attempt<100&&!await f.store.deploymentReady(activeRuntime.runtimeId);attempt++)await new Promise(resolve=>setTimeout(resolve,100));
-  assert.equal(await f.store.deploymentReady(activeRuntime.runtimeId),true);assert.equal((await f.registry.get<any>("active",agentId)).releaseId,stable);await assert.rejects(lstat(join(f.root,"wrong-workspace")),{code:"ENOENT"});
+  for(let attempt=0;attempt<100&&!await f.store.deploymentReady(activeRuntime);attempt++)await new Promise(resolve=>setTimeout(resolve,100));
+  assert.equal(await f.store.deploymentReady(activeRuntime),true);assert.equal((await f.registry.get<any>("active",agentId)).releaseId,stable);await assert.rejects(lstat(join(f.root,"wrong-workspace")),{code:"ENOENT"});
 
 
 });

@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
+import { tmpdir } from 'node:os';
+import { mkdtemp } from 'node:fs/promises';
 import test from 'node:test';
 import { chromium } from 'playwright-core';
 import { AppDatabase } from '@zhujun/agentloop';
@@ -15,7 +16,7 @@ import { platformAdminRequest } from '../src/router/admin/service/platform-admin
 import { createRouterHttpServer } from '../src/router/api/router-api.ts';
 import { createWebServer } from '../web/server.mjs';
 const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const evidence = fileURLToPath(new URL('../../../docs/verification/platform-integrations-20261206/', import.meta.url));
+const evidence = await mkdtemp(tmpdir()+'/agent-integrations-')+'/';
 async function listen(server) { server.listen(0, '127.0.0.1'); await once(server, 'listening'); return 'http://127.0.0.1:' + server.address().port; }
 async function close(server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
 test('admin registers and edits MCP, selects it for Agent, configures search, rejects stale writes and fits mobile', { skip: !existsSync(chrome) }, async () => {
@@ -39,7 +40,7 @@ test('admin registers and edits MCP, selects it for Agent, configures search, re
   const capabilities = [{ id: 'spatial_planning.route', category: 'spatial_planning', label: 'Route planning', description: 'Plan routes and travel options using this map source.' }];
   await page.locator('#mcp-protocol-version').selectOption('2025-03-26');
   await page.locator('#mcp-timeout').fill('15000'); await page.locator('#mcp-aliases').fill(aliases.join('\n'));
-  await page.locator('#mcp-capabilities').fill(JSON.stringify(capabilities, null, 2));
+  await page.locator('#mcp-operationCapabilities').fill(JSON.stringify([{toolName:'maps',capabilities}], null, 2));
   await page.locator('#add-mcp-request-header').click();
   await page.locator('[data-header-binding]').nth(0).locator('[data-header-name]').fill('X-XAgent-Employee-No');
   await page.locator('[data-header-binding]').nth(0).locator('[data-header-source]').selectOption('userAttribute');
@@ -63,22 +64,22 @@ test('admin registers and edits MCP, selects it for Agent, configures search, re
   assert.equal(await page.locator('#mcp-protocol-version').inputValue(), '2025-03-26');
   assert.equal(await page.locator('#mcp-timeout').inputValue(), '15000');
   assert.equal(await page.locator('#mcp-aliases').inputValue(), aliases.join('\n'));
-  assert.deepEqual(JSON.parse(await page.locator('#mcp-capabilities').inputValue()), capabilities);
+  assert.deepEqual(JSON.parse(await page.locator('#mcp-operationCapabilities').inputValue()), [{toolName:'maps',capabilities}]);
   assert.equal(await page.locator('[data-header-binding]').count(), 2);
   assert.equal(await page.locator('[data-header-binding]').nth(0).locator('[data-header-source]').inputValue(), 'userAttribute');
   assert.equal(await page.locator('[data-header-binding]').nth(0).locator('[data-header-attribute]').inputValue(), 'userNumber');
   assert.equal(await page.locator('[data-header-binding]').nth(1).locator('[data-header-value]').inputValue(), 'baowu');
-  await page.locator('#mcp-capabilities').fill('{broken'); await page.locator('#action-form button[type=submit]').click();
+  await page.locator('#mcp-operationCapabilities').fill('{broken'); await page.locator('#action-form button[type=submit]').click();
   await page.locator('#form-error').getByText('能力声明必须是有效的 JSON 数组。', { exact: true }).waitFor();
-  await page.locator('#mcp-capabilities').fill(JSON.stringify(capabilities, null, 2));
+  await page.locator('#mcp-operationCapabilities').fill(JSON.stringify([{toolName:'maps',capabilities}], null, 2));
   await page.locator('#mcp-name').fill('高德地图服务'); await page.locator('#action-form button[type=submit]').click(); await page.locator('#form-dialog').waitFor({ state: 'hidden' });
   await page.goto(origin + '/admin/agents?agent=example'); await page.locator('#agent-dialog').waitFor({ state: 'visible' }); await page.getByRole('tab', { name: '配置', exact: true }).click();
-  await page.locator('[data-mcp-key="amap-maps"]').check(); await page.getByRole('button', { name: '保存 Agent 配置', exact: true }).click();
+  await page.locator('[data-mcp-key="amap-maps"]').check(); await page.locator('[data-mcp-operations="amap-maps"]').fill('maps'); await page.getByRole('button', { name: '保存 Agent 配置', exact: true }).click();
   await page.waitForFunction(() => document.querySelector('#toast')?.textContent.includes('Agent 配置已保存'));
-  assert.deepEqual((await registry.agentSettings('example')).mcpServerKeys, ['amap-maps']);
+  assert.deepEqual((await registry.agentSettings('example')).mcpBindings?.map(b=>b.key), ['amap-maps']);
   const hostServer = (await integrations.forHost('example', false, true)).mcpServers[0];
   assert.equal(hostServer.auth.value, 'synthetic-map-secret');
-  assert.deepEqual(hostServer.aliases, aliases); assert.deepEqual(hostServer.capabilities, capabilities); assert.equal(hostServer.timeoutMs, 15000); assert.equal(hostServer.protocolVersion, '2025-03-26');
+  assert.deepEqual(hostServer.aliases, aliases); assert.deepEqual(hostServer.operationCapabilities, [{toolName:'maps',capabilities}]); assert.equal(hostServer.timeoutMs, 15000); assert.equal(hostServer.protocolVersion, '2025-03-26');
   await page.screenshot({ path: evidence + 'agent-selection.png', fullPage: true });
   await page.goto(origin + '/admin/search'); await page.locator('#search-enabled').check(); await page.locator('#search-auth').selectOption('bearer'); await page.locator('#search-endpoint').fill('https://api.bochaai.com/v1/web-search'); await page.locator('#search-key').fill('synthetic-search-secret');
   await page.getByRole('button', { name: '保存搜索配置', exact: true }).click();
@@ -107,7 +108,7 @@ test('admin registers and edits MCP, selects it for Agent, configures search, re
   await page.locator('#form-dialog button[data-close]').first().click();
   await page.getByRole('button', { name: '删除', exact: true }).click(); await page.getByRole('button', { name: '确认删除', exact: true }).click();
   await page.locator('#confirm-dialog').waitFor({ state: 'hidden' }); assert.deepEqual((await integrations.forHost('example')).mcpServers, []);
-  await registry.saveAgentSettings({ agentId: 'example', expectedRevision: 1, skillNames: ['*'], mcpServerKeys: [] }, 'admin');
+  await registry.saveAgentSettings({ agentId: 'example', expectedRevision: 1, skillNames: ['*'], mcpBindings: [] }, 'admin');
   assert.deepEqual(errors, []);
  } finally { await browser.close(); await close(web); await close(router); await db.close(); await accounts.close(); }
 });

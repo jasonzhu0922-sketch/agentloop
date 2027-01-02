@@ -26,7 +26,7 @@ export function runtimeRows(snapshot, query = "", state = "all") {
   if (!nodes.length) return `<tr><td colspan="7">${empty("没有符合条件的实例", "实例需由部署配置注册，并向 Router 发送有效心跳。", "server")}</td></tr>`;
   return nodes.map(n => {
     const percent = n.activeRunCount === null ? null : Math.round(n.activeRunCount / n.maxConcurrentRuns * 100);
-    return `<tr><td><div class="resource-name"><span class="resource-symbol">${icon("server")}</span><div><strong>${e(n.id)}</strong><small>${e(n.endpoint)}</small></div></div></td><td>${e(n.deployment?.agentId || "general-agent")}<small>${e(n.deployment?.releaseId || "兼容模式")}</small></td><td>${statusBadge(n.status)}</td><td><strong>${n.activeRunCount ?? "—"}</strong> / ${n.maxConcurrentRuns}<small>${percent === null ? "无有效心跳" : `${percent}% 使用中`}</small></td><td>${n.queuedRunCount ?? "—"}</td><td>${dateTime(n.lastHeartbeatAt)}<small>${n.lastHeartbeatAt ? "最近一次收到的心跳" : "等待首次心跳"}</small></td><td class="actions">${n.deployment ? `<button class="link-button" data-runtime="${e(n.id)}">调度设置</button>` : `<span class="muted small">兼容实例</span>`}</td></tr>`;
+    return `<tr><td><div class="resource-name"><span class="resource-symbol">${icon("server")}</span><div><strong>${e(n.id)}</strong><small>${e(n.endpoint)}</small></div></div></td><td>${n.instances?.map(i=>`<div>${e(i.binding.agentId)} · ${e(i.binding.releaseId)}<small>${statusBadge(i.status)} ${i.activeRunCount} / ${i.maxConcurrentRuns ?? n.maxConcurrentRuns} ${e(i.code ?? "")}</small></div>`).join("") || e(n.deployment?.agentId || "通用助手")}</td><td>${statusBadge(n.status)}</td><td><strong>${n.activeRunCount ?? "—"}</strong> / ${n.maxConcurrentRuns}<small>${percent === null ? "无有效心跳" : `${percent}% 使用中`}</small></td><td>${n.queuedRunCount ?? "—"}</td><td>${dateTime(n.lastHeartbeatAt)}<small>${n.lastHeartbeatAt ? "最近一次收到的心跳" : "等待首次心跳"}</small></td><td class="actions">${n.deployment ? `<button class="link-button" data-runtime="${e(n.id)}">调度设置</button>` : `<span class="muted small">兼容实例</span>`}</td></tr>`;
   }).join("");
 }
 function capacities(snapshot) {
@@ -72,8 +72,14 @@ export function agentDeploymentsMarkup(snapshot, agentId) {
   return `<div class="agent-current-deployment"><h3>当前部署</h3>
     ${table(["部署包 SHA-256", "打包更新日期"], `<tr><td>${mono(release.module.sha256)}</td><td>${e(packagedDate)}</td></tr>`)}
     <h3>实例</h3>
-    ${deployments.length ? table(["实例", "状态"], deployments.map(({ runtimeId }) =>
-      `<tr><td>${mono(runtimeId)}</td><td>${statusBadge(runtimes.get(runtimeId)?.status || "offline")}</td></tr>`).join(""))
+    ${deployments.length ? table(["节点","存储域","实例状态","调度"], deployments.map(({runtimeId,storageDomainId})=>{
+      const node=runtimes.get(runtimeId);
+      const matches=b=>b.runtimeId===runtimeId && b.agentId===agentId && b.releaseId===release.releaseId && b.storageDomainId===storageDomainId;
+      const instance=node?.instances?.find(item=>matches(item.binding));
+      const drain=snapshot.deploymentStates?.find(matches)?.status==="draining";
+      const status=node?.status!=="ready" ? node?.status : instance?.status==="ready" && drain ? "draining" : instance?.status;
+      return `<tr><td>${mono(runtimeId)}</td><td>${mono(storageDomainId)}</td><td>${statusBadge(status || "offline")}</td><td><button data-deployment="${e(JSON.stringify({agentId,runtimeId,storageDomainId,releaseId:release.releaseId,status:drain?"ready":"draining"}))}">${drain?"恢复接单":"排空实例"}</button></td></tr>`;
+    }).join(""))
       : empty("暂无实例", "实例注册后将在此显示。")}
   </div>`;
 }

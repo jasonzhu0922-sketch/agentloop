@@ -10,14 +10,11 @@ import { FileAttachmentBroker } from "../src/router/attachments/attachment-broke
 import { SharedFilesystemAttachmentBroker } from "../src/router/attachments/shared-filesystem-attachment-broker.ts";
 import { MultiRuntimeRouter, RuntimeCapacityError } from "../src/router/service/in-memory-router.ts";
 import { RuntimeHostService } from "../src/runtime-host/service/runtime-host-service.ts";
+import {bindAgentExecutor,runtimeCommandProbeArguments} from "@zhujun/agentloop-agent";
 import {
-  assertRequiredRuntimeCommands,
-  assertRequiredRuntimeNodeModules,
-  assertRequiredRuntimePythonModules,
   requiredRuntimeCommands,
   requiredRuntimeNodeModules,
   requiredRuntimePythonModules,
-  runtimeCommandProbeArguments,
 } from "../src/runtime-host/service/runtime-command-preflight.ts";
 import { HttpResourceImporter } from "../src/runtime-host/infrastructure/http-resource-importer.ts";
 import {
@@ -68,7 +65,7 @@ import {
   localRuntimeToolsBin,
   localRuntimeToolsRoot,
   requiredLocalRuntimePythonModules,
-} from "../scripts/local-runtime-tools.mjs";
+} from "../../../packages/agentloop-agent/runtime-tools/local-runtime-tools.mjs";
 import { runtimeConfigScript, staticFilePath } from "../web/server.mjs";
 
 function runtime(id: string, overrides: Partial<RuntimeInstance> = {}): RuntimeInstance {
@@ -408,22 +405,37 @@ test("PostgreSQL Runtime Hosts acquire the migration lock before creating the sh
   assert.ok(ledger > lock);
 });
 
-test("Runtime Host validates deployment-required commands before accepting Runs", () => {
+test("Runtime Host validates deployment-required commands before accepting Runs", async t => {
+  const workspaceRoot=await mkdtemp(join(tmpdir(),"host-check-"));
+  t.after(()=>rm(workspaceRoot,{recursive:true,force:true}));
+  const input={id:"host",workspaceRoot};
+  const {verification}=await bindAgentExecutor({...input,commands:["node"],pythonModules:["sys"],nodeModules:["docx"]});
+  assert.equal(verification.nodeVersion,process.versions.node);
+  assert.ok(verification.pythonVersion?.startsWith("3."));
+  assert.deepEqual(verification.databaseDrivers,["sqlite3"]);
+  await assert.rejects(bindAgentExecutor({...input,commands:["agentloop-command-that-does-not-exist"]}),/executable_unavailable/);
+  await assert.rejects(bindAgentExecutor({...input,pythonModules:["agentloop_module_that_does_not_exist"]}),/runtime_executor_check_failed:python3/);
+  await assert.rejects(bindAgentExecutor({...input,nodeModules:["agentloop-not-installed"]}),/Cannot find module/);
   assert.deepEqual(requiredRuntimeCommands(undefined), []);
   assert.deepEqual(requiredRuntimeCommands(" markitdown, markitdown , python3 "), ["markitdown", "python3"]);
   assert.throws(() => requiredRuntimeCommands("markitdown;curl"), /Invalid required Runtime command/);
   assert.deepEqual(runtimeCommandProbeArguments("pdftoppm"), ["-v"]);
   assert.deepEqual(runtimeCommandProbeArguments("qpdf"), ["--version"]);
-  assert.doesNotThrow(() => assertRequiredRuntimeCommands([process.execPath]));
-  assert.throws(() => assertRequiredRuntimeCommands(["agentloop-command-that-does-not-exist"]), /Required Runtime command is unavailable/);
   assert.deepEqual(requiredRuntimePythonModules(" pymysql, pymysql "), ["pymysql"]);
   assert.throws(() => requiredRuntimePythonModules("pymysql;os"), /Invalid required Runtime Python module/);
-  assert.doesNotThrow(() => assertRequiredRuntimePythonModules(["sys"]));
-  assert.throws(() => assertRequiredRuntimePythonModules(["agentloop_module_that_does_not_exist"]), /Required Runtime Python module is unavailable/);
   assert.deepEqual(requiredRuntimeNodeModules(" docx, docx, @scope/pkg "), ["docx", "@scope/pkg"]);
   assert.throws(() => requiredRuntimeNodeModules("docx;fs"), /Invalid required Runtime Node module/);
-  assert.doesNotThrow(() => assertRequiredRuntimeNodeModules(["docx"], () => ({ loaded: true })));
-  assert.throws(() => assertRequiredRuntimeNodeModules(["not-installed"], () => { throw new Error("not found"); }), /Required Runtime Node module is unavailable/);
+});
+
+test("both Host images enforce the shared installation manifest", async () => {
+  const defaults = localRuntimeHostEnvironment({}, "/tools/bin");
+  for (const path of ["../Dockerfile", "../Dockerfile.runtime-host-overlay"]) {
+    const image = await readFile(new URL(path, import.meta.url), "utf8");
+    assert.ok(image.includes("COPY packages/agentloop-agent/runtime-tools/requirements.txt "));
+    for (const [key, value] of Object.entries(defaults)) {
+      if (key.startsWith("RUNTIME_REQUIRED_")) assert.ok(image.includes("ENV " + key + "=" + value + "\n"));
+    }
+  }
 });
 
 test("local launcher provisions a fixed MarkItDown contract and exposes it to Runtime Hosts", () => {
@@ -987,7 +999,7 @@ test("Web uses the shared format-aware preview component instead of text-only ar
 
 test("Runtime Host deployment has no template dependency or observer entrypoint", async () => {
   const files = ["../src/runtime-host/main.ts", "../Dockerfile", "../Dockerfile.runtime-host-overlay", "../package.json",
-    "../scripts/local-runtime-tools.mjs", "../../agentloop-desktop/scripts/local-runtime-tools.mjs"];
+    "../../../packages/agentloop-agent/runtime-tools/local-runtime-tools.mjs"];
   for (const file of files) {
     const content = await readFile(new URL(file, import.meta.url), "utf8");
     assert.doesNotMatch(content, /agentloop-plan-template|PLAN_TEMPLATE_|planTemplateObserver/);

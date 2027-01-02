@@ -43,6 +43,7 @@ try {
   desktop = await startDesktop({
     browser,
     computerCommandEnvironment,
+    executorRequirements: { pythonModules: config.python.requiredModules },
     mode: 'packaged', dataDirectory: process.env.AGENTLOOP_DESKTOP_DATA_DIR,
     // stdout is reserved for the tray protocol; the native host persists stderr.
     log: entry => process.stderr.write(`[AgentLoop Desktop] ${new Date().toISOString()} ${entry}\n`),

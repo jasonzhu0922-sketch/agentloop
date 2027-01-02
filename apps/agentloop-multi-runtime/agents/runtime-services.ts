@@ -1,6 +1,6 @@
 import type { RuntimePersistence } from "@zhujun/agentloop";
 import type { AgentDeployment } from "../src/platform/contracts.ts";
-import type { AgentModule } from "../src/platform/agent-module.ts";
+import type { AgentModule } from "@zhujun/agentloop-agent";
 import type { RuntimeDispatchEnvelope } from "../src/shared/contracts.ts";
 import type { RouterModelCatalog } from "../src/runtime-host/service/router-model-catalog.ts";
 import { loadHostIntegrationTools } from "../src/runtime-host/service/router-integrations.ts";

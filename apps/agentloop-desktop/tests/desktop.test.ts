@@ -37,7 +37,7 @@ test("root development scripts pin the Account Service and Desktop topology", as
   assert.equal(manifest.scripts["restart:accounts"], "node apps/agentloop-account-service/scripts/local-service-manager.mjs --background");
   assert.equal(manifest.scripts["start:desktop"], "npm run restart:accounts && AGENTLOOP_DESKTOP_AUTH_BASE_URL=http://127.0.0.1:8795 npm run start --workspace agentloop-desktop -- --development");
   const desktop = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")) as { scripts: Record<string, string> };
-  assert.equal(desktop.scripts.prestart, "npm run build --workspace @zhujun/agentloop && npm run build --workspace @zhujun/agentloop-resolver-default && npm run build --workspace @zhujun/agentloop-planner-default && npm run build --workspace @zhujun/agentloop-memory && npm run build --workspace @zhujun/agentloop-artifact-preview && npm run build --workspace @zhujun/agentloop-local-runtime && npm run build --workspace @zhujun/agentloop-browser");
+  assert.equal(desktop.scripts.prestart, "npm run build --workspace @zhujun/agentloop && npm run build --workspace @zhujun/agentloop-agent && npm run build --workspace @zhujun/agentloop-resolver-default && npm run build --workspace @zhujun/agentloop-planner-default && npm run build --workspace @zhujun/agentloop-memory && npm run build --workspace @zhujun/agentloop-artifact-preview && npm run build --workspace @zhujun/agentloop-local-runtime && npm run build --workspace @zhujun/agentloop-browser");
 });
 
 test("Desktop host approves the built-in Connector modules", () => {
@@ -64,6 +64,41 @@ test("Desktop Connector API exposes its host-approved built-ins", async t => {
   const { connections } = await jsonCall(call, "/api/connectors");
   assert.deepEqual(connections.map((connection: { id: string }) => connection.id), [connector.id]);
   assert.equal((await call(`/api/runtimes/${DEFAULT_RUNTIME_ID}/connectors`)).status, 404, "Connector accounts are not Runtime settings");
+});
+
+test("Desktop Agent selection survives reopen and rejects stale scopes independently",async t=>{
+  let revision=1;
+  const mcp=createServer(async(req,res)=>{
+    let raw="";for await(const part of req)raw+=part;
+    const {method,id}=JSON.parse(raw);
+    if(method==="notifications/initialized"){res.writeHead(202);res.end();return}
+    const result=method==="tools/list"?{tools:["read","export","future"].map(name=>({name,inputSchema:{type:"object"}}))}:{protocolVersion:"2025-06-18"};
+    res.writeHead(200,{"Content-Type":"application/json"});res.end(JSON.stringify({jsonrpc:"2.0",id,result}));
+  });
+  await new Promise<void>(resolve=>mcp.listen(0,"127.0.0.1",resolve));
+  t.after(()=>{mcp.closeAllConnections();mcp.close()});
+  const address=mcp.address();assert.ok(address && typeof address!=="string");
+  const {app,reopen}=await fixture(t,modelPort(),{
+    agents:()=>[{module:{manifest:{schema:"agentloop.agentManifest/v1",agentId:"studio",displayName:"Studio",description:"test",capabilities:[]},
+      prepare:()=>({})},enabled:()=>true,releaseId:"r1"}],
+    agentAccess:(_owner,_runtime,binding)=>binding.agentId==="studio"?
+      {revision,mcpBindings:revision===1?[{key:"shared",toolAllowlist:["read"]}]:[]}:
+      {revision:1,mcpBindings:[{key:"shared",toolAllowlist:["export"]}]}
+  });
+  const call=client(app.origin,await session(app.origin));
+  await jsonCall(call,"/api/mcp",{server:{displayName:"Shared",key:"shared",transport:"http",url:"http://127.0.0.1:"+address.port+"/mcp",auth:{kind:"none"}}});
+  const agents=async(c:typeof call)=>(await jsonCall(c,"/api/agents")).agents.sort((a:any,b:any)=>a.agentId.localeCompare(b.agentId));
+  const before=await agents(call);
+  assert.deepEqual(before.map((a:any)=>a.capabilities.mcp[0]?.operations),[["export"],["read"]]);
+  assert.ok(before.every((a:any)=>a.runtimeId && a.releaseId && a.storageDomainId));
+  revision++;
+  const stale=await agents(call);
+  assert.equal(stale[1].capabilities.reason,"access_changed");
+  assert.deepEqual(stale[1].capabilities.mcp,[]);
+  assert.deepEqual(stale[0],before[0]);
+  const next=await reopen(),after=await agents(client(next.origin,await session(next.origin)));
+  assert.deepEqual(after[1].capabilities.mcp,[]);
+  assert.deepEqual(after[0],before[0]);
 });
 
 test("Desktop MCP catalog applies to every account Runtime and survives restart", async t => {
@@ -186,11 +221,11 @@ test("Desktop general settings persist custom local storage and reload an idle R
   const restarted = await reopen();
   assert.deepEqual((await jsonCall(client(restarted.origin, await session(restarted.origin)), "/api/device-storage")).storage, custom);
 });
-async function fixture(t: test.TestContext, models: LocalModelProviderPort | null = modelPort()) {
+async function fixture(t: test.TestContext, models: LocalModelProviderPort | null = modelPort(), deployments:Pick<Parameters<typeof startDesktop>[0],"agentAccess"|"agents">={}) {
   const root = await mkdtemp(join(tmpdir(), "agentloop-desktop-test-"));
   const skills = join(root, "skills"); await mkdir(skills);
   const directory = join(root, "desktop-data");
-  const options = { mode: "development" as const, dataDirectory: directory, cloudAuth: fixtureAuth(), models: models ?? undefined, bundledSkillDirectories: [skills], openBrowser: false };
+  const options = { ...deployments, mode: "development" as const, dataDirectory: directory, cloudAuth: fixtureAuth(), models: models ?? undefined, bundledSkillDirectories: [skills], openBrowser: false };
   let app = await startDesktop(options); assert.equal(app.existing, false);
   t.after(async () => { if (!app.existing) await app.close(); await rm(root, { recursive: true, force: true }); });
   return { root: directory, options, app: app as OwnedApplication, reopen: async () => {
@@ -300,7 +335,8 @@ test("Desktop serves its own Multi Runtime presentation without importing the cl
   assert.match(settingsScript, /renderSharedMcp/);
   assert.match(settingsScript, /api\('\/api\/connectors'\)/);
   assert.doesNotMatch(settingsScript, /runtimes\/\$\{target\}\/connectors/);
-  assert.match(script, /const \{ connections \} = await api\('\/api\/connectors'\)/);
+  assert.match(script, /agentCatalog\.find\(a=>a\.agentId===agentId\)/);
+  assert.doesNotMatch(script, /api\('\/api\/connectors'\)/);
   assert.doesNotMatch(script, /runtimes\/\$\{encodeURIComponent\(runtimeId\)\}\/connectors/);
   // Only copied presentation bytes are exposed; other App and filesystem paths stay private.
   for (const path of ["/runtime-config.js", "/client/app.js", "/styles/runtime-overrides.css", "/assets/unknown.png"]) assert.equal((await fetch(`${app.origin}${path}`)).status, 401);
@@ -926,4 +962,58 @@ for (const resume of [false, true]) test(resume
   const download = await call(`/api/runs/${run.id}/artifacts/${delivered.id}/download`);
   assert.equal(download.status, 200);
   assert.equal(await download.text(), html);
+});
+
+test("verified agent packages coexist on Desktop, retain ownership after restart and reject cross-agent reads",async t=>{
+  const {pathToFileURL}=await import("node:url");
+  const {execFileSync}=await import("node:child_process");
+  const {packageDesignAgent}=await import("../../agentloop-multi-runtime/scripts/package-design-agent.ts");
+  const {packageReportAgent}=await import("../../agentloop-multi-runtime/scripts/package-report-agent.ts");
+  const {verifyExternalModule}=await import("../../agentloop-multi-runtime/src/platform/module-package.ts");
+  const root=await mkdtemp(join(tmpdir(),"desktop-packages-"));
+  let app:OwnedApplication|undefined;
+  t.after(async()=>{
+    await app?.close();
+    execFileSync("chmod",["-R","u+w",root]);await rm(root,{recursive:true,force:true});
+  });
+  // Host peers live outside the immutable release inventory.
+  const {symlink}=await import("node:fs/promises");
+  const hostModules=new URL("../../../node_modules/",import.meta.url);
+  await mkdir(join(root,"node_modules","@zhujun"),{recursive:true});
+  for(const peer of ["sharp","@zhujun/agentloop"])await symlink(new URL(peer,hostModules),join(root,"node_modules",peer),"dir");
+  const packages=await Promise.all([packageDesignAgent(join(root,"design")),packageReportAgent(join(root,"report"))]);
+  const deployments=await Promise.all(packages.map(async(pkg,i)=>({
+    module:(await import(pathToFileURL(await verifyExternalModule(pkg.inventoryPath,pkg.inventorySha256)).href)).default,
+    releaseId:pkg.inventorySha256,enabled:()=>true,moduleRoot:join(root,i?"report":"design"),python:i?process.env.REPORT_MODULE_PYTHON:undefined,
+  })));
+  const open=async()=>{
+    const next=await startDesktop({mode:"development",dataDirectory:join(root,"profile"),cloudAuth:fixtureAuth(),models:modelPort(),
+      agents:()=>deployments,openBrowser:false});
+    assert.equal(next.existing,false);app=next;
+    return client(next.origin,await session(next.origin));
+  };
+  const call=await open();
+  const available=(await jsonCall(call,"/api/agents")).agents;
+  for (const {capabilities} of available) {
+    assert.equal(capabilities.executor.nodeVersion, process.versions.node);
+    assert.match(capabilities.executor.pythonVersion, /^3\./);
+    assert.deepEqual(capabilities.executor.databaseDrivers, ["sqlite3"]);
+  }
+  assert.deepEqual(available.map((a:any)=>a.agentId),["general-agent","design-agent",...process.env.REPORT_MODULE_PYTHON?["report-agent"]:[]]);
+  const results=[];
+  for(const agent of available.slice(1)) {
+    const suffix="?agentId="+agent.agentId;
+    const scoped:ReturnType<typeof client>=(path,body)=>call(path+suffix,body);
+    const input={requestId:"run-"+agent.agentId,input:"你好",modelKey:"local:test"};
+    const {run}=await jsonCall(scoped,"/api/runs",input);
+    assert.equal((await settled(scoped,run.id)).status,"completed");
+    assert.notEqual((await call("/api/runs/"+run.id)).status,200);
+    results.push({suffix,id:run.id,input});
+  }
+  await app!.close();app=undefined;
+  const restored=await open();
+  for(const {suffix,id,input} of results) {
+    assert.equal((await jsonCall(restored,"/api/runs"+suffix,input)).run.id,id);
+    assert.equal((await jsonCall(restored,"/api/runs/"+id+suffix)).run.status,"completed");
+  }
 });

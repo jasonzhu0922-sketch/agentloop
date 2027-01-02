@@ -3,7 +3,7 @@ import { existsSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { build } from "esbuild";
-import { requiredLocalRuntimePythonModules } from "./local-runtime-tools.mjs";
+import { requiredLocalRuntimePythonModules } from "../../../packages/agentloop-agent/runtime-tools/local-runtime-tools.mjs";
 import { verifyPackagedPythonRequirements } from "./packaged-python-requirements.mjs";
 
 export const PACKAGED_NODE_MAJOR = 26;

@@ -213,11 +213,15 @@ test("restored running admissions retain capacity regardless of age and never re
       .run(runId, owner.ownerUserId, "persisted-conversation", input.input, input.modelKey, createdAt);
     const state = createCanonicalRunState({ runId, userInput: input.input, understanding: understandTask({ objective: input.input }),
       planningState: createRunPlanningState({ policy: "progressive-v1", executionIsolation: "exclusive-storage-v1", maxRounds: 8, maxPlanningCalls: 32, maxStepExecutions: 64 }),
-      executionProtocol: { orchestration: "goal-execution-v1", planningDraft: "v2", planAdmission: "progressive-v1", stepCandidateControl: false, workTransitions: "v1" } });
+      executionProtocol: { orchestration: "goal-execution-v1", planningDraft: "v2", planAdmission: "progressive-v1", stepCandidateControl: false, assessment:"execution-led-v1", candidateDeliveries:"artifact-ref-v1", workTransitions: "v1" } });
     db.prepare("INSERT INTO canonical_run_states(run_id, state_id, intent_id, revision, state_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
       .run(runId, state.stateId, state.intent.id, state.revision, JSON.stringify(state), state.createdAt, state.updatedAt);
     db.prepare("INSERT INTO local_run_admissions(owner_user_id, request_id, fingerprint, reservation_id, run_id, created_at) VALUES (?, ?, ?, ?, ?, ?)")
       .run(owner.ownerUserId, input.requestId, fingerprint, "committed-reservation", runId, createdAt);
+    db.prepare("INSERT INTO runtime_executors(remote_run_id,runtime_id,dispatch_key,owner_user_id,accepted_at) VALUES (?,?,?,?,?)")
+      .run(runId, "local:stable-default", "local:"+owner.ownerUserId+":"+input.requestId, owner.ownerUserId, createdAt);
+    db.prepare("INSERT INTO runtime_actions(id, run_id, kind, state, attempt, max_attempts, fence, revision, metadata_json, created_at, updated_at, lease_until) VALUES (?, ?, 'tool_call', 'dispatched', 1, 1, 1, 1, '{}', ?, ?, ?)")
+      .run("in-flight",runId,createdAt,createdAt,Date.now()+60_000);
     db.exec("COMMIT");
   }, false);
   const beforeReopen = invocations;
@@ -243,6 +247,14 @@ test("a durable recovery pause releases capacity and permits close without chang
       .run("paused-run", owner.ownerUserId, "paused-conversation", "paused", now);
     db.prepare("INSERT INTO local_run_admissions(owner_user_id, request_id, fingerprint, reservation_id, run_id, created_at) VALUES (?, ?, ?, ?, ?, ?)")
       .run(owner.ownerUserId, "paused-request", "fingerprint", "reservation", "paused-run", now);
+    db.prepare("INSERT INTO runtime_executors(remote_run_id,runtime_id,dispatch_key,owner_user_id,accepted_at) VALUES (?,?,?,?,?)")
+      .run("paused-run", "local:stable-default", "local:"+owner.ownerUserId+":"+"paused-request", owner.ownerUserId, now);
+    const runId="paused-run";
+    const state = createCanonicalRunState({ runId, userInput: "paused", understanding: understandTask({ objective: "paused" }),
+      planningState: createRunPlanningState({ policy: "progressive-v1", executionIsolation: "exclusive-storage-v1", maxRounds: 8, maxPlanningCalls: 32, maxStepExecutions: 64 }),
+      executionProtocol: { orchestration: "goal-execution-v1", planningDraft: "v2", planAdmission: "progressive-v1", stepCandidateControl: false, assessment:"execution-led-v1", candidateDeliveries:"artifact-ref-v1", workTransitions: "v1" } });
+    db.prepare("INSERT INTO canonical_run_states(run_id, state_id, intent_id, revision, state_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .run(runId, state.stateId, state.intent.id, state.revision, JSON.stringify(state), state.createdAt, state.updatedAt);
     db.prepare(`INSERT INTO runtime_actions(id, run_id, kind, state, attempt, max_attempts, fence, revision, metadata_json, created_at, updated_at)
       VALUES (?, ?, 'recovery_review', 'recovery_required', 1, 1, 0, 0, '{}', ?, ?)`)
       .run("paused-action", "paused-run", now, now);
@@ -379,4 +391,38 @@ test("concurrent distinct requests do not share rollback or leak a failed reserv
     assert.equal((db.prepare("SELECT COUNT(*) AS count FROM runs").get() as { count: number }).count, 1);
     assert.deepEqual(db.prepare("SELECT request_id FROM local_run_admissions").all().map(row => row.request_id), ["succeeds"]);
   });
+});
+
+test("a local deployment keeps the same execution identity and isolates admissions, controls and history across restart", async t=>{
+  const root=await mkdtemp(join(tmpdir(),"local-multi-")),skills=join(root,"skills");await mkdir(skills);
+  let enabled=true;
+  const options={dataDirectory:root,defaultRuntimeId:"local",models:modelPort(),bundledSkillDirectories:[skills],
+    agents:()=>[{releaseId:"v1",enabled:()=>enabled,module:{manifest:{schema:"agentloop.agentManifest/v1" as const,agentId:"studio",displayName:"Studio",description:"test",capabilities:[]},prepare:()=>({})}}]};
+  const manager=await createLocalRuntimeManager(options);
+  t.after(async()=>{await manager.close();await rm(root,{recursive:true,force:true})});
+  assert.deepEqual((await manager.agents("local")).map(a=>a.agentId),["general-agent","studio"]);
+  const a=manager.runtime("local"),b=manager.runtime("local","studio");
+  const input={requestId:"same",input:"你好",modelKey:"local:test"};
+  const run=await b.startRun(owner,input);await settle(b,run.id);
+  await assert.rejects(a.startRun(owner,input),/conflict/);
+  await assert.rejects(a.getRun(owner,run.id));await assert.rejects(b.getRun(other,run.id));
+  assert.equal((await a.conversations(owner)).length,0);
+  await manager.restartRuntime("local");
+  assert.equal((await b.startRun(owner,input)).id,run.id);
+  enabled=false;await assert.rejects(b.getRun(owner,run.id),/unavailable/);
+});
+
+test("an admission missing executor ownership is inspectable but never resumed or controlled", async t => {
+  const {root, manager, reopen} = await fixture(t);
+  const runtime = manager.runtime("stable-default");
+  const run = await runtime.startRun(owner, {requestId:"unverified",input:"你好",modelKey:"local:test"});
+  await settle(runtime,run.id);
+  await manager.close();
+  audit(join(root,"runtime.db"),db=>{
+    db.prepare("DELETE FROM runtime_executors WHERE remote_run_id=?").run(run.id);
+    db.prepare("DELETE FROM runtime_observations WHERE id=?").run(run.id);
+  },false);
+  const restored=(await reopen()).runtime("stable-default");
+  assert.equal((await restored.getRun(owner,run.id)).id,run.id);
+  await assert.rejects(restored.cancelRun(owner,run.id),/local_run_binding_unverified/);
 });

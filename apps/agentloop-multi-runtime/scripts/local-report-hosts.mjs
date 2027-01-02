@@ -8,7 +8,8 @@ import { isDeepStrictEqual } from "node:util";
 /** Refresh opt-in source Hosts while retaining immutable deployments and their order. */
 export async function prepareLocalReportHosts({ appRoot, tempRoot, hostPaths, platformConfigPath, packageReportAgent }) {
   const allReportHosts = hostPaths.map(path => ({ sourcePath: resolve(appRoot, path), raw: JSON.parse(readFileSync(resolve(appRoot, path), "utf8")) }))
-    .filter(item => item.raw?.deployment?.agentId === "report-agent");
+    .flatMap(({sourcePath,raw})=>raw.instances?.length===1 && raw.instances[0].deployment.agentId==="report-agent"
+      ? [{sourcePath,raw:raw.instances[0]}] : []);
   if (allReportHosts.length) {
     const platformSource = resolve(appRoot, platformConfigPath ?? "");
     if (!platformConfigPath || !existsSync(platformSource)) throw new Error("Local Report Agent requires AGENT_PLATFORM_CONFIG_PATH");
@@ -53,10 +54,13 @@ export async function prepareLocalReportHosts({ appRoot, tempRoot, hostPaths, pl
       endpoint.port = String(await freePort(endpoint.hostname));
       const deployment = { ...config.deployment, runtimeId: `report-source-${index}-${refreshedRelease.releaseId.slice(-20)}`, releaseId: refreshedRelease.releaseId, endpoint: endpoint.toString().replace(/\/$/, '') };
       Object.assign(config, { release: refreshedRelease, deployment, modulePath: join(packageRoot, "module-inventory.json") });
-      platform.deployments.push({ ...platform.deployments.find(value => value.agentId === 'report-agent' && value.runtimeId === originalRuntimeId), ...deployment });
+      const {endpoint:address,serviceTokenEnv,maxConcurrentRuns,...binding}=deployment;
+      platform.runtimes ??= [];
+      platform.runtimes.push({runtimeId:binding.runtimeId,endpoint:address,serviceTokenEnv,maxConcurrentRuns:maxConcurrentRuns ?? platform.runtimes.find(n=>n.runtimeId===originalRuntimeId)?.maxConcurrentRuns ?? 2});
+      platform.deployments.push(binding);
       platform.currentReleases = [...(platform.currentReleases ?? []).filter(value => value.agentId !== 'report-agent'), { agentId: 'report-agent', releaseId: refreshedRelease.releaseId }];
       const configPath = join(tempRoot, `report-host-${index}.json`);
-      await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
+      await writeFile(configPath, `${JSON.stringify({schema:"agentloop.agentHost/v2",runtimeId:deployment.runtimeId,instances:[config]}, null, 2)}\n`, { mode: 0o600 });
       nextHosts.push(configPath);
     }
     // Source Host rows are packaging templates, not historical release records.

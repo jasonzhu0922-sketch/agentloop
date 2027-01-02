@@ -1,36 +1,40 @@
 import { createDefaultPlanner } from "@zhujun/agentloop-planner-default";
 import { createDefaultResolver } from "@zhujun/agentloop-resolver-default";
 import { mkdir } from "node:fs/promises";
-import { realpathSync } from "node:fs";
-import { relative, resolve, isAbsolute } from "node:path";
 import { bundledSkillDirectories } from "@zhujun/agentloop-skills";
 import type { AgentCapabilityCatalog, AgentCapabilityEntry } from "../shared/agent-capability-contracts.ts";
-import { OPEN_WORK_POLICY, RunService, SkillService, FileRuntimeArchiveStore, RuntimeHistoryView, RuntimeRecordMaintenance, createRuntimeHistory, prepareRuntimeExecutor, verifyRuntimeExecutor, type SqlConnection, type RuntimePersistence, type RuntimeHistoryConfig } from "@zhujun/agentloop";
+import { OPEN_WORK_POLICY, RunService, SkillService, FileRuntimeArchiveStore, RuntimeHistoryView, RuntimeRecordMaintenance, createRuntimeHistory, type SqlConnection, type RuntimePersistence, type RuntimeHistoryConfig } from "@zhujun/agentloop";
 import { HostDispatchStore } from "../runtime-host/persistence/host-dispatch-store.ts";
 import { AgentLoopRuntimeRunPort } from "../runtime-host/infrastructure/agentloop-runtime-run-port.ts";
 import { RuntimeHostService, type ResourceImporter } from "../runtime-host/service/runtime-host-service.ts";
 import { HttpResourceImporter } from "../runtime-host/infrastructure/http-resource-importer.ts";
-import { assertRequiredRuntimeCommands, assertRequiredRuntimePythonModules, runtimeCommandProbeArguments } from "../runtime-host/service/runtime-command-preflight.ts";
-import { canonicalJson, PlatformError, type AgentDeployment, type AgentRelease } from "./contracts.ts";
-import { generalAgentModule, type AgentModule, type RunOptions, type SkillOptions, type AgentContributions } from "./agent-module.ts";
-import { assertAgentContributions, mergeAgentTools, resolverKnowledge } from "./module-contributions.ts";
-import { mergeAgentSkillOptions, agentSkillCatalog } from "./skill-catalog.ts";
+import { PlatformError, type AgentDeployment, type AgentRelease, type AgentSkillSummary } from "./contracts.ts";
+import { bindAgentExecutor, executorSummary, generalAgentModule, assertAgentContributions, assembleAgentInstance,
+  bindAgentSkills, verifyAgentDependencies, agentSkillCatalog, type AgentExecutorRequirements, type AgentModule,
+  type RunOptions, type SkillOptions, type AgentContributions } from "@zhujun/agentloop-agent";
 import type { RuntimeDispatchEnvelope } from "../shared/contracts.ts";
 
 /** Single-Agent composition root shared by built-in and trusted external modules. */
 export async function createAgentRuntime(input: {
+  node?: import("../runtime-host/service/runtime-host-service.ts").NodeAdmission;
+  shared?: { history: ReturnType<typeof createRuntimeHistory>; maintenance: RuntimeRecordMaintenance; archive: FileRuntimeArchiveStore };
+  maintenanceReader?(id:string):Promise<RunService>;
   runtimeId: string; state: RuntimePersistence; catalogue: SqlConnection; namespace: string;
   workspaceRoot: string; archiveRoot: string; skillOptions: SkillOptions;
   resolver?: RunOptions["decisions"]["resolver"];
   planner?: RunOptions["decisions"]["planner"];
   workPolicy?: RunOptions["decisions"]["workPolicy"];
   runOptions: Omit<RunOptions, "decisions" | "database" | "skills" | "executionRuntimeId" | "workspaceRoot" | "artifactArchiveStore">;
+  assertCurrentIntegrations?(): Promise<void>;
   platformTools?: readonly import("@zhujun/agentloop").RuntimeTool<unknown>[];
   maxConcurrentRuns: number; attachmentToken: string; attachmentBaseUrl?: string;
-  executorRequirements?: { pythonModules?: readonly string[]; nodeModules?: readonly string[]; commands?: readonly string[] };
+  executorRequirements?: AgentExecutorRequirements;
   historyConfig?: RuntimeHistoryConfig; module?: AgentModule; deployment?: AgentDeployment; release?: AgentRelease;
+  capabilityRevision?: string;
+  moduleRoot?: string;
   moduleConfig?: Readonly<Record<string, unknown>>;
   preparedSkills?: readonly import("./skills/contracts.ts").PreparedAgentSkill[];
+  serviceConnectionIds?:readonly string[];
   modelKeys?(): readonly string[];
   moduleAccess?(subject: RuntimeDispatchEnvelope["subject"]): Promise<{ skillNames: readonly string[] }>;
   authorize?(envelope: RuntimeDispatchEnvelope): Promise<void>;
@@ -39,54 +43,45 @@ export async function createAgentRuntime(input: {
   const module = input.module ?? generalAgentModule;
   const workPolicy = input.workPolicy ?? OPEN_WORK_POLICY;
   if (input.deployment && (!input.release || !input.authorize || module.manifest.agentId !== input.deployment.agentId || input.release.releaseId !== input.deployment.releaseId)) throw new PlatformError("module_deployment_mismatch", 503);
-  assertRequiredRuntimeCommands(module.requirements?.commands ?? []);
 
-  const ledger = new HostDispatchStore(input.state, input.runtimeId);
+  const ledger = new HostDispatchStore(input.state, input.runtimeId, input.deployment);
+  const { python, timeZone, ...moduleConfig } = input.moduleConfig ?? {};
   const contributions: AgentContributions = await module.prepare({
-    deployment: input.deployment!, release: input.release!, workspaceRoot: input.workspaceRoot, moduleConfig: input.moduleConfig, preparedSkills: input.preparedSkills });
+    moduleConfig, preparedSkills: input.preparedSkills });
+  const cleanup:Array<()=>unknown> = [()=>contributions.close?.()];
+  try {
   assertAgentContributions(contributions, module.manifest.agentId);
   if (input.release?.schema === "agentloop.agentRelease/v2") {
     if (!input.preparedSkills || contributions.skillOptions) throw new PlatformError("managed_skill_packages_required", 503);
     const expected = new Set(input.release.skillBindings!.map(b => b.versionId));
     if (input.preparedSkills.length !== expected.size || input.preparedSkills.some(s => !expected.has(s.versionId))) throw new PlatformError("managed_skill_binding_mismatch", 503);
-    for (const skill of input.preparedSkills) {
-      const actual = await import("@zhujun/agentloop").then(kernel => kernel.inspectSkillPackage(skill.packageRoot, { normalize: false }));
-      if (actual.packageHash !== skill.packageHash || actual.name !== skill.name || canonicalJson(actual.declaration) !== canonicalJson(skill.declaration)) throw new PlatformError("runtime_package_hash_mismatch", 503);
-    }
   }
-  const canonical = (path: string) => { try { return realpathSync(path); } catch { return resolve(path); } };
-  const roots = (options: SkillOptions = {}) => [...(options.skillDirectories ?? []), ...(options.skillDirectory ? [options.skillDirectory] : []),
-    ...(options.skillPackageRoots ?? []), ...(options.skillPackageDeclarations ?? []).map(item => item.packageRoot)].map(canonical);
-  const agentRoots = roots(contributions.skillOptions), kernelRoots = bundledSkillDirectories().map(canonical);
-  const inside = (path: string, candidates: string[]) => candidates.some(root => { const part = relative(root, canonical(path)); return !isAbsolute(part) && part !== ".." && !part.startsWith("../"); });
-  const skillOrigin = (path: string): "agent" | "kernel" | "host" => input.preparedSkills?.find(s => canonical(s.packageRoot) === canonical(path))?.origin ?? (inside(path, kernelRoots) ? "kernel" : inside(path, agentRoots) ? "agent" : "host");
+  const bound = await bindAgentSkills({contribution: contributions, prepared:input.preparedSkills,
+    kernelDirectories:bundledSkillDirectories(),host:input.skillOptions ?? {}});
+  const skillOrigin = (path: string) => bound.find(item => item.packageRoot === path)!.origin;
   const accessForActor = async (actor: string) => {
     const subject = await ledger.subjectForActor(actor);
     if (!subject || !input.moduleAccess) throw new PlatformError("module_authorization_unavailable", 403);
     return input.moduleAccess(subject);
   };
-  assertRequiredRuntimePythonModules(module.requirements?.pythonModules ?? [], contributions.runOptions?.computerExecutableAliases?.python3 ?? module.requirements?.python);
   await mkdir(input.workspaceRoot, { recursive: true, mode: 0o700 });
-  const archive = new FileRuntimeArchiveStore(input.archiveRoot);
-  const skillSources = new Map<string, { packageHash: string; origin: "agent" | "kernel" | "host" }>();
-  const skills = new SkillService(input.catalogue, { ...(input.preparedSkills ? { packageStoreRoot: input.skillOptions?.packageStoreRoot, skillPackageRoots: input.preparedSkills.map(s => s.packageRoot) } : mergeAgentSkillOptions(input.skillOptions, contributions.skillOptions)),
-    ...(input.deployment ? { selectVisibleSkills: async ({ userId, skills: candidates }) => {
-      if (candidates.length === 0) return [];
+  const archive = input.shared?.archive ?? new FileRuntimeArchiveStore(input.archiveRoot);
+  let unavailable = new Map<string,string>();
+  const skills = new SkillService(input.catalogue, {
+    packageStoreRoot: input.skillOptions?.packageStoreRoot, packageBindings:bound,
+    skillPackageDeclarations:bound.flatMap(b=>b.declaration ? [{...b,declaration:b.declaration}] : []),
+    selectVisibleSkills: async ({ userId, skills: candidates }) => {
+      candidates = candidates.filter(s => !unavailable.has(s.name));
+      if (!input.deployment || !candidates.length) return candidates;
       const access = await accessForActor(userId);
-      return candidates.filter(skill => (access.skillNames.includes("*") || access.skillNames.includes(skill.name))
-        && (contributions.skillSelection === undefined || contributions.skillSelection.some(selection => selection.name === skill.name
-          && skill.package !== undefined && skillSources.get(skill.id)?.packageHash === skill.package.packageHash && selection.origin === skillSources.get(skill.id)?.origin)));
-    } } : {}),
+      return candidates.filter(skill => access.skillNames.includes("*") || access.skillNames.includes(skill.name));
+    },
   });
   const skillSync = await skills.syncSkillDirectories();
-  for (const skill of skills.discovered()) skillSources.set(`discovered:${skill.name}`, { packageHash: skill.packageHash, origin: skillOrigin(skill.sourceDirectory) });
   const skillInvocationBindings = [...(input.runOptions.skillInvocationBindings ?? [])];
-  for (const selection of contributions.skillSelection ?? []) {
+  for (const selection of bound) {
     const skillId = `discovered:${selection.name}`;
-    const source = skillSources.get(skillId);
-    if (!source || source.origin !== selection.origin) {
-      throw new PlatformError(`selected_agent_skill_unavailable:${selection.origin}:${selection.name}`, 503);
-    }
+    const source = selection;
     if (selection.invocationMode) {
       const configured = skillInvocationBindings.find(binding => binding.skillId === skillId);
       if (configured && (configured.mode !== selection.invocationMode || configured.packageHash !== source.packageHash))
@@ -94,45 +89,29 @@ export async function createAgentRuntime(input: {
       if (!configured) skillInvocationBindings.push({ skillId, packageHash: source.packageHash, mode: selection.invocationMode });
     }
   }
-  const domainOptions: NonNullable<AgentContributions["runOptions"]> = contributions.runOptions ?? {};
-  const domainContext = contributions.domainContext ?? { mode: "off" as const };
   const { runtimeExecutor: suppliedExecutor, computerExecutableAliases, computerCommandEnvironment,
     computerCommandRunner, computerCommandSandbox, ...baseRunOptions } = input.runOptions;
-  if (suppliedExecutor && [computerExecutableAliases, computerCommandEnvironment, computerCommandRunner, computerCommandSandbox,
-    domainOptions.computerExecutableAliases, domainOptions.computerCommandEnvironment, domainOptions.computerCommandSandbox].some(value => value !== undefined)) throw new TypeError("runtime_executor_legacy_configuration_conflict");
-  const { computerExecutableAliases: domainAliases, computerCommandEnvironment: domainEnvironment,
-    computerCommandSandbox: domainSandbox, ...domainRunOptions } = domainOptions;
-  if (computerCommandRunner && domainSandbox) throw new TypeError("runtime_executor_multiple_backends");
-  const requiredCommands = [...new Set([...(input.executorRequirements?.commands ?? []), ...(module.requirements?.commands ?? [])])];
-  const executor = suppliedExecutor ?? await prepareRuntimeExecutor({ id: input.runtimeId,
-    executableAliases: { ...computerExecutableAliases, ...domainAliases },
-    environment: { ...computerCommandEnvironment, ...domainEnvironment },
-    commands: requiredCommands,
-    nodeModules: input.executorRequirements?.nodeModules,
-    python: domainAliases?.python3 ?? computerExecutableAliases?.python3 ?? domainEnvironment?.RUNTIME_PYTHON ?? computerCommandEnvironment?.RUNTIME_PYTHON ?? module.requirements?.python,
-    runner: computerCommandRunner,
-    sandbox: computerCommandRunner ? computerCommandSandbox : { ...computerCommandSandbox, ...domainSandbox, mode: "required",
-      readOnlyRoots: [...(computerCommandSandbox?.readOnlyRoots ?? []), ...(domainSandbox?.readOnlyRoots ?? [])] },
+  const {executor,verification:executorVerification}=await bindAgentExecutor({
+    id:input.runtimeId,workspaceRoot:input.workspaceRoot,moduleRoot:input.moduleRoot,preparedSkills:input.preparedSkills,
+    supplied:suppliedExecutor,executableAliases:computerExecutableAliases,environment:computerCommandEnvironment,
+    runner:computerCommandRunner,sandbox:computerCommandSandbox,python:typeof python==="string"?python:undefined,
+    commands:input.executorRequirements?.commands,nodeModules:input.executorRequirements?.nodeModules,
+    pythonModules:input.executorRequirements?.pythonModules,moduleRequirements:module.requirements,
   });
-  const executorVerification = await verifyRuntimeExecutor(executor, { workspaceRoot: input.workspaceRoot,
-    pythonModules: input.executorRequirements?.pythonModules ?? module.requirements?.pythonModules,
-    nodeModules: input.executorRequirements?.nodeModules,
-    commandProbes: requiredCommands.map(command => ({ command, args: runtimeCommandProbeArguments(command) })) });
-  const runs = new RunService({ ...baseRunOptions, ...domainRunOptions, skillInvocationBindings, runtimeExecutor: executor, database: input.state, skills,
-    domainContextMode: domainContext.mode,
-    domainContextProvider: domainContext.provider,
-    tools: mergeAgentTools(input.runOptions.tools, contributions.tools, input.platformTools),
-    decisions: { workPolicy, planner: input.planner ?? createDefaultPlanner(), resolver: input.resolver ?? createDefaultResolver(),
-      resolverKnowledge: resolverKnowledge(contributions.planningKnowledge) },
+  const { runs } = assembleAgentInstance(module, contributions, { ...baseRunOptions, skillInvocationBindings, runtimeExecutor: executor, database: input.state, skills,
+    timeZone: typeof timeZone === "string" ? timeZone : baseRunOptions.timeZone,
+    decisions: { workPolicy, planner: input.planner ?? createDefaultPlanner(), resolver: input.resolver ?? createDefaultResolver() },
     workspaceRoot: input.workspaceRoot, executionRuntimeId: input.runtimeId, artifactArchiveStore: archive,
     ...(input.deployment ? { ownerScopedWorkspace: true,
       decisionHost: {
+        capabilityRevision:input.capabilityRevision,
         async authorize(runId, reviewed) {
           const row = (await input.state.records.find("runs", { id: runId }))[0];
           if (!row) throw new PlatformError("run_identity_unavailable", 403);
           const receipt = await ledger.envelopeForRun(runId);
           if (!receipt) throw new PlatformError("run_binding_unavailable", 403);
           await input.authorize!(receipt);
+          await input.assertCurrentIntegrations?.();
           if (!reviewed.length) return;
           const current = new Map((await skills.resolveForConversation(row.owner_user_id)).map(skill => [skill.id, skill]));
           for (const skill of reviewed) {
@@ -141,7 +120,6 @@ export async function createAgentRuntime(input: {
               throw new PlatformError("planning_skill_scope_changed", 403);
           }
         },
-        planningKnowledge: contributions.planningKnowledge?.forSkills.bind(contributions.planningKnowledge),
       },
       toolExecutionPlugins: [{ id: "platform.current-authorization", version: "1", evaluate: async call => {
         const receipt = await ledger.envelopeForRun(call.context.grant.runId);
@@ -149,8 +127,11 @@ export async function createAgentRuntime(input: {
         try { await input.authorize!(receipt); } catch { return { decision: "deny", code: "AGENT_ACCESS_REVOKED", reason: "Current Agent authorization denied" }; }
         // Direct commands use the required kernel sandbox, never module admission.
         const current = await skills.resolveForConversation(call.context.grant.actorUserId);
-        const ids = new Set(current.map(skill => skill.id));
-        if (call.context.grant.skillExecutionRoots.some(skill => !ids.has(skill.skillId))) return { decision: "deny", code: "AGENT_SKILL_REVOKED", reason: "Current Skill selection or authorization denied" };
+        const roots = call.context.grant.skillExecutionRoots;
+        const active = current.filter(s => roots.some(root => root.skillId === s.id && root.path === s.package?.root &&
+          (!root.packageHash || root.packageHash === s.package?.packageHash)));
+        if (active.length !== roots.length) return { decision: "deny", code: "AGENT_SKILL_REVOKED", reason: "Current Skill selection or authorization denied" };
+        await skills.assertIntegrity(active);
         if (call.tool.name === "load_skill") {
           const input = call.input as { name: string; retainSkills?: readonly string[] };
           if ([input.name, ...(input.retainSkills ?? [])].some(ref => !current.some(skill => skill.id === ref || skill.name === ref))) return { decision: "deny", code: "AGENT_SKILL_REVOKED", reason: "Current Skill selection or authorization denied" };
@@ -159,41 +140,44 @@ export async function createAgentRuntime(input: {
         return contributions.authorizeTool ? await contributions.authorizeTool(call) : { decision: "allow" };
       } }, ...(input.runOptions.toolExecutionPlugins ?? [])],
     } : {}),
-  });
-  if (input.preparedSkills) {
-    const capabilities = new Set(runs.configuredToolCatalog().flatMap(tool => tool.capabilityIds ?? []));
-    for (const skill of input.preparedSkills) for (const id of skill.declaration.workflow.requiredToolCapabilities ?? []) {
-      if (!capabilities.has(id)) throw new PlatformError(`skill_tool_capability_missing:${skill.name}:${id}`, 503);
-    }
-  }
-  const history = createRuntimeHistory({ state: input.state, namespace: input.namespace, content: archive, ...(input.historyConfig ? { config: input.historyConfig } : {}) });
+  }, { platformTools: input.platformTools, ownsConnection: input.serviceConnectionIds?.length ? id=>input.serviceConnectionIds!.includes(id):undefined });
+  cleanup.push(()=>runs.closeRunEvents());
+  unavailable = verifyAgentDependencies(module, bound, input.platformTools ?? [], runs.configuredToolCatalog());
+  // Managed releases are atomic. Keep their previous active version on a dependency failure.
+  if (input.preparedSkills && unavailable.size) throw new PlatformError([...unavailable.values()][0]!,503);
+  const history = input.shared?.history ?? createRuntimeHistory({ state: input.state, namespace: input.namespace, content: archive, ...(input.historyConfig ? { config: input.historyConfig } : {}) });
+  if (!input.shared) cleanup.push(()=>history.close());
   const historyView = new RuntimeHistoryView(input.state, history.reader, runs, archive);
-  const maintenance = new RuntimeRecordMaintenance({ state: input.state, namespace: input.namespace, archive,
-    artifacts: async runId => { const row = (await input.state.records.find("runs", { id: runId }))[0]; return row ? runs.processArtifacts(row.owner_user_id, runId) : []; },
-    artifactContent: async artifact => { const row = (await input.state.records.find("runs", { id: artifact.runId }))[0]; if (!row) throw new Error("Run unavailable"); return (await runs.readProcessArtifact(row.owner_user_id, artifact.runId, artifact.id)).content; },
+  const maintenance = input.shared?.maintenance ?? new RuntimeRecordMaintenance({ state: input.state, namespace: input.namespace, archive,
+    artifacts: async runId => { const row = (await input.state.records.find("runs", { id: runId }))[0]; return row ? (await input.maintenanceReader?.(runId) ?? runs).processArtifacts(row.owner_user_id, runId) : []; },
+    artifactContent: async artifact => { const row = (await input.state.records.find("runs", { id: artifact.runId }))[0]; if (!row) throw new Error("Run unavailable"); return (await (await input.maintenanceReader?.(artifact.runId) ?? runs).readProcessArtifact(row.owner_user_id, artifact.runId, artifact.id)).content; },
   });
+  if (!input.shared) cleanup.push(()=>maintenance.close());
   await contributions.startup?.();
   const agentTools = new Set((contributions.tools ?? []).map(tool => tool.name));
   const hostTools = new Set((input.runOptions.tools ?? []).map(tool => tool.name));
-  const integrationTools = new Set((input.platformTools ?? []).map(tool => tool.name));
+  const integrationTools = new Map((input.platformTools ?? []).map(tool => [tool.name, tool.source]));
   const capabilityCatalog = async (): Promise<AgentCapabilityCatalog> => {
     const discovered = skills.discovered();
     return {
-      observedAt: Date.now(),
-      skills: discovered.map(({ name, description, sourceDirectory }) => ({ name, description, origin: skillOrigin(sourceDirectory) })),
+      observedAt: Date.now(), executor: executorSummary(executorVerification),
+      skills: discovered.map(({ name, description, sourceDirectory }) => ({ name, description, unavailable:unavailable.get(name), origin: skillOrigin(sourceDirectory) })),
       tools: [...runs.configuredToolCatalog().map((tool): AgentCapabilityEntry => ({ ...tool,
+        ...(integrationTools.get(tool.name)?.transport === "mcp" && integrationTools.get(tool.name)?.toolName
+          ? {mcp:{key:integrationTools.get(tool.name)!.id,toolName:integrationTools.get(tool.name)!.toolName!}} : {}),
         origin: integrationTools.has(tool.name) ? "integration" : agentTools.has(tool.name) ? "agent" : hostTools.has(tool.name) ? "host" : "kernel" })),
-        ...(await skills.discoveredActions()).map((action): AgentCapabilityEntry => ({ name: `${action.skillName}/${action.executorId}/${action.actionId}`,
+        ...(await skills.discoveredActions()).filter(a=>!unavailable.has(a.skillName)).map((action): AgentCapabilityEntry => ({ name: `${action.skillName}/${action.executorId}/${action.actionId}`,
           skillName: action.skillName, description: action.description, availability: "skill",
           origin: skillOrigin(discovered.find(skill => skill.name === action.skillName)!.sourceDirectory) }))],
     };
   };
   await runs.reconcileInterruptedRuns(await ledger.ownedRunIds());
   const host = new RuntimeHostService(new AgentLoopRuntimeRunPort(runs, historyView), input.resourceImporter?.(runs) ?? new HttpResourceImporter(runs, input.attachmentToken, input.attachmentBaseUrl),
-    { maxConcurrentRuns: input.maxConcurrentRuns, activeRunCount: () => ledger.activeRunCount() }, ledger,
-    input.deployment ? { deployment: input.deployment, modelKeys: input.modelKeys ?? (() => input.deployment!.modelKeys), authorize: input.authorize! } : undefined);
-  history.worker?.start(); maintenance.start();
+    { node: input.node, maxConcurrentRuns: input.maxConcurrentRuns, activeRunCount: () => ledger.activeRunCount() }, ledger,
+    input.deployment ? { deployment: input.deployment, serviceConnectionIds:input.serviceConnectionIds, modelKeys: input.modelKeys ?? (() => input.deployment!.modelKeys), authorize: input.authorize! } : undefined);
+  if (!input.node && !input.shared) {history.worker?.start(); maintenance.start();}
   const canRetire = async (): Promise<boolean> => {
+    if (host.pending || await ledger.hasPendingAdmission()) return false;
     for (const id of await ledger.ownedRunIds()) {
       const run = (await input.state.records.find("runs", { id }))[0];
       // RunService accepts answers only while running. A terminal Run may retain
@@ -205,9 +189,19 @@ export async function createAgentRuntime(input: {
     return true;
   };
   return { runs, skills, ledger, archive, history, historyView, maintenance, host, skillSync, canRetire, capabilityCatalog, executorVerification,
-    skillCatalog: agentSkillCatalog(skills.discovered()).map(skill => { const prepared = input.preparedSkills?.find(s => s.name === skill.name); return { ...skill, ...(prepared ? { versionId: prepared.versionId, packageHash: prepared.packageHash } : {}) }; }),
+    skillCatalog: agentSkillCatalog(skills.discovered()).map((skill):AgentSkillSummary => {
+      const prepared = input.preparedSkills?.find(s => s.name === skill.name);
+      const {origin,packageHash}=bound.find(b=>b.name===skill.name)!;
+      return { ...skill, packageHash, ...(prepared ? {versionId:prepared.versionId} : {origin}) };
+    }),
     /** Stop admissions first while retaining the original control endpoint until all recovery/HIL is settled. */
     drain: () => host.drain(),
-    close: async () => { host.drain(); if (!await canRetire()) throw new PlatformError("runtime_not_drained"); await runs.closeRunEvents(); await maintenance.close(); await history.close(); await contributions.close?.(); },
+    close: async () => { host.drain(); if (!await canRetire()) throw new PlatformError("runtime_not_drained"); await runs.closeRunEvents(); if (!input.node && !input.shared) {await maintenance.close(); await history.close();} await contributions.close?.(); },
   };
+  } catch (error) {
+    for (const close of cleanup.reverse()) {
+      try { await close(); } catch { /* retain the original startup failure */ }
+    }
+    throw error;
+  }
 }

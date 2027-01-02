@@ -33,7 +33,7 @@ test("BWS configuration encrypts both keys, survives SQL reopen, retains same-ta
     assert.equal(before.webSearch!.searchSecretKey, sk);
     const client = new RouterIntegrations({ routerUrl: "https://router.example", runtimeId: "host", token: "synthetic",
       fetchImpl: async (_input, init) => { const body = JSON.parse(init!.body as string); return Response.json(await settings.forHost("example", body.accessOnly, true, true)); } });
-    const host = await loadHostIntegrationTools({ client, mcpConfigPath: "/nonexistent", webDisabled: true, webOptions: {}, warn() {} });
+    const host = await loadHostIntegrationTools({ client, webDisabled: true, webOptions: {}, warn() {} });
     const search = host.tools.find(t => t.name === "websearch")!;
     const { searchApiKey, searchSecretKey, ...metadata } = bws;
     const saved = await settings.save({ expectedRevision: 1, webSearch: { ...metadata, searchSecretKey: "rotated-sk" } }, "admin");

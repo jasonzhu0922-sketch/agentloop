@@ -30,6 +30,10 @@ export interface RuntimeExecutorVerification {
   readonly checkedAt: number;
   readonly backend: Backend["kind"];
   readonly checkedCommands: readonly string[];
+  /** Report only values produced by the bound backend. Driver availability grants no database access. */
+  readonly nodeVersion?: string;
+  readonly pythonVersion?: string;
+  readonly databaseDrivers?: readonly string[];
   readonly pythonModules: readonly string[];
   readonly nodeModules: readonly string[];
 }
@@ -213,21 +217,39 @@ export async function verifyRuntimeExecutor(configuration: RuntimeExecutorConfig
   const checkedCommands: string[] = [];
   try {
     const executor = new ComputerExecutor(root, runtimeExecutorOptions(configuration));
-    const probes = [{ command: "node", args: ["-e", "for(const name of JSON.parse(process.argv[1])) require(name);", JSON.stringify(nodeModules)] }];
-    if (configuration.executableAliases.python3 || pythonModules.length) probes.push({ command: "python3", args: ["-B", "-c", "import importlib,json,sys; [importlib.import_module(name) for name in json.loads(sys.argv[1])]", JSON.stringify(pythonModules)] });
+    const probes = [{ command: "node", args: ["-e",
+      "for(const name of JSON.parse(process.argv[1])) require(name); console.log('agentloop.node='+process.versions.node)", JSON.stringify(nodeModules)] }];
+    const pythonProbe = {command:"python3", args:["-B","-c", [
+      "import importlib,json,sys,sqlite3",
+      "for name in json.loads(sys.argv[1]): importlib.import_module(name)",
+      "db=sqlite3.connect(':memory:')",
+      "if db.execute('SELECT 1').fetchone() != (1,): raise RuntimeError('sqlite_probe_failed')",
+      "db.close()",
+      "print('agentloop.python='+'.'.join(map(str,sys.version_info[:3])))",
+    ].join("\n"),JSON.stringify(pythonModules)]};
+    if (configuration.executableAliases.python3 || pythonModules.length) probes.push(pythonProbe);
+    let nodeVersion:string|undefined, pythonVersion:string|undefined;
+    const databaseDrivers:string[]=[];
+    const builtinCount = probes.length;
     probes.push(...(input.commandProbes ?? []).map(probe => ({ command: probe.command, args: [...probe.args] })));
-    for (const probe of probes) {
+    for (const [probeIndex,probe] of probes.entries()) {
       const result = await executor.runCommand({ ...probe, cwd: ".", timeoutMs: 15_000 });
       if (result.exitCode !== 0 || result.timedOut) {
         const reason = result.timedOut ? "timeout" : /Operation not permitted|Permission denied/i.test(result.stderr) ? "execution_denied" : "command_failed";
         throw new AppError("TOOL_EXECUTION_ERROR", `runtime_executor_check_failed:${probe.command}:exit=${result.exitCode}:reason=${reason}`, 503, {
           schema: "agentloop.runtimeExecutorCheckFailure/v1", executorId: configuration.id, backend: configuration.backend.kind,
-          command: probe.command, exitCode: result.exitCode, signal: result.signal, timedOut: result.timedOut === true, reason,
+          ...(probeIndex >= builtinCount ? { commandProbeIndex: probeIndex - builtinCount } : {}), command: probe.command, exitCode: result.exitCode, signal: result.signal, timedOut: result.timedOut === true, reason,
           stderrCharacters: result.stderr.length, stderrSha256: createHash("sha256").update(result.stderr).digest("hex"),
         });
       }
+      if (probe===probes[0]) nodeVersion=/^agentloop\.node=(\d+\.\d+\.\d+)$/.exec(result.stdout.trimEnd().split(/\r?\n/).at(-1) ?? "")?.[1];
+      if (probe===pythonProbe) {
+        pythonVersion=/^agentloop\.python=(\d+\.\d+\.\d+)$/.exec(result.stdout.trimEnd().split(/\r?\n/).at(-1) ?? "")?.[1];
+        if (pythonVersion) databaseDrivers.push("sqlite3",...pythonModules.filter(name=>name==="psycopg" || name==="pymysql"));
+      }
       checkedCommands.push(probe.command);
     }
-    return { executorId: configuration.id, checkedAt: Date.now(), backend: configuration.backend.kind, checkedCommands, pythonModules, nodeModules };
+    return { executorId: configuration.id, checkedAt: Date.now(), backend: configuration.backend.kind, checkedCommands, pythonModules, nodeModules,
+      nodeVersion, pythonVersion, databaseDrivers };
   } finally { await rm(root, { recursive: true, force: true }); }
 }

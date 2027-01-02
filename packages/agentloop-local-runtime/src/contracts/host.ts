@@ -46,6 +46,7 @@ export interface ResolvedLocalRuntimeConfiguration {
   readonly customSkillDirectories: readonly string[];
   readonly skillPackageDeclarations?: SkillServiceOptions["skillPackageDeclarations"];
   readonly mcpServers: readonly McpServerRegistration[];
+  readonly mcpRevisions?: Readonly<Record<string,number>>;
   readonly integrationEnvironment: Readonly<Record<string, string | undefined>>;
   /** Account-scoped web search configuration. The API key is resolved only
    * inside the Runtime factory and is never part of the management projection. */
@@ -75,7 +76,23 @@ export interface LocalRuntimeMcpDiagnostic {
 }
 
 /** Transitional trusted-host API for the existing Supervisor, not a UI API. */
+export interface LocalDeployment {
+  readonly module: import("@zhujun/agentloop-agent").AgentModule;
+  readonly releaseId:string;
+  /** Verified host paths and fixed service sources, never accepted from Desktop requests. */
+  readonly moduleRoot?:string;
+  readonly python?:string;
+  readonly nodeModules?:readonly string[];
+  readonly serviceConnectionIds?:readonly string[];
+  readonly context?:import("@zhujun/agentloop-agent").AgentModuleContext;
+  readonly enabled:()=>boolean;
+}
 export interface LocalRuntimeControl extends LocalRuntimeDefinition {
+  readonly binding?:import("@zhujun/agentloop-agent").AgentExecutionBinding;
+  readonly agents?: ReadonlyMap<string,LocalRuntimeControl>;
+  readonly deployment?:LocalDeployment;
+  readonly assertCurrentAccess?: () => void;
+  readonly capabilities?: () => { executor?: ReturnType<typeof import("@zhujun/agentloop-agent").executorSummary>; mcp: {key:string; operations:string[]; state:string}[]; skills:string[]; reason?:string; unavailable?:Record<string,string> };
   readonly executorVerification?: RuntimeExecutorVerification;
   readonly skillDiagnostics?: readonly SkillLoadDiagnostic[];
   readonly mcpDiagnostics?: readonly LocalRuntimeMcpDiagnostic[];
@@ -109,7 +126,17 @@ export interface LocalRuntimeToolContribution {
   readonly close?: () => Promise<void>;
 }
 
+export interface LocalAgentAccess {
+  /** Monotonic per account and binding. Advance also on revoke and restore. */
+  readonly revision: number;
+  readonly mcpBindings?: readonly import("@zhujun/agentloop-agent").AgentMcpBinding[];
+  readonly connectorConnectionIds?: readonly string[];
+  readonly skillNames?: readonly string[];
+}
+
 export interface LocalRuntimeHostOptions {
+  readonly agentAccess?: (runtime: LocalRuntimeDefinition, binding: import("@zhujun/agentloop-agent").AgentExecutionBinding) => LocalAgentAccess;
+  readonly agents?:(runtime:LocalRuntimeDefinition)=>readonly LocalDeployment[];
   readonly databasePath: string;
   /** Per-device Runtime state configuration. The callback must isolate each Runtime namespace/file. */
   readonly stateConfig?: (definition: LocalRuntimeDefinition) => RuntimeStateConfig;
@@ -122,6 +149,7 @@ export interface LocalRuntimeHostOptions {
   readonly executionLimits?: KernelOptions["executionLimits"];
   readonly planningMaxTurns?: number;
   readonly stepMaxTurns?: number;
+  readonly executorRequirements?: import("@zhujun/agentloop-agent").AgentExecutorRequirements;
   readonly computerCommandEnvironment?: Readonly<Record<string, string>>;
   readonly computerCommandSandbox?: KernelOptions["computerCommandSandbox"];
   readonly runEventLogSink?: (runtime: LocalRuntimeDefinition, line: string) => void;

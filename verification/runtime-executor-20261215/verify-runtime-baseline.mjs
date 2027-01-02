@@ -1,8 +1,8 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { prepareRuntimeExecutor, verifyRuntimeExecutor } from '../../packages/agentloop/dist/index.js';
-import { localRuntimeHostEnvironment, requiredLocalRuntimePythonModules } from '../../apps/agentloop-multi-runtime/scripts/local-runtime-tools.mjs';
-import { runtimeCommandProbeArguments } from '../../apps/agentloop-multi-runtime/src/runtime-host/service/runtime-command-preflight.ts';
+import { localRuntimeHostEnvironment, requiredLocalRuntimePythonModules } from '../../packages/agentloop-agent/runtime-tools/local-runtime-tools.mjs';
+import { runtimeCommandProbeArguments } from '@zhujun/agentloop-agent';
 const root = resolve('verification/runtime-executor-20261215/full-baseline');
 await mkdir(root, { recursive: true });
 const tools = resolve('apps/agentloop-multi-runtime/data/local/runtime-tools');

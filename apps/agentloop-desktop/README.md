@@ -2,6 +2,8 @@
 
 Desktop 是标准 `@zhujun/agentloop-local-runtime` 的独立宿主，不依赖 Multi Runtime 的 Router、配对或内部模块。前端沿用 Multi Runtime 的展示效果；包括开发态在内均使用独立 [Account Service](../agentloop-account-service/README.md) 注册、登录，不回退为开发身份。支持源码开发预览和独立原生托盘包；界面统一在 Google Chrome 中运行。
 
+默认只启用 General。受信启动方可通过 `agents(runtime)` 注入已验收的 LocalDeployment，提供模块、releaseId、可用性和所需资源。Report 需提供 moduleRoot 和 python，Design 由宿主控制生图服务。切换助手只影响对应目录和新会话，已有 Run 按原账号与绑定处理。未提供 DataServices 时不得启用 Data。见[本机验证](../../docs/verification/agent-adapter/P6.md)。
+
 Desktop 是唯一设备端宿主。Multi Runtime 已收敛为云端应用；未来远程任务由 Router 经设备明确授权后提交到 Desktop，当前尚未实现。旧 Local Agent 不再作为独立产品维护，旧设备数据不自动导入 Desktop。详见[应用边界与退役说明](../../docs/MULTI-RUNTIME-DESKTOP-BOUNDARY.md)。
 
 ## 启动

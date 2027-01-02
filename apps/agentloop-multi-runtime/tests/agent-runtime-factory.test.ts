@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 import { AppDatabase, RedisRuntimeRecords, RuntimeRedisClient, runtimePersistence, removeSkillPackage, type ModelAdapter, type ModelInvocation } from "@zhujun/agentloop";
 import { createAgentRuntime } from "../src/platform/runtime-factory.ts";
-import type { AgentModule } from "../src/platform/agent-module.ts";
+import type { AgentModule } from "@zhujun/agentloop-agent";
 
 import { model } from "./fixtures/platform-synthetic-model.ts";
 
@@ -28,7 +28,7 @@ test(`${storage} Host preserves a required user decision and current protocol wh
     };
     return model.complete(input);
   } };
-  const create = () => createAgentRuntime({ runtimeId: binding.runtimeId, state, catalogue: db, namespace: "host-input",
+  const create = (capabilityRevision="original") => createAgentRuntime({ capabilityRevision, runtimeId: binding.runtimeId, state, catalogue: db, namespace: "host-input",
     workspaceRoot: join(root, "workspace"), archiveRoot: join(root, "archive"),
     skillOptions: { skillDirectories: [], packageStoreRoot: join(root, "skills") },
     runOptions: { modelFactory: () => adapter, modelKeys: ["fixture"], requireExplicitModel: true },
@@ -59,6 +59,11 @@ test(`${storage} Host preserves a required user decision and current protocol wh
     assert.equal((await runtime.runs.get(owner, accepted.remoteRunId)).status, "running");
     // Restart the composition root with its durable HIL and executor ledger.
     await runtime.runs.closeRunEvents(); await runtime.maintenance.close(); await runtime.history.close();
+    runtime = await create("rotated");
+    await assert.rejects(runtime.host.respondHumanLoop(accepted.remoteRunId, request.id, {value:true,expectedRevision:request.revision}),/run_capability_binding_changed/);
+    assert.equal((await runtime.host.currentHumanLoop(accepted.remoteRunId))?.id,request.id);
+    assert.equal(resolverCalls,1);
+    await runtime.runs.closeRunEvents(); await runtime.maintenance.close(); await runtime.history.close();
     // Real startup ledger can contain both terminal and interrupted retired Runs.
     for (const id of ["retired-live", "retired-finished"]) {
       await state.records.insert("runs", { id, owner_user_id: owner, depth: 0, allow_dangerous_tools: 0, input: "old development request",
@@ -67,8 +72,9 @@ test(`${storage} Host preserves a required user decision and current protocol wh
     }
     runtime = await create();
     await runtime.history.worker?.close();
-    assert.equal((await runtime.runs.get(owner, "retired-live")).status, "failed");
-    assert.equal((await state.records.find("runs", { id: "retired-live" }))[0].error_code, "RETIRED_EXECUTION_PROTOCOL");
+    // Missing dispatch evidence cannot authorize even protocol retirement.
+    assert.equal((await runtime.runs.get(owner, "retired-live")).status, "running");
+    assert.equal(await runtime.ledger.ownerForRun("retired-live"), undefined);
     assert.equal((await runtime.runs.get(owner, "retired-live")).output, "old evidence");
     assert.equal((await runtime.runs.get(owner, "retired-finished")).status, "completed");
     assert.equal(await runtime.ledger.activeRunCount(), 0); // HIL releases its slot; retired work also holds none.
@@ -137,7 +143,7 @@ test("public factory assembles a third module on the real Kernel, isolates tenan
 });
 
 
-test("Agent creation unites Host kernel Skills and module Skills and derives the authorization inventory from actual loading", async () => {
+test("Agent inventory contains only the selected module Skill across three package locations", async () => {
   const root = await mkdtemp(join(tmpdir(), "agent-catalog-runtime-"));
   const db = new AppDatabase(":memory:");
   const packageRoot = join(root, "packages");
@@ -150,12 +156,12 @@ test("Agent creation unites Host kernel Skills and module Skills and derives the
   const binding = { agentId: "third-module", releaseId: "r1", runtimeId: "catalog-host", storageDomainId: "private", protocolVersion: 2 as const };
   const module: AgentModule = {
     manifest: { schema: "agentloop.agentManifest/v1", agentId: "third-module", displayName: "Synthetic", description: "Synthetic", capabilities: [] },
-    prepare: () => ({ skillOptions: { skillDirectories: [join(root, "business"), join(root, "kernel")], skillPackageRoots: [explicit] } }),
+    prepare: () => ({ skillSelection:[{name:"business-skill",origin:"agent"}], skillOptions: { skillDirectories: [join(root, "business")], skillPackageRoots: [explicit] } }),
   };
   let runtime: Awaited<ReturnType<typeof createAgentRuntime>> | undefined;
   try {
     runtime = await createAgentRuntime({ runtimeId: binding.runtimeId, state: runtimePersistence(db), catalogue: db, namespace: "fixture", workspaceRoot: join(root, "workspace"), archiveRoot: join(root, "archive"),
-      // Host contributes kernel Skills; the module must extend this set without overwriting it.
+      // The Host directory and extra module package are physical candidates only.
       skillOptions: { skillDirectories: [join(root, "kernel")], packageStoreRoot: packageRoot },
       runOptions: { modelFactory: () => model, modelKeys: ["fixture"], requireExplicitModel: true, promptLayout: "stable-prefix-v1" },
       maxConcurrentRuns: 1, attachmentToken: "fixture-unused", module,
@@ -163,7 +169,7 @@ test("Agent creation unites Host kernel Skills and module Skills and derives the
       release: { schema: "agentloop.agentRelease/v1", agentId: binding.agentId, releaseId: "r1", module: { specifier: "synthetic", sha256: "1".repeat(64) }, kernel: "fixture", skills: "fixture", python: "none", executionConfig: "fixture", modelKeys: ["fixture"] },
       authorize: async () => {}, resourceImporter: () => ({ importForRun: async () => [] }),
     });
-    assert.deepEqual(runtime.skillCatalog.map(skill => skill.name), ["business-skill", "core-skill", "explicit-skill"]);
+    assert.deepEqual(runtime.skillCatalog.map(skill => skill.name), ["business-skill"]);
     assert.deepEqual(runtime.skillCatalog.map(skill => skill.name), runtime.skills.discovered().map(skill => skill.name).sort());
     assert.ok(!JSON.stringify(runtime.skillCatalog).includes(root));
     assert.ok(!JSON.stringify(runtime.skillCatalog).includes("Private instructions"));
@@ -173,4 +179,113 @@ test("Agent creation unites Host kernel Skills and module Skills and derives the
     for (const name of await readdir(join(packageRoot, "discovered")).catch(() => [])) await removeSkillPackage(join(packageRoot, "discovered", name));
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("same node interleaves two real RunServices, drains and revokes independently",async t=>{
+  const {HostDispatchStore}=await import("../src/runtime-host/persistence/host-dispatch-store.ts");
+  const {NodeAdmission}=await import("../src/runtime-host/service/runtime-host-service.ts");
+  const root=await mkdtemp(join(tmpdir(),"shared-instance-")),db=new AppDatabase(":memory:");
+  const state=runtimePersistence(db),node=new NodeAdmission(2,new HostDispatchStore(state,"R1"));
+  let revoked=false;
+  const create=(agentId:string,shared?:Awaited<ReturnType<typeof createAgentRuntime>>)=>{
+    const binding={agentId,runtimeId:"R1",releaseId:"v1",storageDomainId:"domain",protocolVersion:2 as const};
+    const dispatch={schema:"agentloop.runtimeDispatch/v2" as const,binding,assignmentId:agentId,dispatchKey:agentId,conversationId:agentId,
+      subject:{tenantId:"test",userId:"user"},input:"hello",allowDangerousTools:false,requestedModelKey:"fixture",resourceRefs:[]};
+    return createAgentRuntime({state,node,shared,runtimeId:"R1",catalogue:db,namespace:"fixture",workspaceRoot:root,archiveRoot:join(root,"archive"),
+      skillOptions:{skillDirectories:[],packageStoreRoot:join(root,"skills")},maxConcurrentRuns:1,attachmentToken:"unused",
+      runOptions:{modelFactory:()=>model,modelKeys:["fixture"]},resourceImporter:()=>({importForRun:async()=>[]}),
+      module:{manifest:{schema:"agentloop.agentManifest/v1",agentId,displayName:agentId,description:"fixture",capabilities:[]},prepare:()=>({})},
+      deployment:{...binding,endpoint:"http://fixture",serviceTokenEnv:"FIXTURE",modelKeys:["fixture"],capabilities:[]},
+      release:{schema:"agentloop.agentRelease/v1",agentId,releaseId:"v1",module:{specifier:"fixture",sha256:"1".repeat(64)},kernel:"fixture",skills:"none",python:"none",executionConfig:"fixture",modelKeys:["fixture"]},
+      authorize:async()=>{if(revoked && agentId==="report") throw Error("revoked")}
+    }).then(runtime=>({...runtime,dispatch}));
+  };
+  const a=await create("general"),b=await create("report",a);
+  t.after(async()=>{await Promise.all([a.close(),b.close()]);await a.maintenance.close();await a.history.close();await db.close();await rm(root,{recursive:true,force:true})});
+  const [x,y]=await Promise.all([a.host.dispatch(a.dispatch),b.host.dispatch(b.dispatch)]);
+  await Promise.all([a.runs.whenRunIdle(x.remoteRunId),b.runs.whenRunIdle(y.remoteRunId)]);
+  assert.deepEqual(await a.ledger.ownedRunIds(),[x.remoteRunId]);
+  assert.deepEqual(await b.ledger.ownedRunIds(),[y.remoteRunId]);
+  await assert.rejects(a.host.getRun(y.remoteRunId),/binding/);
+  await assert.rejects(b.host.cancelRun(x.remoteRunId),/binding/);
+  b.drain();
+  assert.deepEqual(await b.host.dispatch(b.dispatch),y);
+  await assert.rejects(b.host.dispatch({...b.dispatch,assignmentId:"new",dispatchKey:"new"}),/draining/);
+  revoked=true;
+  await assert.rejects(b.host.getRun(y.remoteRunId),/revoked/);
+  assert.equal((await a.host.getRun(x.remoteRunId)).status,"completed");
+});
+
+test("packaged Report across R1/R2 and General on R1 keep HIL, lost acknowledgement and revocation isolated",
+  {skip:!process.env.REPORT_MODULE_PYTHON},async t=>{
+  const {packageReportAgent}=await import("../scripts/package-report-agent.ts");
+  const {verifyExternalModule}=await import("../src/platform/module-package.ts");
+  const {generalAgentModule}=await import("@zhujun/agentloop-agent");
+  const {controlBinding}=await import("../src/shared/runtime-binding.ts");
+  const {HostDispatchStore}=await import("../src/runtime-host/persistence/host-dispatch-store.ts");
+  const {NodeAdmission}=await import("../src/runtime-host/service/runtime-host-service.ts");
+  const {pathToFileURL}=await import("node:url");
+  const {execFileSync}=await import("node:child_process");
+  const root=await mkdtemp(join(tmpdir(),"multi-report-"));
+  const pkg=await packageReportAgent(join(root,"report"));
+  const report:AgentModule=(await import(pathToFileURL(await verifyExternalModule(pkg.inventoryPath,pkg.inventorySha256)).href)).default;
+  const db=new AppDatabase(":memory:"),state=runtimePersistence(db);
+  const nodes=["R1","R2"].map(id=>new NodeAdmission(2,new HostDispatchStore(state,id)));
+  let prompted=false,denied=false;
+  const adapter:ModelAdapter={limits:model.limits,complete:async request=>{
+    const first=request.tools.find(tool=>["submit_first_decision","resolve_conversation_turn"].includes(tool.name));
+    if(first && !prompted) {
+      prompted=true;
+      return {content:"",finishReason:"tool_calls",toolCalls:[{id:"ask",name:first.name==="submit_first_decision"?first.name:"clarify_goal",
+        arguments:{subject:"确认开始",question:"开始问候吗？",rationale:"用户要求先确认",responseFormat:{acceptLabel:"开始",rejectLabel:"取消"}}}]};
+    }
+    return model.complete(request);
+  }};
+  type Runtime=Awaited<ReturnType<typeof createAgentRuntime>>;
+  const create=async (module:AgentModule,index:number,shared?:Runtime)=>{
+    const runtimeId=index?"R2":"R1",agentId=module.manifest.agentId;
+    const releaseId=module===report?pkg.inventorySha256:"builtin-v1";
+    const binding={agentId,releaseId,storageDomainId:"domain",runtimeId,protocolVersion:2 as const};
+    const id=runtimeId+agentId;
+    const envelope={schema:"agentloop.runtimeDispatch/v2" as const,binding,assignmentId:id,dispatchKey:id,conversationId:id,
+      subject:{tenantId:"tenant",userId:module===report?"account1":"account2"},input:"你好",allowDangerousTools:false,requestedModelKey:"fixture",resourceRefs:[]};
+    const runtime=await createAgentRuntime({state,node:nodes[index],shared,runtimeId,catalogue:db,namespace:"test",workspaceRoot:join(root,"workspace"),archiveRoot:join(root,"archive"),
+      skillOptions:{skillDirectories:[],packageStoreRoot:join(root,"skills")},maxConcurrentRuns:1,attachmentToken:"unused",
+      runOptions:{modelFactory:()=>module===report?adapter:model,modelKeys:["fixture"]},resourceImporter:()=>({importForRun:async()=>[]}),
+      module,moduleRoot:join(root,"report"),moduleConfig:module===report?{python:process.env.REPORT_MODULE_PYTHON}:{},
+      deployment:{...binding,endpoint:"http://"+runtimeId,serviceTokenEnv:"FIXTURE",modelKeys:["fixture"],capabilities:module.manifest.capabilities},
+      release:{schema:"agentloop.agentRelease/v1",agentId,releaseId,module:{specifier:agentId,sha256:releaseId},kernel:"test",skills:"test",python:"test",executionConfig:"test",modelKeys:["fixture"]},
+      moduleAccess:async()=>({skillNames:["*"]}),authorize:async()=>{if(index && denied)throw Error("revoked")}});
+    return {...runtime,envelope};
+  };
+  const general=await create(generalAgentModule,0);
+  let one=await create(report,0,general);
+  const two=await create(report,1,general);
+  t.after(async()=>{
+    for(const r of [general,one,two])await r.runs.closeRunEvents();
+    await general.maintenance.close();await general.history.close();await db.close();
+    execFileSync("chmod",["-R","u+w",root]);await rm(root,{recursive:true,force:true});
+  });
+  const [a,b]=await Promise.all([general.host.dispatch(general.envelope),one.host.dispatch(one.envelope)]);
+  await Promise.all([general.runs.whenRunIdle(a.remoteRunId),one.runs.whenRunIdle(b.remoteRunId)]);
+  const question=await one.host.currentHumanLoop(b.remoteRunId);assert.ok(question);
+  assert.equal(await one.ledger.activeRunCount(),0);
+  assert.equal(await one.canRetire(),false);
+  await one.runs.closeRunEvents();
+  one=await create(report,0,general);
+  one.drain();
+  assert.deepEqual(await one.host.dispatch(one.envelope),b);
+  assert.deepEqual(await two.ledger.ownedRunIds(),[]);
+  await assert.rejects(one.host.assertControlBinding(b.remoteRunId,controlBinding(general.envelope)),/mismatch/);
+  assert.deepEqual(await one.host.currentHumanLoop(b.remoteRunId),question);
+  await one.host.respondHumanLoop(b.remoteRunId,question.id,{value:true,expectedRevision:question.revision});
+  await one.runs.whenRunIdle(b.remoteRunId);
+  assert.equal((await one.host.getRun(b.remoteRunId)).status,"completed");
+  await one.close();
+  const c=await two.host.dispatch(two.envelope);await two.runs.whenRunIdle(c.remoteRunId);
+  assert.equal((await two.host.getRun(c.remoteRunId)).status,"completed");
+  denied=true;
+  await assert.rejects(two.host.getRun(c.remoteRunId),/revoked/);
+  assert.equal((await general.host.getRun(a.remoteRunId)).status,"completed");
+  assert.equal((await state.records.find("runs")).length,3);
 });

@@ -9,3 +9,7 @@ export function modelPolicyFingerprint(config: unknown): string {
     ? Object.fromEntries(Object.entries(catalog).map(([key, entry]) => [key, entry && typeof entry === "object" ? Object.fromEntries(Object.entries(entry).filter(([name]) => name !== "apiKey")) : entry])) : catalog;
   return createHash("sha256").update(canonicalJson({ ...value, providers: withoutCredentials(value.providers), models: withoutCredentials(value.models) })).digest("hex");
 }
+
+export function deploymentFingerprint({deployment,release}:Pick<import("./deployment-config.ts").HostEntry,"deployment"|"release">) {
+  return createHash("sha256").update(canonicalJson({deployment,release})).digest("hex");
+}

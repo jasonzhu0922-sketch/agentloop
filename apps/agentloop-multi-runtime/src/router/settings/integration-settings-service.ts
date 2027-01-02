@@ -1,3 +1,4 @@
+import { selectMcpServers } from "@zhujun/agentloop-agent";
 import { canonicalWebSearchConnection, migrateLegacyWebSearch } from "../../shared/web-search-configuration.ts";
 import type { IntegrationProbePayload } from "../../shared/integration-probe-contracts.ts";
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto";
@@ -7,7 +8,7 @@ import { canonicalJson, PlatformError } from "../../platform/contracts.ts";
 import type { IntegrationConfiguration, PlatformMcpServer, PlatformWebSearch, HostIntegrationConfiguration } from "../../shared/integration-contracts.ts";
 import { parseMcpRequestHeaders, validHeaderValue } from "../../shared/mcp-request-headers.ts";
 
-type Stored = { revision: number; updatedAt: number; iv: string; tag: string; ciphertext: string };
+type Stored = { serverRevisions?: Record<string,number>; revision: number; updatedAt: number; iv: string; tag: string; ciphertext: string };
 const kind = "platform-integrations", id = "current";
 const invalid = () => new PlatformError("invalid_integration_settings", 400);
 function object(value: unknown): Record<string, any> {
@@ -59,7 +60,7 @@ export class IntegrationSettingsService {
       const servers = configuration.mcpServers?.map(server => normalizeMcpServer(migrateCapabilityDocument(server, bindings[server.key]), server));
       const next = { ...configuration, ...(servers === undefined ? {} : { mcpServers: servers }) };
       if (canonicalJson(next) === canonicalJson(configuration)) return;
-      await this.persistConfiguration(next, stored, actor, "integrations.operation_capability_migration");
+      await this.persistConfiguration(next, configuration, stored, actor, "integrations.operation_capability_migration");
       changed = true;
     });
     return { changed, ...(await this.adminSnapshot()) };
@@ -79,15 +80,20 @@ export class IntegrationSettingsService {
         ...(override?.searchRequest ? { searchRequest: override.searchRequest } : {}),
         ...(override?.searchResponse ? { searchResponse: override.searchResponse } : {}) });
       if (canonicalJson(next) === canonicalJson(search)) return;
-      await this.persistConfiguration({ ...configuration, webSearch: next }, stored, "search-configuration-migration", "integrations.web_search_migration");
+      await this.persistConfiguration({ ...configuration, webSearch: next }, configuration, stored, "search-configuration-migration", "integrations.web_search_migration");
       changed = true;
     });
     return { changed };
   }
-  private async persistConfiguration(next: IntegrationConfiguration, stored: Stored | undefined, actor: string, auditEvent = "integrations.update") {
+  private async persistConfiguration(next: IntegrationConfiguration, previous: IntegrationConfiguration, stored: Stored | undefined, actor: string, auditEvent = "integrations.update") {
     const iv = randomBytes(12), cipher = createCipheriv("aes-256-gcm", this.key, iv); cipher.setAAD(Buffer.from(kind));
     const ciphertext = Buffer.concat([cipher.update(canonicalJson(next), "utf8"), cipher.final()]);
-    const saved: Stored = { revision: (stored?.revision ?? 0) + 1, updatedAt: Date.now(), iv: iv.toString("base64"), tag: cipher.getAuthTag().toString("base64"), ciphertext: ciphertext.toString("base64") };
+    const serverRevisions = Object.fromEntries((next.mcpServers ?? []).map(server => {
+      const before = previous.mcpServers?.find(item => item.key === server.key);
+      return [server.key, before && canonicalJson(before) === canonicalJson(server)
+        ? stored?.serverRevisions?.[server.key] ?? stored!.revision : (stored?.revision ?? 0) + 1];
+    }));
+    const saved: Stored = { serverRevisions, revision: (stored?.revision ?? 0) + 1, updatedAt: Date.now(), iv: iv.toString("base64"), tag: cipher.getAuthTag().toString("base64"), ciphertext: ciphertext.toString("base64") };
     if (stored) {
       const result = await this.database.prepare("UPDATE mr_platform_records SET payload = ? WHERE kind = ? AND id = ? AND payload = ?").run(canonicalJson(saved), kind, id, canonicalJson(stored));
       if (Number(result.changes) !== 1) throw new PlatformError("integration_settings_revision_conflict", 409);
@@ -130,7 +136,7 @@ export class IntegrationSettingsService {
         });
       }
       if (input.webSearch !== undefined) next.webSearch = normalizeWebSearch(input.webSearch, prior.webSearch);
-      await this.persistConfiguration(next, stored, actor);
+      await this.persistConfiguration(next, prior, stored, actor);
     });
     return this.adminSnapshot();
   }
@@ -155,24 +161,29 @@ export class IntegrationSettingsService {
     const { stored, configuration } = await this.read();
     const search = configuration.webSearch;
     if (!accessOnly && search?.enabled && !searchHttpSupported && (search.searchEndpoint || search.searchEngine || search.searchAuth || search.searchRequest || search.searchResponse || search.searchSecretKey)) throw new PlatformError("web_search_host_upgrade_required", 409);
-    const selected = new Set((await this.registry.agentSettings(agentId)).mcpServerKeys ?? []);
-    const servers = configuration.mcpServers?.filter(server => server.enabled && selected.has(server.key));
+    const settings = await this.registry.agentSettings(agentId);
+    const enabled = (configuration.mcpServers ?? []).filter(server => server.enabled);
+    const registrations = selectMcpServers(enabled.map(materializeServer), settings.mcpBindings ?? []);
+    const servers = enabled.filter(server => registrations.some(item => item.key === server.key));
     const dynamic = servers?.filter(server => server.requestHeaders?.some(header => header.source === "userAttribute")) ?? [];
     if (!accessOnly && dynamic.length && !headerBindingsSupported) throw new PlatformError("mcp_header_bindings_host_upgrade_required", 409);
     const stamp = (value: unknown) => createHmac("sha256", this.key).update(canonicalJson(value)).digest("hex");
     const stamps: Record<string, string> = {};
-    for (const server of servers ?? []) stamps[`mcp:${server.key}`] = stamp(server);
+    for (const server of servers ?? []) stamps[`mcp:${server.key}`] = stamp([agentId, settings.revision, stored?.serverRevisions?.[server.key] ?? stored?.revision, server, registrations.find(r=>r.key===server.key)?.toolAllowlist ?? "*"]);
     if (configuration.webSearch?.enabled) stamps.web_search = stamp(configuration.webSearch);
     return { schema: "agentloop.hostIntegrations/v1", revision: stored?.revision ?? 0, stamps,
-      ...(!accessOnly && servers ? { mcpServers: servers.map(materializeServer) } : {}),
+      ...(!accessOnly ? { mcpServers: registrations } : {}),
       ...(!accessOnly && dynamic.length ? { mcpRequestHeaders: Object.fromEntries(dynamic.map(server => [server.key, server.requestHeaders!])) } : {}),
       ...(!accessOnly && configuration.webSearch ? { webSearch: configuration.webSearch } : {}) };
   }
-  async executionHeaders(agentId: string, serverKey: string, expectedStamp: string, attributes: { userId: string; email?: string; userNumber?: string }) {
+  async executionHeaders(agentId: string, serverKey: string, expectedStamp: string, attributes: { userId: string; email?: string; userNumber?: string }, lookup?: () => Promise<{email?:string;userNumber?:string}>) {
     const current = await this.forHost(agentId, false, true, true);
     if (current.stamps[`mcp:${serverKey}`] !== expectedStamp) throw new PlatformError("integration_changed_or_revoked_restart_host", 403);
     const headers: Record<string, string> = {};
-    for (const binding of current.mcpRequestHeaders?.[serverKey] ?? []) {
+    const bindings = current.mcpRequestHeaders?.[serverKey] ?? [];
+    if (lookup && bindings.some(b=>b.source === "userAttribute" && b.attribute !== "userId"))
+      attributes = {...await lookup(), userId:attributes.userId};
+    for (const binding of bindings) {
       if (binding.source === "static") continue;
       const value = attributes[binding.attribute];
       if (!validHeaderValue(value)) throw new PlatformError(`mcp_user_attribute_missing:${binding.attribute}`, 422);

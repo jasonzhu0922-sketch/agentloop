@@ -30,10 +30,9 @@ shared data source used by the ODS analysis Skill: `ontoflow-jtbc` at
 `mcp-servers.json` files. Do not activate it until the runtime network, the
 service identity and `tools/list` have been verified.
 
-For a Cloud Runtime Host, merge its server entry into the deployment-specific
-MCP file selected by `MCP_SERVERS_CONFIG_PATH`, or into
-`config/mcp-servers.json` for local development. Put
-`ONTOFLOW_JTBC_API_KEY` only in the Host environment or secret store.
+For a Cloud Runtime Host, register the service and its credential in Router
+under /admin/mcp, then select the native operations per Agent in /admin/agents.
+Cloud Hosts do not load the deployment MCP file.
 
 For a Local Runtime Agent, merge the same entry into that device's owned
 `config/mcp-servers.json`, whose root can be overridden by

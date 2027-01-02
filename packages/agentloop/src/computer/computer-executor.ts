@@ -340,6 +340,8 @@ export interface ComputerExecutorOptions {
   readonly commandEnvironment?: Readonly<Record<string, string>>;
   /** Server-managed trees that Computer write operations must never modify. */
   readonly readOnlyRoots?: readonly string[];
+  /** Block writes without granting command read access to unrelated installed packages. */
+  readonly writeProtectedRoots?: readonly string[];
   /** Server-managed, read-only roots that may be used as command cwd aliases. */
   readonly commandRoots?: readonly CommandRootMount[];
   /** Run-owned namespace for opaque workspace file revisions. Never model supplied. */
@@ -352,6 +354,7 @@ export class ComputerExecutor {
   private readonly executableAliasTargets = new Map<string, string>();
   private readonly commandEnvironment: Readonly<Record<string, string>>;
   private readonly readOnlyRoots: readonly string[];
+  private readonly writeProtectedRoots: readonly string[];
   private readonly commandRoots: readonly CommandRootMount[];
   private readonly fileRevisionScope?: string;
   private readonly commandSandbox?: CommandSandboxPolicy;
@@ -384,6 +387,13 @@ export class ComputerExecutor {
     );
     this.commandEnvironment = validateCommandEnvironment(options.commandEnvironment ?? {});
     this.readOnlyRoots = Object.freeze((options.readOnlyRoots ?? []).map((root) => realpathSync(resolve(root))));
+    this.writeProtectedRoots = Object.freeze((options.writeProtectedRoots ?? []).map(root => {
+      try { return realpathSync(resolve(root)); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return resolve(root);
+        throw error;
+      }
+    }));
     this.commandRoots = Object.freeze((options.commandRoots ?? []).map((root) => {
       if (!COMMAND_ROOT_ID_PATTERN.test(root.id)) {
         throw new TypeError(`Command root id must use the @skills/<skill-name> or @visible/<root-id> form: ${root.id}`);
@@ -409,6 +419,7 @@ export class ComputerExecutor {
       executableTargets: Object.fromEntries(this.executableAliasTargets),
       commandEnvironment: this.commandEnvironment,
       readOnlyRoots: this.readOnlyRoots,
+      writeProtectedRoots: this.writeProtectedRoots,
       commandRoots: options.commandRoots ?? this.commandRoots,
       fileRevisionScope: options.fileRevisionScope ?? this.fileRevisionScope,
       commandSandbox: this.commandSandbox,
@@ -2609,7 +2620,7 @@ export class ComputerExecutor {
   }
 
   private assertNotReadOnly(path: string): void {
-    for (const root of this.readOnlyRoots) {
+    for (const root of [...this.readOnlyRoots, ...this.writeProtectedRoots]) {
       const offset = relative(root, path);
       if (offset === "" || (!offset.startsWith(`..${sep}`) && offset !== ".." && !isAbsolute(offset))) {
         throw forbidden("Computer writes cannot modify an installed Skill package");

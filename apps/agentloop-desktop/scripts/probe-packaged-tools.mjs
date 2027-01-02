@@ -12,7 +12,7 @@ const environment = await packagedToolEnvironment(root, config, { PATH: process.
 await verifyPackagedPython(root, config, environment);
 const binding = await prepareRuntimeExecutor({ id: 'desktop-package-probe', environment,
   sandbox: { mode: 'required', readOnlyRoots: [join(root, 'node_modules'), join(root, 'runtime-python')] } });
-await verifyRuntimeExecutor(binding, { workspaceRoot: process.cwd(), pythonModules: ['pypdf'], nodeModules: ['docx', 'pptxgenjs'] });
+await verifyRuntimeExecutor(binding, { workspaceRoot: process.cwd(), pythonModules: config.python.requiredModules, nodeModules: ['docx', 'pptxgenjs'] });
 const executor = new ComputerExecutor(process.cwd(), runtimeExecutorOptions(binding));
 async function command(command, args) {
   const result = await executor.runCommand({ command, args, cwd: '.', timeoutMs: 30000 });

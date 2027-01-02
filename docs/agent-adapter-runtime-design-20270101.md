@@ -4,7 +4,7 @@
 
 **创建 Agent 只产生定义。部署把一个不可变的 Release 绑定到 Runtime。Runtime 通过 Adapter 装配出 Agent Instance，任务在该实例上运行。** 一个 Runtime 可以同时运行多个 Agent，同一个 Release 也可以部署到多个 Runtime。独占和共享由部署策略选择。
 
-本文区分已确定的架构原则和建议的工程实现。复合部署键、按实例装配 RunService、会话沿用版本和受信模块优先是本稿建议。文中的新接口及行为均待实施。源码基线和分阶段验收见改造方案。
+本地分支已实现公共装配、复合部署键、按实例装配 RunService 和会话绑定。下文保留原设计，实际实现与尚未验收的范围见[分阶段验证记录](verification/agent-adapter/P7-P8.md)。
 
 ## 1. 设计目标和范围
 

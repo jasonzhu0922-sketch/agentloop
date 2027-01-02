@@ -46,10 +46,10 @@ test("actual Agent Host catalog reaches authenticated management detail with ker
     id: "workflow", description: "Domain workflow", command: "python3", script: "entry.py", actions: [{ id: "inspect", description: "Inspect business inputs",
       inputs: [], args: ["inspect"], result: "Inspection metadata", effect: "read", replayPolicy: "safe" }],
   }] }));
-  const runtime = await createAgentRuntime({ runtimeId: deployment.runtimeId, deployment, release, module: { manifest, prepare: () => ({ skillOptions: { skillDirectories: [domain] }, tools: [tool("business_tool")] }) },
+  const runtime = await createAgentRuntime({ runtimeId: deployment.runtimeId, deployment, release, module: { manifest, prepare: () => ({ skillSelection:[{name:"pdf",origin:"kernel"},{name:"host-skill",origin:"host"},{name:"business-skill",origin:"agent"}],skillOptions: { skillDirectories: [domain] }, tools: [tool("business_tool")] }) },
     state: runtimePersistence(hostDb), catalogue: hostDb, namespace: "capabilities", workspaceRoot: join(root, "workspace"), archiveRoot: join(root, "archive"),
     skillOptions: { skillDirectories: [...bundledSkillDirectories(), custom] }, runOptions: { modelFactory: () => model, tools: [tool("host_tool")] },
-    platformTools: [tool("mcp_fixture")], maxConcurrentRuns: 1, attachmentToken: "synthetic-attachment-token", authorize: async () => {}, moduleAccess: async () => ({ skillNames: ["*"] }) });
+    platformTools: [{...tool("mcp_fixture"),source:{id:"fixture",transport:"mcp",toolName:"read"}}], maxConcurrentRuns: 1, attachmentToken: "synthetic-attachment-token", authorize: async () => {}, moduleAccess: async () => ({ skillNames: ["*"] }) });
   cleanups.push(() => runtime.close());
   const token = "synthetic-capabilities-token";
   // Wire binding consists solely of execution identity, never deployment configuration.
@@ -79,6 +79,11 @@ test("actual Agent Host catalog reaches authenticated management detail with ker
   assert.equal((await fetch(routerUrl + path)).status, 401);
   const data = await (await fetch(routerUrl + path, { headers: { authorization: `Bearer ${admin.token}` } })).json() as any;
   const inventory = data.runtimes[0]; assert.equal(inventory.status, "available");
+  for(const field of ["runtimeId","agentId","releaseId","storageDomainId"] as const)assert.equal(inventory[field],deployment[field]);
+  assert.equal(inventory.executor.nodeVersion,process.versions.node);
+  assert.match(inventory.executor.pythonVersion,/^3\./);
+  assert.deepEqual(inventory.executor.databaseDrivers,["sqlite3"]);
+  assert.deepEqual(inventory.tools.find((item:any)=>item.name==="mcp_fixture").mcp,{key:"fixture",toolName:"read"});
   assert.ok(inventory.skills.some((item: any) => item.name === "pdf" && item.origin === "kernel"));
   assert.ok(inventory.skills.some((item: any) => item.name === "business-skill" && item.origin === "agent"));
   assert.ok(inventory.skills.some((item: any) => item.name === "host-skill" && item.origin === "host"));
@@ -86,7 +91,7 @@ test("actual Agent Host catalog reaches authenticated management detail with ker
   assert.ok(inventory.tools.some((item: any) => item.availability === "uploaded_source"));
   assert.ok(inventory.tools.some((item: any) => item.name === "business-skill/workflow/inspect" && item.origin === "agent" && item.skillName === "business-skill" && item.availability === "skill"));
   assert.equal(JSON.stringify(data).includes(root), false);
-  const dirtyCatalog = new AgentCapabilityService(registry, () => store.adminOperations(60000), async () => ({ ...inventory, credential: "secret", tools: inventory.tools.map((item: any) => ({ ...item, inputSchema: { secret: true } })) }));
+  const dirtyCatalog = new AgentCapabilityService(registry, () => store.adminOperations(60000), async () => ({ ...inventory, executor:{nodeVersion:"secret",databaseDrivers:["secret"]}, credential: "secret", tools: inventory.tools.map((item: any) => ({ ...item, inputSchema: { secret: true } })) }));
   assert.equal(JSON.stringify(await dirtyCatalog.detail("business")).includes("secret"), false);
   await assert.rejects(platformAdminRequest(registry, admin.principal, [], "GET", path, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, capabilities), /platform_admin_required/);
   const builtin = await capabilities.detail("general-agent");
@@ -120,10 +125,13 @@ test("actual Agent Host catalog reaches authenticated management detail with ker
   await page.locator('[data-agent="business"]').click();
   await page.getByRole("tab", { name: "能力目录", exact: true }).click();
   await page.locator("#agent-capabilities").getByText("business_tool", { exact: true }).waitFor();
+  await page.locator("#agent-capabilities").getByText("Node " + process.versions.node,{exact:true}).waitFor();
+  await page.locator("#agent-capabilities").getByText("fixture / read", {exact:true}).waitFor();
+  await page.locator("#agent-capabilities").getByText("未选择", {exact:true}).waitFor();
   await page.locator("#agent-capabilities").getByText("pdf", { exact: true }).waitFor();
   await page.locator("#agent-capabilities").getByText("内核内置", { exact: true }).first().waitFor();
   assert.equal(await page.locator('#agent-capabilities').getByText('business-old', { exact: true }).count(), 0);
-  const output = join(process.cwd(), "docs/verification/agent-capabilities-20261206"); await mkdir(output, { recursive: true });
+  const output = join(root, "screenshots"); await mkdir(output, { recursive: true });
   assert.equal(await page.locator('#agent-panel-overview').isVisible(), false);
   await page.getByRole('tab', { name: '配置', exact: true }).click();
   assert.equal(await page.locator('#agent-settings').isVisible(), true);

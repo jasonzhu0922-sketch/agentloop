@@ -1,3 +1,4 @@
+import { prepareRuntimeExecutor, runtimeExecutorOptions } from "@zhujun/agentloop";
 import { conversationDecisionArguments } from "../../../packages/agentloop/tests/fixtures/conversation-decision.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -81,8 +82,9 @@ const mcpServers = [["report-data", serverPort, environment.REPORT_DATA_MCP_TOKE
 const stamp = "a".repeat(64);
 const initial = { schema: "agentloop.hostIntegrations/v1", revision: 1, mcpServers,
   stamps: { "mcp:report-data": stamp, "mcp:baowu-main-data-mcp": stamp } };
-const platform = new RouterIntegrations({ routerUrl: "http://fixture.invalid", runtimeId: "fixture", token: "fixture", fetchImpl: async () => Response.json({ ...initial, stamps: bindingActive ? initial.stamps : {} }) });
-const { tools, mcp: integration } = await loadHostIntegrationTools({ client: platform, mcpConfigPath: "", webDisabled: true,
+const platform = new RouterIntegrations({ routerUrl: "http://fixture.invalid", runtimeId: "fixture", token: "fixture", fetchImpl: async (_,init) => Response.json(JSON.parse(String(init?.body)).accessOnly
+  ? {schema:initial.schema,revision:initial.revision,stamps:bindingActive ? initial.stamps : {}} : initial) });
+const { tools, mcp: integration } = await loadHostIntegrationTools({ client: platform, webDisabled: true,
   webOptions: {}, warn: message => { throw Error(message); } });
 assert.deepEqual(integration.failedServers, []);
 assert.equal(tools.length, 5);
@@ -97,9 +99,11 @@ try {
   const packaged = await packageReportAgent(join(root, "package"));
   const module = await import(pathToFileURL(packaged.entryPath).href);
   const domain = await module.default.prepare({ workspaceRoot: root, moduleConfig: { python } });
-  const executor = new ComputerExecutor(root, { executableAliases: domain.runOptions.computerExecutableAliases,
-    commandEnvironment: domain.runOptions.computerCommandEnvironment,
-    commandSandbox: domain.runOptions.computerCommandSandbox });
+  const library = join(root, "package", "python");
+  const executor = new ComputerExecutor(root, runtimeExecutorOptions(await prepareRuntimeExecutor({
+    id: "verification", python, environment: {PYTHONPATH: library}, sandbox:{mode:"required", readOnlyRoots:[library]}
+  })));
+
   const materializer = createResultJsonMaterializer(results, executor);
   const grant = createCapabilityGrant({ actorUserId: owner, runId, planId, stepId, depth: 0, workspaceRoot: root,
     allowedToolNames: [...tools.map(tool => tool.name), materializer.name, "computer_run_command"], allowedSkillIds: [] });
@@ -263,7 +267,7 @@ try {
     const fixtureDb = new AppDatabase(":memory:");
     const host = await createAgentRuntime({
       runtimeId: "report-skill-fixture", state: runtimePersistence(fixtureDb), catalogue: fixtureDb,
-      namespace: "fixture", module: module.default, moduleConfig: { python },
+      namespace: "fixture", moduleRoot: join(root,"package"), module: module.default, moduleConfig: { python },
       workspaceRoot: join(workRoot, "runtime-workspace"), archiveRoot: join(workRoot, "runtime-archive"),
       skillOptions: { skillDirectories: [], packageStoreRoot: join(workRoot, "runtime-store") },
       platformTools: tools, maxConcurrentRuns: 1, attachmentToken: "synthetic",
@@ -405,7 +409,7 @@ try {
     })));
     const host = await createAgentRuntime({
       runtimeId: "report-accounts-live", state: runtimePersistence(store), catalogue: store,
-      namespace: "verification", module: module.default, moduleConfig: { python },
+      namespace: "verification", moduleRoot: join(root,"package"), module: module.default, moduleConfig: { python },
       workspaceRoot: join(root, "live/workspace"), archiveRoot: join(root, "live/archive"),
       skillOptions: { skillDirectories: [], packageStoreRoot: join(root, "live/store") },
       platformTools: tools, maxConcurrentRuns: 1, attachmentToken: "isolated",

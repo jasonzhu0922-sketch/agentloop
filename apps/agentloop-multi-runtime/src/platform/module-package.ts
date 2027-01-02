@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, resolve, relative, isAbsolute, sep } from "node:path";
 import { canonicalJson, PlatformError } from "./contracts.ts";
 
@@ -37,10 +37,21 @@ export async function materializeExternalModule(input: { sourceRoot: string; des
   return { inventorySha256: digest(raw), inventoryPath, entryPath, packagedAt: Date.now() };
 }
 export async function verifyExternalModule(inventoryPath: string, expectedSha256: string): Promise<string> {
+  if (!(await lstat(inventoryPath)).isFile()) throw new PlatformError("invalid_module_inventory",503);
   const path = await realpath(inventoryPath); const root = dirname(path); const raw = await readFile(path);
   if (digest(raw) !== expectedSha256) throw new PlatformError("module_inventory_mismatch", 503);
   const inventory = JSON.parse(raw.toString("utf8")) as ModuleInventory;
   if (inventory.schema !== "agentloop.moduleInventory/v1" || !Array.isArray(inventory.files) || !inventory.files.some(f => f.path === inventory.entry) || new Set(inventory.files.map(f => f.path)).size !== inventory.files.length) throw new PlatformError("invalid_module_inventory", 503);
+  const allowed = new Set(inventory.files.map(file=>file.path));
+  const scan = async (directory:string):Promise<void> => {
+    for (const item of await readdir(directory,{withFileTypes:true})) {
+      const filename=resolve(directory,item.name);
+      if (item.isDirectory() && item.name!=="node_modules") await scan(filename);
+      else if (!item.isFile() || filename!==path && !allowed.has(relative(root,filename).split(sep).join("/")))
+        throw new PlatformError("unverified_module_file",503);
+    }
+  };
+  await scan(root);
   for (const file of inventory.files) {
     const filename = inside(root, file.path);
     if (await realpath(filename) !== filename || digest(await readFile(filename)) !== file.sha256) throw new PlatformError("module_file_integrity_mismatch", 503);

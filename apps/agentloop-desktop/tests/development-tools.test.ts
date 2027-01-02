@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { join } from "node:path";
 import test from "node:test";
-import { ComputerExecutor } from "@zhujun/agentloop";
+import { bindAgentExecutor } from "@zhujun/agentloop-agent";
+import { ComputerExecutor, runtimeExecutorOptions } from "@zhujun/agentloop";
 import { developmentToolEnvironment } from "../src/platform/development-tools.ts";
 
 test("development resolves installed dependencies into isolated Skill and workspace commands", { skip: process.platform !== "darwin" }, async t => {
@@ -34,10 +35,10 @@ const PptxGenJS = require('pptxgenjs'), JSZip = require('jszip');
   console.log('pptx verified');
 })().catch(e => { console.error(e); process.exitCode = 1; });
 `);
+  const { executor: binding } = await bindAgentExecutor({ id: "desktop", workspaceRoot: workspace, environment });
   const executor = new ComputerExecutor(workspace, {
-    commandEnvironment: environment,
+    ...runtimeExecutorOptions(binding),
     commandRoots: [{ id: "@skills/pptx", path: skill }],
-    commandSandbox: { mode: "required", readOnlyRoots: [...environment.NODE_PATH.split(delimiter), dirname(dirname(environment.RUNTIME_PYTHON))] },
   });
   const generated = await executor.runCommand({ command: "node", args: ["build.cjs"], cwd: "@skills/pptx", timeoutMs: 30_000 });
   assert.equal(generated.exitCode, 0, generated.stderr);
@@ -45,7 +46,8 @@ const PptxGenJS = require('pptxgenjs'), JSZip = require('jszip');
   assert.ok((await readFile(join(workspace, "probe.pptx"))).length > 100);
   const python = await executor.runCommand({ command: "python3", args: ["-c", "import sys, json, zipfile; print(json.dumps(sys.executable))"], cwd: ".", timeoutMs: 10_000 });
   assert.equal(python.exitCode, 0, python.stderr);
-  assert.equal(await realpath(JSON.parse(python.stdout)), environment.RUNTIME_PYTHON);
+  assert.equal(JSON.parse(python.stdout), environment.RUNTIME_PYTHON);
+  assert.equal(binding.executableTargets.python3, await realpath(environment.RUNTIME_PYTHON));
 });
 
 test("an explicitly selected missing Python fails instead of falling back to another installation", async () => {

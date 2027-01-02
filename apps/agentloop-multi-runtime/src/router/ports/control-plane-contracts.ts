@@ -15,7 +15,19 @@ import type {
 /** Router-owned state transitions. Persistence adapters must not invent extra states. */
 export type AssignmentStatus = "reserved" | "accepted" | "completed" | "failed" | "cancelled" | "unknown" | "expired";
 
+export interface InstanceHeartbeat {
+  binding: import("@zhujun/agentloop-agent").AgentExecutionBinding;
+  status: "ready"|"offline"|"draining";
+  activeRunCount: number;
+  maxConcurrentRuns?: number;
+  capabilities?: readonly string[];
+  code?: string;
+}
 export interface RuntimeHeartbeat {
+  readonly activeAssignmentIds?: readonly string[];
+  readonly instances?: readonly InstanceHeartbeat[];
+  readonly generation?: number;
+  readonly sequence?: number;
   readonly runSettings?: import("../../shared/run-settings-contracts.ts").ActiveRunSettings;
   /** Ephemeral liveness/capacity observation; it is never part of durable Router state. */
   readonly runtimeId: string;

@@ -49,7 +49,7 @@ src/runtime-host/           独立执行宿主、资源导入与 dispatch ledger
 src/shared/                 Router/Host wire 契约、配置及基础设施
 ```
 
-Router 与 Host 通过 `src/shared/contracts.ts` 交互，不能互相导入实现。MCP 是 Host-owned 集成：每个 Host 从部署配置加载工具，内核统一执行授权、Evidence、Assessment 与 Outcome。Provider 密钥只提供给 Host。
+Router 与 Host 通过 `src/shared/contracts.ts` 交互，不能互相导入实现。Router 维护 MCP 注册和凭据，Host 按部署身份和 Agent 设置加载获准操作，内核在当前 Run 中核验授权与交付。Provider 密钥只提供给 Host。
 
 云端任务由 Router 默认开启完整工具集（`allowDangerousTools: true`），包括工作区文件写入、文件转换和命令执行，供 Skill 完成实际产物交付。此值由服务端设置，浏览器字段不能覆盖。Host/业务模块的执行授权、工作区边界和显式部署限制继续生效；不修改历史 Run 的权限快照。修改此策略后需重启 Router，新提交的任务才会采用新值。
 
@@ -113,39 +113,25 @@ npm run start:multi-runtime -- --runtimes 4
 
 管理控制台新增 `/admin/mcp`：登记 HTTP MCP 服务、认证、启停、信任、请求超时、协议版本、别名和能力声明；在 `/admin/agents` 的 Agent 详情中勾选该 Agent 需要的 MCP。`/admin/search` 统一配置联网搜索协议、端点和 API Key。凭据由 Router 加密保存，管理接口仅返回是否已配置；服务目标不变时，编辑留空保留已有 Key，更换目标须重新填写。先升级 Router、Web 和 Host，再配置并重启对应 Host 加载；取消选择或修改已由统一目录加载的连接，会立即阻止旧配置的后续调用。登记成功只代表保存成功，不代表外部服务已连通。MCP 目录/编辑表单和搜索页提供连接测试：选择就绪 Runtime 后，从该实例测试已保存配置或当前草稿。MCP 检查握手与工具发现，HTTP tools 支持 2025-06-18 / 2025-03-26 协商并显示实际采用版本；搜索发送一条查询；测试不保存配置、不执行业务 MCP 工具，并明确区分失败和无结果。
 
-默认兼容模式的通用助手也会在 Router 启动时正式登记为 `general-agent`，在「Agent 管理 → 通用助手 → 详情 → MCP 服务」中选择服务并保存。详情列出实际承载的通用 Runtime，新增或修改连接后重启这些 Host 加载。注册保留已有会话、用户身份、工作区和部署 Skill；管理页明确标注「内置通用配置 · 兼容执行」，不将现有 v1 Host 伪装为 v2 部署。兼容模式保留原有默认访问，用户授权页可显式撤销；已运行的 v1 Run 不因用户授权变化被强制中断。已有显式注册的通用 Agent 或关闭兼容模式的部署不会被默认注册覆盖。验证边界见[通用助手管理与 MCP 绑定记录](../../docs/builtin-general-mcp-management-20261206.md)。
+通用助手与扩展助手均按完整部署身份加载。未配置、未选择、选择空操作列表或目录缺失时不加载相应 MCP，禁止从 Host 公共文件继承。管理页按原生操作名逐行配置，显式 `*` 包含未来新增操作。能力标签仅供模型选择。撤权、换端点或密钥后旧实例在下一次模型发送和工具调用前拒绝，重新装配后使用新配置。升级前按[迁移与验证记录](../../docs/verification/agent-capability-isolation/README.md)预演。
 
 Router 使用 `PLATFORM_INTEGRATION_KEY_PATH`（默认 `./data/private/integrations.key`）保存 32 字节加密密钥，权限为 `0600`。密钥须持久化、独立保护；多个 Router 使用同一密钥。平台 Compose 已指向持久化的 `/state/private/integrations.key`；Kubernetes 示例要求预置 `agentloop-integration-key` Secret，字段为 `integrations.key`。已有配置的密钥丢失或错误会拒绝启动，不自动生成替代密钥。详细范围与验证见 [实现记录](../../docs/platform-integrations-management-20261206.md)。
 
-尚未保存统一 MCP 目录时，Cloud Runtime Host 默认读取 `config/mcp-servers.json`，可通过 `MCP_SERVERS_CONFIG_PATH` 指向部署专用文件。该仓库提供的默认配置保留可直接填写的 MCP key 占位符：`query_parameter` + `value` 用于 query 参数，`api_key_header` + `value` 用于 API-Key Header。生产部署仍建议使用环境变量形式（`query` + `secretEnv` 或 `headers_env` + `headerEnvs`），避免把真实密钥写入配置文件。此部署文件模式下，每个 Cloud Host 装载自己的 MCP 配置和对应密钥；连接或发现失败会记录为该 Host 的 MCP 启动诊断，其他已装载工具仍可运行。
-
-
-部署文件模式下，在同一个 `servers` 数组中注册多个服务即可。每项的 `key` 必须唯一，它决定工具名的 `mcp_<key>_<tool>` 命名空间和 ToolSource 身份。当前支持 HTTP MCP。每个服务可独立设置认证、信任级别、允许或阻止的工具以及别名。使用 `operationCapabilities` 为实际发现的每个操作声明可独立选择的业务能力。Cloud Host 由内核 MCP loader 解析认证配置。
+示例文件仅用于离线验证与人工登记参考。服务 key 与原生操作名确定来源。
 
 [高德能力示例](config/mcp-servers.example.json)使用单个连接，在同一来源下分别声明测距、各出行方式的路线、地址与坐标转换、IP 定位、地点查询、行程地图、导航和打车链接及天气。仅计算两点之间的距离时，选择 `spatial_planning.distance`。从地名规划驾车路线时，可组合 `spatial_planning.geocode` 与 `spatial_planning.route.driving`。当输入已经给出坐标时，可直接选驾车路线。
 
 本地 PostgreSQL 统一目录里已有高德注册时，可在本目录运行 `node scripts/update-amap-capabilities.mjs <server-key>` 预览更新。服务空闲时加上 `--apply` 保存，随后重启使用该高德服务的 Host。脚本保留服务标识、凭据和授权，并且只替换原有粗粒度能力。
 
-下面的示例展示多服务注册与认证。
+在 Router 登记并启用服务后，以下是 `POST /v1/platform/admin/agent-settings` 的请求示例。用实际 Agent、原生操作名和当前设置版本替换示例值。保存时提交该助手完整的 MCP 选择。
 
 ```json
 {
-  "servers": [
-    {
-      "key": "amap-maps",
-      "transport": "http",
-      "url": "https://mcp.amap.com/mcp",
-      "auth": { "kind": "query_parameter", "parameterName": "key", "value": "__FILL_AMAP_MCP_KEY_HERE__" },
-      "aliases": ["高德", "amap"]
-    },
-    {
-      "key": "weather",
-      "transport": "http",
-      "url": "https://weather.example.com/mcp",
-      "auth": { "kind": "api_key_header", "headerName": "X-API-Key", "value": "__FILL_WEATHER_MCP_KEY_HERE__" },
-      "aliases": ["天气"],
-      "toolAllowlist": ["forecast"]
-    }
+  "agentId": "example",
+  "expectedRevision": 0,
+  "mcpBindings": [
+    {"key": "maps", "toolAllowlist": ["distance"]},
+    {"key": "weather", "toolAllowlist": ["forecast"]}
   ]
 }
 ```
@@ -359,7 +345,7 @@ Router 与 Runtime Host 启动时会各自执行其版本化 TiDB 迁移；`rebu
 
 基于 Report 接入方式编写的通用开发文档见[子 Agent 开发与接入指引](../../docs/sub-agent-development-and-integration-guide.md)，职责划分和待讨论问题见[边界与优化讨论](../../docs/sub-agent-boundary-discussion-20261212.md)。
 
-D1–D5 的源码改造与验证见[实施记录](../../docs/sub-agent-boundaries-d1-d5-results-20261213.md)。新模块使用 skillSelection、planningKnowledge 和标准 tools 贡献；平台配置使用 agentloop.platformConfig/v2，旧 grants 初始化与管理接口已移除。
+D1–D5 的源码改造与验证见[实施记录](../../docs/sub-agent-boundaries-d1-d5-results-20261213.md)。新模块使用 skillSelection、planningKnowledge 和标准 tools 贡献；平台配置使用 agentloop.platformConfig/v3，Host 使用 agentloop.agentHost/v2。旧 grants 初始化与管理接口已移除。见[部署与迁移](deploy/platform/README.md)。
 
 源码位于 [`agents/report-agent/`](agents/report-agent/README.md)，模块入口为 `module.mjs`。业务 Skill、Python 运行库、规划上下文和系统规则均在本仓库维护，打包、测试和 Runtime 不读取旧 Report 应用仓库。平台继续统一提供账号、模型、会话和执行宿主。
 

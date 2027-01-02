@@ -70,12 +70,14 @@ export async function platformAdminRequest(registry: AgentRegistry, principal: P
   const actor = `${principal.tenantId}/${principal.userId}`;
   if (method === "GET" && path === "/v1/platform/admin") return {
     integrations: integrations ? await integrations.adminSnapshot() : undefined,
-    agents: await registry.list("manifest"), releases: await registry.list("release"), deployments: await registry.list("deployment"),
+    agents: await registry.list("manifest"), releases: await registry.list("release"), deployments: (await registry.list<import("../../../platform/contracts.ts").AgentDeployment>("deployment"))
+      .map(({serviceTokenEnv: _secret, ...deployment})=>deployment),
     builtinAgents: await registry.builtinAgent("general-agent").then(agent => agent ? [agent] : []),
     userAgentAccess: await registry.userAgentAccess(),
     defaultAgentAccess: await registry.get<{ agentId: string; defaultAccess: boolean }>("builtin-agent", "general-agent").then(agent => agent?.defaultAccess ? [{ agentId: agent.agentId, defaultAccess: true }] : []),
     agentSettings: await Promise.all((await registry.list<import("../../../platform/contracts.ts").AgentManifest>("manifest")).map(agent => registry.agentSettings(agent.agentId))),
     authorizationOptions: await Promise.all((await registry.list<import("../../../platform/contracts.ts").AgentManifest>("manifest")).map(agent => registry.authorizationOptions(agent.agentId))),
+    deploymentStates:await registry.list("deployment-state"),
     active: await registry.list("active"), runtimeStates: await registry.list("runtime-state"),
     audit: (await registry.list<{ at: number }>("audit")).sort((a, b) => b.at - a.at).slice(0, 100),
     ...(operations ? await operations() : { runtimeNodes: [], observedAt: Date.now() }),
@@ -101,10 +103,16 @@ export async function platformAdminRequest(registry: AgentRegistry, principal: P
     return { updated: true };
   }
   if (method === "POST" && path === "/v1/platform/admin/agent-settings") {
-    only(["agentId", "storageDomainId", "skillNames", "suspendedSkillIds", "mcpServerKeys", "expectedRevision", "catalogReleaseId"]);
-    await registry.saveAgentSettings({ agentId: text("agentId"), ...(value.skillNames === undefined ? {} : { skillNames: value.skillNames as string[] }), ...(value.suspendedSkillIds === undefined ? {} : { suspendedSkillIds: value.suspendedSkillIds as string[] }), ...(value.mcpServerKeys === undefined ? {} : { mcpServerKeys: value.mcpServerKeys as string[] }), expectedRevision: value.expectedRevision as number,
-      ...(value.storageDomainId === undefined ? {} : { storageDomainId: text("storageDomainId") }), ...(value.catalogReleaseId === undefined ? {} : { catalogReleaseId: text("catalogReleaseId") }) }, actor);
+    only(["agentId", "storageDomainId", "skillNames", "suspendedSkillIds", "mcpBindings", "expectedRevision", "catalogReleaseId"]);
+    await registry.saveAgentSettings({ agentId: text("agentId"), ...(value.skillNames === undefined ? {} : { skillNames: value.skillNames as string[] }), ...(value.suspendedSkillIds === undefined ? {} : { suspendedSkillIds: value.suspendedSkillIds as string[] }), ...(value.mcpBindings === undefined ? {} : { mcpBindings: value.mcpBindings as import("@zhujun/agentloop-agent").AgentMcpBinding[] }), expectedRevision: value.expectedRevision as number,
+      ...(value.storageDomainId === undefined ? {} : { storageDomainId: value.storageDomainId === null ? null : text("storageDomainId") }), ...(value.catalogReleaseId === undefined ? {} : { catalogReleaseId: text("catalogReleaseId") }) }, actor);
     return { updated: true };
+  }
+  if (method==="POST" && path==="/v1/platform/admin/deployment-state") {
+    only(["agentId","runtimeId","releaseId","storageDomainId","status"]);
+    await registry.setDeploymentState({agentId:text("agentId"),runtimeId:text("runtimeId"),
+      releaseId:text("releaseId"),storageDomainId:text("storageDomainId"),protocolVersion:2},text("status"),actor);
+    return {updated:true};
   }
   if (method === "POST" && path === "/v1/platform/admin/runtime-state") {
     only(["runtimeId", "status"]); await registry.setRuntimeState(text("runtimeId"), text("status") as "ready" | "draining" | "offline", actor); return { updated: true };

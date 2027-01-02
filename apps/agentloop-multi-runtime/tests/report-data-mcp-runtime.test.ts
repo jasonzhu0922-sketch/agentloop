@@ -59,7 +59,9 @@ test("native platform MCP rechecks the admin binding before acquisition and immu
 });
 
 test("directory reuse partitions actors, Runs, grants and providers without exposing raw IDs", async () => {
-  const client = new RouterIntegrations({ routerUrl: "http://fixture.invalid", runtimeId: "fixture", token: "fixture" });
+  let current = "a".repeat(64);
+  const client = new RouterIntegrations({ routerUrl: "http://fixture.invalid", runtimeId: "fixture", token: "fixture",
+    fetchImpl: async () => Response.json({ schema: "agentloop.hostIntegrations/v1", revision: 1, stamps: { "mcp:selected": current } }) });
   const config: any = { stamps: { "mcp:selected": "a".repeat(64) }, mcpServers: [{key: "selected",
     operationCapabilities: [{ capabilities: [{ category: "company_directory" }] }] }] };
   const scope = async (actorUserId = "fixture-user", runId = "fixture-run") =>
@@ -69,7 +71,9 @@ test("directory reuse partitions actors, Runs, grants and providers without expo
   assert.equal(await scope(), original);
   assert.notEqual(await scope("other"), original);
   assert.notEqual(await scope(undefined, "other"), original);
-  config.stamps["mcp:selected"] = "b".repeat(64);
+  current = "b".repeat(64);
+  await assert.rejects(scope(), /integration_changed_or_revoked/);
+  config.stamps["mcp:selected"] = current;
   assert.notEqual(await scope(), original);
-  assert.equal(await client.scopedHeaders("unrelated", {} as any, config), undefined);
+  await assert.rejects(client.scopedHeaders("unrelated", {} as any, config), /router_integration_stamp_missing/);
 });

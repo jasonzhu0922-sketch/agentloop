@@ -9,7 +9,7 @@ import { AppDatabase, runtimePersistence, removeSkillPackage, discoverSkillDirec
 import { bundledSkillDirectories } from "@zhujun/agentloop-skills";
 import { IdentityService } from "@zhujun/agentloop-identity";
 import { AgentRegistry } from "../src/platform/registry.ts";
-import { generalAgentModule, type AgentModule } from "../src/platform/agent-module.ts";
+import { generalAgentModule, type AgentModule } from "@zhujun/agentloop-agent";
 import { createAgentRuntime } from "../src/platform/runtime-factory.ts";
 import { ControlPlaneStore } from "../src/router/persistence/control-plane-store.ts";
 import { createRuntimeServices } from "../src/router/composition/runtime-services.ts";
@@ -34,7 +34,7 @@ test("Agent creation automatically exposes its own and actual bundled kernel Ski
   const manifest = { schema: "agentloop.agentManifest/v1" as const, agentId: "example", displayName: "Example", description: "Synthetic", capabilities: [] };
   await registry.registerAgent(manifest); await registry.registerRelease(release); await registry.registerDeployment(deployment); await registry.activate("example", "r1", "fixture");
   const token = "synthetic-host-service-token";
-  const services = createRuntimeServices({ deployments: [deployment], environment: { FIXTURE_TOKEN: token }, registry, store, legacyGeneral: false, dispatchToken: "unused", attachmentToken: "unused" });
+  const services = createRuntimeServices({ deployments:[deployment], environment: { FIXTURE_TOKEN: token }, registry, store, legacyGeneral: false, dispatchToken: "unused", attachmentToken: "unused" });
   const router = createRouterHttpServer({ submit: async () => { throw Error("unexpected submission"); }, assignment: async () => undefined }, {
     ...services.api, identity, platformAdmin: (p, m, path, body) => platformAdminRequest(registry, p, [admin.principal], m, path, body),
   });
@@ -50,16 +50,17 @@ test("Agent creation automatically exposes its own and actual bundled kernel Ski
   assert.equal((await snapshot()).authorizationOptions[0].skills, undefined, "no hand-maintained release checklist");
   await mkdir(join(root, "business", "example-business"), { recursive: true });
   await writeFile(join(root, "business", "example-business", "SKILL.md"), "---\nname: example-business\ndescription: Synthetic business capability\n---\nPrivate business workflow.\n");
-  const module: AgentModule = { manifest, prepare: async context => ({ ...await generalAgentModule.prepare(context), skillOptions: { skillDirectories: [join(root, "business")] } }) };
+  const kernelNames = (await Promise.all(bundledSkillDirectories().map(directory => discoverSkillDirectory(directory)))).flat().map(entry => entry.inspection.name);
+  const module: AgentModule = { manifest, prepare: async context => ({ skillSelection:[{name:"example-business",origin:"agent"},...kernelNames.map(name=>({name,origin:"kernel" as const}))], skillOptions: { skillDirectories: [join(root, "business")] } }) };
   runtime = await createAgentRuntime({ runtimeId: binding.runtimeId, state: runtimePersistence(hostDb), catalogue: hostDb, namespace: "fixture", workspaceRoot: join(root, "workspace"), archiveRoot: join(root, "archive"),
     skillOptions: { skillDirectories: bundledSkillDirectories(), packageStoreRoot: join(root, "packages") },
     runOptions: { modelFactory: () => model, modelKeys: ["fixture"], requireExplicitModel: true, promptLayout: "stable-prefix-v1" },
     maxConcurrentRuns: 1, attachmentToken: "unused", module, deployment, release, authorize: async () => {},
     moduleAccess: subject => registry.moduleAccess(subject.tenantId, subject.userId, binding), resourceImporter: () => ({ importForRun: async () => [] }),
   });
-  const kernelNames = (await Promise.all(bundledSkillDirectories().map(directory => discoverSkillDirectory(directory)))).flat().map(entry => entry.inspection.name);
   assert.ok(kernelNames.length > 0);
   assert.deepEqual(runtime.skillCatalog.map(skill => skill.name).sort(), [...kernelNames, "example-business"].sort());
+  assert.ok(runtime.skillCatalog.every(item=>"origin" in item && item.origin===(item.name==="example-business"?"agent":"kernel") && item.packageHash?.length===64));
   const body = { runtimeId: binding.runtimeId, binding, skills: runtime.skillCatalog };
   assert.equal((await request("/v1/internal/agent-skills", body)).status, 403, "ordinary admin token cannot pretend to be Host");
   assert.equal((await request("/v1/internal/agent-skills", { ...body, binding: { ...binding, agentId: "other" } }, `Bearer ${token}`)).status, 403);
@@ -86,12 +87,12 @@ test("Agent creation automatically exposes its own and actual bundled kernel Ski
   assert.equal((await request("/v1/internal/agent-skills", { ...body, skills: [] }, `Bearer ${token}`)).status, 409, "same release cannot drift between Hosts");
 });
 
-test("new Host explicitly supports an older Router and retries inventory synchronization when it is upgraded", async t => {
-  let supported = false, calls = 0; const warnings: string[] = [];
+test("Host refuses readiness until Router accepts its Skill inventory", async t => {
+  let supported = false, calls = 0;
   const server = createServer((_req, res) => { calls++; res.statusCode = supported ? 200 : 404; res.end("{}"); });
   const routerUrl = await listen(server); t.after(() => close(server));
-  const publisher = new RouterSkillCatalog({ routerUrl, token: "fixture", binding: { agentId: "example", releaseId: "r1", runtimeId: "host", storageDomainId: "private", protocolVersion: 2 }, skills: [], warn: message => warnings.push(message) });
-  await publisher.synchronize(); await publisher.synchronize(); assert.equal(warnings.length, 1); assert.equal(calls, 2);
+  const publisher = new RouterSkillCatalog({ routerUrl, token: "fixture", binding: { agentId: "example", releaseId: "r1", runtimeId: "host", storageDomainId: "private", protocolVersion: 2 }, skills: [] });
+  await assert.rejects(publisher.synchronize(),/404/); await assert.rejects(publisher.synchronize(),/404/); assert.equal(calls, 2);
   supported = true; await publisher.synchronize(); await publisher.synchronize(); assert.equal(calls, 3);
 });
 
@@ -103,21 +104,21 @@ test("local Report refresh registers a new immutable release and preserves old H
     module: { specifier: "workspace:agents/report-agent", sha256: "2".repeat(64) }, kernel: "local", skills: "2".repeat(64), python: "local", executionConfig: "local", modelKeys: ["fixture"] };
   const deployment = { ...binding, endpoint: "http://fixture", serviceTokenEnv: "HOST_TOKEN", modelKeys: ["fixture"], capabilities: [], maxConcurrentRuns: 1 };
   const manifest = { schema: "agentloop.agentManifest/v1" as const, agentId: binding.agentId, displayName: "Report", description: "Local", capabilities: [] };
-  await registerPlatformConfig(registry, { schema: "agentloop.platformConfig/v2", legacyGeneral: false, agents: [manifest], releases: [release], deployments: [deployment], initialActive: [{agentId:binding.agentId,releaseId:binding.releaseId}] });
+  await registerPlatformConfig(registry, { schema: "agentloop.platformConfig/v3", legacyGeneral: false, agents: [manifest], releases: [release], runtimes:[deployment], deployments: [deployment].map(({endpoint,serviceTokenEnv,maxConcurrentRuns,...binding})=>binding), initialActive: [{agentId:binding.agentId,releaseId:binding.releaseId}] });
   const oldSkills = [{ name: "prepay-overdue-report", description: "Old directory workflow" }], skills = [{ name: "prepay-overdue-report", description: "Current directory workflow" }];
   await registry.registerRuntimeSkills(binding, oldSkills);
   const nextBinding = { ...binding, releaseId: "report-headless-new", runtimeId: "report-04" };
   const nextRelease = { ...release, releaseId: nextBinding.releaseId, module: { ...release.module, sha256: "3".repeat(64) } };
   const nextDeployment = { ...deployment, ...nextBinding, endpoint: "http://new-fixture" };
-  await registerPlatformConfig(registry, { schema: "agentloop.platformConfig/v2", legacyGeneral: false, agents: [manifest], releases: [nextRelease], deployments: [nextDeployment], initialActive: [], currentReleases: [{agentId:binding.agentId,releaseId:nextBinding.releaseId}] }, {localLatestReportAgent:true});
+  await registerPlatformConfig(registry, { schema: "agentloop.platformConfig/v3", legacyGeneral: false, agents: [manifest], releases: [nextRelease], runtimes:[nextDeployment], deployments: [nextDeployment].map(({endpoint,serviceTokenEnv,maxConcurrentRuns,...binding})=>binding), initialActive: [], currentReleases: [{agentId:binding.agentId,releaseId:nextBinding.releaseId}] }, {localLatestReportAgent:true});
   await store.seedRuntimes([{ id: nextBinding.runtimeId, endpoint: nextDeployment.endpoint, profile: "general", capabilities: [], activeRunCount: 0, status: "ready", maxConcurrentRuns: 1 }]);
   const token = "synthetic-report-host-token", services = createRuntimeServices({ deployments: [deployment,nextDeployment], environment: {HOST_TOKEN:token}, registry, store, legacyGeneral:false, dispatchToken:"unused", attachmentToken:"unused" });
   const router = new RouterService({registry,store,endpointFactory:()=>{throw Error("unexpected dispatch");}}), server = createRouterHttpServer(router,services.api), url = await listen(server);
   t.after(async()=>{await close(server);await db.close();});
   const oldPublisher = new RouterSkillCatalog({routerUrl:url,token,binding,skills});await assert.rejects(oldPublisher.synchronize(),/skill-catalog_immutable/);
   const publisher = new RouterSkillCatalog({routerUrl:url,token,binding:nextBinding,skills});await publisher.synchronize();
-  const heartbeat = await fetch(`${url}/v1/internal/runtimes/${nextBinding.runtimeId}/heartbeat`,{method:"POST",headers:{authorization:`Bearer ${token}`,"content-type":"application/json"},body:JSON.stringify({binding:nextBinding,status:"ready",activeRunCount:0,queuedRunCount:0,maxConcurrentRuns:1})});assert.equal(heartbeat.status,204);
-  assert.equal(await store.deploymentReady(nextBinding.runtimeId),true);assert.deepEqual((await registry.authorizationOptions(binding.agentId)).skills,skills);
+  const heartbeat = await fetch(`${url}/v1/internal/runtimes/${nextBinding.runtimeId}/heartbeat`,{method:"POST",headers:{authorization:`Bearer ${token}`,"content-type":"application/json"},body:JSON.stringify({generation:1,sequence:1,instances:[{binding:nextBinding,status:"ready",activeRunCount:0}],status:"ready",activeRunCount:0,queuedRunCount:0,maxConcurrentRuns:1})});assert.equal(heartbeat.status,204);
+  assert.equal(await store.deploymentReady(nextBinding),true);assert.deepEqual((await registry.authorizationOptions(binding.agentId)).skills,skills);
   assert.deepEqual(await registry.release(binding.agentId,binding.releaseId),release);
   await assert.rejects(new RouterSkillCatalog({routerUrl:url,token,binding:nextBinding,skills:oldSkills}).synchronize(),/skill-catalog_immutable/);
 });

@@ -24,6 +24,7 @@ export interface SkillRequirements {
   readonly commands: readonly string[];
   readonly environment: readonly string[];
   readonly mcpServers: readonly string[];
+  readonly mcpOperations?: readonly { key: string; toolName: string }[];
 }
 
 /** Public form contract. Enum choices and limits are shared with the parser. */
@@ -150,7 +151,7 @@ export function parseSkillDeclaration(value: unknown): SkillDeclaration {
 
 export function parseSkillRequirements(value: unknown): SkillRequirements {
   const root = record(value, "skill_requirements_invalid");
-  if (Object.keys(root).some(key => !["python", "commands", "environment", "mcpServers"].includes(key))) throw invalid("skill_requirements_field_invalid");
+  if (Object.keys(root).some(key => !["python", "commands", "environment", "mcpServers", "mcpOperations"].includes(key))) throw invalid("skill_requirements_field_invalid");
   let python: SkillRequirements["python"];
   if (root.python !== undefined) {
     const entry = record(root.python, "skill_requirements_python_invalid");
@@ -162,7 +163,18 @@ export function parseSkillRequirements(value: unknown): SkillRequirements {
     if (files.some(path => path.includes("\\") || path.startsWith("/") || path.includes(":") || path.split("/").some(part => !part || part === "." || part === ".."))) throw invalid("skill_requirements_python_files_invalid");
     python = { ...(version === undefined ? {} : { version }), packages, files };
   }
+  const operations = root.mcpOperations;
+  if (operations !== undefined && (!Array.isArray(operations) || operations.length > 128)) throw invalid("skill_requirements_mcp_operation_invalid");
+  const mcpOperations = operations?.map(value => {
+    const op = record(value, "skill_requirements_mcp_operation_invalid");
+    const key = string(op.key, "skill_requirements_mcp_operation_invalid");
+    const toolName = string(op.toolName, "skill_requirements_mcp_operation_invalid");
+    if (Object.keys(op).length !== 2 || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/u.test(key)
+      || !toolName || toolName.length > 256 || toolName === "*") throw invalid("skill_requirements_mcp_operation_invalid");
+    return { key, toolName };
+  });
   return {
+    ...(mcpOperations === undefined ? {} : { mcpOperations }),
     ...(python === undefined ? {} : { python }),
     commands: stringList(root.commands ?? [], "skill_requirements_commands_invalid", /^[a-zA-Z0-9][a-zA-Z0-9._+-]*$/u, 32, 80),
     environment: stringList(root.environment ?? [], "skill_requirements_environment_invalid", /^[A-Z_][A-Z0-9_]*$/u, 32, 80),

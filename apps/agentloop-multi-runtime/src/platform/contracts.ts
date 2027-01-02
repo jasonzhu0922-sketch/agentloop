@@ -1,11 +1,7 @@
-/** Platform wire/SPI contracts. No business implementation or credentials. */
-export interface AgentManifest {
-  readonly schema: "agentloop.agentManifest/v1";
-  readonly agentId: string;
-  readonly displayName: string;
-  readonly description: string;
-  readonly capabilities: readonly string[];
-}
+import type { AgentManifest, AgentExecutionBinding, AgentExecutionScope } from "@zhujun/agentloop-agent";
+import { AgentContractError as PlatformError } from "@zhujun/agentloop-agent";
+export { PlatformError };
+export type { AgentManifest, AgentExecutionBinding, AgentExecutionScope };
 export interface AgentRelease {
   readonly schema: "agentloop.agentRelease/v1" | "agentloop.agentRelease/v2";
   readonly skillBindings?: readonly import("./skills/contracts.ts").AgentSkillBinding[];
@@ -26,6 +22,7 @@ export interface AgentRelease {
   readonly defaultStorageDomainId?: string;
 }
 export interface AgentSkillSummary {
+  readonly origin?: "agent" | "kernel" | "host";
   readonly versionId?: string;
   readonly packageHash?: string;
   readonly name: string;
@@ -43,8 +40,8 @@ export interface AgentAuthorizationOptions {
 export interface AgentSettings {
   readonly agentId: string;
   readonly storageDomainId?: string;
-  /** Central MCP selection. Missing preserves deployment-file behavior until the central catalog is saved. */
-  readonly mcpServerKeys?: readonly string[];
+  /** Missing or empty selects no servers. */
+  readonly mcpBindings?: readonly import("@zhujun/agentloop-agent").AgentMcpBinding[];
   readonly skillNames: readonly string[];
   /** Immediate narrowing only; deployed content is owned by AgentRelease. */
   readonly suspendedSkillIds?: readonly string[];
@@ -64,15 +61,6 @@ export interface UserAgentAccess {
   readonly agentId: string;
   readonly enabled: boolean;
 }
-export interface AgentExecutionScope {
-  readonly agentId: string;
-  readonly releaseId: string;
-  readonly storageDomainId: string;
-}
-export interface AgentExecutionBinding extends AgentExecutionScope {
-  readonly runtimeId: string;
-  readonly protocolVersion: 2;
-}
 export interface AgentDeployment extends AgentExecutionBinding {
   readonly endpoint: string;
   /** Secret reference only; value resolved outside persisted public configuration. */
@@ -82,11 +70,6 @@ export interface AgentDeployment extends AgentExecutionBinding {
 }
 export interface AgentSummary extends AgentManifest {
   readonly activeReleaseId: string;
-}
-export class PlatformError extends Error {
-  readonly code: string;
-  readonly statusCode: number;
-  constructor(code: string, statusCode = 409) { super(code); this.code = code; this.statusCode = statusCode; }
 }
 export function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
