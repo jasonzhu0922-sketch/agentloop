@@ -1,9 +1,8 @@
-import { mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
+import { verificationModule, verifyDownload } from "./verification-module.ts";
 import { resolve, join } from "node:path";
 import { AppDatabase, runtimePersistence, LlmProviderRegistry } from "@zhujun/agentloop";
 import { bundledSkillDirectories } from "@zhujun/agentloop-skills";
-import designModule from "../../../agents/design-agent/module.mjs";
 import { createAgentRuntime } from "../src/platform/runtime-factory.ts";
 
 // Real provider, fictional creative brief, isolated execution data. No running service is changed.
@@ -14,16 +13,16 @@ const prototypes = new Map([
 const scenario = process.argv[2];
 const prototype = prototypes.get(scenario);
 if (scenario && !prototype) throw Error("Choose booking or approval, or omit the scenario for SVG");
-const root = await mkdtemp(join(tmpdir(), "design-agent-live-"));
+const { root, moduleRoot, implementation, inventorySha256 } = await verificationModule("design-agent");
 const providers = await LlmProviderRegistry.fromConfigFile(resolve(process.env.LLM_PROVIDER_CONFIG_PATH ?? "config/llm-providers.json"));
 const modelKey = process.env.VERIFICATION_MODEL_KEY ?? providers.defaultModelKey;
 const db = new AppDatabase(join(root, "runtime.sqlite"));
 const binding = { agentId: "design-agent", releaseId: "design-source-check", storageDomainId: "isolated-verification", runtimeId: "design-live-verification", protocolVersion: 2 as const };
 const runtime = await createAgentRuntime({ runtimeId: binding.runtimeId, state: runtimePersistence(db), catalogue: db, namespace: binding.runtimeId,
   workspaceRoot: join(root, "workspace"), archiveRoot: join(root, "archive"), skillOptions: { skillDirectories: bundledSkillDirectories(), packageStoreRoot: join(root, "skills") },
-  module: designModule,
+  module: implementation, moduleRoot,
   deployment: { ...binding, endpoint: "http://isolated-verification", serviceTokenEnv: "VERIFICATION_TOKEN", modelKeys: [modelKey], capabilities: ["image", "html"] },
-  release: { schema: "agentloop.agentRelease/v1", agentId: binding.agentId, releaseId: binding.releaseId, module: { specifier: "candidate-source", sha256: "1".repeat(64) }, kernel: "installed-host-kernel", skills: "candidate-source", python: "none", executionConfig: "isolated-design", modelKeys: [modelKey] },
+  release: { schema: "agentloop.agentRelease/v1", agentId: binding.agentId, releaseId: binding.releaseId, module: { specifier: "module.mjs", sha256: inventorySha256 }, kernel: "installed-host-kernel", skills: "candidate-source", python: "none", executionConfig: "isolated-design", modelKeys: [modelKey] },
   runOptions: { modelFactory: retry => providers.create(modelKey, retry), modelKeys: [modelKey], requireExplicitModel: true, stepCandidateControl: true,
     assessmentMode: "advisory", promptLayout: "history-prefix-v1", maxPlanningTurns: 4, maxSteps: 12 },
   authorize: async () => {}, moduleAccess: async () => ({ skillNames: ["*"] }), maxConcurrentRuns: 1,
@@ -40,7 +39,7 @@ try {
   const artifacts = await runtime.host.artifacts(runId);
   const requests = events.filter(event => event.type === "model.request.completed");
   const usage = requests.map(event => event.data.usage as Record<string, number> | undefined);
-  const summary = { modelKey, runId, status: run.status, elapsedMs: Date.now() - startedAt, dataMode: "fictional", planningProtocol: "v2",
+  const summary = { inventorySha256, modelKey, runId, status: run.status, elapsedMs: Date.now() - startedAt, dataMode: "fictional", planningProtocol: "v2",
     scenario, turns: events.filter(event => event.type === "step.started").length,
     registrations: events.filter(event => event.type === "tool.planned" && event.data.toolName === "register_artifacts")
       .map(event => ({ step: event.data.step, automatic: !!event.data.runtimeOwned })),
@@ -55,16 +54,13 @@ try {
     })),
     failedEvents: events.filter(event => /failed$/.test(event.type)).map(event => ({ type: event.type, code: event.data.code ?? event.data.errorCode })),
     toolCalls: events.filter(event => event.type === "tool.completed").map(event => ({ name: event.data.toolName, isError: event.data.isError === true })),
-    artifacts: artifacts.map(artifact => ({ path: artifact.path, bytes: artifact.bytes })),
+    artifacts: artifacts.map(artifact => ({ path: artifact.path, bytes: artifact.bytes, role: artifact.role, sha256: artifact.sha256, versionId: artifact.registration?.versionId })),
     root };
   await writeFile(join(root, "summary.json"), JSON.stringify(summary, null, 2));
   process.stdout.write(JSON.stringify(summary) + "\n");
   const files = artifacts.filter(artifact => artifact.role === "final" && artifact.bytes > 0);
-  if (run.status !== "completed" || !files.some(file => prototype ? /\.html?$/i.test(file.path) : file.path.endsWith(".svg"))) process.exitCode = 1;
-  else if (prototype) {
-    const file = files.find(file => /\.html?$/i.test(file.path))!;
-    await writeFile(join(root, "delivered.html"), (await runtime.host.readArtifact(runId, file.id)).content);
-  }
+  if (run.status !== "completed" || files.length !== 1 || !files.some(file => prototype ? /\.html?$/i.test(file.path) : file.path.endsWith(".svg"))) process.exitCode = 1;
+  else await verifyDownload(root, prototype ? "delivered.html" : "delivered.svg", files[0]!, (await runtime.host.readArtifact(runId, files[0]!.id)).content);
 } finally {
   clearTimeout(deadline);
   if (runId && !await runtime.canRetire()) await runtime.host.cancelRun(runId).catch(() => {});
