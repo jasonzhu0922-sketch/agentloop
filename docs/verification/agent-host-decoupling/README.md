@@ -1,8 +1,8 @@
 # 专业 Agent 与宿主解耦验证记录
 
-[重构方案](../../agent-host-decoupling-plan.md) · [执行指令](../../agent-host-decoupling-task.md) · [逐文件迁移清单](migration.tsv) · [Agent 研发标准](../../agent-development-standard.md) · [Skill 开发指南](../../skill-development-and-integration.md)
+[提交后实模认证](live.md) · [重构方案](../../agent-host-decoupling-plan.md) · [执行指令](../../agent-host-decoupling-task.md) · [逐文件迁移清单](migration.tsv) · [Agent 研发标准](../../agent-development-standard.md) · [Skill 开发指南](../../skill-development-and-integration.md)
 
-P0–P4 在本地工作树和隔离环境实施。Design、Report 可脱离应用构建，Desktop 与 Multi Runtime 分别只带自身源码即可装配所需模块。双端专项通过。额外内核回归有一项失败，平台专项有一项 PostgreSQL 跳过，详情见下文。未提交、发布或重启常驻服务。
+P0–P4 在本地工作树和隔离环境实施。Design、Report 可脱离应用构建，Desktop 与 Multi Runtime 分别只带自身源码即可装配所需模块。双端专项通过。额外内核回归有一项失败，平台专项有一项 PostgreSQL 跳过，详情见下文。此处为首次离线验证时的状态。后续已本地提交并执行实模认证，详见上方链接。未发布或重启常驻服务。
 
 ## P0　现场与迁移范围
 

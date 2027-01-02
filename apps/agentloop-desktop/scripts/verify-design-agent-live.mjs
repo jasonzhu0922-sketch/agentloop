@@ -51,6 +51,7 @@ try {
   while (run.status === "running" && Date.now() - start < 450000) {
     await pause(500);
     run = (await api(url)).run;
+    if (run.status === "running" && (await api(url + "/human-loop/current")).request) break;
   }
   if (run.status === "running") run = (await api(url + "/cancel", {})).run;
   const { events } = await api(url + "/events");
@@ -59,6 +60,7 @@ try {
   const final = artifacts.filter(f => f.role === "final");
   const summary = { runId: run.id, modelKey: models.defaultModelKey, inventorySha256, status: run.status,
     elapsedMs: Date.now() - start, modelRequests: requests.length,
+    requestedInput: events.some(e => e.type === "run.waiting_user"),
     usage: requests.map(({ data: { usage: u } }) => [u?.inputTokens, u?.outputTokens, u?.cacheReadInputTokens]),
     tools: events.filter(e => e.type === "tool.completed").map(e => e.data.toolName),
     failures: events.filter(e => e.type.endsWith("failed")).map(e => [e.type, e.data?.code]),
