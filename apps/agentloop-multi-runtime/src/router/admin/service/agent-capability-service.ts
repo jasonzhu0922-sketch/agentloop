@@ -32,7 +32,10 @@ export class AgentCapabilityService implements AgentCapabilityPort {
       catch { return { ...identity, status: "unavailable", message: "能力目录未获取，请检查实例连接及 Host 版本后重试。" }; }
     }));
     const settings = await this.registry.agentSettings(agentId);
-    return { agentId, currentReleaseId, runtimes, mcpBindings:settings.mcpBindings ?? [], skillNames:settings.skillNames };
+    const index=await this.registry.get<{mcpServers:{key:string;enabled:boolean}[]}>("integration-index","current");
+    return { agentId, currentReleaseId, runtimes, mcpBindings:(settings.mcpBindings ?? []).map(binding=>({
+      ...binding,enabled:index?.mcpServers.find(server=>server.key===binding.key)?.enabled
+    })), skillNames:settings.skillNames };
   }
 }
 

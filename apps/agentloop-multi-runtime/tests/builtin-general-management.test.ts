@@ -249,7 +249,16 @@ test("Agent details save MCP selection for the real legacy Host, preserve old Ru
     await submit("after-registration"); assert.ok(inventories.at(-1)!.includes(maps.name), "MCP is in actual Run planner inventory");
     await maps.execute({ grant: { runId: "builtin-probe",actorUserId:"test" } } as ToolExecutionContext, maps.parse({}));
     assert.ok(methods.includes("tools/call"));
-    await api("/agent-settings", { agentId: "general-agent", expectedRevision: 1, skillNames: ["*"], mcpBindings: [] });
+    if (browser) {
+      const page = browser.contexts()[0].pages()[0];
+      await page.locator('[data-mcp-key="amap-mcp"]').uncheck();
+      await page.getByRole("button", { name: "保存 Agent 配置", exact: true }).click();
+      await page.getByRole("status").filter({ hasText: "Agent 配置已保存" }).waitFor();
+      await page.reload();
+      await page.locator("#agents tr").getByRole("button", { name: "详情", exact: true }).click();
+      await page.getByRole("tab", { name: "配置", exact: true }).click();
+      assert.equal(await page.locator('[data-mcp-key="amap-mcp"]').isChecked(),false);
+    } else await api("/agent-settings", { agentId: "general-agent", expectedRevision: 1, skillNames: ["*"], mcpBindings: [] });
     const count = methods.length;
     await assert.rejects(maps.execute({ grant: { runId: "builtin-probe",actorUserId:"test" } } as ToolExecutionContext, maps.parse({})), /revoked/);
     assert.equal(methods.length, count, "revocation blocks the request before contacting MCP");

@@ -66,6 +66,41 @@ test("Desktop Connector API exposes its host-approved built-ins", async t => {
   assert.equal((await call(`/api/runtimes/${DEFAULT_RUNTIME_ID}/connectors`)).status, 404, "Connector accounts are not Runtime settings");
 });
 
+test("Desktop Agent selection survives reopen and rejects stale scopes independently",async t=>{
+  let revision=1;
+  const mcp=createServer(async(req,res)=>{
+    let raw="";for await(const part of req)raw+=part;
+    const {method,id}=JSON.parse(raw);
+    if(method==="notifications/initialized"){res.writeHead(202);res.end();return}
+    const result=method==="tools/list"?{tools:["read","export","future"].map(name=>({name,inputSchema:{type:"object"}}))}:{protocolVersion:"2025-06-18"};
+    res.writeHead(200,{"Content-Type":"application/json"});res.end(JSON.stringify({jsonrpc:"2.0",id,result}));
+  });
+  await new Promise<void>(resolve=>mcp.listen(0,"127.0.0.1",resolve));
+  t.after(()=>{mcp.closeAllConnections();mcp.close()});
+  const address=mcp.address();assert.ok(address && typeof address!=="string");
+  const {app,reopen}=await fixture(t,modelPort(),{
+    agents:()=>[{module:{manifest:{schema:"agentloop.agentManifest/v1",agentId:"studio",displayName:"Studio",description:"test",capabilities:[]},
+      prepare:()=>({})},enabled:()=>true,releaseId:"r1"}],
+    agentAccess:(_owner,_runtime,binding)=>binding.agentId==="studio"?
+      {revision,mcpBindings:revision===1?[{key:"shared",toolAllowlist:["read"]}]:[]}:
+      {revision:1,mcpBindings:[{key:"shared",toolAllowlist:["export"]}]}
+  });
+  const call=client(app.origin,await session(app.origin));
+  await jsonCall(call,"/api/mcp",{server:{displayName:"Shared",key:"shared",transport:"http",url:"http://127.0.0.1:"+address.port+"/mcp",auth:{kind:"none"}}});
+  const agents=async(c:typeof call)=>(await jsonCall(c,"/api/agents")).agents.sort((a:any,b:any)=>a.agentId.localeCompare(b.agentId));
+  const before=await agents(call);
+  assert.deepEqual(before.map((a:any)=>a.capabilities.mcp[0]?.operations),[["export"],["read"]]);
+  assert.ok(before.every((a:any)=>a.runtimeId && a.releaseId && a.storageDomainId));
+  revision++;
+  const stale=await agents(call);
+  assert.equal(stale[1].capabilities.reason,"access_changed");
+  assert.deepEqual(stale[1].capabilities.mcp,[]);
+  assert.deepEqual(stale[0],before[0]);
+  const next=await reopen(),after=await agents(client(next.origin,await session(next.origin)));
+  assert.deepEqual(after[1].capabilities.mcp,[]);
+  assert.deepEqual(after[0],before[0]);
+});
+
 test("Desktop MCP catalog applies to every account Runtime and survives restart", async t => {
   const mcp = createServer((req, res) => {
     let data = ""; req.on("data", chunk => { data += chunk; }); req.on("end", () => {
@@ -186,11 +221,11 @@ test("Desktop general settings persist custom local storage and reload an idle R
   const restarted = await reopen();
   assert.deepEqual((await jsonCall(client(restarted.origin, await session(restarted.origin)), "/api/device-storage")).storage, custom);
 });
-async function fixture(t: test.TestContext, models: LocalModelProviderPort | null = modelPort()) {
+async function fixture(t: test.TestContext, models: LocalModelProviderPort | null = modelPort(), deployments:Pick<Parameters<typeof startDesktop>[0],"agentAccess"|"agents">={}) {
   const root = await mkdtemp(join(tmpdir(), "agentloop-desktop-test-"));
   const skills = join(root, "skills"); await mkdir(skills);
   const directory = join(root, "desktop-data");
-  const options = { mode: "development" as const, dataDirectory: directory, cloudAuth: fixtureAuth(), models: models ?? undefined, bundledSkillDirectories: [skills], openBrowser: false };
+  const options = { ...deployments, mode: "development" as const, dataDirectory: directory, cloudAuth: fixtureAuth(), models: models ?? undefined, bundledSkillDirectories: [skills], openBrowser: false };
   let app = await startDesktop(options); assert.equal(app.existing, false);
   t.after(async () => { if (!app.existing) await app.close(); await rm(root, { recursive: true, force: true }); });
   return { root: directory, options, app: app as OwnedApplication, reopen: async () => {
@@ -300,7 +335,8 @@ test("Desktop serves its own Multi Runtime presentation without importing the cl
   assert.match(settingsScript, /renderSharedMcp/);
   assert.match(settingsScript, /api\('\/api\/connectors'\)/);
   assert.doesNotMatch(settingsScript, /runtimes\/\$\{target\}\/connectors/);
-  assert.match(script, /const \{ connections \} = await api\('\/api\/connectors'\)/);
+  assert.match(script, /agentCatalog\.find\(a=>a\.agentId===agentId\)/);
+  assert.doesNotMatch(script, /api\('\/api\/connectors'\)/);
   assert.doesNotMatch(script, /runtimes\/\$\{encodeURIComponent\(runtimeId\)\}\/connectors/);
   // Only copied presentation bytes are exposed; other App and filesystem paths stay private.
   for (const path of ["/runtime-config.js", "/client/app.js", "/styles/runtime-overrides.css", "/assets/unknown.png"]) assert.equal((await fetch(`${app.origin}${path}`)).status, 401);

@@ -125,14 +125,21 @@ async function loadRuntimes() {
   updateRuntimePicker();
   return runtimes;
 }
+let agentCatalog=[];
 async function loadAgents() {
   const id=runtimeId, picker=element("agent-select");
   const {agents}=await api("/api/agents?runtimeId="+encodeURIComponent(id));
   if(id!==runtimeId) return;
+  agentCatalog=agents;
   picker.replaceChildren();
   for (const agent of agents) {
     const option = node('option', '', agent.displayName);
     option.value = agent.agentId;
+    const scope = agent.capabilities;
+    option.title = [agent.runtimeId,agent.agentId,agent.releaseId,agent.storageDomainId,
+      scope?.reason ? "授权已改变，请重新加载" : "已加载，运行时复核授权",
+      ...(scope?.mcp ?? []).map(server=>server.key+" · "+server.state+" · "+server.operations.join(", ")),
+      ...(scope?.skills ?? []),...Object.values(scope?.unavailable ?? {})].join("\n");
     picker.append(option);
   }
   picker.hidden=agents.length<2;
@@ -141,7 +148,7 @@ async function loadAgents() {
 element("agent-select").onchange=async event=>{
   if(operationLocked || activeRun || pending) {event.target.value=agentId;status("请先处理当前任务或待确认消息。",true);return;}
   agentId=event.target.value;resetConversation();resetComposerInput(element("message"));
-  try {await loadConnectors();await conversations()} catch(error){status(error.message,true)}
+  try {await loadAgents();await loadConnectors();await conversations()} catch(error){status(error.message,true)}
 };
 function preferenceScope(id) {
   return agentId === 'general-agent' ? id : JSON.stringify([id, agentId]);
@@ -157,10 +164,8 @@ element('model').addEventListener('change', () => preferences?.setModel(element(
 async function loadConnectors() {
   const container = element('run-connectors'); container.replaceChildren();
   try {
-    // Connector accounts are device-level and owner-scoped, rather than part
-    // of an individual Runtime configuration. The API intentionally has no
-    // Runtime-scoped Connector route.
-    const { connections } = await api('/api/connectors');
+    const { connections = [], capabilities } = agentCatalog.find(a=>a.agentId===agentId) ?? {};
+    if (capabilities?.reason) {status("助手授权已改变，请重新加载实例。",true);return;}
     if (!connections.length) return;
     const title = node('span', 'desktop-connector-title', '本轮授权 Connector'); container.append(title);
     for (const connection of connections.filter(c => c.enabled && c.moduleAvailable)) { const label = node('label', 'desktop-connector-choice'); const checkbox = document.createElement('input'); checkbox.type = 'checkbox'; checkbox.value = connection.id; checkbox.checked = false; checkbox.disabled = locked; label.title = connectorCredentialStatus(connection); label.append(checkbox, node('span', '', `${connection.displayName}${connection.unavailableReason ? '（凭据待修复）' : ''}`)); container.append(label); }
@@ -484,7 +489,7 @@ try {
     if (typeof restored.requestId !== 'string' || typeof restored.payload?.input !== 'string' || !Array.isArray(restored.payload?.uploadedSourceIds)) throw new Error('待确认发送记录无效，请检查当前标签页的本机存储。');
     if (restored.runtimeId !== undefined && typeof restored.runtimeId !== 'string') throw new Error('待确认发送记录无效，请检查当前标签页的本机存储。');
     if (restored.runtimeId && restored.runtimeId !== runtimeId) { runtimeId = restored.runtimeId; await loadRuntimes(); await refreshModels(); await loadConnectors(); }
-    agentId=restored.agentId??"general-agent";await loadAgents();
+    agentId=restored.agentId??"general-agent";await loadAgents();await loadConnectors();
     pending = { ...restored, agentId }; conversationId = pending.payload.conversationId || crypto.randomUUID(); conversationRuntimeLocked = true; conversationPersisted = false; selectedSources = pending.payload.uploadedSourceIds;
     element('message').value = pending.payload.input; element('model').value = pending.payload.modelKey;
     const pendingConnectors = new Set(pending.payload.connectorConnectionIds || []);
@@ -496,7 +501,7 @@ try {
   busy(false);
   if (!saved) {
     const active = JSON.parse(sessionStorage.getItem(ACTIVE_KEY) || 'null');
-    if (typeof active?.conversationId === 'string' && typeof active?.runtimeId === 'string') {agentId=active.agentId??'general-agent';await selectConversation(active.conversationId, active.runtimeId);await loadAgents();}
+    if (typeof active?.conversationId === 'string' && typeof active?.runtimeId === 'string') {agentId=active.agentId??'general-agent';await selectConversation(active.conversationId, active.runtimeId);await loadAgents();await loadConnectors();}
   }
 } catch (error) {
   busy(true);

@@ -155,7 +155,7 @@ function showAgent(agentId) {
   void loadAgentCapabilities($("agent-capabilities"), agentId, api, builtin?.runtimeIds ?? deployments.filter(value => value.releaseId === active?.releaseId).map(value => value.runtimeId));
   void loadAgentSkillBindings($("agent-skill-bindings"), agentId, { api, perform, notify, applied: async () => { await reloadSnapshot(); showAgent(agentId); } }).catch(error => { const target = $("agent-skill-bindings"); if (target) target.textContent = error.message; });
   $("agent-settings").onsubmit = event => { event.preventDefault(); void perform(() => mutate("/agent-settings", { agentId, ...(options.releaseId ? { catalogReleaseId: options.releaseId } : {}), expectedRevision: settings.revision,
-    ...(!builtin && $("agent-storage").value ? { storageDomainId: $("agent-storage").value } : {}), ...(snapshot.releases.find(release => release.agentId === agentId && release.releaseId === active?.releaseId)?.schema === "agentloop.agentRelease/v2" ? {} : { skillNames: editableSkills ? selectedSkills($("agent-skills")) : settings.skillNames }), mcpBindings: selectedMcpBindings($("agent-mcp")) }, "Agent 配置已保存；新增或修改 MCP 后请重启对应 Runtime Host"), event.submitter, "agent-error"); };
+    ...(!builtin ? { storageDomainId: $("agent-storage").value || null } : {}), ...(snapshot.releases.find(release => release.agentId === agentId && release.releaseId === active?.releaseId)?.schema === "agentloop.agentRelease/v2" ? {} : { skillNames: editableSkills ? selectedSkills($("agent-skills")) : settings.skillNames }), mcpBindings: selectedMcpBindings($("agent-mcp")) }, "Agent 配置已保存；新增或修改 MCP 后请重启对应 Runtime Host"), event.submitter, "agent-error"); };
   if (!dialog.open) dialog.showModal();
 }
 function bindActions() {

@@ -37,7 +37,7 @@ export async function migrateAgentConfig(platform:string,hosts:string[],destinat
   } finally {await db.close();}
   const grouped=new Map<string,HostEntry[]>();
   for (const file of hosts) {
-    const {schema,deployment,release,modulePath,moduleConfig,preparedSkills}=await read(file);
+    const {schema,deployment,release,modulePath,moduleConfig,preparedSkills,serviceConnectionIds}=await read(file);
     if(schema!=="agentloop.agentHost/v1") throw Error("invalid_host_schema");
     const key=bindingKey(deployment);
     const expected=pending.get(key);
@@ -52,7 +52,7 @@ export async function migrateAgentConfig(platform:string,hosts:string[],destinat
       await verifyExternalModule(inventory,release.module.sha256);
     } else if(expected.agentId!=="general-agent" || inventory || release.module.sha256!==(await builtinRelease()).module.sha256) throw Error("builtin_identity_mismatch");
     const instances=grouped.get(expected.runtimeId)??[];
-    instances.push({deployment:expected,release,modulePath:inventory,moduleConfig,preparedSkills});
+    instances.push({deployment:expected,release,modulePath:inventory,moduleConfig,preparedSkills,serviceConnectionIds});
     grouped.set(expected.runtimeId,instances);
     pending.delete(key);
   }

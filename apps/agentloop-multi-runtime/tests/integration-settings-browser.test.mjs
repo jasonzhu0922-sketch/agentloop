@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
+import { tmpdir } from 'node:os';
+import { mkdtemp } from 'node:fs/promises';
 import test from 'node:test';
 import { chromium } from 'playwright-core';
 import { AppDatabase } from '@zhujun/agentloop';
@@ -15,7 +16,7 @@ import { platformAdminRequest } from '../src/router/admin/service/platform-admin
 import { createRouterHttpServer } from '../src/router/api/router-api.ts';
 import { createWebServer } from '../web/server.mjs';
 const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const evidence = fileURLToPath(new URL('../../../docs/verification/platform-integrations-20261206/', import.meta.url));
+const evidence = await mkdtemp(tmpdir()+'/agent-integrations-')+'/';
 async function listen(server) { server.listen(0, '127.0.0.1'); await once(server, 'listening'); return 'http://127.0.0.1:' + server.address().port; }
 async function close(server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
 test('admin registers and edits MCP, selects it for Agent, configures search, rejects stale writes and fits mobile', { skip: !existsSync(chrome) }, async () => {
@@ -78,7 +79,7 @@ test('admin registers and edits MCP, selects it for Agent, configures search, re
   assert.deepEqual((await registry.agentSettings('example')).mcpBindings?.map(b=>b.key), ['amap-maps']);
   const hostServer = (await integrations.forHost('example', false, true)).mcpServers[0];
   assert.equal(hostServer.auth.value, 'synthetic-map-secret');
-  assert.deepEqual(hostServer.aliases, aliases); assert.deepEqual(hostServer.capabilities, capabilities); assert.equal(hostServer.timeoutMs, 15000); assert.equal(hostServer.protocolVersion, '2025-03-26');
+  assert.deepEqual(hostServer.aliases, aliases); assert.deepEqual(hostServer.operationCapabilities, [{toolName:'maps',capabilities}]); assert.equal(hostServer.timeoutMs, 15000); assert.equal(hostServer.protocolVersion, '2025-03-26');
   await page.screenshot({ path: evidence + 'agent-selection.png', fullPage: true });
   await page.goto(origin + '/admin/search'); await page.locator('#search-enabled').check(); await page.locator('#search-auth').selectOption('bearer'); await page.locator('#search-endpoint').fill('https://api.bochaai.com/v1/web-search'); await page.locator('#search-key').fill('synthetic-search-secret');
   await page.getByRole('button', { name: '保存搜索配置', exact: true }).click();

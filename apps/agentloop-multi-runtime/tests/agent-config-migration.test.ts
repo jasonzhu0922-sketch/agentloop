@@ -20,7 +20,7 @@ test("configuration migration requires complete evidence, rolls back and retries
   const platform=join(root,"old.json"),out=join(root,"new");
   const hosts=await Promise.all(deployments.map(async(deployment,i)=>{
     const path=join(root,String(i)+".json");
-    await writeFile(path,JSON.stringify({schema:"agentloop.agentHost/v1",deployment,release:releases[i],modulePath:i?"report/module-inventory.json":undefined}));
+    await writeFile(path,JSON.stringify({schema:"agentloop.agentHost/v1",deployment,release:releases[i],modulePath:i?"report/module-inventory.json":undefined,serviceConnectionIds:i?["trusted"]:undefined}));
     return path;
   }));
   const original=JSON.stringify(config);
@@ -31,7 +31,15 @@ test("configuration migration requires complete evidence, rolls back and retries
   assert.equal((await migrateAgentConfig(platform,hosts,out,true)).state,"created");
   assert.equal((await migrateAgentConfig(platform,hosts.reverse(),out,true)).state,"unchanged");
   assert.equal((await readPlatformConfig(join(out,"platform.json"))).runtimes.length,1);
-  assert.equal((await readHostEntries(join(out,"host-r1.json"),"r1")).length,2);
+  const path=join(out,"host-r1.json"),entries=await readHostEntries(path,"r1");
+  assert.equal(entries.length,2);
+  assert.deepEqual(entries.find(e=>e.deployment.agentId==="report-agent")?.serviceConnectionIds,["trusted"]);
+  const oldMcp=join(root,"mcp.json");
+  await writeFile(oldMcp,JSON.stringify({servers:[{key:"probe",transport:"http",url:"https://hidden.invalid/mcp"}]}));
+  const preview=await previewHostCapabilities(path,oldMcp);
+  assert.equal(preview.bindings.length,2);
+  assert.deepEqual(preview.services,[{key:"probe",action:"register_in_router_and_confirm_operations_per_agent"}]);
+  assert.ok(!JSON.stringify(preview).includes("hidden"));
   await writeFile(join(out,"platform.json"),"drift");
   await assert.rejects(migrateAgentConfig(platform,hosts,out,true),/conflict/);
   await rename(out,join(root,"quarantine"));
@@ -43,4 +51,34 @@ test("configuration migration requires complete evidence, rolls back and retries
   assert.equal((await migrateAgentConfig(platform,hosts,out,true)).state,"created");
   await symlink(platform,join(root,"report","unlisted"));
   await assert.rejects(verifyExternalModule(pkg.inventoryPath,pkg.inventorySha256),/unverified/);
+});
+
+import {AppDatabase} from "@zhujun/agentloop";
+import {AgentRegistry} from "../src/platform/registry.ts";
+import {ControlPlaneStore} from "../src/router/persistence/control-plane-store.ts";
+import {migrateAgentMcpBindings} from "../src/router/persistence/state-migrations.ts";
+import {previewHostCapabilities} from "../scripts/preview-host-capabilities.ts";
+
+test("agent settings migration previews, rolls back a second write, rejects ambiguous policy and is idempotent", async t=>{
+  const db=new AppDatabase(":memory:"),registry=new AgentRegistry(db);
+  t.after(()=>db.close());
+  await new ControlPlaneStore(db,registry).ready();
+  const legacy=(agentId:string)=>({agentId,revision:3,skillNames:["*"],storageDomainId:"original",mcpServerKeys:agentId==="a"?["shared"]:[]});
+  for (const id of ["a","b"]) await registry.put("agent-settings",id,legacy(id));
+  const apply=()=>db.transaction(()=>migrateAgentMcpBindings(db,true));
+  assert.deepEqual((await migrateAgentMcpBindings(db)).affected.sort(),["a","b"]);
+  assert.deepEqual(await registry.agentSettings("a"),legacy("a"));
+  await registry.put("agent-settings","b",{...legacy("b"),mcpBindings:[]});
+  await assert.rejects(apply,/agent_mcp_migration_conflict/);
+  await registry.put("agent-settings","b",legacy("b"));
+  await db.prepare(`CREATE TRIGGER stop_second BEFORE UPDATE ON mr_platform_records
+    WHEN OLD.kind='agent-settings' AND EXISTS(SELECT 1 FROM mr_platform_records WHERE kind='agent-settings' AND payload LIKE '%mcpBindings%')
+    BEGIN SELECT RAISE(ABORT,'second_write'); END`).run();
+  await assert.rejects(apply,/second_write/);
+  for(const id of ["a","b"])assert.deepEqual(await registry.agentSettings(id),legacy(id));
+  await db.prepare("DROP TRIGGER stop_second").run();
+  await apply();
+  assert.deepEqual(await registry.agentSettings("a"),{agentId:"a",skillNames:["*"],storageDomainId:"original",revision:4,mcpBindings:[{key:"shared",toolAllowlist:"*"}]});
+  assert.deepEqual((await registry.agentSettings("b")).mcpBindings,[]);
+  assert.deepEqual((await apply()).affected,[]);
 });

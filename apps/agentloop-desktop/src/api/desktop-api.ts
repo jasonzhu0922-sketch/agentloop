@@ -195,7 +195,11 @@ export class DesktopApi {
       if (await this.managementRoute(request, response, url.pathname, context.ownerUserId, manager)) return;
       const agentId=url.searchParams.get("agentId")??"general-agent";
       if(request.method==="GET" && url.pathname==="/api/agents"){
-        json(response,200,{agents:await manager.agents(url.searchParams.get("runtimeId")??DEFAULT_RUNTIME_ID)});return;
+        const agents=await manager.agents(url.searchParams.get("runtimeId")??DEFAULT_RUNTIME_ID);
+        const current=agents.some(agent=>agent.connectorConnectionIds.length) ?
+          (await manager.connectors(context.ownerUserId)).filter(c=>c.enabled && c.moduleAvailable) : [];
+        json(response,200,{agents:agents.map(({connectorConnectionIds,...agent})=>({...agent,
+          connections:current.filter(c=>connectorConnectionIds.includes(c.id))}))});return;
       }
       if (request.method === "GET" && url.pathname === "/api/conversations") {
         const summaries = await manager.runtimes();

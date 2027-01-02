@@ -113,14 +113,11 @@ npm run start:multi-runtime -- --runtimes 4
 
 管理控制台新增 `/admin/mcp`：登记 HTTP MCP 服务、认证、启停、信任、请求超时、协议版本、别名和能力声明；在 `/admin/agents` 的 Agent 详情中勾选该 Agent 需要的 MCP。`/admin/search` 统一配置联网搜索协议、端点和 API Key。凭据由 Router 加密保存，管理接口仅返回是否已配置；服务目标不变时，编辑留空保留已有 Key，更换目标须重新填写。先升级 Router、Web 和 Host，再配置并重启对应 Host 加载；取消选择或修改已由统一目录加载的连接，会立即阻止旧配置的后续调用。登记成功只代表保存成功，不代表外部服务已连通。MCP 目录/编辑表单和搜索页提供连接测试：选择就绪 Runtime 后，从该实例测试已保存配置或当前草稿。MCP 检查握手与工具发现，HTTP tools 支持 2025-06-18 / 2025-03-26 协商并显示实际采用版本；搜索发送一条查询；测试不保存配置、不执行业务 MCP 工具，并明确区分失败和无结果。
 
-默认兼容模式的通用助手也会在 Router 启动时正式登记为 `general-agent`，在「Agent 管理 → 通用助手 → 详情 → MCP 服务」中选择服务并保存。详情列出实际承载的通用 Runtime，新增或修改连接后重启这些 Host 加载。注册保留已有会话、用户身份、工作区和部署 Skill；管理页明确标注「内置通用配置 · 兼容执行」，不将现有 v1 Host 伪装为 v2 部署。兼容模式保留原有默认访问，用户授权页可显式撤销；已运行的 v1 Run 不因用户授权变化被强制中断。已有显式注册的通用 Agent 或关闭兼容模式的部署不会被默认注册覆盖。验证边界见[通用助手管理与 MCP 绑定记录](../../docs/builtin-general-mcp-management-20261206.md)。
+通用助手与扩展助手均按完整部署身份加载。未配置、未选择、选择空操作列表或目录缺失时不加载相应 MCP，禁止从 Host 公共文件继承。管理页按原生操作名逐行配置，显式 `*` 包含未来新增操作。能力标签仅供模型选择。撤权、换端点或密钥后旧实例在下一次模型发送和工具调用前拒绝，重新装配后使用新配置。升级前按[迁移与验证记录](../../docs/verification/agent-capability-isolation/README.md)预演。
 
 Router 使用 `PLATFORM_INTEGRATION_KEY_PATH`（默认 `./data/private/integrations.key`）保存 32 字节加密密钥，权限为 `0600`。密钥须持久化、独立保护；多个 Router 使用同一密钥。平台 Compose 已指向持久化的 `/state/private/integrations.key`；Kubernetes 示例要求预置 `agentloop-integration-key` Secret，字段为 `integrations.key`。已有配置的密钥丢失或错误会拒绝启动，不自动生成替代密钥。详细范围与验证见 [实现记录](../../docs/platform-integrations-management-20261206.md)。
 
-尚未保存统一 MCP 目录时，Cloud Runtime Host 默认读取 `config/mcp-servers.json`，可通过 `MCP_SERVERS_CONFIG_PATH` 指向部署专用文件。该仓库提供的默认配置保留可直接填写的 MCP key 占位符：`query_parameter` + `value` 用于 query 参数，`api_key_header` + `value` 用于 API-Key Header。生产部署仍建议使用环境变量形式（`query` + `secretEnv` 或 `headers_env` + `headerEnvs`），避免把真实密钥写入配置文件。此部署文件模式下，每个 Cloud Host 装载自己的 MCP 配置和对应密钥；连接或发现失败会记录为该 Host 的 MCP 启动诊断，其他已装载工具仍可运行。
-
-
-部署文件模式下，在同一个 `servers` 数组中注册多个服务即可。每项的 `key` 必须唯一，它决定工具名的 `mcp_<key>_<tool>` 命名空间和 ToolSource 身份。当前支持 HTTP MCP。每个服务可独立设置认证、信任级别、允许或阻止的工具以及别名。使用 `operationCapabilities` 为实际发现的每个操作声明可独立选择的业务能力。Cloud Host 由内核 MCP loader 解析认证配置。
+示例文件仅用于离线验证与人工登记参考。服务 key 与原生操作名确定来源。
 
 [高德能力示例](config/mcp-servers.example.json)使用单个连接，在同一来源下分别声明测距、各出行方式的路线、地址与坐标转换、IP 定位、地点查询、行程地图、导航和打车链接及天气。仅计算两点之间的距离时，选择 `spatial_planning.distance`。从地名规划驾车路线时，可组合 `spatial_planning.geocode` 与 `spatial_planning.route.driving`。当输入已经给出坐标时，可直接选驾车路线。
 
