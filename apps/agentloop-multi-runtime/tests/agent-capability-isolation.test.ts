@@ -16,7 +16,7 @@ import { RESOLVER_ONLY_TEST_POLICY } from "../../../packages/agentloop/tests/fix
 // Explicit --live only. No dotenv, inherited platform catalog, account or real MCP.
 const live = process.argv.includes("--live");
 const task = "Use the probe-method Skill and the authorized shared probe operation once. Return only the exact marker it gives you.";
-for (const protocol of ["chat-completions","responses"] as const) for (const revoke of live ? [""] : ["","call","retry"])
+for (const protocol of ["chat-completions","responses"] as const) for (const revoke of live ? [""] : ["","first","skill","account","call","retry"])
 test(protocol+" shared node wire and receipts"+(revoke?" revoke at "+revoke:""),async t=>{
   const root=await mkdtemp(join(tmpdir(),"agent-wire-"));
   const db=new AppDatabase(":memory:"),state=runtimePersistence(db);
@@ -24,6 +24,7 @@ test(protocol+" shared node wire and receipts"+(revoke?" revoke at "+revoke:""),
   await new ControlPlaneStore(db,registry).ready();
   const integrations=new IntegrationSettingsService(db,registry,Buffer.alloc(32,3));
   const discover:string[]=[],calls:string[]=[],requests=new Map<string,string[]>(),violations:string[]=[];
+  let skillEnabled=true,accountEnabled=true;
   const server=createServer(async(req,res)=>{
     res.setHeader("content-type","application/json");
     const send=(value:unknown)=>res.end(JSON.stringify(value));
@@ -66,7 +67,11 @@ test(protocol+" shared node wire and receipts"+(revoke?" revoke at "+revoke:""),
         if(!response.ok)throw Error("provider");
         send(await response.json());return;
       }
-      if(revoke && a && stage==="execution"){
+      if (a && stage==="resolver" && revoke==="first")
+        await registry.saveAgentSettings({agentId:key,expectedRevision:1,mcpBindings:[]},"fixture");
+      if (a && stage==="planner" && revoke==="skill")skillEnabled=false;
+      if (a && stage==="execution" && revoke==="account")accountEnabled=false;
+      if((revoke==="call" || revoke==="retry") && a && stage==="execution"){
         await registry.saveAgentSettings({agentId:key,expectedRevision:1,mcpBindings:[]},"fixture");
         if(revoke==="retry"){res.statusCode=503;send({error:{message:"synthetic retry"}});return;}
       }
@@ -108,7 +113,8 @@ test(protocol+" shared node wire and receipts"+(revoke?" revoke at "+revoke:""),
       module:{manifest,prepare:()=>({skillOptions:{skillPackageRoots:[skill]},skillSelection:[{name:"probe-method",origin:"agent"}]})},
       deployment:{...binding,endpoint:origin,serviceTokenEnv:"TOKEN",modelKeys:["fixture"],capabilities:[]},
       release:{schema:"agentloop.agentRelease/v1",agentId,releaseId:"one",module:{specifier:"fixture",sha256:"a".repeat(64)},kernel:"test",skills:"test",executionConfig:"test",python:"none",modelKeys:["fixture"]},
-      moduleAccess:async()=>({skillNames:["probe-method"]}),authorize:async()=>{},resourceImporter:()=>({importForRun:async()=>[]}),
+      moduleAccess:async()=>({skillNames:agentId==="left" && !skillEnabled?[]:["probe-method"]}),
+      authorize:async()=>{if(agentId==="left" && !accountEnabled)throw Error("account_revoked")},resourceImporter:()=>({importForRun:async()=>[]}),
       workPolicy:RESOLVER_ONLY_TEST_POLICY,attachmentToken:"fixture",maxConcurrentRuns:1,
       runOptions:{modelFactory:()=>{const model=provider.create("fixture");return {limits:model.limits,complete:model.complete.bind(model)}},assessmentMode:"auto_approve",modelKeys:["fixture"],promptLayout:"stable-prefix-v1"}});
     cleanups.push(()=>runtime.close());
@@ -116,13 +122,21 @@ test(protocol+" shared node wire and receipts"+(revoke?" revoke at "+revoke:""),
       const {remoteRunId:runId}=await runtime.host.dispatch({schema:"agentloop.runtimeDispatch/v2",binding,assignmentId:agentId,dispatchKey:agentId,
         subject:{tenantId:"tenant",userId:"owner"},conversationId:agentId,input:task,allowDangerousTools:false,requestedModelKey:"fixture",resourceRefs:[]});
       await runtime.runs.whenRunIdle(runId);
-      const run=await runtime.host.getRun(runId),seen=requests.get(agentId)!;
+      const denied=agentId==="left" && revoke==="account";
+      if(denied)await assert.rejects(runtime.host.getRun(runId),/account_revoked/);
+      // Audit the formal record independently of the now denied control endpoint.
+      const run=denied ? (await state.records.find("runs",{id:runId}))[0] : await runtime.host.getRun(runId);
+      const seen=requests.get(agentId)!;
       const actions=await state.records.find("runtime_actions",{run_id:runId});
       t.diagnostic(JSON.stringify({agentId,seen,status:run.status,actions:actions.map(a=>[a.kind,a.state,a.error_code]),violations}));
       assert.deepEqual(violations,[]);
       if(revoke && agentId==="left"){
-        if(revoke==="call")assert.ok(actions.some(a=>a.kind==="tool_call" && a.state==="failed"));
-        assert.notEqual(run.status,"completed");assert.deepEqual(seen,["resolver","planner","execution"]);return;
+        if(denied)assert.ok(actions.some(a=>a.kind==="tool_call" && a.error_code==="TOOL_POLICY_DENIED"));
+        if(revoke==="call")assert.ok(actions.some(a=>a.kind==="tool_call" && a.error_code==="FORBIDDEN"));
+        if(revoke==="retry")assert.ok(actions.some(a=>a.kind==="model_turn" && a.error_code==="FORBIDDEN"));
+        assert.notEqual(run.status,"completed");
+        assert.deepEqual(seen,["resolver","planner","execution"].slice(0,revoke==="first"?1:revoke==="skill"?2:3));
+        return;
       }
       assert.equal(run.status,"completed");assert.ok(run.output?.includes("MARKER_"+op));
       if(!live)assert.deepEqual(seen,["resolver","planner","execution","execution"]);

@@ -49,7 +49,7 @@ test("actual Agent Host catalog reaches authenticated management detail with ker
   const runtime = await createAgentRuntime({ runtimeId: deployment.runtimeId, deployment, release, module: { manifest, prepare: () => ({ skillSelection:[{name:"pdf",origin:"kernel"},{name:"host-skill",origin:"host"},{name:"business-skill",origin:"agent"}],skillOptions: { skillDirectories: [domain] }, tools: [tool("business_tool")] }) },
     state: runtimePersistence(hostDb), catalogue: hostDb, namespace: "capabilities", workspaceRoot: join(root, "workspace"), archiveRoot: join(root, "archive"),
     skillOptions: { skillDirectories: [...bundledSkillDirectories(), custom] }, runOptions: { modelFactory: () => model, tools: [tool("host_tool")] },
-    platformTools: [tool("mcp_fixture")], maxConcurrentRuns: 1, attachmentToken: "synthetic-attachment-token", authorize: async () => {}, moduleAccess: async () => ({ skillNames: ["*"] }) });
+    platformTools: [{...tool("mcp_fixture"),source:{id:"fixture",transport:"mcp",toolName:"read"}}], maxConcurrentRuns: 1, attachmentToken: "synthetic-attachment-token", authorize: async () => {}, moduleAccess: async () => ({ skillNames: ["*"] }) });
   cleanups.push(() => runtime.close());
   const token = "synthetic-capabilities-token";
   // Wire binding consists solely of execution identity, never deployment configuration.
@@ -79,6 +79,8 @@ test("actual Agent Host catalog reaches authenticated management detail with ker
   assert.equal((await fetch(routerUrl + path)).status, 401);
   const data = await (await fetch(routerUrl + path, { headers: { authorization: `Bearer ${admin.token}` } })).json() as any;
   const inventory = data.runtimes[0]; assert.equal(inventory.status, "available");
+  for(const field of ["runtimeId","agentId","releaseId","storageDomainId"] as const)assert.equal(inventory[field],deployment[field]);
+  assert.deepEqual(inventory.tools.find((item:any)=>item.name==="mcp_fixture").mcp,{key:"fixture",toolName:"read"});
   assert.ok(inventory.skills.some((item: any) => item.name === "pdf" && item.origin === "kernel"));
   assert.ok(inventory.skills.some((item: any) => item.name === "business-skill" && item.origin === "agent"));
   assert.ok(inventory.skills.some((item: any) => item.name === "host-skill" && item.origin === "host"));
@@ -120,6 +122,8 @@ test("actual Agent Host catalog reaches authenticated management detail with ker
   await page.locator('[data-agent="business"]').click();
   await page.getByRole("tab", { name: "能力目录", exact: true }).click();
   await page.locator("#agent-capabilities").getByText("business_tool", { exact: true }).waitFor();
+  await page.locator("#agent-capabilities").getByText("fixture / read", {exact:true}).waitFor();
+  await page.locator("#agent-capabilities").getByText("未选择", {exact:true}).waitFor();
   await page.locator("#agent-capabilities").getByText("pdf", { exact: true }).waitFor();
   await page.locator("#agent-capabilities").getByText("内核内置", { exact: true }).first().waitFor();
   assert.equal(await page.locator('#agent-capabilities').getByText('business-old', { exact: true }).count(), 0);

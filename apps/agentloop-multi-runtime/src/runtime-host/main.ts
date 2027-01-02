@@ -32,11 +32,14 @@ const port = integer(process.env.PORT, 8791);
 const runtimeId = requiredEnv("RUNTIME_ID");
 const configPath = process.env.AGENT_HOST_CONFIG_PATH ? resolve(appRoot,process.env.AGENT_HOST_CONFIG_PATH) : undefined;
 
+function startupCode(error:unknown) {
+    const raw = (error as { code?: string })?.code ?? (error as Error)?.message;
+    return typeof raw === "string" && raw.length <= 500 && /^(?:selected_agent_skill_unavailable|duplicate_agent_skill|duplicate_agent_tool|skill_[a-z_]+|mcp_operation_missing|runtime_package_hash_mismatch|managed_skill_[a-z_]+)(?::[A-Za-z0-9_.:-]+)*$/.test(raw) ? raw : "skill_runtime_start_failed";
+}
 if (process.env.SKILL_STARTUP_DIAGNOSTIC_PATH) {
   const { writeFileSync } = await import("node:fs");
   process.on("uncaughtExceptionMonitor", error => {
-    const raw = (error as { code?: string }).code ?? error.message;
-    const code = typeof raw === "string" && raw.length <= 500 && /^(?:skill_[a-z_]+|mcp_operation_missing|runtime_package_hash_mismatch|managed_skill_[a-z_]+)(?::[A-Za-z0-9_.:-]+)*$/.test(raw) ? raw : "skill_runtime_start_failed";
+    const code = startupCode(error);
     try { writeFileSync(process.env.SKILL_STARTUP_DIAGNOSTIC_PATH!, JSON.stringify({ code }), { mode: 0o600 }); } catch {}
   });
 }
@@ -273,7 +276,7 @@ for (const entry of entries) {
     live.set(bindingKey(entry.deployment),instance);
   } catch (error) {
     if (entries.length===1) throw error;
-    process.stderr.write(JSON.stringify({runtimeId,agentId:entry?.deployment.agentId,code:"instance_start_failed"})+"\n");
+    process.stderr.write(JSON.stringify({runtimeId,agentId:entry?.deployment.agentId,code:startupCode(error)})+"\n");
   }
 }
 const instances=[...live.values()];

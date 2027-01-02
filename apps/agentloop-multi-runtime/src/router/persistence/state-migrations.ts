@@ -179,7 +179,17 @@ export async function migrateAgentMcpBindings(database: SqlConnection, apply = f
     const result=await database.prepare("UPDATE mr_platform_records SET payload=? WHERE kind='agent-settings' AND id=? AND payload=?").run(after,id,payload);
     if (Number(result.changes)!==1) throw Error("agent_mcp_migration_conflict:"+id);
   }
-  return {total:rows.length,affected:updates.map(row=>row.id)};
+  const reviewSkills = [];
+  if (!apply) {
+    const catalogs=await database.prepare("SELECT payload FROM mr_platform_records WHERE kind='skill-catalog'").all<{payload:string}>();
+    for(const {payload} of catalogs) {
+      const {agentId,releaseId,skills}=JSON.parse(payload);
+      const names=skills.filter((s:{packageHash?:string;origin?:string;versionId?:string})=>!s.packageHash || (!s.versionId && !s.origin))
+        .map((s:{name:string})=>s.name);
+      if(names.length)reviewSkills.push({agentId,releaseId,names});
+    }
+  }
+  return {total:rows.length,affected:updates.map(row=>row.id),reviewSkills};
 }
 
 export async function normalizeDeploymentCapacity(database: SqlConnection) {

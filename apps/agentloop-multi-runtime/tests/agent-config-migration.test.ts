@@ -65,6 +65,8 @@ test("agent settings migration previews, rolls back a second write, rejects ambi
   await new ControlPlaneStore(db,registry).ready();
   const legacy=(agentId:string)=>({agentId,revision:3,skillNames:["*"],storageDomainId:"original",mcpServerKeys:agentId==="a"?["shared"]:[]});
   for (const id of ["a","b"]) await registry.put("agent-settings",id,legacy(id));
+  await registry.put("skill-catalog","old",{agentId:"a",releaseId:"old",skills:[{name:"method"}]});
+  assert.deepEqual((await migrateAgentMcpBindings(db)).reviewSkills,[{agentId:"a",releaseId:"old",names:["method"]}]);
   const apply=()=>db.transaction(()=>migrateAgentMcpBindings(db,true));
   assert.deepEqual((await migrateAgentMcpBindings(db)).affected.sort(),["a","b"]);
   assert.deepEqual(await registry.agentSettings("a"),legacy("a"));

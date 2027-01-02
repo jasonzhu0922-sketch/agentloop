@@ -208,7 +208,9 @@ export class AgentRegistry {
       !skill || typeof skill.name !== "string" || !skill.name.trim() || skill.name !== skill.name.trim() || skill.name === "*" || skill.name.length > 191 ||
       typeof skill.description !== "string" || skill.description.length > 4000 ||
       (skill.displayName !== undefined && (typeof skill.displayName !== "string" || !skill.displayName.trim() || skill.displayName.length > 200)) ||
-      Object.keys(skill).some(key => !["name", "description", "displayName", "versionId", "packageHash"].includes(key))) ||
+      (skill.origin !== undefined && !["host","kernel","agent"].includes(skill.origin)) ||
+      (skill.packageHash !== undefined && (typeof skill.packageHash !== "string" || !/^[0-9a-f]{64}$/.test(skill.packageHash))) ||
+      Object.keys(skill).some(key => !["name", "description", "displayName", "versionId", "packageHash", "origin"].includes(key))) ||
       new Set(skills.map(skill => skill.name)).size !== skills.length) throw new PlatformError("invalid_skill_catalog", 400);
     const release = await this.release(binding.agentId, binding.releaseId);
     if (release.schema === "agentloop.agentRelease/v2") {

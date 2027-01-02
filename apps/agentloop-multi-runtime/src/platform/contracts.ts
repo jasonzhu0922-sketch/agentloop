@@ -22,6 +22,7 @@ export interface AgentRelease {
   readonly defaultStorageDomainId?: string;
 }
 export interface AgentSkillSummary {
+  readonly origin?: "agent" | "kernel" | "host";
   readonly versionId?: string;
   readonly packageHash?: string;
   readonly name: string;

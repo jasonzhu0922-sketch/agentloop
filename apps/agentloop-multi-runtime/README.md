@@ -49,7 +49,7 @@ src/runtime-host/           独立执行宿主、资源导入与 dispatch ledger
 src/shared/                 Router/Host wire 契约、配置及基础设施
 ```
 
-Router 与 Host 通过 `src/shared/contracts.ts` 交互，不能互相导入实现。MCP 是 Host-owned 集成：每个 Host 从部署配置加载工具，内核统一执行授权、Evidence、Assessment 与 Outcome。Provider 密钥只提供给 Host。
+Router 与 Host 通过 `src/shared/contracts.ts` 交互，不能互相导入实现。Router 维护 MCP 注册和凭据，Host 按部署身份和 Agent 设置加载获准操作，内核在当前 Run 中核验授权与交付。Provider 密钥只提供给 Host。
 
 云端任务由 Router 默认开启完整工具集（`allowDangerousTools: true`），包括工作区文件写入、文件转换和命令执行，供 Skill 完成实际产物交付。此值由服务端设置，浏览器字段不能覆盖。Host/业务模块的执行授权、工作区边界和显式部署限制继续生效；不修改历史 Run 的权限快照。修改此策略后需重启 Router，新提交的任务才会采用新值。
 
@@ -123,26 +123,15 @@ Router 使用 `PLATFORM_INTEGRATION_KEY_PATH`（默认 `./data/private/integrati
 
 本地 PostgreSQL 统一目录里已有高德注册时，可在本目录运行 `node scripts/update-amap-capabilities.mjs <server-key>` 预览更新。服务空闲时加上 `--apply` 保存，随后重启使用该高德服务的 Host。脚本保留服务标识、凭据和授权，并且只替换原有粗粒度能力。
 
-下面的示例展示多服务注册与认证。
+在 Router 登记并启用服务后，以下是 `POST /v1/platform/admin/agent-settings` 的请求示例。用实际 Agent、原生操作名和当前设置版本替换示例值。保存时提交该助手完整的 MCP 选择。
 
 ```json
 {
-  "servers": [
-    {
-      "key": "amap-maps",
-      "transport": "http",
-      "url": "https://mcp.amap.com/mcp",
-      "auth": { "kind": "query_parameter", "parameterName": "key", "value": "__FILL_AMAP_MCP_KEY_HERE__" },
-      "aliases": ["高德", "amap"]
-    },
-    {
-      "key": "weather",
-      "transport": "http",
-      "url": "https://weather.example.com/mcp",
-      "auth": { "kind": "api_key_header", "headerName": "X-API-Key", "value": "__FILL_WEATHER_MCP_KEY_HERE__" },
-      "aliases": ["天气"],
-      "toolAllowlist": ["forecast"]
-    }
+  "agentId": "example",
+  "expectedRevision": 0,
+  "mcpBindings": [
+    {"key": "maps", "toolAllowlist": ["distance"]},
+    {"key": "weather", "toolAllowlist": ["forecast"]}
   ]
 }
 ```

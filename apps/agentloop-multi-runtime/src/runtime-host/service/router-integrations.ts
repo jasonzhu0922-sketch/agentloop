@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import { parseWebSearchConfiguration, assertSearchCredentials, createWebTools, loadMcpToolsFromConfig, parseMcpServersConfig, type RuntimeTool, type ToolExecutionContext } from "@zhujun/agentloop";
+import { AppError, parseWebSearchConfiguration, assertSearchCredentials, createWebTools, loadMcpToolsFromConfig, parseMcpServersConfig, type RuntimeTool, type ToolExecutionContext } from "@zhujun/agentloop";
 import type { HostIntegrationConfiguration } from "../../shared/integration-contracts.ts";
 import type { RuntimeDispatchEnvelope } from "../../shared/contracts.ts";
 import { parseMcpRequestHeaders, validHeaderValue } from "../../shared/mcp-request-headers.ts";
@@ -19,6 +19,7 @@ export class RouterIntegrations {
     if (!response.ok) {
       const error = await response.json().catch(() => ({})) as { error?: string };
       if (typeof error.error === "string" && /^mcp_user_attribute_missing:(userNumber|userId|email)$/.test(error.error)) throw new Error(error.error);
+      if(response.status===403) throw new AppError("FORBIDDEN","router_integrations_denied:403",403);
       throw new Error(`router_integrations_denied:${response.status}`);
     }
     const text = await response.text(); if (text.length > 2_000_000) throw new Error("router_integrations_oversize");
@@ -55,7 +56,7 @@ export class RouterIntegrations {
   async executionHeaders(serverKey: string, context: ToolExecutionContext, initial: HostIntegrationConfiguration) {
     if (!initial.mcpRequestHeaders?.[serverKey] && !this.options.executionForRun) {
       if ((await this.load(true))?.stamps["mcp:" + serverKey] !== initial.stamps["mcp:" + serverKey])
-        throw new Error("integration_changed_or_revoked_restart_host");
+        throw new AppError("FORBIDDEN","integration_changed_or_revoked_restart_host",403);
       return undefined;
     }
     const dispatch = await this.options.executionForRun?.(context.grant.runId, context.grant.actorUserId);
@@ -70,7 +71,7 @@ export class RouterIntegrations {
     if (!expected) throw new Error("router_integration_stamp_missing");
     return { ...tool, execute: async (context, input) => {
       const current = await this.load(true);
-      if (current?.stamps[identity] !== expected) throw new Error("integration_changed_or_revoked_restart_host");
+      if (current?.stamps[identity] !== expected) throw new AppError("FORBIDDEN","integration_changed_or_revoked_restart_host",403);
       return tool.execute(context, input);
     } };
   }
@@ -90,7 +91,7 @@ export async function loadHostIntegrationTools(options: {
     if (!mcp.tools.length) return;
     const current = await options.client.load(true);
     if (mcp.tools.some(tool => current?.stamps["mcp:" + tool.source!.id] !== central!.stamps["mcp:" + tool.source!.id]))
-      throw new Error("integration_changed_or_revoked_restart_host");
+      throw new AppError("FORBIDDEN","integration_changed_or_revoked_restart_host",403);
   };
   // Preserve the discovery boundary for operators. A ready Host can
   // still have an unavailable provider or an unmapped remote operation.

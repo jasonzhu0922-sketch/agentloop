@@ -48,13 +48,13 @@ export class ProcessSkillDeployment implements SkillDeploymentPort {
       for (const root of template.skillDirectories ?? []) for (const item of await discoverSkillDirectory(resolve(this.appRoot, root))) sources.push({ path: item.sourceDirectory, namespace: "platform", origin: "host" });
       if (raw && modulePath) for (const item of await discoverSkillDirectory(join(dirname(modulePath), "skills")).catch(() => [])) sources.push({ path: item.sourceDirectory, namespace: `agent-${template.agentId}`, origin: "agent" });
       const settings = await this.assets.registry.agentSettings(template.agentId);
-      const catalog = raw ? await this.assets.registry.get<{skills:{name:string;packageHash?:string}[]}>(
+      const catalog = raw ? await this.assets.registry.get<{skills:{name:string;packageHash?:string;origin?:string}[]}>(
         "skill-catalog", hash([template.agentId,raw.release.releaseId])) : undefined;
       const versions = [];
       for (const source of sources) {
         const version = await this.assets.registerSource(source.path, source.namespace, source.origin);
         const selected = raw
-          ? catalog?.skills.some(item => item.name === version.declaration.identity.name && item.packageHash === version.sourceHash)
+          ? catalog?.skills.some(item => item.origin === source.origin && item.name === version.declaration.identity.name && item.packageHash === version.sourceHash)
           : source.origin === "kernel";
         if (selected && (settings.skillNames.includes("*") || settings.skillNames.includes(version.declaration.identity.name))) versions.push(version);
       }

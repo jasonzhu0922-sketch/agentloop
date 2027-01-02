@@ -11,7 +11,7 @@ import { AgentLoopRuntimeRunPort } from "../runtime-host/infrastructure/agentloo
 import { RuntimeHostService, type ResourceImporter } from "../runtime-host/service/runtime-host-service.ts";
 import { HttpResourceImporter } from "../runtime-host/infrastructure/http-resource-importer.ts";
 import { assertRequiredRuntimeCommands, runtimeCommandProbeArguments } from "../runtime-host/service/runtime-command-preflight.ts";
-import { canonicalJson, PlatformError, type AgentDeployment, type AgentRelease } from "./contracts.ts";
+import { canonicalJson, PlatformError, type AgentDeployment, type AgentRelease, type AgentSkillSummary } from "./contracts.ts";
 import { generalAgentModule, type AgentModule, type ImageGeneration, type RunOptions, type SkillOptions, type AgentContributions } from "@zhujun/agentloop-agent";
 import { assertAgentContributions, assembleAgentInstance } from "@zhujun/agentloop-agent";
 import { bindAgentSkills, verifyAgentDependencies, agentSkillCatalog } from "@zhujun/agentloop-agent";
@@ -210,7 +210,11 @@ export async function createAgentRuntime(input: {
     return true;
   };
   return { runs, skills, ledger, archive, history, historyView, maintenance, host, skillSync, canRetire, capabilityCatalog, executorVerification,
-    skillCatalog: agentSkillCatalog(skills.discovered()).map(skill => { const prepared = input.preparedSkills?.find(s => s.name === skill.name); return { ...skill, packageHash:bound.find(b=>b.name===skill.name)!.packageHash, ...(prepared ? { versionId: prepared.versionId } : {}) }; }),
+    skillCatalog: agentSkillCatalog(skills.discovered()).map((skill):AgentSkillSummary => {
+      const prepared = input.preparedSkills?.find(s => s.name === skill.name);
+      const {origin,packageHash}=bound.find(b=>b.name===skill.name)!;
+      return { ...skill, packageHash, ...(prepared ? {versionId:prepared.versionId} : {origin}) };
+    }),
     /** Stop admissions first while retaining the original control endpoint until all recovery/HIL is settled. */
     drain: () => host.drain(),
     close: async () => { host.drain(); if (!await canRetire()) throw new PlatformError("runtime_not_drained"); await runs.closeRunEvents(); if (!input.node && !input.shared) {await maintenance.close(); await history.close();} await contributions.close?.(); },

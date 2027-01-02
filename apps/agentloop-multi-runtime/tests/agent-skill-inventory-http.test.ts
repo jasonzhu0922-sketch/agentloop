@@ -60,6 +60,7 @@ test("Agent creation automatically exposes its own and actual bundled kernel Ski
   });
   assert.ok(kernelNames.length > 0);
   assert.deepEqual(runtime.skillCatalog.map(skill => skill.name).sort(), [...kernelNames, "example-business"].sort());
+  assert.ok(runtime.skillCatalog.every(item=>"origin" in item && item.origin===(item.name==="example-business"?"agent":"kernel") && item.packageHash?.length===64));
   const body = { runtimeId: binding.runtimeId, binding, skills: runtime.skillCatalog };
   assert.equal((await request("/v1/internal/agent-skills", body)).status, 403, "ordinary admin token cannot pretend to be Host");
   assert.equal((await request("/v1/internal/agent-skills", { ...body, binding: { ...binding, agentId: "other" } }, `Bearer ${token}`)).status, 403);
