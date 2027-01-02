@@ -12,6 +12,7 @@ export interface AgentCapabilityCatalog {
   skills: AgentCapabilityEntry[];
   tools: AgentCapabilityEntry[];
   observedAt: number;
+  executor?: ReturnType<typeof import("@zhujun/agentloop-agent").executorSummary>;
 }
 export interface AgentCapabilityPort {
   detail(agentId: string): Promise<unknown>;

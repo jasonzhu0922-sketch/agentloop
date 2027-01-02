@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 // Build-only reuse: Desktop and Local Agent must ship the same Python baseline.
 import { preparePackagedPythonRuntime } from './package-runtime.mjs';
-import { requiredLocalRuntimePythonModules } from './local-runtime-tools.mjs';
+import { requiredLocalRuntimePythonModules } from '../../../packages/agentloop-agent/runtime-tools/local-runtime-tools.mjs';
 
 function capture(executable, args) {
   const result = spawnSync(executable, args, { encoding: 'utf8', env: { ...process.env, PYTHONNOUSERSITE: '1', PYTHONDONTWRITEBYTECODE: '1', PYTHONHOME: '', PYTHONPATH: '' } });

@@ -23,7 +23,7 @@ export default {
     description: '制作 UI 效果图、可交互原型、海报和原创矢量插画，支持按品牌改稿和导出 PNG。',
     capabilities: ['image', 'html'],
   },
-  requirements: { commands: ['node'] },
+  requirements: { nodeModules: ['sharp'] },
   prepare({ preparedSkills, imageGeneration }) {
     // Managed releases own the selected versions, including removals and new bindings.
     const selected = preparedSkills ?? [

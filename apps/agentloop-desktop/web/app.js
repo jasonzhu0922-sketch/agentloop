@@ -138,6 +138,8 @@ async function loadAgents() {
     const scope = agent.capabilities;
     option.title = [agent.runtimeId,agent.agentId,agent.releaseId,agent.storageDomainId,
       scope?.reason ? "授权已改变，请重新加载" : "已加载，运行时复核授权",
+      ...(scope?.executor ? ["Node " + (scope.executor.nodeVersion ?? "未知") + " · Python " + (scope.executor.pythonVersion ?? "未知"),
+        "已核验驱动（连接另需授权） " + (scope.executor.databaseDrivers.join(", ") || "未知")] : []),
       ...(scope?.mcp ?? []).map(server=>server.key+" · "+server.state+" · "+server.operations.join(", ")),
       ...(scope?.skills ?? []),...Object.values(scope?.unavailable ?? {})].join("\n");
     picker.append(option);

@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { join, resolve } from "node:path";
 
@@ -76,7 +77,7 @@ export async function ensureLocalRuntimeTools({ appRoot, environment = process.e
       "--index-url",
       environment.PIP_INDEX_URL ?? DEFAULT_PIP_INDEX_URL,
       "-r",
-      join(appRoot, "requirements.txt"),
+      fileURLToPath(new URL("./requirements.txt", import.meta.url)),
     ], "install Runtime Python requirements", runtimeEnvironment);
   }
   await run(markitdown, ["--version"], "verify local markitdown", runtimeEnvironment);

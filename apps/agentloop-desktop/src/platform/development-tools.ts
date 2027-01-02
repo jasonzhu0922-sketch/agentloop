@@ -30,7 +30,7 @@ export async function developmentToolEnvironment(inherited = process.env): Promi
     "import json, sys; print(json.dumps(sys.executable))"], { env: pythonEnvironment, timeout: 10_000 });
   const selected: unknown = JSON.parse(stdout);
   if (typeof selected !== "string" || !isAbsolute(selected)) throw new Error("desktop_development_python_invalid");
-  const python = await realpath(selected);
+  const python = selected; // Preserve the virtual environment entrypoint, including symlinks.
   return {
     PATH: [dirname(process.execPath), dirname(python), inherited.PATH ?? ""].filter(Boolean).join(delimiter),
     NODE_PATH: [...moduleRoots].join(delimiter), RUNTIME_PYTHON: python,

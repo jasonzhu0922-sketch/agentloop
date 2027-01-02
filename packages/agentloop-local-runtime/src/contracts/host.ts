@@ -92,7 +92,7 @@ export interface LocalRuntimeControl extends LocalRuntimeDefinition {
   readonly agents?: ReadonlyMap<string,LocalRuntimeControl>;
   readonly deployment?:LocalDeployment;
   readonly assertCurrentAccess?: () => void;
-  readonly capabilities?: () => { mcp: {key:string; operations:string[]; state:string}[]; skills:string[]; reason?:string; unavailable?:Record<string,string> };
+  readonly capabilities?: () => { executor?: ReturnType<typeof import("@zhujun/agentloop-agent").executorSummary>; mcp: {key:string; operations:string[]; state:string}[]; skills:string[]; reason?:string; unavailable?:Record<string,string> };
   readonly executorVerification?: RuntimeExecutorVerification;
   readonly skillDiagnostics?: readonly SkillLoadDiagnostic[];
   readonly mcpDiagnostics?: readonly LocalRuntimeMcpDiagnostic[];
@@ -149,6 +149,7 @@ export interface LocalRuntimeHostOptions {
   readonly executionLimits?: KernelOptions["executionLimits"];
   readonly planningMaxTurns?: number;
   readonly stepMaxTurns?: number;
+  readonly executorRequirements?: import("@zhujun/agentloop-agent").AgentExecutorRequirements;
   readonly computerCommandEnvironment?: Readonly<Record<string, string>>;
   readonly computerCommandSandbox?: KernelOptions["computerCommandSandbox"];
   readonly runEventLogSink?: (runtime: LocalRuntimeDefinition, line: string) => void;

@@ -1,3 +1,4 @@
+import { executorSummary } from "@zhujun/agentloop-agent";
 import { PlatformError, type AgentDeployment } from "../../../platform/contracts.ts";
 import type { AgentRegistry } from "../../../platform/registry.ts";
 import type { AgentCapabilityCatalog, AgentCapabilityEntry, AgentCapabilityPort } from "../../../shared/agent-capability-contracts.ts";
@@ -57,5 +58,5 @@ function projectCatalog(input: unknown): AgentCapabilityCatalog {
         description: item.description, origin: item.origin, ...(item.skillName ? { skillName: item.skillName } : {}), ...(item.availability ? { availability: item.availability } : {}) };
     });
   };
-  return { observedAt: value.observedAt, skills: entries(value.skills), tools: entries(value.tools) };
+  return { observedAt: value.observedAt, ...(value.executor ? {executor:executorSummary(value.executor)} : {}), skills: entries(value.skills), tools: entries(value.tools) };
 }

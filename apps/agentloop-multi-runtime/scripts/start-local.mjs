@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
 import { runtimeHostPaths, assertRuntimeHistoryConfiguration } from "./local-deployment-paths.mjs";
 import { colorizeTerminalLogLabel } from "@zhujun/agentloop";
-import { ensureLocalRuntimeTools, localRuntimeHostEnvironment } from "./local-runtime-tools.mjs";
+import { ensureLocalRuntimeTools, localRuntimeHostEnvironment } from "../../../packages/agentloop-agent/runtime-tools/local-runtime-tools.mjs";
 import { localServiceEnvironment } from "./local-service-environment.mjs";
 import { loadLocalLaunchEnvironment } from "./local-launch-environment.mjs";
 import { readHostEntries } from "../src/platform/deployment-config.ts";

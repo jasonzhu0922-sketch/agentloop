@@ -9,12 +9,12 @@ ARG PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/
 
 # Keep the deployment toolchain ahead of source copies. A Host source-only
 # rebuild can then reuse this layer without downloading Python packages again.
-COPY apps/agentloop-multi-runtime/requirements.txt /tmp/agentloop-runtime-requirements.txt
+COPY packages/agentloop-agent/runtime-tools/requirements.txt /tmp/agentloop-runtime-requirements.txt
 RUN if \
     [ -x /opt/agentloop-runtime-tools/bin/markitdown ] \
     && command -v ffmpeg && command -v gs && command -v pandoc && command -v pdfinfo \
     && command -v pdftoppm && command -v qpdf && command -v tesseract && command -v unzip && command -v zip \
-    && /opt/agentloop-runtime-tools/bin/python -c 'import anthropic, defusedxml, imageio, lxml, mcp, numpy, openpyxl, pandas, pdf2image, pdfplumber, PIL, pymysql, pypdf, pytesseract, reportlab'; \
+    && /opt/agentloop-runtime-tools/bin/python -c 'import anthropic, defusedxml, fastapi, imageio, lxml, mcp, numpy, openpyxl, pandas, pdf2image, pdfplumber, PIL, pymysql, psycopg, psycopg_pool, sqlglot, pypdf, pytesseract, reportlab, uvicorn'; \
   then \
     echo "Reusing Runtime Host dependency baseline from base image"; \
   else \
@@ -27,12 +27,12 @@ RUN if \
     && python3 -m venv /opt/agentloop-runtime-tools \
     && /opt/agentloop-runtime-tools/bin/pip install --no-cache-dir --index-url "${PIP_INDEX_URL}" -r /tmp/agentloop-runtime-requirements.txt \
     && /opt/agentloop-runtime-tools/bin/markitdown --version \
-    && /opt/agentloop-runtime-tools/bin/python -c 'import pypdf, pymysql'; \
+    && /opt/agentloop-runtime-tools/bin/python -c 'import anthropic, defusedxml, fastapi, imageio, lxml, mcp, numpy, openpyxl, pandas, pdf2image, pdfplumber, PIL, pymysql, psycopg, psycopg_pool, sqlglot, pypdf, pytesseract, reportlab, uvicorn'; \
   fi
 
 ENV PATH="/opt/agentloop-runtime-tools/bin:${PATH}"
 ENV RUNTIME_REQUIRED_COMMANDS=markitdown,pandoc,pdftoppm,pdftotext,pdfinfo,qpdf,gs,tesseract,ffmpeg,unzip,zip
-ENV RUNTIME_REQUIRED_PYTHON_MODULES=anthropic,defusedxml,imageio,lxml,mcp,numpy,openpyxl,pandas,pdf2image,pdfplumber,PIL,pymysql,pypdf,pytesseract,reportlab
+ENV RUNTIME_REQUIRED_PYTHON_MODULES=anthropic,defusedxml,fastapi,imageio,lxml,mcp,numpy,openpyxl,pandas,pdf2image,pdfplumber,PIL,pymysql,psycopg,psycopg_pool,sqlglot,pypdf,pytesseract,reportlab,uvicorn
 ENV RUNTIME_REQUIRED_NODE_MODULES=docx,pptxgenjs,react,react-dom,react-icons,sharp
 
 WORKDIR /app

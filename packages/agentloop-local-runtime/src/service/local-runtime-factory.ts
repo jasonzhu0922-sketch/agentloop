@@ -1,10 +1,10 @@
 import {createHash} from "node:crypto";
-import {generalAgentModule,assembleAgentInstance,selectMcpServers,bindAgentSkills,verifyAgentDependencies,bindingKey,assertAgentContributions} from "@zhujun/agentloop-agent";
+import {generalAgentModule,executorSummary,bindAgentExecutor,assembleAgentInstance,selectMcpServers,bindAgentSkills,verifyAgentDependencies,bindingKey,assertAgentContributions} from "@zhujun/agentloop-agent";
 import type {LocalDeployment} from "../contracts/host.ts";
 import {localOwnedRuns} from "./local-run-admission.ts";
 import { createDefaultPlanner } from "@zhujun/agentloop-planner-default";
 import { createDefaultResolver } from "@zhujun/agentloop-resolver-default";
-import { OPEN_WORK_POLICY, openRuntimeState, RuntimeRecordMaintenance, RuntimeResultRepository, FileRuntimeArchiveStore, prepareRuntimeExecutor, verifyRuntimeExecutor, type RuntimeStateConfig } from "@zhujun/agentloop";
+import { OPEN_WORK_POLICY, openRuntimeState, RuntimeRecordMaintenance, RuntimeResultRepository, FileRuntimeArchiveStore, type RuntimeStateConfig } from "@zhujun/agentloop";
 import { mkdir, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { AppDatabase, AppError, LlmProviderRegistry, RunService, SkillService, createRuntimeCapabilitySnapshotFromSources, createWebTools, loadMcpToolsFromConfig, type LoadedMcpIntegration, type RuntimeCapabilitySnapshot, type WebToolsOptions } from "@zhujun/agentloop";
@@ -339,12 +339,6 @@ export class LocalRuntimeFactory {
       );
       const integrations:LoadedMcpIntegration[]=[];
       const activeConnections = connectorConfiguration?.connections.filter(c=>c.status==="active").map(c=>c.id) ?? [];
-      const executor = await prepareRuntimeExecutor({ id: executionRuntimeId,
-        environment: commandConfiguration?.environment ?? this.input.computerCommandEnvironment,
-        readOnlyRoots: commandConfiguration?.readOnlyRoots,
-        sandbox: this.input.computerCommandSandbox ?? {mode:"required"},
-      });
-      const executorVerification = await verifyRuntimeExecutor(executor, { workspaceRoot: sharedStorageRoot });
       const activeRunIds=new Set<string>();
       const instances=new Map<string,LocalRuntimeControl>();
       const deployments:LocalDeployment[]=[{module:generalAgentModule,releaseId:"builtin-v1",enabled:()=>true},...this.input.agents?.(definition)??[]];
@@ -359,22 +353,15 @@ export class LocalRuntimeFactory {
         const services=deployment.serviceConnectionIds??[];
         if (services.length && (!contribution.runToolProvider || services.some(id=>!id || connectorConfiguration?.connections.some(connection=>connection.id===id))))
           throw new Error("local_service_connection_conflict");
-        let boundExecutor=executor;
-        if (deployment.nodeModules?.length || module.requirements?.pythonLibrary) {
-          let library:string|undefined;
-          if(module.requirements?.pythonLibrary) {
-          if(!deployment.moduleRoot || !deployment.python || !isAbsolute(deployment.python)) throw Error("module_python_binding_required");
-          const root=await realpath(deployment.moduleRoot);
-          library=await realpath(join(root,"python"));
-          if(relative(root,library)!=="python") throw Error("module_library_invalid");
-          }
-          boundExecutor=await prepareRuntimeExecutor({id:executionRuntimeId,python:deployment.python,commands:module.requirements?.commands,
-            nodeModules:deployment.nodeModules,
-            environment:{...(commandConfiguration?.environment??this.input.computerCommandEnvironment),...(library?{PYTHONDONTWRITEBYTECODE:"1",PYTHONPATH:library}:{})},
-            readOnlyRoots:[...(commandConfiguration?.readOnlyRoots??[]),...(library?[library]:[])],sandbox:this.input.computerCommandSandbox??{mode:"required"}});
-        }
-        const verification=boundExecutor!==executor || module.requirements ? await verifyRuntimeExecutor(boundExecutor,{workspaceRoot:sharedStorageRoot,
-          pythonModules:module.requirements?.pythonModules,nodeModules:deployment.nodeModules,commandProbes:module.requirements?.commands?.map(command=>({command,args:["--version"]}))}):executorVerification;
+        const {executor:boundExecutor,verification}=await bindAgentExecutor({
+          preparedSkills:deployment.context?.preparedSkills,
+          id:executionRuntimeId,workspaceRoot:sharedStorageRoot,moduleRoot:deployment.moduleRoot,
+          environment:commandConfiguration?.environment ?? this.input.computerCommandEnvironment,
+          readOnlyRoots:commandConfiguration?.readOnlyRoots,sandbox:this.input.computerCommandSandbox,
+          python:deployment.python,moduleRequirements:module.requirements,
+          commands:this.input.executorRequirements?.commands,pythonModules:this.input.executorRequirements?.pythonModules,
+          nodeModules:[...(this.input.executorRequirements?.nodeModules??[]),...(deployment.nodeModules??[])],
+        });
         const prepared=deployment.context?.preparedSkills;
         // Existing personal selections belong solely to the account's original deployment.
         const personal = !extra && !this.input.agentAccess;
@@ -502,7 +489,7 @@ export class LocalRuntimeFactory {
           connectorConnectionIds,assertCurrentAccess,
           capabilities:()=>{
             try {assertCurrentAccess()} catch {return {mcp:[],skills:[],reason:"access_changed"}}
-            return {mcp:(access.mcpBindings??[]).map(({key})=>({key,
+            return {executor:executorSummary(verification),mcp:(access.mcpBindings??[]).map(({key})=>({key,
               operations:mcpIntegration.tools.filter(t=>t.source?.id===key).map(t=>t.source!.toolName!),
               state:mcpIntegration.loadedServers.some(s=>s.key===key)?"loaded":mcpIntegration.failedServers.some(s=>s.key===key)?"failed":"unavailable"})),
               unavailable:Object.fromEntries(unavailable),skills:instanceSkills.discovered().map(s=>s.name).filter(name=>!unavailable.has(name) && (!access.skillNames || access.skillNames.includes(name)))};
@@ -586,7 +573,7 @@ export class LocalRuntimeFactory {
         });
       }, 10_000);
       planningRecoveryTimer.unref();
-      return { ...definition, database, runtimeState, executionRuntimeId, executorVerification, scopes, runs, agents:instances,
+      return { ...definition, database, runtimeState, executionRuntimeId, executorVerification:instances.get("general-agent")!.executorVerification, scopes, runs, agents:instances,
         get skillDiagnostics() { return [...(configuration.skillDiagnostics ?? []), ...skills.loadDiagnostics()]; },
         ...(mcpDiagnostics.length === 0 ? {} : { mcpDiagnostics }),
         ...(memory === undefined || memoryTenantId === undefined ? {} : { memory: { store: memory.store, tenantId: memoryTenantId } }),

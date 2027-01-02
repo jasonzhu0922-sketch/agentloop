@@ -14,7 +14,7 @@ const db = new AppDatabase(join(root, "runtime.sqlite"));
 const binding = { agentId: "design-agent", releaseId: "design-source-check", storageDomainId: "isolated-verification", runtimeId: "design-live-verification", protocolVersion: 2 as const };
 const runtime = await createAgentRuntime({ runtimeId: binding.runtimeId, state: runtimePersistence(db), catalogue: db, namespace: binding.runtimeId,
   workspaceRoot: join(root, "workspace"), archiveRoot: join(root, "archive"), skillOptions: { skillDirectories: bundledSkillDirectories(), packageStoreRoot: join(root, "skills") },
-  module: designModule, executorRequirements: { nodeModules: ["sharp"] },
+  module: designModule,
   deployment: { ...binding, endpoint: "http://isolated-verification", serviceTokenEnv: "VERIFICATION_TOKEN", modelKeys: [modelKey], capabilities: ["image", "html"] },
   release: { schema: "agentloop.agentRelease/v1", agentId: binding.agentId, releaseId: binding.releaseId, module: { specifier: "candidate-source", sha256: "1".repeat(64) }, kernel: "installed-host-kernel", skills: "candidate-source", python: "none", executionConfig: "isolated-design", modelKeys: [modelKey] },
   runOptions: { modelFactory: retry => providers.create(modelKey, retry), modelKeys: [modelKey], requireExplicitModel: true, stepCandidateControl: true,

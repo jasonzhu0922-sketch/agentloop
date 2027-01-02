@@ -64,6 +64,7 @@ export interface LocalRuntimeManagerOptions {
   readonly uploadStorageRoot?: string;
   readonly maxConcurrentRuns?: number;
   /** Trusted host environment for command tools, never editable through configuration APIs. */
+  readonly executorRequirements?: LocalRuntimeHostOptions["executorRequirements"];
   readonly computerCommandEnvironment?: Readonly<Record<string, string>>;
   readonly runEventLogSink?: LocalRuntimeHostOptions["runEventLogSink"];
   readonly computerCommandSandbox?: LocalRuntimeHostOptions["computerCommandSandbox"];
@@ -152,7 +153,7 @@ export async function createLocalRuntimeManager(options: LocalRuntimeManagerOpti
   const factory = new LocalRuntimeFactory({ agentAccess:options.agentAccess,agents:options.agents,databasePath: join(options.dataDirectory, "runtime.db"),
     stateConfig: options.stateConfig, runtimeDataRoot: join(options.dataDirectory, "runtimes"), skillPackageStoreRoot: join(options.dataDirectory, "skill-packages"),
     models: options.models, identity: options.identity, createToolContribution: options.createToolContribution,
-    computerCommandEnvironment: options.computerCommandEnvironment, runEventLogSink: options.runEventLogSink,
+    executorRequirements:options.executorRequirements,computerCommandEnvironment: options.computerCommandEnvironment, runEventLogSink: options.runEventLogSink,
     computerCommandSandbox: options.computerCommandSandbox,
     webToolsOptions: options.webSearch,
     executionLimits: options.executionLimits,

@@ -984,7 +984,7 @@ test("verified agent packages coexist on Desktop, retain ownership after restart
   const packages=await Promise.all([packageDesignAgent(join(root,"design")),packageReportAgent(join(root,"report"))]);
   const deployments=await Promise.all(packages.map(async(pkg,i)=>({
     module:(await import(pathToFileURL(await verifyExternalModule(pkg.inventoryPath,pkg.inventorySha256)).href)).default,
-    releaseId:pkg.inventorySha256,enabled:()=>true,moduleRoot:join(root,i?"report":"design"),nodeModules:i?[]:["sharp"],python:i?process.env.REPORT_MODULE_PYTHON:undefined,
+    releaseId:pkg.inventorySha256,enabled:()=>true,moduleRoot:join(root,i?"report":"design"),python:i?process.env.REPORT_MODULE_PYTHON:undefined,
   })));
   const open=async()=>{
     const next=await startDesktop({mode:"development",dataDirectory:join(root,"profile"),cloudAuth:fixtureAuth(),models:modelPort(),
@@ -994,6 +994,11 @@ test("verified agent packages coexist on Desktop, retain ownership after restart
   };
   const call=await open();
   const available=(await jsonCall(call,"/api/agents")).agents;
+  for (const {capabilities} of available) {
+    assert.equal(capabilities.executor.nodeVersion, process.versions.node);
+    assert.match(capabilities.executor.pythonVersion, /^3\./);
+    assert.deepEqual(capabilities.executor.databaseDrivers, ["sqlite3"]);
+  }
   assert.deepEqual(available.map((a:any)=>a.agentId),["general-agent","design-agent",...process.env.REPORT_MODULE_PYTHON?["report-agent"]:[]]);
   const results=[];
   for(const agent of available.slice(1)) {

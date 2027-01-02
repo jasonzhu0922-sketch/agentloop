@@ -76,7 +76,7 @@ FROM node-base AS runtime-host-tools
 ARG APT_MIRROR
 ARG PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/
 ARG PIP_FALLBACK_INDEX_URL=https://pypi.org/simple/
-COPY apps/agentloop-multi-runtime/requirements.txt /tmp/requirements.txt
+COPY packages/agentloop-agent/runtime-tools/requirements.txt /tmp/requirements.txt
 RUN if [ -n "${APT_MIRROR}" ]; then sed -i "s|http://deb.debian.org/debian|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources; fi \
   && apt-get update \
   && apt-get install -y --no-install-recommends \
@@ -88,7 +88,7 @@ RUN if [ -n "${APT_MIRROR}" ]; then sed -i "s|http://deb.debian.org/debian|${APT
   && ( /opt/agentloop-runtime-tools/bin/pip install --no-cache-dir --index-url "${PIP_INDEX_URL}" -r /tmp/requirements.txt \
     || /opt/agentloop-runtime-tools/bin/pip install --no-cache-dir --index-url "${PIP_FALLBACK_INDEX_URL}" -r /tmp/requirements.txt ) \
   && /opt/agentloop-runtime-tools/bin/markitdown --version \
-  && /opt/agentloop-runtime-tools/bin/python -c 'import anthropic, defusedxml, imageio, lxml, mcp, numpy, openpyxl, pandas, pdf2image, pdfplumber, PIL, pymysql, pypdf, pytesseract, reportlab'
+  && /opt/agentloop-runtime-tools/bin/python -c 'import anthropic, defusedxml, fastapi, imageio, lxml, mcp, numpy, openpyxl, pandas, pdf2image, pdfplumber, PIL, pymysql, psycopg, psycopg_pool, sqlglot, pypdf, pytesseract, reportlab, uvicorn'
 
 ENV PATH="/opt/agentloop-runtime-tools/bin:${PATH}"
 
@@ -96,7 +96,7 @@ FROM runtime-host-tools AS runtime-host
 COPY --from=application /app /app
 WORKDIR /app/apps/agentloop-multi-runtime
 ENV RUNTIME_REQUIRED_COMMANDS=markitdown,pandoc,pdftoppm,pdftotext,pdfinfo,qpdf,gs,tesseract,ffmpeg,unzip,zip
-ENV RUNTIME_REQUIRED_PYTHON_MODULES=anthropic,defusedxml,imageio,lxml,mcp,numpy,openpyxl,pandas,pdf2image,pdfplumber,PIL,pymysql,pypdf,pytesseract,reportlab
+ENV RUNTIME_REQUIRED_PYTHON_MODULES=anthropic,defusedxml,fastapi,imageio,lxml,mcp,numpy,openpyxl,pandas,pdf2image,pdfplumber,PIL,pymysql,psycopg,psycopg_pool,sqlglot,pypdf,pytesseract,reportlab,uvicorn
 ENV RUNTIME_REQUIRED_NODE_MODULES=docx,pptxgenjs,react,react-dom,react-icons,sharp
 CMD ["npm", "run", "start:runtime-host"]
 

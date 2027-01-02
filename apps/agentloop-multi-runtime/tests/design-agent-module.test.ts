@@ -55,7 +55,7 @@ test('isolated packaged Host loads only its selected skills and applies current 
     namespace: 'design', workspaceRoot: join(root, 'work'), archiveRoot: join(root, 'archive'),
     skillOptions: { skillDirectories: bundledSkillDirectories(), packageStoreRoot: join(root, 'store') },
     runOptions: { modelFactory: () => { throw Error('unexpected_model'); }, modelKeys: ['test'] },
-    executorRequirements: { nodeModules: ['sharp'] }, maxConcurrentRuns: 1, attachmentToken: 'test',
+    maxConcurrentRuns: 1, attachmentToken: 'test',
     moduleAccess: async () => ({ skillNames }), authorize: async () => {} });
   t.after(async () => { await host.close(); await db.close(); });
   const actor = await host.ledger.actorFor({ schema: 'agentloop.runtimeDispatch/v2', subject: { tenantId: 't', userId: 'designer' }, binding: context.deployment } as any);
@@ -188,7 +188,7 @@ test('formal PNG delivery through packaged design-export action, registration an
     namespace: 'design-delivery', workspaceRoot: join(root, 'work'), archiveRoot: join(root, 'archive'),
     skillOptions: { skillDirectories: bundledSkillDirectories(), packageStoreRoot: join(root, 'store') },
     runOptions: { modelFactory: () => model, modelKeys: ['test'], stepCandidateControl: true, assessmentMode: 'auto_approve', maxSteps: 8 },
-    executorRequirements: { nodeModules: ['sharp'] }, maxConcurrentRuns: 1, attachmentToken: 'test',
+    maxConcurrentRuns: 1, attachmentToken: 'test',
     moduleAccess: async () => ({ skillNames: ['*'] }), authorize: async () => {},
     resourceImporter: () => ({ importForRun: async () => [] }) });
   t.after(async () => { await runtime.close(); await db.close(); });

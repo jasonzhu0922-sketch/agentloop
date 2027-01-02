@@ -30,7 +30,7 @@ export type AgentSkillOptions = Pick<NonNullable<SkillOptions>, "skillDirectory"
 /** A module owns domain behavior; never an HTTP server, account system or another execution kernel. */
 export interface AgentModule {
   readonly manifest: AgentManifest;
-  readonly requirements?: { readonly commands?: readonly string[]; readonly pythonModules?: readonly string[]; readonly pythonLibrary?: "python"; readonly mcpServers?: readonly string[];
+  readonly requirements?: import("./executor.js").AgentExecutorRequirements & { readonly pythonLibrary?: "python"; readonly mcpServers?: readonly string[];
     readonly mcpOperations?: import("@zhujun/agentloop").SkillRequirements["mcpOperations"]; readonly requiredToolCapabilities?: readonly string[] };
   prepare(context: AgentModuleContext): Promise<AgentContributions> | AgentContributions;
 }
@@ -180,3 +180,4 @@ export function assembleAgentInstance(module: AgentModule, contribution: AgentCo
 }
 
 export * from "./capability-scope.js";
+export * from "./executor.js";

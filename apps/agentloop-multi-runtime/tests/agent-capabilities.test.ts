@@ -80,6 +80,9 @@ test("actual Agent Host catalog reaches authenticated management detail with ker
   const data = await (await fetch(routerUrl + path, { headers: { authorization: `Bearer ${admin.token}` } })).json() as any;
   const inventory = data.runtimes[0]; assert.equal(inventory.status, "available");
   for(const field of ["runtimeId","agentId","releaseId","storageDomainId"] as const)assert.equal(inventory[field],deployment[field]);
+  assert.equal(inventory.executor.nodeVersion,process.versions.node);
+  assert.match(inventory.executor.pythonVersion,/^3\./);
+  assert.deepEqual(inventory.executor.databaseDrivers,["sqlite3"]);
   assert.deepEqual(inventory.tools.find((item:any)=>item.name==="mcp_fixture").mcp,{key:"fixture",toolName:"read"});
   assert.ok(inventory.skills.some((item: any) => item.name === "pdf" && item.origin === "kernel"));
   assert.ok(inventory.skills.some((item: any) => item.name === "business-skill" && item.origin === "agent"));
@@ -88,7 +91,7 @@ test("actual Agent Host catalog reaches authenticated management detail with ker
   assert.ok(inventory.tools.some((item: any) => item.availability === "uploaded_source"));
   assert.ok(inventory.tools.some((item: any) => item.name === "business-skill/workflow/inspect" && item.origin === "agent" && item.skillName === "business-skill" && item.availability === "skill"));
   assert.equal(JSON.stringify(data).includes(root), false);
-  const dirtyCatalog = new AgentCapabilityService(registry, () => store.adminOperations(60000), async () => ({ ...inventory, credential: "secret", tools: inventory.tools.map((item: any) => ({ ...item, inputSchema: { secret: true } })) }));
+  const dirtyCatalog = new AgentCapabilityService(registry, () => store.adminOperations(60000), async () => ({ ...inventory, executor:{nodeVersion:"secret",databaseDrivers:["secret"]}, credential: "secret", tools: inventory.tools.map((item: any) => ({ ...item, inputSchema: { secret: true } })) }));
   assert.equal(JSON.stringify(await dirtyCatalog.detail("business")).includes("secret"), false);
   await assert.rejects(platformAdminRequest(registry, admin.principal, [], "GET", path, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, capabilities), /platform_admin_required/);
   const builtin = await capabilities.detail("general-agent");
@@ -122,6 +125,7 @@ test("actual Agent Host catalog reaches authenticated management detail with ker
   await page.locator('[data-agent="business"]').click();
   await page.getByRole("tab", { name: "能力目录", exact: true }).click();
   await page.locator("#agent-capabilities").getByText("business_tool", { exact: true }).waitFor();
+  await page.locator("#agent-capabilities").getByText("Node " + process.versions.node,{exact:true}).waitFor();
   await page.locator("#agent-capabilities").getByText("fixture / read", {exact:true}).waitFor();
   await page.locator("#agent-capabilities").getByText("未选择", {exact:true}).waitFor();
   await page.locator("#agent-capabilities").getByText("pdf", { exact: true }).waitFor();

@@ -16,9 +16,6 @@ import { bundledSkillDirectories } from "@zhujun/agentloop-skills";
 import { loadPracticeProfileConfig, loadSkillDirectoriesConfig, loadStepExecutionStrategyProfileConfig, mergeSkillDirectories, webToolsOptionsFromEnvironment } from "../shared/config.ts";
 import { createRuntimeHostHttpServer } from "./api/runtime-host-api.ts";
 import {
-  assertRequiredRuntimeCommands,
-  assertRequiredRuntimeNodeModules,
-  assertRequiredRuntimePythonModules,
   requiredRuntimeCommands,
   requiredRuntimeNodeModules,
   requiredRuntimePythonModules,
@@ -34,7 +31,7 @@ const configPath = process.env.AGENT_HOST_CONFIG_PATH ? resolve(appRoot,process.
 
 function startupCode(error:unknown) {
     const raw = (error as { code?: string })?.code ?? (error as Error)?.message;
-    return typeof raw === "string" && raw.length <= 500 && /^(?:selected_agent_skill_unavailable|duplicate_agent_skill|duplicate_agent_tool|skill_[a-z_]+|mcp_operation_missing|runtime_package_hash_mismatch|managed_skill_[a-z_]+)(?::[A-Za-z0-9_.:-]+)*$/.test(raw) ? raw : "skill_runtime_start_failed";
+    return typeof raw === "string" && raw.length <= 500 && /^(?:runtime_executor_[a-z_]+|selected_agent_skill_unavailable|duplicate_agent_skill|duplicate_agent_tool|skill_[a-z_]+|mcp_operation_missing|runtime_package_hash_mismatch|managed_skill_[a-z_]+)(?::[A-Za-z0-9_.:-]+)*$/.test(raw) ? raw : "skill_runtime_start_failed";
 }
 if (process.env.SKILL_STARTUP_DIAGNOSTIC_PATH) {
   const { writeFileSync } = await import("node:fs");
@@ -88,11 +85,6 @@ const stepMaxTurns = boundedPositiveInteger(
 const heartbeatIntervalMs = positiveInteger(process.env.HEARTBEAT_INTERVAL_MS, 5_000);
 const logColorOptions = terminalLogColorOptions();
 const runtimeLogLabel = colorizeTerminalLogLabel(`[${runtimeId}]`, runtimeId, logColorOptions);
-// Deployment-owned requirements fail before state initialization or Run dispatch.
-// A Skill may use a command only after the Runtime Host has proved it exists.
-assertRequiredRuntimeCommands(requiredRuntimeCommands(process.env.RUNTIME_REQUIRED_COMMANDS));
-assertRequiredRuntimePythonModules(requiredRuntimePythonModules(process.env.RUNTIME_REQUIRED_PYTHON_MODULES));
-assertRequiredRuntimeNodeModules(requiredRuntimeNodeModules(process.env.RUNTIME_REQUIRED_NODE_MODULES));
 // Skill roots are application configuration, not a Router or task input. Load
 // them before creating runtime state so a bad deployment fails without a
 // partially initialized Host database.
@@ -156,10 +148,6 @@ async function mount(entry:HostEntry) {
   const activeRunSettings = { revision: platformRunSettings?.saved ? platformRunSettings.revision : 0,
     assessmentMode: assessmentMode ?? "advisory", promptLayout };
   assertPromptLayout(promptLayout);
-  if (agentHostConfig.preparedSkills) {
-    const { verifySkillRequirements } = await import("../platform/skills/skill-runtime-requirements.ts");
-    await verifySkillRequirements(agentHostConfig.preparedSkills, agentHostConfig.moduleConfig?.python as string | undefined);
-  }
   const centralModels = process.env.PLATFORM_MODEL_CATALOG_ENABLED === "1" ? new RouterModelCatalog({
     routerUrl, runtimeId, token: runtimeDispatchToken, state: runtimeState,
     binding,
@@ -289,7 +277,7 @@ const reconcileOwnedRuns = async () => {
 const server = createRuntimeHostHttpServer(primary.host,{
   instances: {forBinding,forRun}, dispatchToken:runtimeDispatchToken,
   integrationProbe:{runtimeId,binding:primary.binding}, capabilityCatalog:primary.capabilityCatalog,
-  executorVerification:primary.executorVerification, providers:primary.providers,models:primary.models,
+  executorVerification:entries.length===1 ? primary.executorVerification : undefined, providers:primary.providers,models:primary.models,
   refresh: async()=>{await primary.refresh()},
 });
 server.listen(port, host, () => {
