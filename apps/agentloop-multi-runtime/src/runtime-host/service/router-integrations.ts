@@ -54,6 +54,7 @@ export class RouterIntegrations {
     return { ...headers, "x-agentloop-execution-scope": scope };
   }
   async executionHeaders(serverKey: string, context: ToolExecutionContext, initial: HostIntegrationConfiguration) {
+    if (!initial.stamps["mcp:" + serverKey]) throw new AppError("FORBIDDEN","router_integration_stamp_missing",403);
     if (!initial.mcpRequestHeaders?.[serverKey] && !this.options.executionForRun) {
       if ((await this.load(true))?.stamps["mcp:" + serverKey] !== initial.stamps["mcp:" + serverKey])
         throw new AppError("FORBIDDEN","integration_changed_or_revoked_restart_host",403);

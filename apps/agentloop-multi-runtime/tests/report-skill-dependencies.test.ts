@@ -94,7 +94,11 @@ for (const via of ["planning", "transition", "no-observation", "denied"] as cons
     assert.equal(offered, false, diagnostic);
     const rejected = events.filter(e => e.type === "work.transition.rejected");
     assert.equal(rejected.length, 2, diagnostic);
-    assert.match(String(rejected[0]?.data.reason), /report_data\.call/);
+    assert.match(String(rejected[0]?.data.reason), /Skill IDs unavailable under the current grant: discovered:banned-supplier-report/);
+    const inventory = await runtime.capabilityCatalog();
+    assert.equal(inventory.skills.find(s => s.name === "banned-supplier-report")?.unavailable,
+      "skill_tool_capability_missing:banned-supplier-report:report_data.call");
+    assert.ok(!inventory.tools.some(tool => tool.skillName === "banned-supplier-report"));
     assert.ok(events.some(e => e.type === "runtime.review_snapshot.created"), diagnostic);
     assert.deepEqual(operations, []);
     assert.ok(catalogs.every(names => !names.some(name => name.startsWith("skill_") || name === "mcp_registered_report_data_call")));
