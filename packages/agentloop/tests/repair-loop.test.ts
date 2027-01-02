@@ -266,6 +266,35 @@ test("failed patch recovery survives the real loop transcript and next model dec
   assert.equal(await readFile(join(root, "source.cjs"), "utf8"), "header\nfixed\n");
 });
 
+test("independent edits resolve in any order while fragment recovery and overlaps never change the file", async t => {
+  const root = await mkdtemp(join(tmpdir(), "patch-order-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const executor = new ComputerExecutor(root, { fileRevisionScope: "patch-order" });
+  const text = "heading\n  long value here\ntail\n";
+  const source = await executor.writeFile("notes.txt", text, "create");
+  const patch = { path: "notes.txt", baseRevisionId: source.revisionId! };
+  const end = { match: "unique" as const, expectedLines: ["tail"], replacementLines: ["done"] };
+  const start = { match: "unique" as const, expectedLines: ["heading"], replacementLines: ["title", "subtitle"] };
+  await assert.rejects(executor.patchFile({ ...patch, hunks: [end, { ...start, expectedLines: ["long value"] }] }), error => {
+    assert.ok(error instanceof AppError);
+    const hunk = (error.details?.patchRecovery as any).hunks[0];
+    assert.equal(hunk.hunkIndex, 1);
+    assert.deepEqual(hunk.candidateStartLines, []);
+    assert.equal(hunk.matchCount, 0);
+    assert.match(hunk.ranges[0].content, /  long value here/);
+    return true;
+  });
+  for (const other of [
+    { startLine: 2, expectedLines: ["  long value here", "tail"], replacementLines: [] },
+    { startLine: 3, expectedLines: [], replacementLines: ["extra"] },
+  ]) await assert.rejects(executor.patchFile({ ...patch, hunks: [end, other] }), /overlap/);
+  assert.equal(await readFile(join(root, "notes.txt"), "utf8"), text);
+  const result = await executor.patchFile({ ...patch, hunks: [end, start,
+    { startLine: 2, expectedLines: ["  long value here"], replacementLines: ["value"] }] });
+  assert.deepEqual(result.hunks.map(h => h.startLine), [3, 1, 2]);
+  assert.equal(await readFile(join(root, "notes.txt"), "utf8"), "title\nsubtitle\nvalue\ndone\n");
+});
+
 test("bounded patch recovery prioritizes the failed hunk after the first four hunks", async t => {
   const root = await mkdtemp(join(tmpdir(), "patch-recovery-hunks-"));
   t.after(() => rm(root, { recursive: true, force: true }));

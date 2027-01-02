@@ -525,6 +525,10 @@ export interface ConversationStepContext {
 
 export interface ConversationReusableArtifact {
   readonly deliveryRole?: "final" | "process";
+  /** Historical facts for this exact version. Neither grants access nor accepts a new target. */
+  readonly registered?: boolean;
+  readonly checkFailed?: true;
+  readonly verification?: { readonly file: "verified" | "unverified"; readonly result: "accepted" | "unverified" };
   readonly targetIds?: readonly string[];
   readonly sha256?: string;
   readonly runId: string;

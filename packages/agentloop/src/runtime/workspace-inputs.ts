@@ -8,9 +8,10 @@ import { uploadedSourceObservation } from "./source-evidence.ts";
 export type WorkspaceOutput = "uploaded_table" | "visible_table" | "table_inspection" | "uploaded_file" | "result_file" | "workspace_write";
 export interface WorkspaceInput {
   readonly producer: string;
-  readonly writeScope?: Pick<CapabilityGrant, "actorUserId" | "runId" | "stepId" | "planId" | "conversationId" | "workspaceRoot">;
+  readonly workspaceScope?: Pick<CapabilityGrant, "actorUserId" | "runId" | "stepId" | "planId" | "conversationId" | "workspaceRoot">;
+  readonly revisionId?: string;
   readonly boundScope?: BoundResultPreparation["scope"];
-  readonly origin: WorkspaceOutput;
+  readonly origin: WorkspaceOutput | "workspace_read";
   readonly source: { path: string; sha256: string };
   readonly uploaded?: { id: string; sha256: string };
   readonly rootId?: string;
@@ -20,8 +21,8 @@ export interface WorkspaceInput {
 }
 
 export function inputStillGranted(input: WorkspaceInput, grant: CapabilityGrant): boolean {
-  if (input.origin === "workspace_write") {
-    const written = input.writeScope;
+  if (input.origin === "workspace_write" || input.origin === "workspace_read") {
+    const written = input.workspaceScope;
     return !!written && written.actorUserId === grant.actorUserId && written.runId === grant.runId
       && written.planId === grant.planId && written.stepId === grant.stepId && written.conversationId === grant.conversationId
       && written.workspaceRoot === grant.workspaceRoot && grant.allowedToolNames.has(input.producer)
@@ -63,16 +64,21 @@ export function workspaceInputs(evidence: readonly AgentLoopToolEvidence[], gran
     const inspection = origin === "table_inspection";
     const extraction = origin === "uploaded_table" || origin === "visible_table";
     const receipt = result.artifactReceipt;
-    if (origin === "workspace_write") {
-      // Only an actual write in this work can identify an authored entrypoint.
-      // A selected historical Result must never revive a script for execution.
-      if (entry || !object(receipt) || receipt.schema !== "agentloop.artifactReceipt/v1"
-        || receipt.sourceTool !== item.toolName || !object(receipt.artifact)) continue;
-      const { path, sha256 } = receipt.artifact;
+    const revisionId = typeof result.revisionId === "string" && /^rev_[a-f0-9]{32}$/.test(result.revisionId) ? result.revisionId : undefined;
+    const read = inspection && item.toolName === "computer_read_file" && revisionId && result.contentEncoding !== "binary";
+    if (origin === "workspace_write" || read) {
+      // A historical Result never restores an editable revision. Reading a file
+      // must not mark it as an authored script for command execution.
+      if (entry) continue;
+      const artifact = read ? result : object(receipt) && receipt.schema === "agentloop.artifactReceipt/v1"
+        && receipt.sourceTool === item.toolName && object(receipt.artifact) ? receipt.artifact : undefined;
+      if (!artifact) continue;
+      const { path, sha256 } = artifact;
       if (typeof path === "string" && typeof sha256 === "string" && /^[a-f0-9]{64}$/u.test(sha256)) {
         const { actorUserId, runId, stepId, planId, conversationId, workspaceRoot } = grant;
-        const input = { origin, producer: item.toolName, source: { path, sha256 }, tables: [], catalogComplete: false,
-          writeScope: { actorUserId, runId, stepId, planId, conversationId, workspaceRoot } };
+        const input: WorkspaceInput = { origin: read ? "workspace_read" : origin, producer: item.toolName, revisionId,
+          source: { path, sha256 }, tables: [], catalogComplete: false,
+          workspaceScope: { actorUserId, runId, stepId, planId, conversationId, workspaceRoot } };
         if (inputStillGranted(input, grant)) inputs.push(input);
       }
       continue;

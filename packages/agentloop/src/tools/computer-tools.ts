@@ -21,6 +21,7 @@ import {
 import type { ComputerDriver } from "../computer/computer-driver.ts";
 import { ComputerExecutor, type CommandRootMount } from "../computer/computer-executor.ts";
 import type { PatchFileInput, WriteFileMode } from "../computer/computer-executor.ts";
+import { parsePatchHunks, patchHunksSchema, textEditFields } from "../computer/file-patch.ts";
 import { validateSkillInput } from "../skills/skill-input-schema.ts";
 import { CONTENT_REFERENCE_WINDOW_CHARACTERS } from "../runtime/content-reference.ts";
 import { observationHash } from "../runtime/observation-identity.ts";
@@ -308,7 +309,7 @@ export function createComputerTools(
       // A verified 12000-character window can expand sixfold in JSON escaping.
       // Keep serialization from corrupting a window already bounded by the reader.
       maxResultCharacters: CONTENT_REFERENCE_WINDOW_CHARACTERS * 6 + 32_000,
-      description: "Read exact workspace or authorized Skill file windows with version pinning. Use read_result for committed evidence; uploads and visible directories have separate readers. Copy nextRead for omitted values and continuation; preserve revisionId for patches." ,
+      description: "Read exact workspace or authorized Skill file windows with version pinning. Use read_result for committed evidence; uploads and visible directories have separate readers. Copy nextRead for omitted values and continuation.",
       inputSchema: FILE_READ_SCHEMA,
       bindInputs(_inputs, grant) {
         const files = grant.selectedFiles ?? [];
@@ -654,51 +655,15 @@ export function createComputerTools(
       productionTargets: fileProductionTargets,
       workspaceOutput: "workspace_write",
       effect: "write",
-      description: "Repair an existing workspace text file atomically with exact revision-bound line hunks. Validation failure leaves the file unchanged. Successful patches return the next revisionId; delivery registration is separate." ,
-      inputSchema: objectSchema(["path", "hunks", "baseRevisionId"], {
-        path: { type: "string" },
-        hunks: {
-          type: "array",
-          minItems: 1,
-          maxItems: 64,
-          description: "At most 50000 total expected/replacement characters. Ordered nonoverlapping hunks reference the same pinned revision. Lines preserve exact bytes and contain no newline characters. After failure, review returned patchRecovery before forming new hunks; never swap only the revision handle.",
-          items: {
-            // Complete branches survive SDK JSON-Schema -> Zod -> provider conversion.
-            oneOf: (["startLine", "match"] as const).map(locator => ({
-              type: "object", additionalProperties: false,
-              required: [locator, "expectedLines", "replacementLines"],
-              properties: {
-                ...(locator === "startLine"
-                  ? { startLine: { type: "integer", minimum: 1, description: "1-based line in the pinned revision; omit match." } }
-                  : { match: { type: "string", enum: ["unique"], description: "Find a non-empty expectedLines block occurring exactly once; omit startLine." } }),
-                expectedLines: { type: "array", maxItems: 2_000, ...(locator === "match" ? { minItems: 1 } : {}), items: { type: "string", maxLength: 50_000 } },
-                replacementLines: { type: "array", maxItems: 2_000, items: { type: "string", maxLength: 50_000 } },
-              },
-            })),
-          },
-        },
-        baseRevisionId: { type: "string", pattern: "^rev_[a-f0-9]{32}$", description: "Opaque revisionId from reading/writing this exact workspace file in the current Run, never sha256. After stale revision, inspect current content and form new hunks." },
-        deliveryTargetId: { type: "string", minLength: 1, maxLength: 128, description: "Existing admitted final target; omit for support files." },
-      }),
+      description: "Edit a workspace file on its observed revision. Replace a unique fragment using path, oldText and newText, or submit a batch in hunks. Check failures leave the file unchanged.",
+      inputSchema: patchSchema,
       executionMode: "exclusive",
       replaySafe: false,
-      parse: (value) => {
-        const record = requireRecord(value, "computer_patch_file arguments");
-        if (record.expectedSha256 !== undefined) {
-          throw badRequest("expectedSha256 is not accepted for patches; use the opaque baseRevisionId returned by the server");
-        }
-        if (record.startLine !== undefined || record.endLine !== undefined || record.replacementLines !== undefined) {
-          throw badRequest("root-level startLine, endLine, and replacementLines are not accepted; use explicit hunks with expectedLines");
-        }
-        return {
-          path: requireString(record.path, "path", { max: 4_000 }),
-          hunks: requirePatchHunks(record.hunks),
-          baseRevisionId: requireString(record.baseRevisionId, "baseRevisionId", { min: 36, max: 36, pattern: /^rev_[a-f0-9]{32}$/u }),
-          ...(record.deliveryTargetId === undefined ? {} : { deliveryTargetId: requireString(record.deliveryTargetId, "deliveryTargetId", { max: 128 }) }),
-        };
-      },
+      parse: value => parsePatch(value, []),
+      bindInputs: inputs => ({ inputSchema: patchSchema, parse: value => parsePatch(value, inputs) }),
       execute: async (_context, value) => {
-        const input = value as PatchFileInput & { deliveryTargetId?: string };
+        const input = value as ReturnType<typeof parsePatch>;
+        if (input.binding && !inputStillGranted(input.binding, _context.grant)) throw badRequest("Workspace revision permission changed");
         const receipt = await executorForContext(executor, _context).patchFile(input);
         return {
           ...receipt,
@@ -712,10 +677,7 @@ export function createComputerTools(
             inspection: receipt.inspection,
           }, {
             writeMode: "patch",
-            writtenBytes: input.hunks.reduce(
-              (total, hunk) => total + Buffer.byteLength(hunk.replacementLines.join("\n")),
-              0,
-            ),
+            writtenBytes: receipt.writtenBytes,
             replacementCount: receipt.replacements,
             beforeSha256: receipt.before.sha256,
             afterSha256: receipt.after.sha256,
@@ -1382,52 +1344,34 @@ function parseWriteFileMode(mode: unknown, overwrite: unknown): WriteFileMode {
   throw badRequest("mode must be one of create, overwrite, or append");
 }
 
-function requirePatchHunks(value: unknown): PatchFileInput["hunks"] {
-  if (!Array.isArray(value) || value.length < 1 || value.length > 64) {
-    throw badRequest("hunks must be an array with between 1 and 64 entries");
-  }
-  const hunks = value.map((item, index) => {
-    const record = requireRecord(item, `hunks[${index}]`);
-    const startLine = record.startLine === undefined
-      ? undefined
-      : requireBoundedInteger(record.startLine, `hunks[${index}].startLine`, 1, Number.MAX_SAFE_INTEGER);
-    const match = record.match === undefined
-      ? undefined
-      : record.match === "unique" ? "unique" : (() => { throw badRequest(`hunks[${index}].match must be unique`); })();
-    if (startLine === undefined && match !== "unique") {
-      throw badRequest(`hunks[${index}] must provide startLine or match="unique"`);
-    }
-    if (startLine !== undefined && match !== undefined) {
-      throw badRequest(`hunks[${index}] cannot provide both startLine and match`);
-    }
-    return {
-      ...(startLine === undefined ? {} : { startLine }),
-      ...(match === undefined ? {} : { match: match as "unique" }),
-      expectedLines: requireExactPatchLines(record.expectedLines, `hunks[${index}].expectedLines`),
-      replacementLines: requireExactPatchLines(record.replacementLines, `hunks[${index}].replacementLines`),
-    };
-  });
-  const expectedCharacters = hunks.reduce(
-    (total, hunk) => total + hunk.expectedLines.reduce((sum, line) => sum + line.length, 0),
-    0,
-  );
-  const replacementCharacters = hunks.reduce(
-    (total, hunk) => total + hunk.replacementLines.reduce((sum, line) => sum + line.length, 0),
-    0,
-  );
-  if (expectedCharacters > 50_000) throw badRequest("expectedLines must contain at most 50000 characters in total");
-  if (replacementCharacters > 50_000) throw badRequest("replacementLines must contain at most 50000 characters in total");
-  return hunks;
-}
+const patchFields = {
+  path: { type: "string", minLength: 1, maxLength: 4000 },
+  baseRevisionId: { type: "string", pattern: "^rev_[a-f0-9]{32}$",
+    description: "Omit to use the latest committed workspace read or write for this path. Supply only to pin a specific revisionId, such as a reviewed recovery snapshot." },
+  deliveryTargetId: { type: "string", minLength: 1, maxLength: 128, description: "Existing admitted final target; omit for support files." },
+};
+const patchSchema = { oneOf: [
+  objectSchema(["path", "oldText", "newText"], { ...patchFields, ...textEditFields }),
+  objectSchema(["path", "hunks"], { ...patchFields, hunks: patchHunksSchema }),
+] };
 
-function requireExactPatchLines(value: unknown, field: string): string[] {
-  if (!Array.isArray(value) || value.length > 2_000) {
-    throw badRequest(`${field} must be an array of at most 2000 strings`);
-  }
-  return value.map((line, index) => {
-    if (typeof line !== "string") throw badRequest(`${field}[${index}] must be a string`);
-    if (line.length > 50_000) throw badRequest(`${field}[${index}] must contain at most 50000 characters`);
-    if (/[\r\n]/u.test(line)) throw badRequest(`${field}[${index}] must not contain line terminators`);
-    return line;
-  });
+function parsePatch(value: unknown, inputs: readonly WorkspaceInput[]): PatchFileInput & {
+  binding?: WorkspaceInput; deliveryTargetId?: string;
+} {
+  const record = requireRecord(value, "computer_patch_file arguments");
+  if ("expectedSha256" in record) throw badRequest("expectedSha256 is not accepted for patches; read the file to bind its revision");
+  const batch = "hunks" in record;
+  const fields = batch ? ["hunks"] : ["oldText", "newText"];
+  const extra = Object.keys(record).find(k => !Object.hasOwn(patchFields, k) && !fields.includes(k));
+  if (extra) throw badRequest(extra + " is not valid here. Use oldText/newText or explicit hunks, never both");
+  const path = requireString(record.path, "path", { max: 4000 });
+  const hunks = parsePatchHunks(batch ? record.hunks : [{ oldText: record.oldText, newText: record.newText }]);
+  const relative = posix.normalize(path.replace(/^@workspace\//u, ""));
+  const binding = record.baseRevisionId === undefined ? inputs.findLast(input =>
+    (input.origin === "workspace_read" || input.origin === "workspace_write") && input.source.path === relative) : undefined;
+  const baseRevisionId = record.baseRevisionId === undefined ? binding?.revisionId
+    : requireString(record.baseRevisionId, "baseRevisionId", { pattern: /^rev_[a-f0-9]{32}$/u });
+  if (!baseRevisionId) throw badRequest("Read this workspace path with computer_read_file to bind the version before patching");
+  return { path, hunks, baseRevisionId, ...(binding && { binding }),
+    ...(record.deliveryTargetId === undefined ? {} : { deliveryTargetId: requireString(record.deliveryTargetId, "deliveryTargetId", { max: 128 }) }) };
 }

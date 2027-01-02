@@ -77,7 +77,8 @@ export function resolverControl({ choices, visibleDirectoryIds, uploads, current
         ...(choices.goals.size > 1 ? { targetGoalCandidateId: { type: "string", enum: [...choices.goals],
           description: "For inherited requirements only, when the producer is different or not unique." } } : {}),
         inputs: { type: "array", maxItems: ids.length, uniqueItems: true,
-          description: "Select each source once. [] for no materials, including goal-only inheritance. Replies supply their own text, never file bytes.",
+          description: "Select each source once. [] for no materials, including goal-only inheritance. Replies supply their own text, never file bytes." +
+            (choices.files.size ? " Resuming a failed goal does not require its drafts. Select a process_file only for content needed in this request or a requested revision. Registration alone does not verify it." : ""),
           items: ids.length ? { oneOf: [
             ...(current.size ? [selection([...current], { scopes: operationScopes, ...originalMapping })] : []),
             ...(earlier.length ? [selection(earlier, { scopes: operationScopes, ...originalMapping, ...(current.size && reference) })] : []),

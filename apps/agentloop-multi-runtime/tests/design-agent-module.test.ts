@@ -439,7 +439,8 @@ for (const method of ['export','jobs','mcp','prototype']) test('formal delivery 
             assert.match(JSON.stringify(request.messages), /脚本异常 TypeError.*读取 undefined.*源稿 app.js:1:\d+/);
             assert.ok(request.runtimeContext?.content.includes('repair_failed_check'), 'repair the checked version before registration');
             return call('computer_read_file', {path:'src/app.js'});
-          case 9: return call('computer_write_file', {path:'src/app.js', mode:'overwrite', content:"document.querySelector('#send').onclick = e => e.target.textContent='已提交'"});
+          case 9: return call('computer_patch_file', {path:'src/app.js', oldText:'art.missing[0]',
+            newText:"document.querySelector('#send').onclick = e => e.target.textContent='已提交'"});
           default: return available('submit_step_candidate') ? call('submit_step_candidate', {output:'已验证提交交互并交付 HTML。'})
             : { content:'已验证提交交互并交付 HTML。', finishReason:'stop', toolCalls:[] };
         }
@@ -512,6 +513,7 @@ for (const method of ['export','jobs','mcp','prototype']) test('formal delivery 
     const registrations = events.filter(e => e.type === 'tool.planned' && e.data.toolName === 'register_artifacts');
     assert.deepEqual(registrations.map(e => [e.data.step, !!e.data.runtimeOwned]), [[2,false],[7,true],[10,true]]);
     assert.ok(events.some(e => e.type === 'tool.completed' && e.data.toolName === 'computer_read_file' && e.data.step === 8));
+    assert.ok(events.some(e => e.type === 'tool.completed' && e.data.toolName === 'computer_patch_file' && e.data.step === 9 && !e.data.isError));
     assert.ok(!events.some(e => e.type === 'execution.failure_circuit_opened'));
     const final = files.filter(file => file.role === 'final');
     assert.deepEqual(final.map(file => file.path), [path]);

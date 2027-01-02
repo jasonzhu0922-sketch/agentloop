@@ -1161,7 +1161,7 @@ function instructionForStepState(input: {
   }
   if (input.recentPatchPreconditionFailure) {
     lines.push("The last patch failed because its patch precondition did not match the current file.");
-    lines.push("When patchRecovery is present, review its current content and anchor candidates, then form new hunks with current.revisionId; never just swap the revision on old hunks. Otherwise read that exact patch target once to rebase the edit. If the non-empty expected block is unique but its line number shifted, use computer_patch_file with match=\"unique\"; never guess a new line number. Then patch, write, run, or verify; do not broaden into directory listing or reference search.");
+    lines.push("Use patchRecovery to revise the failed edit. If context is missing, read the affected range of that file before editing it.");
     return lines.join(" ");
   }
   if (input.recentComputationBindingMismatch) {

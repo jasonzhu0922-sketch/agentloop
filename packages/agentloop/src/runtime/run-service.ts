@@ -30,6 +30,7 @@ import { registeredDirectories } from "./artifact-directory.ts";
 import { verifyZipDelivery } from "../acceptance/zip-delivery.ts";
 import { AssessmentCheckpoints, type IncompleteAssessment } from "./assessment-checkpoint.ts";
 import { ArtifactRegistrationService } from "./artifact-registration.ts";
+import { failedRegistrationVersion } from "./work-product-observations.ts";
 import { createArtifactRegistrationTool } from "../tools/artifact-registration-tool.ts";
 import { FileRuntimeArchiveStore, type RuntimeArchiveStore } from "../storage/runtime-record-maintenance.ts";
 import { resultPrefix, resultWindowBudgets } from "./result-window-budget.ts";
@@ -1662,15 +1663,25 @@ export class RunService {
     const sourceByPath = artifactSourceByPath(events, await this.actions.list(run.id));
     // Registration snapshots survive workspace moves and later versions.
     const artifacts = await this.artifactQueries.list(run.ownerUserId, run.id, { discoveryOnly: true });
+    const failedChecks = events.flatMap(event => {
+      if (event.type !== "tool.failed" || event.data.toolName !== "register_artifacts") return [];
+      const version = failedRegistrationVersion(event.data.error);
+      return version ? [version] : [];
+    });
     return artifacts.map((artifact) => {
       const source = artifactSourceForPath(sourceByPath, artifact.path);
       const sourcePlanStep = plan?.steps.find((step) => source?.stepId !== undefined && step.id === source.stepId && step.retiredAt === undefined);
       const sourceSkillIds = sourcePlanStep?.skillIds ?? [];
       const sourceCapabilities = sourcePlanStep?.requiredCapabilities ?? [];
+      const registered = !!artifact.registration && artifact.registration.versionId === artifact.sha256;
       return {
         runId: run.id,
         path: artifact.path,
         deliveryRole: artifact.role,
+        registered,
+        ...(!registered && failedChecks.some(v => v.path === artifact.path && v.sha256 === artifact.sha256 && v.bytes === artifact.bytes)
+          && { checkFailed: true as const }),
+        ...(artifact.verification && { verification: { file: artifact.verification.file, result: artifact.verification.result } }),
         targetIds: artifact.verification?.targetIds,
         sha256: artifact.sha256,
         name: artifact.name,

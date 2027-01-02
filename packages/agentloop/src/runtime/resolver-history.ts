@@ -224,6 +224,7 @@ export function resolverInputs(workset: ConversationWorkingSet | undefined, uplo
     inputCandidates.push("fileCount" in file
       ? { id, goal, kind: "registered_directory", path: file.path, fileCount: file.fileCount, version: file.directoryVersion }
       : { id, goal, kind: file.deliveryRole === "final" ? "delivered_file" : "process_file",
+        ...(file.deliveryRole !== "final" && { registered: file.registered, checkFailed: file.checkFailed, verification: file.verification }),
         targetIds: file.targetIds, name: file.name, path: file.path, type: file.mimeType, bytes: file.bytes, version: file.sha256 });
   }
   for (const [id, card] of results) inputCandidates.push({ id, goal: goalCandidateIdByRunId.get(card.producer.runId),

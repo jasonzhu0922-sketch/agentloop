@@ -11,7 +11,7 @@ import { CanonicalRunStateRepository } from "../src/runtime/canonical-run-state-
 import { AppDatabase } from "../src/storage/database.ts";
 import { RunService } from "../src/runtime/run-service.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
-import { bindHistory, priorGoalView } from "../src/runtime/resolver-history.ts";
+import { bindHistory, priorGoalView, resolverInputs } from "../src/runtime/resolver-history.ts";
 import { z } from "zod";
 import { applyResolverFieldEdits, resolverCorrectionTool } from "../src/runtime/resolver-edits.ts";
 import { conversationTurnTool, bindConversationChoice, conversationTurnResolutionFromEvents } from "../src/runtime/resolver-binding.ts";
@@ -120,6 +120,26 @@ test("resume grounds one undecided goal, its methods, clauses and original uploa
     { resolvedIntents: [{ runId: prior.runId, resolution: { ...accepted.resolution,
       taskIntent: { ...accepted.resolution.taskIntent, deliverables: [] } } }] },
   ]) rejects({}, "INVALID_OUTPUT_SOURCE", { conversationWorkingSet: { ...workset, ...changes } });
+});
+
+test("failed work can supply an explicit draft without confusing registration with verification or delivery", () => {
+  const file = { runId: "failed", path: "draft.html", deliveryRole: "process", reusable: true };
+  const workset: any = { goalCandidateRunIds: ["failed"], planCursors: [], failedBoundaries: [],
+    priorRuns: [{ runId: "failed", status: "failed", input: "create a page" }],
+    reusableArtifacts: [
+      { ...file, sha256: "1".repeat(64), registered: true, verification: { file: "verified", result: "unverified" } },
+      { ...file, sha256: "2".repeat(64), registered: false, verification: { file: "unverified", result: "unverified" } },
+      { ...file, path: "old.html" }, { ...file, path: "revoked.html", reusable: false },
+    ] };
+  const files = resolverInputs(workset, [], []) as any[];
+  assert.deepEqual(files.map(f => [f.kind, f.version, f.registered, f.verification?.file, f.verification?.result]), [
+    ["process_file", "1".repeat(64), true, "verified", "unverified"],
+    ["process_file", "2".repeat(64), false, "unverified", "unverified"],
+    ["process_file", undefined, undefined, undefined, undefined],
+  ]);
+  const [goal] = priorGoalView(workset, [], {}, []);
+  assert.deepEqual(goal.outputs.delivered, []);
+  assert.deepEqual(goal.outputs.process, files.map(f => f.id));
 });
 
 test("goal aliases remain stable while the actual order, failures, materials and outputs stay distinct", () => {

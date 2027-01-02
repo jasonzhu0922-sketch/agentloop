@@ -16,6 +16,7 @@ import { createVisibleDirectoryTools } from "../src/tools/visible-directory-tool
 import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
 import { artifactMatchesExpectedKind, artifactMatchesExpectedTarget } from "../src/runtime/tool-progress-policy.ts";
 import { ToolRegistry } from "../src/tools/tool-registry.ts";
+import { workspaceInputs } from "../src/runtime/workspace-inputs.ts";
 import { OpenAICompatibleModel, ResponsesModel } from "../src/runtime/models.ts";
 
 test("file read shares its exact JSON query schema locally and write budget descriptions stay concise", () => {
@@ -1036,6 +1037,123 @@ test("computer_write_file appends chunks and receipts the final file state", asy
   }
 });
 
+test("patch uses committed read and patch versions, never a fresh view of disk or a second write from the same response", async t => {
+  const root = await fs.mkdtemp(join(tmpdir(), "file-edit-"));
+  t.after(() => fs.rm(root, {recursive:true, force:true}));
+  const path = "notes.md", file = join(root, path);
+  const read = "computer_read_file", patch = "computer_patch_file";
+  const permission = grant([read, patch]);
+  const registry = new ToolRegistry(createComputerTools(new ComputerExecutor(root)));
+  const prepare = (inputs: ReturnType<typeof workspaceInputs>, args: object) =>
+    registry.materialize(permission, { workspaceInputs: inputs }).prepare({ id: "p", name: patch, arguments: {path, ...args} });
+  const edit = { oldText: "旧值", newText: "新值" };
+  await fs.writeFile(file, "前缀 旧值 后缀\r\n");
+  assert.throws(() => prepare([], edit), /computer_read_file/);
+  const observation = await registry.materialize(permission).prepare({ id: "r", name: read, arguments: {path} }).execute({grant:permission});
+  const bind = (name: string, result: unknown) => workspaceInputs([{toolCallId:name, toolName:name, isError:false,
+    operationStatus:"succeeded", invocationStatus:"completed", result:JSON.stringify(result)}], permission, n=>registry.getTool(n));
+  const inputs = bind(read, observation);
+  assert.equal(inputs[0].origin, "workspace_read");
+  const first = prepare(inputs, edit);
+  const stale = prepare(inputs, {oldText:"前缀", newText:"other"});
+  const revoked = grant([patch]);
+  await assert.rejects(first.execute({grant:revoked}), /permission changed/);
+  const changed = await first.execute({grant:permission});
+  await assert.rejects(stale.execute({grant:permission}), /revision is stale/);
+  assert.equal(await fs.readFile(file,"utf8"), "前缀 新值 后缀\r\n");
+  const next = [...inputs, ...bind(patch, changed)];
+  const correction = prepare(next, {oldText:"新值",newText:"终值"});
+  await correction.execute({grant:permission});
+  assert.equal(await fs.readFile(file,"utf8"), "前缀 终值 后缀\r\n");
+  const otherRun = { ...permission, runId:"other" };
+  assert.throws(() => registry.materialize(otherRun, {workspaceInputs:next}).prepare({
+    id:"other", name:patch, arguments:{path,...edit}}), /computer_read_file/);
+  await fs.writeFile(file, "前缀 新值 外部修改\r\n");
+  await assert.rejects(prepare(next, {oldText:"新值",newText:"终值"}).execute({grant:permission}), /revision is stale/);
+  assert.equal(await fs.readFile(file,"utf8"), "前缀 新值 外部修改\r\n");
+});
+
+test("literal edits preserve unrelated bytes and count only effective edits across formats", async t => {
+  const root = await fs.mkdtemp(join(tmpdir(), "exact-text-"));
+  t.after(() => fs.rm(root, {recursive:true, force:true}));
+  const executor = new ComputerExecutor(root, {fileRevisionScope:"run"});
+  for (const [path, before, oldText, newText, expected, written = newText] of [
+    ["win.txt","\uFEFFhello\r\nbeta\r\nend","hello\nbeta","one\ntwo","\uFEFFone\r\ntwo\r\nend","one\r\ntwo"],
+    ["a.sql","SELECT 'a', 123 AS n;\r\n-- keep \n","123","456","SELECT 'a', 456 AS n;\r\n-- keep \n"],
+    ["b.py","answer = 'a'\n# x\r\n# y\n","x\r\n# y","$&","answer = 'a'\n# $&\n"],
+    ["c.md","  a 🟢 – 文本  \r\n"," 🟢 – ","","  a文本  \r\n"],
+  ]) {
+    const {revisionId} = await executor.writeFile(path,before,"create");
+    const result = await executor.patchFile({path,baseRevisionId:revisionId!,hunks:[
+      {startLine:37,expectedLines:["unused"],replacementLines:["unused"]},
+      {oldText:"not in the file",newText:"not in the file"}, {oldText,newText},
+    ]});
+    assert.equal(result.replacements,1);
+    assert.equal(result.writtenBytes, Buffer.byteLength(written));
+    assert.equal(await fs.readFile(join(root,path),"utf8"),expected);
+  }
+});
+
+test("multiple edits use original offsets and reject partial, ambiguous or mixed overlapping changes", async t => {
+  const root = await fs.mkdtemp(join(tmpdir(), "batch-text-"));
+  t.after(() => fs.rm(root, {recursive:true, force:true}));
+  const executor = new ComputerExecutor(root, {fileRevisionScope:"run"});
+  const path = "sample.txt", before = "aaa left right\nnext\n";
+  const {revisionId} = await executor.writeFile(path,before,"create");
+  const fixed = {path,baseRevisionId:revisionId!};
+  const left = {oldText:"left",newText:"right"};
+  await assert.rejects(executor.patchFile({...fixed,hunks:[left,{oldText:"aa",newText:"x"}]}), (error:any)=>{
+    const failed = error.details.patchRecovery.hunks[0];
+    assert.equal(failed.hunkIndex,1);
+    assert.equal(failed.matchCount,2);
+    assert.match(failed.ranges[0].content,/aaa left right/);
+    return true;
+  });
+  await assert.rejects(executor.patchFile({...fixed,hunks:[left,{oldText:"missing",newText:"x"}]}),/match 0/);
+  await assert.rejects(executor.patchFile({...fixed,hunks:[left,{oldText:"ft right",newText:"x"}]}),/overlap/);
+  await assert.rejects(executor.patchFile({...fixed,hunks:[left,{startLine:1,expectedLines:["aaa left right"],replacementLines:[]}]}),/overlap/);
+  await assert.rejects(executor.patchFile({...fixed,hunks:[{oldText:"same",newText:"same"}]}),/would not change/);
+  assert.equal(await fs.readFile(join(root,path),"utf8"),before);
+  const result = await executor.patchFile({...fixed,hunks:[{oldText:"right",newText:"left"},left,
+    {startLine:2,expectedLines:["next"],replacementLines:["last"]}]});
+  assert.equal(result.replacements,3);
+  assert.equal(await fs.readFile(join(root,path),"utf8"),"aaa right left\nlast\n");
+});
+
+test("a blank final replacement stays a line before a subsequent append", async t => {
+  const root = await fs.mkdtemp(join(tmpdir(), "patch-eof-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const executor = new ComputerExecutor(root, { fileRevisionScope: "run" });
+  const path = "end.txt";
+  const { revisionId } = await executor.writeFile(path, "first\r\nlast", "create");
+  await executor.patchFile({ path, baseRevisionId: revisionId!, hunks: [
+    { startLine: 3, expectedLines: [], replacementLines: ["next"] },
+    { expectedLines: ["last"], replacementLines: [""] },
+  ] });
+  assert.equal(await fs.readFile(join(root, path), "utf8"), "first\r\n\r\nnext");
+});
+
+test("a near miss returns the actual source for review and never substitutes it for the requested text", async t => {
+  const root = await fs.mkdtemp(join(tmpdir(), "patch-review-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const executor = new ComputerExecutor(root, { fileRevisionScope: "run" });
+  const path = "options.ini", line = "  report.mode = monthly";
+  const source = "unrelated setting\n".repeat(200) + line + "\n";
+  const { revisionId } = await executor.writeFile(path, source, "create");
+  const replacement = "  report.mode = weekly";
+  await assert.rejects(executor.patchFile({ path, baseRevisionId: revisionId!,
+    hunks: [{ oldText: "report.mode = montly", newText: replacement }] }), (error: any) => {
+    const info = error.details.patchRecovery.hunks[0];
+    assert.deepEqual(info.candidateStartLines, []);
+    assert.equal(info.matchCount, 0);
+    assert.ok(info.ranges[0].content.includes(line));
+    return true;
+  });
+  assert.equal(await fs.readFile(join(root, path), "utf8"), source);
+  await executor.patchFile({ path, baseRevisionId: revisionId!, hunks: [{ oldText: line, newText: replacement }] });
+  assert.equal(await fs.readFile(join(root, path), "utf8"), source.replace(line, replacement));
+});
+
 test("computer_patch_file transactionally applies exact revision-bound hunks and receipts the patched artifact", async () => {
   const root = await fs.mkdtemp(join(tmpdir(), "agentloop-patch-file-"));
   try {
@@ -1054,7 +1172,7 @@ test("computer_patch_file transactionally applies exact revision-bound hunks and
     const registry = new ToolRegistry(createComputerTools(new ComputerExecutor(root)));
     const allowed = registry.materialize(grant(["computer_read_file", "computer_patch_file", "verify_artifact_acceptance"]));
     const definition = allowed.definitions.find((tool) => tool.name === "computer_patch_file");
-    assert.ok((definition?.inputSchema as any).required.includes("baseRevisionId"));
+    assert.ok((definition?.inputSchema as any).oneOf.every((branch: any) => !branch.required.includes("baseRevisionId")));
     const read = allowed.prepare({
       id: "read-report-before-patch",
       name: "computer_read_file",
@@ -4197,18 +4315,29 @@ function hasCode(error: unknown, code: string): boolean {
 }
 
 
-test("patch model schema and Runtime agree on exactly one locator through both SDK encoders", async t => {
+test("patch model schema and Runtime agree on exact text and line locators through both SDK encoders", async t => {
   const { fromJSONSchema } = await import("zod");
   const tool = createComputerTools(new ComputerExecutor(tmpdir())).find(item => item.name === "computer_patch_file")!;
   const revision = "rev_" + "a".repeat(32);
   const cases = [
+    { hunk: { oldText: "part", newText: "" }, valid: true },
+    { hunk: { oldText: "", newText: "part" }, valid: false },
+    { hunk: { oldText: "part", newText: "new", startLine: 2 }, valid: false },
     { hunk: { startLine: 1, expectedLines: [], replacementLines: ["new"] }, valid: true },
     { hunk: { match: "unique", expectedLines: ["old"], replacementLines: ["new"] }, valid: true },
     { hunk: { startLine: 1, match: "unique", expectedLines: ["old"], replacementLines: ["new"] }, valid: false },
-    { hunk: { expectedLines: ["old"], replacementLines: [] }, valid: false },
+    { hunk: { expectedLines: ["old"], replacementLines: [] }, valid: true },
+    { hunk: { expectedLines: [], replacementLines: ["new"] }, valid: false },
+    { hunk: { match: "unique", expectedLines: [], replacementLines: ["new"] }, valid: false },
+    { hunk: { match: "first", expectedLines: ["old"], replacementLines: ["new"] }, valid: false },
   ];
   const check = (schema: any) => {
     const parsed = fromJSONSchema(schema);
+    const literal = { path: "fixture.txt", oldText: "  fragment ", newText: "" };
+    assert.ok(parsed.safeParse(literal).success, JSON.stringify(schema));
+    assert.equal(parsed.safeParse({ ...literal, hunks: [{ oldText: "a", newText: "b" }] }).success, false);
+    assert.throws(() => tool.parse({ ...literal, baseRevisionId: revision, hunks: [] }));
+    assert.doesNotThrow(() => tool.parse({ ...literal, baseRevisionId: revision }));
     for (const { hunk, valid } of cases) {
       const args = { path: "fixture.txt", baseRevisionId: revision, hunks: [hunk] };
       assert.equal(parsed.safeParse(args).success, valid);
@@ -4216,6 +4345,9 @@ test("patch model schema and Runtime agree on exactly one locator through both S
     }
   };
   check(tool.inputSchema);
+  const anchored = { expectedLines: ["old"], replacementLines: ["new"] };
+  const parse = (hunk: object) => tool.parse({ path: "fixture.txt", baseRevisionId: revision, hunks: [hunk] });
+  assert.deepEqual(parse(anchored), parse({ ...anchored, match: "unique" }));
   const previous = globalThis.fetch; t.after(() => { globalThis.fetch = previous; });
   globalThis.fetch = async (url, init) => {
     const body = JSON.parse(String(init?.body));

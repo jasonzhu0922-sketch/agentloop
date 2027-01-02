@@ -2966,7 +2966,7 @@ function structuredToolResultProjection(toolName: string, content: string, ident
           nextOffset: item.nextOffset,
         };
       }) : undefined,
-      instruction: "This is a direct workspace-file read. Use revisionId only as baseRevisionId when patching the same path. It is not a hash. For omitted file details, request a smaller line window with computer_read_file; do not use a content-reference character window.",
+      instruction: "The latest workspace read or write binds the patch version automatically. Use baseRevisionId only to pin a specific revisionId. For omitted details request a smaller window with computer_read_file.",
     }));
   }
   const contentLocation = commandOutputContentLocationProjection(value);

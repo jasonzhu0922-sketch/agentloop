@@ -1,5 +1,6 @@
 import { markActionFailedBeforeEffect } from "../runtime/action-effect.ts";
 import { invocationDenied } from "../tools/tool-invocation-diagnostic.ts";
+import { preparePatch, parsePatchHunks, type PatchFileHunkInput } from "./file-patch.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { sandboxCommand, type CommandSandboxPolicy } from "./command-sandbox.ts";
@@ -51,9 +52,6 @@ const READ_RANGE_MAX_LIMIT = 2_000;
 const READ_RANGE_MAX_RANGES = 20;
 const SEARCH_CONTEXT_MAX_LINES = 20;
 const COMMAND_FILE_CHANGE_SCAN_LIMIT = 5_000;
-const PATCH_MAX_HUNKS = 64;
-const PATCH_MAX_LINES = 2_000;
-const PATCH_REPLACEMENT_MAX_CHARACTERS = 50_000;
 const FILE_REVISION_ID_PATTERN = /^rev_[a-f0-9]{32}$/;
 const COMMAND_FILE_CHANGE_RESULT_LIMIT = 200;
 const COMMAND_FILE_CHANGE_IGNORED_DIRECTORIES = new Set([".git", "node_modules", ".agentloop", ".agentloop-sandbox"]);
@@ -254,17 +252,7 @@ export interface PatchFileInput {
   readonly baseRevisionId: string;
 }
 
-export interface PatchFileHunkInput {
-  /** One-indexed first line. A file-end insertion uses totalLines + 1. */
-  readonly startLine?: number;
-  /** Resolve the exact expectedLines at its unique occurrence instead of relying on a model-computed line number. */
-  readonly match?: "unique";
-  /** Exact current lines to replace. An empty array means insert before startLine. */
-  readonly expectedLines: readonly string[];
-  /** Exact new lines, preserving leading/trailing whitespace. An empty array means delete. */
-  readonly replacementLines: readonly string[];
-}
-
+export type { PatchFileHunkInput } from "./file-patch.ts";
 interface FileRevisionRecord {
   readonly schema: "agentloop.fileRevision/v1";
   readonly path: string;
@@ -1426,6 +1414,7 @@ export class ComputerExecutor {
 
   async patchFile(input: PatchFileInput): Promise<{
     schema: "agentloop.filePatch/v2";
+    writtenBytes: number;
     path: string;
     operation: "apply_hunks";
     replacements: number;
@@ -1454,39 +1443,7 @@ export class ComputerExecutor {
     inspection: WrittenFileInspection;
     revisionId?: string;
   }> {
-    if (input.hunks.length < 1 || input.hunks.length > PATCH_MAX_HUNKS) {
-      throw badRequest(`hunks must contain between 1 and ${PATCH_MAX_HUNKS} entries`);
-    }
-    let expectedCharacters = 0;
-    let replacementCharacters = 0;
-    for (const [index, hunk] of input.hunks.entries()) {
-      if (hunk.startLine === undefined && hunk.match !== "unique") {
-        throw badRequest(`hunks[${index}] must provide startLine or match="unique"`);
-      }
-      if (hunk.startLine !== undefined && (!Number.isSafeInteger(hunk.startLine) || hunk.startLine < 1)) {
-        throw badRequest(`hunks[${index}].startLine must be a positive safe integer`);
-      }
-      if (hunk.startLine !== undefined && hunk.match !== undefined) {
-        throw badRequest(`hunks[${index}] cannot provide both startLine and match`);
-      }
-      if (hunk.expectedLines.length > PATCH_MAX_LINES || hunk.replacementLines.length > PATCH_MAX_LINES) {
-        throw badRequest(`hunks[${index}] line arrays must contain at most ${PATCH_MAX_LINES} lines`);
-      }
-      if (hunk.expectedLines.length === 0 && hunk.replacementLines.length === 0) {
-        throw badRequest(`hunks[${index}] must insert, replace, or delete at least one line`);
-      }
-      if ([...hunk.expectedLines, ...hunk.replacementLines].some((line) => /[\r\n]/u.test(line))) {
-        throw badRequest(`hunks[${index}] lines must not contain line terminators`);
-      }
-      expectedCharacters += hunk.expectedLines.reduce((total, line) => total + line.length, 0);
-      replacementCharacters += hunk.replacementLines.reduce((total, line) => total + line.length, 0);
-    }
-    if (expectedCharacters > PATCH_REPLACEMENT_MAX_CHARACTERS) {
-      throw badRequest(`expectedLines must contain at most ${PATCH_REPLACEMENT_MAX_CHARACTERS} characters in total`);
-    }
-    if (replacementCharacters > PATCH_REPLACEMENT_MAX_CHARACTERS) {
-      throw badRequest(`replacementLines must contain at most ${PATCH_REPLACEMENT_MAX_CHARACTERS} characters in total`);
-    }
+    const hunks = parsePatchHunks(input.hunks);
     const target = await this.resolveExistingWritableFile(input.path);
     const canonicalTarget = await fs.realpath(target);
     this.assertContained(canonicalTarget);
@@ -1499,113 +1456,29 @@ export class ComputerExecutor {
     if (stat === undefined) throw new AppError("NOT_FOUND", "Patch target file not found", 404);
     if (!stat.isFile()) throw badRequest("Patch target must be a regular file");
 
-    const beforeContent = await fs.readFile(target, "utf8");
-    if (beforeContent.includes("\0")) throw badRequest("Patch target must be a UTF-8 text file");
+    const bytes = await fs.readFile(target);
+    const beforeContent = bytes.toString("utf8");
+    if (beforeContent.includes("\0") || !Buffer.from(beforeContent).equals(bytes)) throw badRequest("Patch target must be a UTF-8 text file");
     const beforeInspection = inspectWrittenText(beforeContent);
-    const beforeLines = splitTextLines(beforeContent);
-    const patchFailure = async (error: AppError): Promise<AppError> => {
-      // Bind the recovery read to the same bytes as its revision. Never turn a
-      // failed precondition into an automatic write or silently rebase a hunk.
-      if (await sha256File(target) !== beforeInspection.sha256) return error;
-      const revision = await this.issueFileRevision({ absolutePath: canonicalTarget, workspacePath }, beforeInspection.sha256);
-      let remainingCharacters = 12_000;
-      const failedHunkIndex = error.details?.hunkIndex;
-      const hunkIndices = [...new Set([
-        ...(typeof failedHunkIndex === "number" && input.hunks[failedHunkIndex] !== undefined ? [failedHunkIndex] : []),
-        ...input.hunks.map((_, index) => index),
-      ])].slice(0, 4);
-      const hunks = hunkIndices.map(hunkIndex => {
-        const hunk = input.hunks[hunkIndex]!;
-        const candidateStartLines: number[] = [];
-        if (hunk.expectedLines.length > 0) {
-          for (let index = 0; index <= beforeLines.length - hunk.expectedLines.length; index += 1) {
-            if (linesEqual(beforeLines.slice(index, index + hunk.expectedLines.length), hunk.expectedLines)) candidateStartLines.push(index + 1);
-            if (candidateStartLines.length === 21) break;
-          }
-        }
-        const locations = [...new Set([...(hunk.startLine === undefined ? [] : [hunk.startLine]), ...candidateStartLines.slice(0, 3)])];
-        const ranges = locations.map(line => {
-          const startLine = Math.max(1, Math.min(line - 2, beforeLines.length));
-          const endLine = Math.min(beforeLines.length, startLine + Math.min(hunk.expectedLines.length + 4, 20) - 1);
-          const text = beforeLines.slice(startLine - 1, endLine).join("\n");
-          const content = text.slice(0, Math.max(0, remainingCharacters));
-          remainingCharacters -= content.length;
-          return { startLine, endLine, content, truncated: content.length < text.length };
-        });
-        return { hunkIndex, candidateStartLines, matchCount: candidateStartLines.length,
-          matchesTruncated: candidateStartLines.length === 21, ranges };
-      });
-      return new AppError(error.code, error.message, error.status, { ...error.details,
-        patchRecovery: { schema: "agentloop.patchRecovery/v1", path: workspacePath,
-          current: { ...revision, sha256: beforeInspection.sha256, totalLines: beforeLines.length },
-          hunks, hunksTruncated: input.hunks.length > hunks.length,
-          instruction: "Review the current content and form new hunks using current.revisionId. Never replay old hunks just by replacing their revision. Use match=unique only for an exact block with one match; read the target when the supplied ranges are insufficient." },
-      });
-    };
+    const patch = preparePatch(beforeContent, splitTextLines(beforeContent), hunks);
+    let applied: ReturnType<typeof patch.apply>;
     try {
       await this.assertCurrentFileRevision(input.baseRevisionId, workspacePath, beforeInspection.sha256);
+      applied = patch.apply();
     } catch (error) {
-      if (error instanceof AppError && error.code === "CONFLICT" && this.fileRevisionScope !== undefined) throw await patchFailure(error);
-      throw error;
+      if (!(error instanceof AppError) || this.fileRevisionScope === undefined
+        || (error.code !== "CONFLICT" && error.details?.hunkIndex === undefined)
+        || await sha256File(target) !== beforeInspection.sha256) throw error;
+      const revision = await this.issueFileRevision({ absolutePath: canonicalTarget, workspacePath }, beforeInspection.sha256);
+      throw new AppError(error.code, error.message, error.status, { ...error.details,
+        patchRecovery: { schema: "agentloop.patchRecovery/v1", path: workspacePath,
+          current: { ...revision, sha256: beforeInspection.sha256, totalLines: beforeInspection.totalLines },
+          ...patch.recovery(error.details?.hunkIndex),
+          instruction: "Only candidateStartLines are exact matches. Ranges may include nearby text. Review it to form a unique oldText/newText edit. Read missing text before retrying; pin current.revisionId if using this recovery snapshot." },
+      });
     }
-    const resolvedHunks = [] as Array<PatchFileHunkInput & { startLine: number }>;
-    for (const [index, hunk] of input.hunks.entries()) {
-      if (hunk.startLine !== undefined) { resolvedHunks.push(hunk as PatchFileHunkInput & { startLine: number }); continue; }
-      if (hunk.match !== "unique" || hunk.expectedLines.length === 0) {
-        throw badRequest(`hunks[${index}] must provide startLine, or match="unique" with non-empty expectedLines`);
-      }
-      const candidateStartLines: number[] = [];
-      for (let lineIndex = 0; lineIndex <= beforeLines.length - hunk.expectedLines.length; lineIndex += 1) {
-        if (linesEqual(beforeLines.slice(lineIndex, lineIndex + hunk.expectedLines.length), hunk.expectedLines)) {
-          candidateStartLines.push(lineIndex + 1);
-          if (candidateStartLines.length > 20) break;
-        }
-      }
-      if (candidateStartLines.length !== 1) {
-        const count = candidateStartLines.length > 20 ? ">20" : String(candidateStartLines.length);
-        throw await patchFailure(conflict(
-          `Patch precondition failed: unique expectedLines match ${count} locations at hunks[${index}]; reread the target and provide a unique anchor`,
-          {
-            failureKind: "patch_anchor_not_unique",
-            hunkIndex: index,
-            matchCount: candidateStartLines.length > 20 ? 21 : candidateStartLines.length,
-            candidateStartLines,
-          },
-        ));
-      }
-      resolvedHunks.push({ ...hunk, startLine: candidateStartLines[0] });
-    }
-    let previousStartLine = 0;
-    let previousEndLineExclusive = 0;
-    for (const [index, hunk] of resolvedHunks.entries()) {
-      const endLineExclusive = hunk.startLine + hunk.expectedLines.length;
-      if (hunk.startLine > beforeLines.length + 1 || endLineExclusive > beforeLines.length + 1) {
-        throw badRequest(`hunks[${index}] is outside the ${beforeLines.length}-line file`);
-      }
-      if (index > 0 && (hunk.startLine <= previousStartLine || hunk.startLine < previousEndLineExclusive)) {
-        throw badRequest("hunks must be ordered by strictly increasing startLine and must not overlap");
-      }
-      const firstLineIndex = hunk.startLine - 1;
-      const actualLines = beforeLines.slice(firstLineIndex, firstLineIndex + hunk.expectedLines.length);
-      if (!linesEqual(actualLines, hunk.expectedLines)) {
-        throw await patchFailure(conflict(`Patch precondition failed: expectedLines do not match the current file at hunks[${index}]; reread the target before patching`, {
-          failureKind: "patch_expected_lines_mismatch",
-          hunkIndex: index,
-          startLine: hunk.startLine,
-          expectedLineCount: hunk.expectedLines.length,
-        }));
-      }
-      previousStartLine = hunk.startLine;
-      previousEndLineExclusive = endLineExclusive;
-    }
-    const afterLines = [...beforeLines];
-    for (const hunk of [...resolvedHunks].reverse()) {
-      afterLines.splice(hunk.startLine - 1, hunk.expectedLines.length, ...hunk.replacementLines);
-    }
-    const lineEnding = beforeContent.includes("\r\n") ? "\r\n" : "\n";
-    const hasTrailingLineEnding = /\r?\n$/u.test(beforeContent);
-    const afterContent = afterLines.join(lineEnding) + (hasTrailingLineEnding && afterLines.length > 0 ? lineEnding : "");
-    if (afterContent === beforeContent) throw badRequest("Patch would not change the file");
+    const afterContent = applied.content;
+    if (await sha256File(target) !== beforeInspection.sha256) throw conflict("File changed while preparing patch; read the current file before editing");
     await fs.writeFile(target, afterContent, { encoding: "utf8", flag: "w", mode: 0o600 });
     const afterInspection = inspectWrittenText(afterContent);
     const beforeBytes = Buffer.byteLength(beforeContent);
@@ -1614,12 +1487,9 @@ export class ComputerExecutor {
       schema: "agentloop.filePatch/v2",
       path: workspacePath,
       operation: "apply_hunks",
-      replacements: input.hunks.length,
-      hunks: resolvedHunks.map((hunk) => ({
-        startLine: hunk.startLine,
-        deletedLineCount: hunk.expectedLines.length,
-        insertedLineCount: hunk.replacementLines.length,
-      })),
+      writtenBytes: applied.writtenBytes,
+      replacements: applied.hunks.length,
+      hunks: applied.hunks,
       before: {
         bytes: beforeBytes,
         sha256: beforeInspection.sha256,
@@ -2733,10 +2603,6 @@ function splitTextLines(content: string): string[] {
   const lines = content.split(/\r?\n/u);
   if (lines.at(-1) === "") lines.pop();
   return lines;
-}
-
-function linesEqual(actual: readonly string[], expected: readonly string[]): boolean {
-  return actual.length === expected.length && actual.every((line, index) => line === expected[index]);
 }
 
 function writtenFileSampleRanges(lines: readonly string[]): WrittenFileSampleRange[] {
