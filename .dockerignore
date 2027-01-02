@@ -34,6 +34,7 @@
 !apps/agentloop-multi-runtime/config/runtimes.compose.json
 !apps/agentloop-multi-runtime/config/practice-profiles.json
 !apps/agentloop-multi-runtime/config/skill-directories.json
+!apps/agentloop-multi-runtime/custom-skills/.gitkeep
 !apps/agentloop-multi-runtime/config/step-execution-strategy.json
 
 # No mutable installations, credentials, workspaces or local test artifacts.
