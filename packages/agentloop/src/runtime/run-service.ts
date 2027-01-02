@@ -761,6 +761,7 @@ export class RunService {
       const run = await this.get(actor, runId);
       const live = await this.recoveryExecutionCatalog(actor, run);
       const tool = live.allTools.find(tool => tool.name === binding.toolName);
+      // A connector may have awaited an external source since the checkpoint check.
       await this.checkDecisionAccess(runId, live.privateSkills);
       return live.availableToolNames.has(binding.toolName) && tool?.effect === "read"
         && (tool.executionDelegate?.name ?? tool.name) === binding.operationToolName
@@ -1271,10 +1272,7 @@ export class RunService {
   async respondHumanLoop(actorUserId: string, runId: string, requestId: string, value: unknown, expectedRevision: unknown): Promise<HumanLoopResponse> {
     await this.get(actorUserId, runId);
     await this.assertExecutionOwner(runId);
-    const saved = await this.planningRecovery.get(runId);
-    const context = saved && JSON.parse(saved.context_json) as PlanningRecoveryContext;
-    this.assertCapabilityRevision(context);
-    await this.decisionHost?.authorize(runId, context?.skillVersions ?? []);
+    await this.authorizeContinuation(runId);
     if ((await this.get(actorUserId, runId)).status !== "running") throw new AppError("CONFLICT", "Run is no longer accepting Human-in-the-Loop responses", 409);
     const revision = optionalPositiveInteger(expectedRevision, "expectedRevision", 1, Number.MAX_SAFE_INTEGER);
     if (revision === undefined) throw new AppError("BAD_REQUEST", "expectedRevision is required", 400);
@@ -2061,6 +2059,7 @@ export class RunService {
       if (action.planId !== undefined || action.stepId !== undefined) {
         throw new AppError("CONFLICT", "Initial planning recovery cannot resume admitted Plan work", 409);
       }
+      await this.authorizeContinuation(runId);
       await this.planningRecovery.resumeInterrupted(runId, this.clock());
       await this.appendRunEvent(runId, { type: "planning.initial.recovery_routed", data: { actionId: action.id,
         boundary: "initial_plan", admittedPlan: false } });
@@ -2149,6 +2148,8 @@ export class RunService {
     if (targetStep === undefined || targetStep.retiredAt !== undefined || targetStep.status !== "running") {
       throw new AppError("CONFLICT", "Recovery Action does not target a running effective Plan step", 409);
     }
+    const { privateSkills, visibleDirectories, sources, allTools, canonicalState, availableToolNames } =
+      await this.recoveryExecutionCatalog(actorUserId, run);
     const runWorkspaceRoot = run.conversationId === undefined
       ? await this.workspace.ensureOwnerWorkspace(run.ownerUserId)
       : await this.workspace.ensureConversationWorkspace(run.ownerUserId, run.conversationId);
@@ -2159,8 +2160,6 @@ export class RunService {
       stepId: targetStep.id,
       events: await this.resolveToolArgumentReferences(await this.runtimeEvents(runId)),
     });
-    const { privateSkills, visibleDirectories, sources, allTools, canonicalState, availableToolNames } =
-      await this.recoveryExecutionCatalog(actorUserId, run);
     const rootGrant = createCapabilityGrant({
       actorUserId,
       runId,
@@ -3740,6 +3739,15 @@ export class RunService {
         this.logRunEvent(runId, seq, item, createdAt);
       }
     };
+  }
+
+  /** Check before claiming a checkpoint or consuming a pending answer. */
+  private async authorizeContinuation(runId: string) {
+    const saved = await this.planningRecovery.get(runId);
+    const context = saved && JSON.parse(saved.context_json) as PlanningRecoveryContext;
+    this.assertCapabilityRevision(context);
+    await this.decisionHost?.authorize(runId, context?.skillVersions ?? []);
+    return context;
   }
 
   private assertCapabilityRevision(context?: PlanningRecoveryContext) {
@@ -5957,11 +5965,9 @@ export class RunService {
   }
 
   private async recoveryExecutionCatalog(actorUserId: string, run: RunRecord) {
+    const pinned = await this.authorizeContinuation(run.id);
     const currentSkills = await this.skills.resolveForConversation(run.ownerUserId);
     const visibleDirectories = await this.runs.visibleDirectoriesForRun(run.id);
-    const recovery = await this.planningRecovery.get(run.id);
-    const pinned: PlanningRecoveryContext | undefined = recovery && JSON.parse(recovery.context_json);
-    this.assertCapabilityRevision(pinned);
     const privateSkills = currentSkills.filter(skill => !pinned?.allowedSkillIds || pinned.allowedSkillIds.includes(skill.id));
     if (pinned?.skillVersions && privateSkills.some(skill => !pinned.skillVersions!.some(v =>
       v.id === skill.id && v.contentHash === skill.contentHash && v.packageHash === skill.package?.packageHash)))

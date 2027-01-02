@@ -14,13 +14,17 @@ import { testDecisions } from "./fixtures/in-memory-decisions.ts";
 import { RESOLVER_ONLY_TEST_POLICY } from "./fixtures/resolver-only-policy.ts";
 import { singleStepTestPlanner, TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
 
-for (const mode of ["waiting", "ready", "revoked", "concurrent", "competing_hosts", "legacy_proposal", "unresolved_tool", "cancelled"] as const) {
+for (const mode of ["waiting", "ready", "revoked", "changed", "denied_advance", "denied_resume", "concurrent", "competing_hosts", "legacy_proposal", "unresolved_tool", "cancelled"] as const) {
   test(`durable execution checkpoint after reopen: ${mode}`, async t => {
     const root = await mkdtemp(join(tmpdir(), "execution-checkpoint-"));
     const file = join(root, "runtime.sqlite");
     let database = new AppDatabase(file), reads = 0, interrupted = false, revoked = false;
     t.after(async () => { await database.close(); await rm(root, { recursive: true, force: true }); });
-    const create = () => withPlanFixture({ database, workspaceRoot: root, skills: new SkillService(database),
+    let denied = false, requests = 0;
+    const create = (capabilityRevision = "original") => withPlanFixture({ database,
+      decisionHost: { capabilityRevision, async authorize() {
+        if (denied) throw new AppError("FORBIDDEN", "live_grant_revoked", 403);
+      } }, workspaceRoot: root, skills: new SkillService(database),
       decisions: { ...testDecisions, workPolicy: RESOLVER_ONLY_TEST_POLICY }, compiledPlan: singleStepTestPlanner,
       assessmentMode: "auto_approve", tools: [{ name: "inspect", description: "Read a fixed authorized edition",
         capabilities: [{ id: "edition.read", category: "read" }], isAvailableInGrant: () => !revoked,
@@ -29,6 +33,7 @@ for (const mode of ["waiting", "ready", "revoked", "concurrent", "competing_host
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS,
         complete: async () => { throw new Error("stream boundary expected"); },
         streamComplete: async (request, sink) => {
+          requests++;
           assert.ok(!request.tools.some(tool => tool.name.startsWith("submit_recovery_")));
           if (!reads) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "read-once", name: "inspect", arguments: {} }] };
           assert.match(JSON.stringify(request), /edition-A/);
@@ -46,7 +51,7 @@ for (const mode of ["waiting", "ready", "revoked", "concurrent", "competing_host
     let detail = await service.recoveryForRun("owner", paused.id);
     assert.equal(detail.state?.state, "waiting_recovery");
     assert.equal(detail.action?.metadata.reason, "model_stream_interrupted");
-    if (mode === "ready") await service.advanceRecovery("owner", paused.id);
+    if (mode === "ready" || mode === "denied_resume") await service.advanceRecovery("owner", paused.id);
     if (mode === "legacy_proposal") await new RecoveryRepository(database).submit(paused.id, {
       actionId: detail.action!.id, expectedActionRevision: detail.action!.revision,
       decision: "fail", rationale: "Historical uncommitted business proposal", evidenceRefs: [] });
@@ -57,7 +62,18 @@ for (const mode of ["waiting", "ready", "revoked", "concurrent", "competing_host
       await database.prepare("UPDATE runtime_actions SET state = 'recovery_required' WHERE id = ?").run(unknown.id);
     }
     await service.closeRunEvents();
-    database.close(); database = new AppDatabase(file); service = create();
+    database.close(); database = new AppDatabase(file); service = create(mode === "changed" ? "rotated" : "original");
+    if (mode === "denied_advance" || mode === "denied_resume" || mode === "changed") {
+      denied = mode !== "changed";
+      const resume = mode === "denied_resume";
+      const before = requests;
+      await assert.rejects(resume ? service.resumeRecovery("owner", paused.id) : service.advanceRecovery("owner", paused.id),
+        denied ? /live_grant_revoked/ : /run_capability_binding_changed/);
+      assert.equal((await service.recoveryForRun("owner", paused.id)).state?.state, resume ? "ready_to_resume" : "waiting_recovery");
+      assert.equal(requests, before);
+      assert.equal(reads, 1);
+      return;
+    }
     if (mode === "revoked") revoked = true;
     if (mode === "cancelled") await service.cancel("owner", paused.id);
     if (["revoked", "legacy_proposal", "unresolved_tool", "cancelled"].includes(mode)) {
