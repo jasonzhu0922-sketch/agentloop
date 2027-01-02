@@ -387,7 +387,13 @@ export class ComputerExecutor {
     );
     this.commandEnvironment = validateCommandEnvironment(options.commandEnvironment ?? {});
     this.readOnlyRoots = Object.freeze((options.readOnlyRoots ?? []).map((root) => realpathSync(resolve(root))));
-    this.writeProtectedRoots = Object.freeze((options.writeProtectedRoots ?? []).map(root => realpathSync(resolve(root))));
+    this.writeProtectedRoots = Object.freeze((options.writeProtectedRoots ?? []).map(root => {
+      try { return realpathSync(resolve(root)); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return resolve(root);
+        throw error;
+      }
+    }));
     this.commandRoots = Object.freeze((options.commandRoots ?? []).map((root) => {
       if (!COMMAND_ROOT_ID_PATTERN.test(root.id)) {
         throw new TypeError(`Command root id must use the @skills/<skill-name> or @visible/<root-id> form: ${root.id}`);

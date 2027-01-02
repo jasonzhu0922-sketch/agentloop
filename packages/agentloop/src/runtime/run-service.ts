@@ -40,6 +40,7 @@ import { selectRecoveryWorkProducts, refreshRecoveryWorkProducts, recoveryWorkPr
 import { DurableRunEventSubscriptions } from "./durable-run-event-subscription.ts";
 import { RedisRunEventJournal } from "./redis-run-event-journal.ts";
 import { readRunEvents } from "../storage/run-event-store.ts";
+import { guardProviderRetries } from "./model-request-guard.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { RESULT_READER_NAME, resolveJsonPointer } from "../tools/result-tool.ts";
 import { RunInputRepository, type RunInputMessage } from "./run-input-repository.ts";
@@ -258,6 +259,8 @@ export type RuntimeCapabilitySnapshotProvider = () =>
   | Promise<readonly RuntimeCapabilitySnapshot[]>;
 /** Host-owned authority and advisory facts are independent of planner implementation. */
 export interface DecisionHost {
+  /** Opaque, non-secret revision for the concrete operations mounted by this Host. */
+  readonly capabilityRevision?: string;
   authorize(runId: string, skills: readonly { id: string; contentHash: string; packageHash?: string }[]): Promise<void>;
   planningKnowledge?(skills: readonly PrivateSkill[]): PlanningExtensionContext;
 }
@@ -430,6 +433,7 @@ interface ContinuationOptions {
 
 interface PlanningRecoveryContext {
   readonly schema: "agentloop.planningRecoveryContext/v1";
+  readonly capabilityRevision?: string;
   readonly progressivePlanning?: ProgressivePlanningOptions;
   readonly executionProtocol?: CanonicalRunState["executionProtocol"];
   readonly conversationEntry: boolean;
@@ -698,6 +702,7 @@ export class RunService {
     this.allowedModelKeys = options.modelKeys === undefined ? undefined : new Set(options.modelKeys);
     const skillReadOnlyRoots = [
       ...options.skills.skillDirectories,
+      ...options.skills.skillPackageRoots,
       ...(options.skills.packageStoreRoot === undefined ? [] : [options.skills.packageStoreRoot]),
     ];
     if (options.runtimeExecutor && [options.computerExecutableAliases, options.computerCommandEnvironment,
@@ -1266,6 +1271,10 @@ export class RunService {
   async respondHumanLoop(actorUserId: string, runId: string, requestId: string, value: unknown, expectedRevision: unknown): Promise<HumanLoopResponse> {
     await this.get(actorUserId, runId);
     await this.assertExecutionOwner(runId);
+    const saved = await this.planningRecovery.get(runId);
+    const context = saved && JSON.parse(saved.context_json) as PlanningRecoveryContext;
+    this.assertCapabilityRevision(context);
+    await this.decisionHost?.authorize(runId, context?.skillVersions ?? []);
     if ((await this.get(actorUserId, runId)).status !== "running") throw new AppError("CONFLICT", "Run is no longer accepting Human-in-the-Loop responses", 409);
     const revision = optionalPositiveInteger(expectedRevision, "expectedRevision", 1, Number.MAX_SAFE_INTEGER);
     if (revision === undefined) throw new AppError("BAD_REQUEST", "expectedRevision is required", 400);
@@ -1445,6 +1454,7 @@ export class RunService {
     if (run.status !== "running" || recovery?.state !== "resuming") return;
     const canonical = await this.canonicalStates.getOptional(runId);
     const storedContext = JSON.parse(recovery.context_json) as PlanningRecoveryContext;
+    this.assertCapabilityRevision(storedContext);
     this.assertPlanningHost(canonical, storedContext);
     const leaseToken = existingLeaseToken ?? randomUUID();
     const leaseDuration = 60_000;
@@ -2653,6 +2663,7 @@ export class RunService {
       ));
       planningRecoveryContext = {
         schema: "agentloop.planningRecoveryContext/v1", conversationEntry, runtimeClock,
+        capabilityRevision: this.decisionHost?.capabilityRevision,
         progressivePlanning: { ...this.progressivePlanning },
         executionProtocol: { planningDraft: "v2", stepCandidateControl: this.stepCandidateControl,
           orchestration: "goal-execution-v1", workTransitions: "v1",
@@ -2780,6 +2791,7 @@ export class RunService {
           ...(skill.package === undefined ? {} : { packageHash: skill.package.packageHash }) })),
       });
       if (resumePlanning !== undefined) {
+        this.assertCapabilityRevision(resumePlanning.context);
         if (!Array.isArray(resumePlanning.context.allowedSkillIds)) throw new AppError("CONFLICT",
           "Planning recovery is missing its original Skill authorization scope", 409, { validationBoundary: "planning_authorization_snapshot" });
         const previous = resumePlanning.context.skillVersions;
@@ -3728,6 +3740,11 @@ export class RunService {
         this.logRunEvent(runId, seq, item, createdAt);
       }
     };
+  }
+
+  private assertCapabilityRevision(context?: PlanningRecoveryContext) {
+    if (context?.capabilityRevision !== this.decisionHost?.capabilityRevision)
+      throw new AppError("FORBIDDEN","run_capability_binding_changed",403);
   }
 
   private assertPlanningHost(state: CanonicalRunState | undefined, context?: PlanningRecoveryContext): void {
@@ -5940,10 +5957,15 @@ export class RunService {
   }
 
   private async recoveryExecutionCatalog(actorUserId: string, run: RunRecord) {
-    const privateSkills = await this.skills.resolveForConversation(run.ownerUserId);
+    const currentSkills = await this.skills.resolveForConversation(run.ownerUserId);
     const visibleDirectories = await this.runs.visibleDirectoriesForRun(run.id);
     const recovery = await this.planningRecovery.get(run.id);
     const pinned: PlanningRecoveryContext | undefined = recovery && JSON.parse(recovery.context_json);
+    this.assertCapabilityRevision(pinned);
+    const privateSkills = currentSkills.filter(skill => !pinned?.allowedSkillIds || pinned.allowedSkillIds.includes(skill.id));
+    if (pinned?.skillVersions && privateSkills.some(skill => !pinned.skillVersions!.some(v =>
+      v.id === skill.id && v.contentHash === skill.contentHash && v.packageHash === skill.package?.packageHash)))
+      throw new AppError("FORBIDDEN","run_skill_binding_changed",403);
     const sources = await this.resumeSources(actorUserId, run, pinned);
     const allTools = composeRunTools({
       coreTools: this.coreTools,
@@ -5962,7 +5984,7 @@ export class RunService {
     const canonicalState = await this.canonicalStates.get(run.id);
     const mode = canonicalState.intent.turnResolution?.mode;
     const availableToolNames = new Set(toolNamesForConversationMode(mode, allTools
-      .filter(tool => !isBaseOperation(tool) || pinned?.allowedToolNames?.includes(tool.name) === true)
+      .filter(tool => (!isBaseOperation(tool) && tool.source?.transport !== "mcp") || pinned?.allowedToolNames?.includes(tool.name) === true)
       .map(tool => tool.name)
       .filter(name => run.allowDangerousTools || !DANGEROUS_COMPUTER_TOOL_NAMES.has(name))));
     const grant = createCapabilityGrant({ actorUserId, runId: run.id, conversationId: run.conversationId,
@@ -8475,6 +8497,7 @@ class ActionTrackedModel implements ModelAdapter {
     }, async () => {
       if (actionId !== undefined) await this.preparedRequestObserver?.(invocation, actionId);
       await this.authorize();
+      guardProviderRetries(invocation,this.authorize);
       const response = await modelOperation(() => this.model.complete(invocation, signal), reviewRequest, signal);
       throwIfAbortSignal(signal);
       return response;
@@ -8506,6 +8529,7 @@ class ActionTrackedModel implements ModelAdapter {
       const dispatchedAction = action;
       await this.preparedRequestObserver?.(invocation, dispatchedAction.id, base.purpose);
       await this.authorize();
+      guardProviderRetries(invocation,this.authorize);
       return await withRuntimePerformanceContext({ requestId: dispatchedAction.id }, async () =>
         await completePreparedWithRequestTelemetry({
           model: this.model,
@@ -8547,6 +8571,7 @@ class ActionTrackedModel implements ModelAdapter {
     }, async () => {
       if (actionId !== undefined) await this.preparedRequestObserver?.(invocation, actionId);
       await this.authorize();
+      guardProviderRetries(invocation,this.authorize);
       const response = await modelOperation(() => withRuntimePerformanceContext({ requestId: currentRuntimePerformanceContext()?.actionId }, async () =>
         stream === undefined
           ? await this.model.complete(invocation, signal)

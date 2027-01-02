@@ -466,3 +466,30 @@ test("same Host settings limit native operations and invalidate a removed then r
   await bind(1,[]);assert.deepEqual((await f.integrations.forHost("example")).mcpServers,[]);
   await bind(2,["read"]);assert.notDeepEqual((await f.integrations.forHost("example")).stamps,first.stamps);
 });
+
+test("endpoint and credential rotation invalidate only consumers and never revive earlier stamps",async t=>{
+  const {database,registry,integrations}=await integrationFixture();
+  t.after(()=>database.close());
+  await registry.registerAgent({schema:"agentloop.agentManifest/v1",agentId:"second",displayName:"Second",description:"second",capabilities:[]});
+  const original={...mcp,secret:"fixture-key"},other={...original,key:"other"};
+  const save=(expectedRevision:number,left:typeof original)=>integrations.save({expectedRevision,mcpServers:[left,other]},"test");
+  await save(0,original);
+  for(const [agentId,key] of [["example",original.key],["second",other.key]]) {
+    await registry.saveAgentSettings({agentId,expectedRevision:0,mcpBindings:[{key,toolAllowlist:["maps"]}]},"test");
+  }
+  const stamp=async(id:string)=>Object.values((await integrations.forHost(id,true)).stamps)[0];
+  const initial=await stamp("example"),stable=await stamp("second");
+  const unique=new Set([initial]);
+  let revision=1;
+  for(const left of [{...original,secret:"fixture-key-2"},original,{...original,url:"https://other.invalid/mcp"},original]){
+    await save(revision++,left);
+    unique.add(await stamp("example"));
+    assert.equal(await stamp("second"),stable);
+    await assert.rejects(integrations.executionHeaders("example",original.key,initial,{userId:"owner"}),/revoked/);
+  }
+  assert.equal(unique.size,5);
+  const current=await integrations.forHost("example");
+  const client=new RouterIntegrations({routerUrl:"http://fixture.invalid",runtimeId:"host",token:"test",
+    fetchImpl:async()=>Response.json({...current,stamps:{}})});
+  await assert.rejects(client.load(),/stamp_missing/);
+});

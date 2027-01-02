@@ -65,6 +65,7 @@ export interface HostEntry {
   release: AgentRelease;
   modulePath?: string;
   moduleConfig?: Readonly<Record<string, unknown>>;
+  serviceConnectionIds?: readonly string[];
   maxConcurrentRuns?: number;
   preparedSkills?: readonly import("./skills/contracts.ts").PreparedAgentSkill[];
 }
@@ -98,5 +99,7 @@ export async function loadAgentInstance(path:string,runtimeId:string,config:Host
     module = (await import(pathToFileURL(modulePath).href)).default;
   }
   if (!module || typeof module.prepare !== "function" || module.manifest.agentId !== config.deployment.agentId) throw new PlatformError("invalid_agent_module", 503);
-  return { deployment:config.deployment, release:config.release, moduleConfig:config.moduleConfig, preparedSkills:config.preparedSkills, module, moduleRoot: config.modulePath ? dirname(resolve(dirname(path), config.modulePath)) : undefined };
+  if (config.serviceConnectionIds && (!Array.isArray(config.serviceConnectionIds) || new Set(config.serviceConnectionIds).size !== config.serviceConnectionIds.length ||
+      config.serviceConnectionIds.some(id=>typeof id!=="string" || !id.trim()))) throw new PlatformError("invalid_service_connections",400);
+  return { serviceConnectionIds:config.serviceConnectionIds, deployment:config.deployment, release:config.release, moduleConfig:config.moduleConfig, preparedSkills:config.preparedSkills, module, moduleRoot: config.modulePath ? dirname(resolve(dirname(path), config.modulePath)) : undefined };
 }

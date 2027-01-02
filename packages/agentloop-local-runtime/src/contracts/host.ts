@@ -46,6 +46,7 @@ export interface ResolvedLocalRuntimeConfiguration {
   readonly customSkillDirectories: readonly string[];
   readonly skillPackageDeclarations?: SkillServiceOptions["skillPackageDeclarations"];
   readonly mcpServers: readonly McpServerRegistration[];
+  readonly mcpRevisions?: Readonly<Record<string,number>>;
   readonly integrationEnvironment: Readonly<Record<string, string | undefined>>;
   /** Account-scoped web search configuration. The API key is resolved only
    * inside the Runtime factory and is never part of the management projection. */
@@ -91,7 +92,7 @@ export interface LocalRuntimeControl extends LocalRuntimeDefinition {
   readonly agents?: ReadonlyMap<string,LocalRuntimeControl>;
   readonly deployment?:LocalDeployment;
   readonly assertCurrentAccess?: () => void;
-  readonly capabilities?: () => { mcp: {key:string; operations:string[]; state:string}[]; skills:string[] };
+  readonly capabilities?: () => { mcp: {key:string; operations:string[]; state:string}[]; skills:string[]; reason?:string; unavailable?:Record<string,string> };
   readonly executorVerification?: RuntimeExecutorVerification;
   readonly skillDiagnostics?: readonly SkillLoadDiagnostic[];
   readonly mcpDiagnostics?: readonly LocalRuntimeMcpDiagnostic[];

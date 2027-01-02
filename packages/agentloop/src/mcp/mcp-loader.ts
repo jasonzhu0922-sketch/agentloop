@@ -207,7 +207,11 @@ function executionSessionPool(server: McpServerRegistration, shared: McpSession,
         let connection: McpSession;
         try { connection = await entry.session; }
         catch (error) { sessions.delete(key); throw error; }
-        return await connection.request("tools/call", params, context.signal, headers);
+        // The initial handshake may have crossed an account change or revocation.
+        const current = await resolve!(server, context);
+        if (!current || JSON.stringify([...new Headers(current).entries()].sort(([a], [b]) => a.localeCompare(b))) !== JSON.stringify(exactHeaders))
+          throw new Error("mcp_execution_scope_changed");
+        return await connection.request("tools/call", params, context.signal, current);
       } finally { entry.active--; entry.used = Date.now(); }
     },
   };

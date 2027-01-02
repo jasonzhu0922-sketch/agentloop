@@ -105,7 +105,7 @@ export async function platformAdminRequest(registry: AgentRegistry, principal: P
   if (method === "POST" && path === "/v1/platform/admin/agent-settings") {
     only(["agentId", "storageDomainId", "skillNames", "suspendedSkillIds", "mcpBindings", "expectedRevision", "catalogReleaseId"]);
     await registry.saveAgentSettings({ agentId: text("agentId"), ...(value.skillNames === undefined ? {} : { skillNames: value.skillNames as string[] }), ...(value.suspendedSkillIds === undefined ? {} : { suspendedSkillIds: value.suspendedSkillIds as string[] }), ...(value.mcpBindings === undefined ? {} : { mcpBindings: value.mcpBindings as import("@zhujun/agentloop-agent").AgentMcpBinding[] }), expectedRevision: value.expectedRevision as number,
-      ...(value.storageDomainId === undefined ? {} : { storageDomainId: text("storageDomainId") }), ...(value.catalogReleaseId === undefined ? {} : { catalogReleaseId: text("catalogReleaseId") }) }, actor);
+      ...(value.storageDomainId === undefined ? {} : { storageDomainId: value.storageDomainId === null ? null : text("storageDomainId") }), ...(value.catalogReleaseId === undefined ? {} : { catalogReleaseId: text("catalogReleaseId") }) }, actor);
     return { updated: true };
   }
   if (method==="POST" && path==="/v1/platform/admin/deployment-state") {

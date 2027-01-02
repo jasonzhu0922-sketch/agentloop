@@ -250,6 +250,7 @@ interface SkillPackageRow {
 }
 
 interface McpServerRow {
+  updated_at: number;
   mcp_server_id: string;
   display_name: string;
   source_key: string;
@@ -1092,7 +1093,7 @@ export class LocalRuntimeConfigurationStore {
     const stored = validateMcpServers([{ ...server, auth }])[0]!;
     const environment: Record<string, string | undefined> = {};
     const registration = await temporary.resolveMcpServer({
-      mcp_server_id: server.id ?? "probe", display_name: stored.displayName, source_key: stored.key, transport: "http", url: stored.url,
+      updated_at:0, mcp_server_id: server.id ?? "probe", display_name: stored.displayName, source_key: stored.key, transport: "http", url: stored.url,
       protocol_version: stored.protocolVersion ?? null, timeout_ms: stored.timeoutMs ?? 5000,
       auth_kind: auth.kind, auth_config_json: JSON.stringify(nonSecretAuthConfig(auth)),
       secret_storage_key: auth.kind === "none" ? null : auth.secretStorageKey ?? null,
@@ -1354,7 +1355,8 @@ export class LocalRuntimeConfigurationStore {
     }
     const environment: Record<string, string | undefined> = {};
     const mcpServers: McpServerRegistration[] = [];
-    for (const row of await this.mcpRows(runtimeId)) {
+    const mcpRows = await this.mcpRows(runtimeId);
+    for (const row of mcpRows) {
       mcpServers.push(await this.resolveMcpServer(row, environment));
     }
     const configuration = await this.database.prepare(`SELECT runtime_id FROM local_runtime_configurations WHERE runtime_id = ?`).get(runtimeId) as { runtime_id: string } | undefined;
@@ -1363,7 +1365,7 @@ export class LocalRuntimeConfigurationStore {
     await this.assertValidMemoryConfiguration(memory);
     const search = await this.webSearchResolution();
     const webSearch = search.options;
-    return { customSkillDirectories, skillPackageDeclarations, ...(skillDiagnostics.length === 0 ? {} : { skillDiagnostics }), mcpServers, integrationEnvironment: environment,
+    return { customSkillDirectories, skillPackageDeclarations, mcpRevisions:Object.fromEntries(mcpRows.map(row=>[row.source_key,row.updated_at])), ...(skillDiagnostics.length === 0 ? {} : { skillDiagnostics }), mcpServers, integrationEnvironment: environment,
       ...(webSearch === undefined ? {} : { webSearch }),
       webSearchAvailability: { enabled: search.configuration.enabled, credentialConfigured: search.configuration.credentialConfigured,
         ...(search.configuration.unavailableReason === undefined ? {} : { unavailableReason: search.configuration.unavailableReason }) }, memory,
@@ -1564,7 +1566,11 @@ export class LocalRuntimeConfigurationStore {
         url = excluded.url, protocol_version = excluded.protocol_version, timeout_ms = excluded.timeout_ms,
         auth_kind = excluded.auth_kind, auth_config_json = excluded.auth_config_json,
         secret_storage_key = excluded.secret_storage_key, tool_policy_json = excluded.tool_policy_json,
-        updated_at = excluded.updated_at
+        updated_at = MAX(local_device_mcp_servers.updated_at+1, excluded.updated_at)
+      WHERE display_name IS NOT excluded.display_name OR source_key IS NOT excluded.source_key
+        OR url IS NOT excluded.url OR protocol_version IS NOT excluded.protocol_version OR timeout_ms IS NOT excluded.timeout_ms
+        OR auth_kind IS NOT excluded.auth_kind OR auth_config_json IS NOT excluded.auth_config_json
+        OR secret_storage_key IS NOT excluded.secret_storage_key OR tool_policy_json IS NOT excluded.tool_policy_json
     `).run(
       id,
       server.displayName.trim(),
@@ -1591,7 +1597,7 @@ export class LocalRuntimeConfigurationStore {
   private async mcpRows(runtimeId: string): Promise<McpServerRow[]> {
     if (this.sharedMcpCatalog) return this.deviceMcpRows();
     return await this.database.prepare(`
-      SELECT s.mcp_server_id, s.display_name, s.source_key, s.transport, s.url, s.protocol_version,
+      SELECT s.updated_at, s.mcp_server_id, s.display_name, s.source_key, s.transport, s.url, s.protocol_version,
              timeout_ms, auth_kind, auth_config_json, secret_storage_key, tool_policy_json
       FROM local_runtime_mcp_bindings b
       JOIN local_device_mcp_servers s ON s.mcp_server_id = b.mcp_server_id
@@ -1601,7 +1607,7 @@ export class LocalRuntimeConfigurationStore {
 
   private async deviceMcpRows(): Promise<McpServerRow[]> {
     return await this.database.prepare(`
-      SELECT mcp_server_id, display_name, source_key, transport, url, protocol_version,
+      SELECT updated_at, mcp_server_id, display_name, source_key, transport, url, protocol_version,
              timeout_ms, auth_kind, auth_config_json, secret_storage_key, tool_policy_json
       FROM local_device_mcp_servers ORDER BY display_name, mcp_server_id
     `).all() as McpServerRow[];
@@ -1609,7 +1615,7 @@ export class LocalRuntimeConfigurationStore {
 
   private async deviceMcpRow(id: string): Promise<McpServerRow | undefined> {
     return await this.database.prepare(`
-      SELECT mcp_server_id, display_name, source_key, transport, url, protocol_version,
+      SELECT updated_at, mcp_server_id, display_name, source_key, transport, url, protocol_version,
              timeout_ms, auth_kind, auth_config_json, secret_storage_key, tool_policy_json
       FROM local_device_mcp_servers WHERE mcp_server_id = ?
     `).get(id) as McpServerRow | undefined;

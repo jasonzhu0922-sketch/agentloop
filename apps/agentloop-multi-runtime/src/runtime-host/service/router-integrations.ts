@@ -1,4 +1,4 @@
-import { createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { parseWebSearchConfiguration, assertSearchCredentials, createWebTools, loadMcpToolsFromConfig, parseMcpServersConfig, type RuntimeTool, type ToolExecutionContext } from "@zhujun/agentloop";
 import type { HostIntegrationConfiguration } from "../../shared/integration-contracts.ts";
 import type { RuntimeDispatchEnvelope } from "../../shared/contracts.ts";
@@ -25,7 +25,10 @@ export class RouterIntegrations {
     const value = JSON.parse(text) as HostIntegrationConfiguration;
     if (value.schema !== "agentloop.hostIntegrations/v1" || !Number.isSafeInteger(value.revision) || value.revision < 0 || !value.stamps || typeof value.stamps !== "object"
       || Object.values(value.stamps).some(stamp => typeof stamp !== "string" || !/^[a-f0-9]{64}$/.test(stamp))) throw new Error("router_integrations_invalid");
-    if (value.mcpServers !== undefined) parseMcpServersConfig({ servers: value.mcpServers });
+    if (value.mcpServers !== undefined) {
+      parseMcpServersConfig({ servers: value.mcpServers });
+      if (value.mcpServers.some(s=>!value.stamps["mcp:"+s.key])) throw Error("router_integration_stamp_missing");
+    }
     for (const bindings of Object.values(value.mcpRequestHeaders ?? {})) parseMcpRequestHeaders(bindings);
     if (value.executionHeaders !== undefined && Object.values(value.executionHeaders).some(header => !validHeaderValue(header))) throw new Error("router_integrations_invalid");
     if (value.webSearch !== undefined) {
@@ -50,11 +53,15 @@ export class RouterIntegrations {
     return { ...headers, "x-agentloop-execution-scope": scope };
   }
   async executionHeaders(serverKey: string, context: ToolExecutionContext, initial: HostIntegrationConfiguration) {
-    if (!initial.mcpRequestHeaders?.[serverKey]) return undefined;
+    if (!initial.mcpRequestHeaders?.[serverKey] && !this.options.executionForRun) {
+      if ((await this.load(true))?.stamps["mcp:" + serverKey] !== initial.stamps["mcp:" + serverKey])
+        throw new Error("integration_changed_or_revoked_restart_host");
+      return undefined;
+    }
     const dispatch = await this.options.executionForRun?.(context.grant.runId, context.grant.actorUserId);
     if (!dispatch) throw new Error("mcp_execution_binding_missing");
     const resolved = await this.load(true, { dispatch, serverKey, stamp: initial.stamps[`mcp:${serverKey}`]! });
-    if (!resolved?.executionHeaders || resolved.stamps[`mcp:${serverKey}`] !== initial.stamps[`mcp:${serverKey}`]) throw new Error("mcp_execution_headers_unavailable");
+    if (!resolved?.executionHeaders || resolved.stamps[`mcp:${serverKey}`] !== initial.stamps[`mcp:${serverKey}`]) throw new Error("mcp_execution_headers_unavailable_or_revoked");
     return resolved.executionHeaders;
   }
   /** Check immediately before an external operation. Changed credentials/endpoints also revoke old tools. */
@@ -75,11 +82,10 @@ export async function loadHostIntegrationTools(options: {
 }) {
   const central = await options.client.load();
   if (!central) options.warn("Router integration catalog unavailable. MCP disabled.");
-  const loaded = await loadMcpToolsFromConfig({ servers: central?.mcpServers ?? [] }, {
+  const mcp = await loadMcpToolsFromConfig({ servers: central?.mcpServers ?? [] }, {
     resolveExecutionHeaders: async (server, context) =>
       await options.client.scopedHeaders(server.key, context, central!) ?? {},
   });
-  const mcp = { ...loaded, tools: loaded.tools.map(tool => options.client.guard(tool, `mcp:${tool.source!.id}`, central!)) };
   const assertCurrent = async () => {
     if (!mcp.tools.length) return;
     const current = await options.client.load(true);
@@ -104,5 +110,7 @@ export async function loadHostIntegrationTools(options: {
     : createWebTools(central.webSearch).filter(tool => central.webSearch!.enabled || tool.name !== "websearch");
   const tools = [...web.map(tool => tool.name === "websearch" && central?.webSearch?.enabled ? options.client.guard(tool, "web_search", central) : tool),
     ...mcp.tools];
-  return { tools, mcp, assertCurrent, revision: central?.revision };
+  const stamps = Object.entries(central?.stamps ?? {}).filter(([key])=>key.startsWith("mcp:")).sort();
+  const capabilityRevision = stamps.length ? createHash("sha256").update(JSON.stringify(stamps)).digest("hex") : undefined;
+  return { tools, mcp, assertCurrent, capabilityRevision, revision: central?.revision };
 }

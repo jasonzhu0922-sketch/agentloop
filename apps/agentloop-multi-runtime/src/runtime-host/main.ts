@@ -36,7 +36,7 @@ if (process.env.SKILL_STARTUP_DIAGNOSTIC_PATH) {
   const { writeFileSync } = await import("node:fs");
   process.on("uncaughtExceptionMonitor", error => {
     const raw = (error as { code?: string }).code ?? error.message;
-    const code = typeof raw === "string" && raw.length <= 500 && /^(?:skill_[a-z_]+|runtime_package_hash_mismatch|managed_skill_[a-z_]+)(?::[A-Za-z0-9_.:-]+)*$/.test(raw) ? raw : "skill_runtime_start_failed";
+    const code = typeof raw === "string" && raw.length <= 500 && /^(?:skill_[a-z_]+|mcp_operation_missing|runtime_package_hash_mismatch|managed_skill_[a-z_]+)(?::[A-Za-z0-9_.:-]+)*$/.test(raw) ? raw : "skill_runtime_start_failed";
     try { writeFileSync(process.env.SKILL_STARTUP_DIAGNOSTIC_PATH!, JSON.stringify({ code }), { mode: 0o600 }); } catch {}
   });
 }
@@ -210,7 +210,7 @@ async function mount(entry:HostEntry) {
       nodeModules: requiredRuntimeNodeModules(process.env.RUNTIME_REQUIRED_NODE_MODULES),
       commands: requiredRuntimeCommands(process.env.RUNTIME_REQUIRED_COMMANDS),
     },
-    platformTools: hostIntegrations.tools, assertCurrentIntegrations: hostIntegrations.assertCurrent,
+    platformTools: hostIntegrations.tools, assertCurrentIntegrations: hostIntegrations.assertCurrent, capabilityRevision:hostIntegrations.capabilityRevision,
     imageGeneration: agentHostConfig.deployment.capabilities.includes("image") ? centralModels?.imageGeneration(executionForRun) : undefined,
     node, shared, maintenanceReader: async id => (await forRun(id)).runs,
     maxConcurrentRuns: Math.min(maxConcurrentRuns,entry?.maxConcurrentRuns ?? maxConcurrentRuns), attachmentToken: runtimeDispatchToken, attachmentBaseUrl: routerUrl,
@@ -249,7 +249,7 @@ async function mount(entry:HostEntry) {
   shared ??= runtime;
   return { ...runtime, binding, limit:entry?.maxConcurrentRuns, activeRunSettings, routerSkills,
     mcpIntegration, skillDirectorySync, refresh:refreshProviderConfiguration,
-    providers: async () => { await refreshProviderConfiguration(); return centralModels ?? providers; },
+    providers: async () => { await hostIntegrations.assertCurrent(); await refreshProviderConfiguration(); return centralModels ?? providers; },
     models: async () => (await refreshProviderConfiguration()).modelCatalog().map(({ key, displayName }) => ({ key, displayName, ...(centralModels ? { isDefault: key === centralModels.defaultModelKey() } : {}), supportsRuntimePromptLayout: true, supportedPromptLayouts: ["legacy", "stable-prefix-v1", "history-prefix-v1", "history-prefix-v2"] as const })),
   };
   } catch (error) {

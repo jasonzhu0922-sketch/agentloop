@@ -82,7 +82,8 @@ const mcpServers = [["report-data", serverPort, environment.REPORT_DATA_MCP_TOKE
 const stamp = "a".repeat(64);
 const initial = { schema: "agentloop.hostIntegrations/v1", revision: 1, mcpServers,
   stamps: { "mcp:report-data": stamp, "mcp:baowu-main-data-mcp": stamp } };
-const platform = new RouterIntegrations({ routerUrl: "http://fixture.invalid", runtimeId: "fixture", token: "fixture", fetchImpl: async () => Response.json({ ...initial, stamps: bindingActive ? initial.stamps : {} }) });
+const platform = new RouterIntegrations({ routerUrl: "http://fixture.invalid", runtimeId: "fixture", token: "fixture", fetchImpl: async (_,init) => Response.json(JSON.parse(String(init?.body)).accessOnly
+  ? {schema:initial.schema,revision:initial.revision,stamps:bindingActive ? initial.stamps : {}} : initial) });
 const { tools, mcp: integration } = await loadHostIntegrationTools({ client: platform, webDisabled: true,
   webOptions: {}, warn: message => { throw Error(message); } });
 assert.deepEqual(integration.failedServers, []);

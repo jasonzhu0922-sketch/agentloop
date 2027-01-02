@@ -176,11 +176,14 @@ export class IntegrationSettingsService {
       ...(!accessOnly && dynamic.length ? { mcpRequestHeaders: Object.fromEntries(dynamic.map(server => [server.key, server.requestHeaders!])) } : {}),
       ...(!accessOnly && configuration.webSearch ? { webSearch: configuration.webSearch } : {}) };
   }
-  async executionHeaders(agentId: string, serverKey: string, expectedStamp: string, attributes: { userId: string; email?: string; userNumber?: string }) {
+  async executionHeaders(agentId: string, serverKey: string, expectedStamp: string, attributes: { userId: string; email?: string; userNumber?: string }, lookup?: () => Promise<{email?:string;userNumber?:string}>) {
     const current = await this.forHost(agentId, false, true, true);
     if (current.stamps[`mcp:${serverKey}`] !== expectedStamp) throw new PlatformError("integration_changed_or_revoked_restart_host", 403);
     const headers: Record<string, string> = {};
-    for (const binding of current.mcpRequestHeaders?.[serverKey] ?? []) {
+    const bindings = current.mcpRequestHeaders?.[serverKey] ?? [];
+    if (lookup && bindings.some(b=>b.source === "userAttribute" && b.attribute !== "userId"))
+      attributes = {...await lookup(), userId:attributes.userId};
+    for (const binding of bindings) {
       if (binding.source === "static") continue;
       const value = attributes[binding.attribute];
       if (!validHeaderValue(value)) throw new PlatformError(`mcp_user_attribute_missing:${binding.attribute}`, 422);

@@ -28,7 +28,7 @@ test(`${storage} Host preserves a required user decision and current protocol wh
     };
     return model.complete(input);
   } };
-  const create = () => createAgentRuntime({ runtimeId: binding.runtimeId, state, catalogue: db, namespace: "host-input",
+  const create = (capabilityRevision="original") => createAgentRuntime({ capabilityRevision, runtimeId: binding.runtimeId, state, catalogue: db, namespace: "host-input",
     workspaceRoot: join(root, "workspace"), archiveRoot: join(root, "archive"),
     skillOptions: { skillDirectories: [], packageStoreRoot: join(root, "skills") },
     runOptions: { modelFactory: () => adapter, modelKeys: ["fixture"], requireExplicitModel: true },
@@ -57,6 +57,11 @@ test(`${storage} Host preserves a required user decision and current protocol wh
     assert.equal(await runtime.runs.reconcileInterruptedRuns(await runtime.ledger.ownedRunIds()), 0);
     assert.equal((await runtime.runs.get(owner, accepted.remoteRunId)).status, "running");
     // Restart the composition root with its durable HIL and executor ledger.
+    await runtime.runs.closeRunEvents(); await runtime.maintenance.close(); await runtime.history.close();
+    runtime = await create("rotated");
+    await assert.rejects(runtime.host.respondHumanLoop(accepted.remoteRunId, request.id, {value:true,expectedRevision:request.revision}),/run_capability_binding_changed/);
+    assert.equal((await runtime.host.currentHumanLoop(accepted.remoteRunId))?.id,request.id);
+    assert.equal(resolverCalls,1);
     await runtime.runs.closeRunEvents(); await runtime.maintenance.close(); await runtime.history.close();
     // Real startup ledger can contain both terminal and interrupted retired Runs.
     for (const id of ["retired-live", "retired-finished"]) {
@@ -122,7 +127,7 @@ test("public factory assembles a third module on the real Kernel, isolates tenan
 });
 
 
-test("Agent creation unites Host kernel Skills and module Skills and derives the authorization inventory from actual loading", async () => {
+test("Agent inventory contains only the selected module Skill across three package locations", async () => {
   const root = await mkdtemp(join(tmpdir(), "agent-catalog-runtime-"));
   const db = new AppDatabase(":memory:");
   const packageRoot = join(root, "packages");
@@ -140,7 +145,7 @@ test("Agent creation unites Host kernel Skills and module Skills and derives the
   let runtime: Awaited<ReturnType<typeof createAgentRuntime>> | undefined;
   try {
     runtime = await createAgentRuntime({ runtimeId: binding.runtimeId, state: runtimePersistence(db), catalogue: db, namespace: "fixture", workspaceRoot: join(root, "workspace"), archiveRoot: join(root, "archive"),
-      // Host contributes kernel Skills; the module must extend this set without overwriting it.
+      // The Host directory and extra module package are physical candidates only.
       skillOptions: { skillDirectories: [join(root, "kernel")], packageStoreRoot: packageRoot },
       runOptions: { modelFactory: () => model, modelKeys: ["fixture"], requireExplicitModel: true, promptLayout: "stable-prefix-v1" },
       maxConcurrentRuns: 1, attachmentToken: "fixture-unused", module,

@@ -1,3 +1,4 @@
+import {createHash} from "node:crypto";
 import {generalAgentModule,assembleAgentInstance,selectMcpServers,bindAgentSkills,verifyAgentDependencies,bindingKey,assertAgentContributions} from "@zhujun/agentloop-agent";
 import type {LocalDeployment} from "../contracts/host.ts";
 import {localOwnedRuns} from "./local-run-admission.ts";
@@ -300,7 +301,12 @@ export class LocalRuntimeFactory {
       const live = hostContribution?.prepare ? hostContribution : undefined;
       const packaged = environment.AGENTLOOP_BUNDLED_SKILL_DIRECTORIES?.split(",").map((path) => path.trim()).filter(Boolean);
       const kernelRoots=await Promise.all((packaged?.length ? packaged : bundledSkillDirectories()).map(root=>realpath(root).catch(()=>resolve(root))));
+      let personalDependencies: (()=>Map<string,string>) | undefined;
       const skills = new SkillService(database, {
+        selectVisibleSkills: ({skills}) => {
+          const missing=personalDependencies?.();
+          return skills.filter(skill=>!missing?.has(skill.name));
+        },
         packageStoreRoot: this.input.skillPackageStoreRoot,
         skillDirectories: kernelRoots,
         skillPackageRoots: [...configuration.customSkillDirectories, ...(live ? [] : hostContribution?.skillPackageRoots ?? [])],
@@ -310,8 +316,8 @@ export class LocalRuntimeFactory {
         } } : {}),
         skillPackageDeclarations: configuration.skillPackageDeclarations,
       });
-      const skillSync = {discoveredSkills:await skills.refreshSkillDirectory(), diagnostics:skills.loadDiagnostics()};
-      for (const diagnostic of [...(configuration.skillDiagnostics ?? []), ...skillSync.diagnostics]) {
+      if (!this.input.agentAccess) await skills.refreshSkillDirectory();
+      for (const diagnostic of [...(configuration.skillDiagnostics ?? []), ...skills.loadDiagnostics()]) {
         // Operational log: avoid reflecting package-controlled messages or
         // paths into the terminal; full diagnostics stay in the account API.
         this.input.runEventLogSink?.(definition, `Local Runtime Skill excluded (${diagnostic.stage}: ${diagnostic.code})`);
@@ -392,7 +398,18 @@ export class LocalRuntimeFactory {
           environment:integrationEnvironment, resolveExecutionHeaders:async()=>{assertCurrentAccess();return {};},
         });
         disposers.push(async()=>{await mcpIntegration.close?.()});
-        const bound=personal ? [] : await bindAgentSkills({prepared,contribution,kernelDirectories:kernelRoots,
+        let skillSelection=contribution.skillSelection;
+        // An explicit personal selection must resolve to one installed origin.
+        if (!extra && !prepared && access.skillNames?.length) {
+          await skills.refreshSkillDirectory();
+          const catalog=skills.discovered();
+          skillSelection = access.skillNames.map(name=>{
+            const item=catalog.find(s=>s.name===name);
+            if (!item) throw Error("local_skill_missing_or_ambiguous:"+name);
+            return {name,origin:kernelRoots.includes(dirname(item.sourceDirectory))?"kernel" as const:"host" as const};
+          });
+        }
+        const bound=personal ? [] : await bindAgentSkills({prepared,contribution:{...contribution,skillSelection},kernelDirectories:kernelRoots,
           host:{skillDirectories:kernelRoots,skillPackageRoots:configuration.customSkillDirectories,skillPackageDeclarations:configuration.skillPackageDeclarations}});
         let unavailable=new Map<string,string>();
         const instanceSkills=personal ? skills : new SkillService(database,{
@@ -440,7 +457,11 @@ export class LocalRuntimeFactory {
           return connectorRuntimeService.resolve(input);
         }},
         skillInvocationBindings,
-        decisionHost: {authorize: async (runId,reviewed) => {
+        decisionHost: {
+          capabilityRevision:this.input.agentAccess || mcpServers.length ? createHash("sha256").update(JSON.stringify([
+            bindingKey(binding), access, mcpServers.map(server=>[server.key,configuration.mcpRevisions?.[server.key],server.url,server.toolAllowlist,server.toolBlocklist])
+          ])).digest("hex") : undefined,
+          authorize: async (runId,reviewed) => {
           assertCurrentAccess();
           if(!reviewed.length) return;
           const row=(await runtimeState.records.find("runs",{id:runId}))[0];
@@ -451,6 +472,13 @@ export class LocalRuntimeFactory {
         }},
         toolExecutionPlugins:[{id:"local.agent.access",version:"1",evaluate:async call=>{
           try { assertCurrentAccess(); } catch { return {decision:"deny",code:"AGENT_REVOKED",reason:"Agent access revoked"}; }
+          const roots=call.context.grant.skillExecutionRoots;
+          if (roots.length) {
+            const current=await instanceSkills.resolveForConversation(call.context.grant.actorUserId);
+            const active=current.filter(s=>roots.some(r=>r.skillId===s.id && r.path===s.package?.root && (!r.packageHash || r.packageHash===s.package?.packageHash)));
+            if (active.length!==roots.length) return {decision:"deny",code:"AGENT_SKILL_REVOKED",reason:"Skill scope changed"};
+            await instanceSkills.assertIntegrity(active);
+          }
           return contribution.authorizeTool && call.tool.name!=="computer_run_command" ? contribution.authorizeTool(call) : {decision:"allow"};
         }}],
         runtimeCapabilitySnapshotProvider: async () => [configuredMcpCapabilitySnapshot({...configuration,mcpServers}, mcpIntegration, webTools), ...(personal ? await hostContribution?.capabilitySnapshots?.() ?? [] : [])],
@@ -463,7 +491,10 @@ export class LocalRuntimeFactory {
         ...(this.input.runEventLogSink === undefined ? {} : { runEventLogSink: (line) => this.input.runEventLogSink!(definition, line) }),
       }, {ownsConnection:services.length ? id=>services.includes(id):undefined});
         disposers.push(()=>runs.closeRunEvents());
-        unavailable=verifyAgentDependencies(module,bound,mcpIntegration.tools,runs.configuredToolCatalog());
+        const catalog=runs.configuredToolCatalog();
+        if (personal) personalDependencies=()=>verifyAgentDependencies(module,skills.discoveredDeclarations(),mcpIntegration.tools,catalog);
+        unavailable=personalDependencies && personal ? personalDependencies() : verifyAgentDependencies(module,bound,mcpIntegration.tools,catalog);
+        if (prepared && unavailable.size) throw Error([...unavailable.values()][0]);
         assertCurrentAccess();
         await contribution.startup?.();
         integrations.push(mcpIntegration);

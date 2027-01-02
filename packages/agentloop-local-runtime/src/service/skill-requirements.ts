@@ -165,6 +165,10 @@ export class SkillRequirementsService {
       const configured = servers.some(server => server.key === key);
       add("mcp", key, configured ? "unknown" : "missing", configured ? "已配置；请使用 MCP 连接测试确认服务及工具可用。" : "请在 MCP 配置中添加此服务并完成连接测试。", "requirements.mcpServers");
     }
+    for (const {key,toolName} of metadata.declaration.requirements?.mcpOperations ?? []) {
+      const configured = servers.some(server => server.key === key);
+      add("mcp", key+"/"+toolName, configured ? "unknown" : "missing", configured ? "已配置服务，操作发现和当前助手授权待核验。" : "请先配置此服务。", "requirements.mcpOperations");
+    }
     const available = new Set(library.filter(skill => skill.validationStatus === "valid").map(skill => skill.skillName));
     for (const name of metadata.declaration.workflow.requiredSkills) add("skill", name, available.has(name) ? "satisfied" : "missing", available.has(name) ? "本机 Skill 库中已有此 Skill；使用时由 Runtime 按需选择。" : "请先将此 Skill 添加到本机 Skill 库。", "workflow.requiredSkills");
     const blocked = checks.some(check => (check.kind === "python" && ["unknown", "manual"].includes(check.status)) || (check.kind === "python" && check.label.startsWith("Python ") && check.status === "incompatible") || (check.kind === "file" && check.status === "missing"));

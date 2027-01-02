@@ -48,15 +48,18 @@ export class ProcessSkillDeployment implements SkillDeploymentPort {
       for (const root of template.skillDirectories ?? []) for (const item of await discoverSkillDirectory(resolve(this.appRoot, root))) sources.push({ path: item.sourceDirectory, namespace: "platform", origin: "host" });
       if (raw && modulePath) for (const item of await discoverSkillDirectory(join(dirname(modulePath), "skills")).catch(() => [])) sources.push({ path: item.sourceDirectory, namespace: `agent-${template.agentId}`, origin: "agent" });
       const settings = await this.assets.registry.agentSettings(template.agentId);
+      const catalog = raw ? await this.assets.registry.get<{skills:{name:string;packageHash?:string}[]}>(
+        "skill-catalog", hash([template.agentId,raw.release.releaseId])) : undefined;
       const versions = [];
       for (const source of sources) {
         const version = await this.assets.registerSource(source.path, source.namespace, source.origin);
-        const selected = source.origin === "agent" || source.origin === "kernel" && (!raw || (raw.moduleConfig?.kernelSkillNames ?? []).includes(version.declaration.identity.name))
-          || source.origin === "host" && settings.skillNames.includes(version.declaration.identity.name);
+        const selected = raw
+          ? catalog?.skills.some(item => item.name === version.declaration.identity.name && item.packageHash === version.sourceHash)
+          : source.origin === "kernel";
         if (selected && (settings.skillNames.includes("*") || settings.skillNames.includes(version.declaration.identity.name))) versions.push(version);
       }
       const module = raw?.release.module ?? (await builtinRelease()).module;
-      this.baselines.set(template.agentId, { ...(raw?.release ?? { schema: "agentloop.agentRelease/v1", agentId: template.agentId, releaseId: "", module, kernel: "installed", skills: "imported", python: "host", executionConfig: "host", modelKeys: [] }), skillBindings: versions.map(v => ({ versionId: v.versionId })) });
+      this.baselines.set(template.agentId, { ...(raw?.release ?? { schema: "agentloop.agentRelease/v1", agentId: template.agentId, releaseId: "", module, kernel: "installed", skills: "imported", python: "host", executionConfig: "host", modelKeys: [] }), skillBindings: raw?.release.skillBindings ?? versions.map(v => ({ versionId: v.versionId })) });
     }
   }
   supports(agentId: string) { return this.templates.some(template => template.agentId === agentId); }
@@ -97,7 +100,7 @@ export class ProcessSkillDeployment implements SkillDeploymentPort {
       await this.store.seedRuntimes([{ id: runtimeId, endpoint: deployment.endpoint, profile: "general", capabilities: deployment.capabilities, maxConcurrentRuns: Number(template.environment.MAX_CONCURRENT_RUNS ?? 2), status: "ready", activeRunCount: 0 }]);
       const directory = join(this.assets.root, "runtimes", runtimeId); await mkdir(directory, { recursive: true, mode: 0o700 });
       const configPath = join(directory, "host.json");
-      await writeFile(configPath, JSON.stringify({ schema: "agentloop.agentHost/v2", runtimeId, instances:[{deployment, release: prior ?? release, modulePath: raw?.modulePath, moduleConfig: raw?.moduleConfig, preparedSkills: prepared }] }), { mode: 0o600, flag: "wx" });
+      await writeFile(configPath, JSON.stringify({ schema: "agentloop.agentHost/v2", runtimeId, instances:[{deployment, release: prior ?? release, modulePath: raw?.modulePath, moduleConfig: raw?.moduleConfig, serviceConnectionIds:raw?.serviceConnectionIds, preparedSkills: prepared }] }), { mode: 0o600, flag: "wx" });
       const launch: Launch = { runtimeId, agentId: draft.agentId, configPath, port, operationId: operation.operationId, workspaceRoot: template.environment.WORKSPACE_ROOT ?? join(directory, "workspace") };
       await this.assets.registry.put("skill-runtime-launch", runtimeId, launch, true);
       await this.launch(launch, prepared);

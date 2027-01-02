@@ -123,7 +123,7 @@ export interface LocalRuntimeManager {
   drainRuntime(runtimeId: string): Promise<LocalRuntimeSummary>;
   restartRuntime(runtimeId: string): Promise<LocalRuntimeSummary>;
   removeRuntime(runtimeId: string): ReturnType<LocalRuntimeSupervisor["remove"]>;
-  agents(runtimeId:string):Promise<{agentId:string;displayName:string;releaseId:string}[]>;
+  agents(runtimeId:string):Promise<(import("@zhujun/agentloop-agent").AgentExecutionBinding & {displayName:string; connectorConnectionIds:readonly string[]})[]>;
   runtime(runtimeId: string, agentId?:string): ManagedLocalRuntime;
   assertIdle(): Promise<void>;
   close(): Promise<void>;
@@ -457,9 +457,11 @@ class RuntimeManager implements LocalRuntimeManager {
 
   agents(id:string) {
     return this.guard(()=>this.#supervisor.withRuntimeUse(id,async control=>
-      [...control.agents?.values() ?? []].filter(c=>c.deployment!.enabled()).map(c=>({
-        ...c.binding!,capabilities:c.capabilities?.(),displayName:c.deployment!.module.manifest.displayName,releaseId:c.binding!.releaseId
-      }))));
+      [...control.agents?.values() ?? []].filter(c=>c.deployment!.enabled()).map(c=>{
+        const capabilities=c.capabilities?.();
+        return {...c.binding!,capabilities,connectorConnectionIds:capabilities?.reason ? [] : c.connectorConnectionIds,
+          displayName:c.deployment!.module.manifest.displayName};
+      })));
   }
   runtime(id: string, agentId="general-agent"): ManagedLocalRuntime {
     const use = <T>(operation: (facade: RuntimeFacade) => Promise<T>) => this.guard(() =>

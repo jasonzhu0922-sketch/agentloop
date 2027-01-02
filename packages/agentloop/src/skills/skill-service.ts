@@ -408,6 +408,12 @@ export class SkillService {
       .catch(() => true);
   }
 
+  discoveredDeclarations() {
+    return this.directoryEntries.map(({sourceDirectory,inspection}) => ({
+      name: inspection.name, declaration: this.packageDeclarations.get(sourceDirectory)?.declaration ?? inspection.declaration,
+    }));
+  }
+
   discovered(): DiscoveredSkillSummary[] {
     return this.directoryEntries.map((entry) => ({
       name: entry.inspection.name,

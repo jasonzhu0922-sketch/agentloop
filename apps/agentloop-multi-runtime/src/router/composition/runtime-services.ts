@@ -94,9 +94,9 @@ export function createRuntimeServices(input: {
         const execution = value.execution;
         if (!execution || typeof execution.serverKey !== "string" || typeof execution.stamp !== "string" || !execution.dispatch || execution.dispatch.binding?.runtimeId !== value.runtimeId || canonicalJson(execution.dispatch.binding)!==canonicalJson(value.binding)) throw new PlatformError("invalid_integration_execution", 400);
         await authorizeEnvelope(execution.dispatch, authorization);
-        if (!input.subjectAttributes) throw new PlatformError("account_attributes_unavailable", 503);
-        const attributes = await input.subjectAttributes(execution.dispatch.subject);
-        const executionHeaders = await input.integrations.executionHeaders(agentId, execution.serverKey, execution.stamp, { ...attributes, userId: execution.dispatch.subject.userId });
+        if (current.stamps["mcp:" + execution.serverKey] !== execution.stamp) throw new PlatformError("integration_changed_or_revoked_restart_host",403);
+        const executionHeaders = await input.integrations.executionHeaders(agentId, execution.serverKey, execution.stamp,
+          { userId: execution.dispatch.subject.userId }, input.subjectAttributes?.bind(undefined,execution.dispatch.subject));
         return { ...current, executionHeaders };
       }
       return current;

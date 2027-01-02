@@ -34,6 +34,7 @@ export async function createAgentRuntime(input: {
   executorRequirements?: { pythonModules?: readonly string[]; nodeModules?: readonly string[]; commands?: readonly string[] };
   historyConfig?: RuntimeHistoryConfig; module?: AgentModule; deployment?: AgentDeployment; release?: AgentRelease;
   imageGeneration?: ImageGeneration;
+  capabilityRevision?: string;
   moduleRoot?: string;
   moduleConfig?: Readonly<Record<string, unknown>>;
   preparedSkills?: readonly import("./skills/contracts.ts").PreparedAgentSkill[];
@@ -126,6 +127,7 @@ export async function createAgentRuntime(input: {
     workspaceRoot: input.workspaceRoot, executionRuntimeId: input.runtimeId, artifactArchiveStore: archive,
     ...(input.deployment ? { ownerScopedWorkspace: true,
       decisionHost: {
+        capabilityRevision:input.capabilityRevision,
         async authorize(runId, reviewed) {
           const row = (await input.state.records.find("runs", { id: runId }))[0];
           if (!row) throw new PlatformError("run_identity_unavailable", 403);
@@ -148,8 +150,11 @@ export async function createAgentRuntime(input: {
         try { await input.authorize!(receipt); } catch { return { decision: "deny", code: "AGENT_ACCESS_REVOKED", reason: "Current Agent authorization denied" }; }
         // Direct commands use the required kernel sandbox, never module admission.
         const current = await skills.resolveForConversation(call.context.grant.actorUserId);
-        const ids = new Set(current.map(skill => skill.id));
-        if (call.context.grant.skillExecutionRoots.some(skill => !ids.has(skill.skillId))) return { decision: "deny", code: "AGENT_SKILL_REVOKED", reason: "Current Skill selection or authorization denied" };
+        const roots = call.context.grant.skillExecutionRoots;
+        const active = current.filter(s => roots.some(root => root.skillId === s.id && root.path === s.package?.root &&
+          (!root.packageHash || root.packageHash === s.package?.packageHash)));
+        if (active.length !== roots.length) return { decision: "deny", code: "AGENT_SKILL_REVOKED", reason: "Current Skill selection or authorization denied" };
+        await skills.assertIntegrity(active);
         if (call.tool.name === "load_skill") {
           const input = call.input as { name: string; retainSkills?: readonly string[] };
           if ([input.name, ...(input.retainSkills ?? [])].some(ref => !current.some(skill => skill.id === ref || skill.name === ref))) return { decision: "deny", code: "AGENT_SKILL_REVOKED", reason: "Current Skill selection or authorization denied" };

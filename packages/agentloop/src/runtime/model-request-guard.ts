@@ -10,3 +10,12 @@ export function assertModelRequestCurrent(request: ModelInvocation) {
   const current = guards.get(request.tools);
   if (current && !current()) throw new ModelRequestInvalidated("Request facts changed before provider dispatch");
 }
+
+// Keep live authority out of serializable messages and SDK parameters.
+const retries = new WeakMap<ModelInvocation["tools"], () => Promise<void>>();
+export function guardProviderRetries(request: ModelInvocation, authorize: () => Promise<void>) {
+  retries.set(request.tools, authorize);
+}
+export async function authorizeProviderRetry(request: ModelInvocation) {
+  await retries.get(request.tools)?.();
+}
