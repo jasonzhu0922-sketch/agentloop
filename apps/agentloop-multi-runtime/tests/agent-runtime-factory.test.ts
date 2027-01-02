@@ -47,9 +47,10 @@ test(`${storage} Host preserves a required user decision and current protocol wh
     assert.equal(runtime.executorVerification.backend, "sandbox");
     assert.deepEqual(runtime.runs.executorBinding, { id: binding.runtimeId, backend: "sandbox" });
     await runtime.history.worker?.close();
-    const accepted = await runtime.host.dispatch({ schema: "agentloop.runtimeDispatch/v2", binding,
-      subject: { tenantId: "tenant", userId: "user" }, assignmentId: "question-assignment", dispatchKey: "question-dispatch",
-      conversationId: "question-conversation", input: "先问我是否开始，再给我一句问候。", allowDangerousTools: false, requestedModelKey: "fixture", resourceRefs: [] });
+    const question = (id: string) => ({ schema: "agentloop.runtimeDispatch/v2" as const, binding,
+      subject: { tenantId: "tenant", userId: "user" }, assignmentId: `${id}-assignment`, dispatchKey: `${id}-dispatch`,
+      conversationId: `${id}-conversation`, input: "先问我是否开始，再给我一句问候。", allowDangerousTools: false, requestedModelKey: "fixture", resourceRefs: [] });
+    const accepted = await runtime.host.dispatch(question("question"));
     await runtime.runs.whenRunIdle(accepted.remoteRunId);
     const owner = (await state.records.find("runs", { id: accepted.remoteRunId }))[0]!.owner_user_id;
     const request = await runtime.host.currentHumanLoop(accepted.remoteRunId); assert.ok(request);
@@ -82,6 +83,21 @@ test(`${storage} Host preserves a required user decision and current protocol wh
     const events = await runtime.runs.events(owner, accepted.remoteRunId);
     assert.ok(!events.some(event => ["action.interrupted", "run.failed", "run.checkpoint_created"].includes(event.type)));
     assert.equal((await state.records.find("runs")).length, 3);
+
+    // Cancelling while a question is pending leaves its original request in history.
+    resolverCalls = 0;
+    const { remoteRunId } = await runtime.host.dispatch(question("cancel"));
+    await runtime.runs.whenRunIdle(remoteRunId);
+    const pending = await runtime.host.currentHumanLoop(remoteRunId);
+    assert.ok(pending);
+    runtime.drain();
+    assert.equal(await runtime.canRetire(), false);
+    assert.equal((await runtime.host.cancelRun(remoteRunId)).status, "cancelled");
+    assert.equal(await runtime.host.currentHumanLoop(remoteRunId), undefined);
+    assert.equal(await runtime.canRetire(), true, "a terminal Run has no answerable question");
+    assert.ok((await runtime.runs.humanLoopHistory(owner, remoteRunId)).some(item => item.id === pending.id));
+    await runtime.close();
+    runtime = undefined;
   } finally {
     await runtime?.runs.closeRunEvents(); await runtime?.maintenance.close(); await runtime?.history.close();
     if (storage === "redis") await (state as RedisRuntimeRecords).close();

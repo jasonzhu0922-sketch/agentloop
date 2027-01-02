@@ -12,7 +12,11 @@ export interface ModelCatalogRevision {
   credentialRefs: Record<string, string>;
   createdAt: number;
 }
-export interface ImageConnection { baseUrl: string; model: string; apiKey: string }
+export interface ImageConnection { baseUrl: string; model: string; apiKey: string; protocol?: "responses" | "seektoken-jobs" }
+export function imageApiBase({ baseUrl, protocol }: Pick<ImageConnection, "baseUrl" | "protocol">) {
+  const base = baseUrl.replace(/\/+$/, "");
+  return protocol === "seektoken-jobs" && !base.endsWith("/v1") ? base + "/v1" : base;
+}
 export interface HostModelConfiguration {
   imageEnabled?: boolean;
   schema: "agentloop.hostModelConfiguration/v1";

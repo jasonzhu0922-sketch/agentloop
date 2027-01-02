@@ -12,7 +12,7 @@ import { RuntimeHostService, type ResourceImporter } from "../runtime-host/servi
 import { HttpResourceImporter } from "../runtime-host/infrastructure/http-resource-importer.ts";
 import { assertRequiredRuntimeCommands, assertRequiredRuntimePythonModules, runtimeCommandProbeArguments } from "../runtime-host/service/runtime-command-preflight.ts";
 import { canonicalJson, PlatformError, type AgentDeployment, type AgentRelease } from "./contracts.ts";
-import { generalAgentModule, type AgentModule, type ImageGeneration, type RunOptions, type SkillOptions, type AgentContributions } from "./agent-module.ts";
+import { generalAgentModule, type AgentModule, type RunOptions, type SkillOptions, type AgentContributions } from "./agent-module.ts";
 import { assertAgentContributions, mergeAgentTools, resolverKnowledge } from "./module-contributions.ts";
 import { mergeAgentSkillOptions, agentSkillCatalog } from "./skill-catalog.ts";
 import type { RuntimeDispatchEnvelope } from "../shared/contracts.ts";
@@ -29,7 +29,6 @@ export async function createAgentRuntime(input: {
   maxConcurrentRuns: number; attachmentToken: string; attachmentBaseUrl?: string;
   executorRequirements?: { pythonModules?: readonly string[]; nodeModules?: readonly string[]; commands?: readonly string[] };
   historyConfig?: RuntimeHistoryConfig; module?: AgentModule; deployment?: AgentDeployment; release?: AgentRelease;
-  imageGeneration?: ImageGeneration;
   moduleConfig?: Readonly<Record<string, unknown>>;
   preparedSkills?: readonly import("./skills/contracts.ts").PreparedAgentSkill[];
   modelKeys?(): readonly string[];
@@ -44,8 +43,6 @@ export async function createAgentRuntime(input: {
 
   const ledger = new HostDispatchStore(input.state, input.runtimeId);
   const contributions: AgentContributions = await module.prepare({
-    ...(input.imageGeneration && input.deployment?.capabilities.includes("image") && module.manifest.capabilities.includes("image")
-      ? { imageGeneration: input.imageGeneration } : {}),
     deployment: input.deployment!, release: input.release!, workspaceRoot: input.workspaceRoot, moduleConfig: input.moduleConfig, preparedSkills: input.preparedSkills });
   assertAgentContributions(contributions, module.manifest.agentId);
   if (input.release?.schema === "agentloop.agentRelease/v2") {
@@ -199,7 +196,9 @@ export async function createAgentRuntime(input: {
   const canRetire = async (): Promise<boolean> => {
     for (const id of await ledger.ownedRunIds()) {
       const run = (await input.state.records.find("runs", { id }))[0];
-      if (run?.status === "running" || (await input.state.records.find("human_loop_requests", { run_id: id, status: "open" })).length
+      // RunService accepts answers only while running. A terminal Run may retain
+      // its unanswered request in history. Without the Run, keep the open request protected.
+      if (run?.status === "running" || (!run && (await input.state.records.find("human_loop_requests", { run_id: id, status: "open" })).length)
         || (await input.state.records.find("run_recovery_states", { run_id: id })).length
         || (await input.state.records.find("run_checkpoints", { run_id: id, consumed_at: null })).length) return false;
     }

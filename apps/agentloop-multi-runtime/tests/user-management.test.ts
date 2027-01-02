@@ -11,6 +11,7 @@ import { IdentityService, RemoteIdentityService } from "@zhujun/agentloop-identi
 import { chromium } from "playwright-core";
 import { AccountUserManagement } from "../../agentloop-account-service/src/user-management.ts";
 import { createAccountServer } from "../../agentloop-account-service/src/server.ts";
+import { IntegrationSettingsService } from "../src/router/settings/integration-settings-service.ts";
 import { ModelCatalogService } from "../src/router/models/model-catalog-service.ts";
 import { AgentRegistry } from "../src/platform/registry.ts";
 import { ControlPlaneStore } from "../src/router/persistence/control-plane-store.ts";
@@ -40,6 +41,7 @@ async function fixture(legacyThinkingOwner?: "model" | "provider", protocol = "c
   await registry.registerRuntimeSkills({ agentId: "third", releaseId: "r1", runtimeId: "host", storageDomainId: "third-domain", protocolVersion: 2 }, [{ name: "synthetic-skill", displayName: "合成测试能力", description: "测试用的业务能力。" }, { name: "second-skill", displayName: "第二项能力", description: "仅在管理员勾选后提供。" }]);
   await store.seedRuntimes([{ id: "host", endpoint: "http://host.invalid", profile: "general", capabilities: [], status: "ready", maxConcurrentRuns: 4, activeRunCount: 0 }]);
   await store.heartbeat({ runtimeId: "host", status: "ready", activeRunCount: 1, queuedRunCount: 0, maxConcurrentRuns: 4, observedAt: Date.now() });
+  const integrations = new IntegrationSettingsService(control, registry, Buffer.alloc(32, 8));
   const models = new ModelCatalogService(control, registry, Buffer.alloc(32, 7));
   const legacyThinking = { enableThinking: false, reasoningEffort: "none", ...(protocol === "chat-completions" ? { thinkingMode: "enabled", thinkingEffort: "high", planningThinkingMode: "enabled" } : {}) };
   await models.seed({
@@ -54,7 +56,7 @@ async function fixture(legacyThinkingOwner?: "model" | "provider", protocol = "c
     platformAdmin: (principal, method, path, body, authorization) => platformAdminRequest(registry, principal, [admin.principal], method, path, body, async (agentId, releaseId) => {
       for (const deployment of await registry.list<import("../src/platform/contracts.ts").AgentDeployment>("deployment")) if (deployment.agentId === agentId && deployment.releaseId === releaseId && await store.deploymentReady(deployment.runtimeId)) return true;
       return false;
-    }, { client, authorization }, () => store.adminOperations(), models) });
+    }, { client, authorization }, () => store.adminOperations(), models, undefined, integrations) });
   const routerUrl = await listen(router);
   async function request(path: string, body?: unknown, token = admin.token) {
     return fetch(routerUrl + "/v1/platform/admin" + path, { headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
@@ -452,12 +454,14 @@ test("image model editor, Agent binding, disable and delete use the admin API wi
   await page.locator("#image-name").fill("Astra 插画");
   await page.locator("#image-upstream").fill("art-fixture");
   await page.locator("#image-base").fill("https://art.invalid/v1");
+  await page.locator("#image-protocol").selectOption("seektoken-jobs");
   await page.locator("#image-key").fill("fixture-art-key");
   await page.locator("#form-dialog button[type=submit]").click();
   const row = page.locator("[data-image-id]");
   await row.waitFor();
   await row.locator('[data-action="edit"]').click();
   assert.equal(await page.locator("#image-key").inputValue(), "");
+  assert.equal(await page.locator("#image-protocol").inputValue(), "seektoken-jobs");
   await page.locator("#image-name").fill("Astra 新名称");
   await page.locator("#form-dialog button[type=submit]").click();
   await row.getByText("Astra 新名称").waitFor();
@@ -485,4 +489,16 @@ test("image model editor, Agent binding, disable and delete use the admin API wi
   await row.waitFor({ state: "detached" });
   assert.equal((await f.models.images.snapshot()).models.length, 0);
   assert.equal((await f.models.adminSnapshot()).revision, 1);
+  const response = await f.request("/integrations", { expectedRevision: 0, mcpServers: [{
+    key: "art", displayName: "模拟画室", authKind: "bearer", secret: "fixture-mcp-key", trust: "untrusted",
+    enabled: true, url: "https://art.invalid/v1/mcp", operationCapabilities: [
+      { toolName: "generate_image", capabilities: [{ id: "design.generate_image", category: "design" }] },
+    ],
+  }] });
+  assert.equal(response.status, 200);
+  await f.registry.saveAgentSettings({agentId:"artist",expectedRevision:0,mcpServerKeys:["art"]},"fixture");
+  await page.goto(url + "/admin/agents?agent=artist&tab=models");
+  await page.locator("#agent-image-binding").getByText(/已配置 MCP 服务.*模拟画室/).waitFor();
+  assert.equal(await select.count(), 0);
+  assert.doesNotMatch(await page.content(),/fixture-mcp-key/);
 });

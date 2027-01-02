@@ -73,12 +73,16 @@ export class RouterIntegrations {
 export async function loadHostIntegrationTools(options: {
   client: RouterIntegrations; mcpConfigPath: string; webDisabled: boolean;
   webOptions: Parameters<typeof createWebTools>[0]; warn(message: string): void;
+}, prepared?: {
+  central?: HostIntegrationConfiguration;
+  headers(key: string, context: ToolExecutionContext): Record<string, string> | undefined;
 }) {
-  const central = await options.client.load();
+  const central = prepared ? prepared.central : await options.client.load();
   if (!central) options.warn("Router does not support integration settings; using deployment MCP and web search configuration.");
   const mcp = central?.mcpServers === undefined ? await loadOptionalMcpToolsFromConfigFile(options.mcpConfigPath)
     : await loadMcpToolsFromConfig({ servers: central.mcpServers }, {
-      resolveExecutionHeaders: (server, context) => options.client.scopedHeaders(server.key, context, central),
+      resolveExecutionHeaders: async (server, context) =>
+        prepared?.headers(server.key, context) ?? options.client.scopedHeaders(server.key, context, central),
     });
   // Preserve the discovery boundary for operators. A ready Host can
   // still have an unavailable provider or an unmapped remote operation.

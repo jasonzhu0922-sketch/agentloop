@@ -12,7 +12,7 @@ export function imageModelsMarkup(images) {
     return `<article class="model-row" data-image-id="${e(item.id)}">
       <div class="model-identity"><strong>${e(item.displayName)}</strong><code>${e(item.model)}</code>
       <small>${links || "尚未绑定 Agent"}</small></div>
-      <div class="model-provider">Responses<small>image_generation · 已配置密钥</small></div>
+      <div class="model-provider">${item.protocol === "seektoken-jobs" ? "SeekToken 异步" : "Responses"}<small>已配置密钥</small></div>
       <div class="model-address" title="${e(item.baseUrl)}">${e(item.baseUrl)}</div>
       <div class="model-row-actions"><button data-action="edit">编辑</button>
         <button data-action="probe">测试连接</button><button class="link-button text-danger" data-action="delete"
@@ -35,11 +35,13 @@ export function bindImageModels(images, { api, perform, notify, openForm, confir
   function edit(item) {
     openForm({
       title: item ? "编辑生图模型" : "新增生图模型",
-      description: "适用于支持 Responses 流式调用和 image_generation 工具的服务。模型 ID 可手动填写。",
+      description: "SeekToken 异步生图支持断线后取回原图，需开通用户和密钥的 image 权限。",
       submit: "保存生图模型",
       fields: `<div class="field-grid">
         <label>展示名称<input id="image-name" required maxlength="160" value="${e(item?.displayName || "")}" placeholder="例如 Astra 插画"></label>
         <label>服务模型 ID<input id="image-upstream" required maxlength="160" value="${e(item?.model || "")}" placeholder="gpt-6.3-astra"></label>
+        <label>调用协议<select id="image-protocol"><option value="responses">Responses 流式生图</option>
+          <option value="seektoken-jobs" ${item?.protocol === "seektoken-jobs" ? "selected" : ""}>SeekToken 异步生图</option></select></label>
         <label>服务地址（Base URL）<input id="image-base" type="url" required maxlength="2048" value="${e(item?.baseUrl || "")}" placeholder="https://example.com/v1"></label>
         <label>API Key<input id="image-key" type="password" autocomplete="new-password" maxlength="8192" placeholder="${item ? "留空保留当前密钥" : "填写服务密钥"}"></label>
         </div><p class="muted small">密钥加密保存在服务端。更换服务地址需重新填写密钥，修改会影响所有已绑定的 Agent。</p>`,
@@ -47,7 +49,7 @@ export function bindImageModels(images, { api, perform, notify, openForm, confir
         const apiKey = $("image-key").value.trim();
         $("image-key").value = "";
         await save({ action: "save", id: item?.id, displayName: $("image-name").value.trim(),
-          model: $("image-upstream").value.trim(), baseUrl: $("image-base").value.trim(), ...(apiKey ? { apiKey } : {}) });
+          protocol: $("image-protocol").value, model: $("image-upstream").value.trim(), baseUrl: $("image-base").value.trim(), ...(apiKey ? { apiKey } : {}) });
       },
     });
     const required = () => { $("image-key").required = !item || $("image-base").value.trim() !== item.baseUrl; };

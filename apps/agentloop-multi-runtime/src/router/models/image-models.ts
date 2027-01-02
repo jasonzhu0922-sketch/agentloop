@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { SqlConnection } from "@zhujun/agentloop";
 import { PlatformError, type AgentManifest } from "../../platform/contracts.ts";
 import type { AgentRegistry } from "../../platform/registry.ts";
-import type { ImageConnection } from "../../shared/model-catalog-contracts.ts";
+import { imageApiBase, type ImageConnection } from "../../shared/model-catalog-contracts.ts";
 import { sealCredential, openCredential, type SealedCredential } from "./model-credentials.ts";
 
 interface Entry extends Omit<ImageConnection, "apiKey"> {
@@ -52,13 +52,13 @@ export class ImageModels {
   }
   async snapshot() {
     const { revision, models, bindings } = await this.current();
-    return { revision, bindings, models: models.map(({ id, displayName, baseUrl, model }) => ({ id, displayName, baseUrl, model })) };
+    return { revision, bindings, models: models.map(({ id, displayName, baseUrl, model, protocol = "responses" }) => ({ id, displayName, baseUrl, model, protocol })) };
   }
   async enabled(agentId: string) {
     return (await this.current()).bindings.some(b => b.agentId === agentId);
   }
   private connection(item: Entry): ImageConnection {
-    return { baseUrl: item.baseUrl, model: item.model, apiKey: openCredential(this.key, identity(item.id, item.baseUrl), item.credential) };
+    return { protocol: item.protocol ?? "responses", baseUrl: item.baseUrl, model: item.model, apiKey: openCredential(this.key, identity(item.id, item.baseUrl), item.credential) };
   }
   async forExecution(agentId: string) {
     const catalog = await this.current();
@@ -67,7 +67,7 @@ export class ImageModels {
     return this.connection(entry(catalog, binding.modelId));
   }
   async change(body: unknown, actor: string) {
-    const value = fields(body, ["action", "expectedRevision", "id", "model", "baseUrl", "displayName", "apiKey", "agentId"]);
+    const value = fields(body, ["action", "expectedRevision", "id", "model", "baseUrl", "displayName", "apiKey", "agentId", "protocol"]);
     const { action, expectedRevision } = value;
     if (!Number.isSafeInteger(expectedRevision)) invalid();
     await this.db.transaction(async () => {
@@ -78,7 +78,7 @@ export class ImageModels {
       let id: string | null;
       let target = "models";
       if (action === "save") {
-        fields(value, [...common, "displayName", "baseUrl", "model", "apiKey"]);
+        fields(value, [...common, "displayName", "baseUrl", "model", "apiKey", "protocol"]);
         const prior = value.id === undefined ? undefined : entry(catalog, value.id);
         const baseUrl = endpoint(value.baseUrl), model = text(value.model), displayName = text(value.displayName);
         if (!/^[a-zA-Z0-9._:/-]+$/.test(model)) invalid();
@@ -87,7 +87,9 @@ export class ImageModels {
           ? (prior?.baseUrl === baseUrl ? prior.credential : undefined)
           : sealCredential(this.key, identity(id, baseUrl), text(value.apiKey, 8192));
         if (!credential) throw new PlatformError("provider_credential_required", 400);
-        const next = { id, displayName, baseUrl, model, credential };
+        const protocol = value.protocol === undefined ? prior?.protocol ?? "responses" : value.protocol;
+        if (protocol !== "responses" && protocol !== "seektoken-jobs") invalid();
+        const next: Entry = { id, displayName, baseUrl, model, credential, protocol };
         if (prior) Object.assign(prior, next);
         else catalog.models.push(next);
       } else if (action === "bind") {
@@ -114,9 +116,9 @@ export class ImageModels {
     const { id, expectedRevision } = fields(body, ["id", "expectedRevision"]);
     const catalog = await this.current();
     if (catalog.revision !== expectedRevision) throw new PlatformError("image_model_revision_conflict", 409);
-    const { apiKey, baseUrl, model } = this.connection(entry(catalog, id));
+    const { apiKey, baseUrl, model, protocol } = this.connection(entry(catalog, id));
     try {
-      const response = await fetch(baseUrl + "/models", { headers: { authorization: "Bearer " + apiKey },
+      const response = await fetch(imageApiBase({ baseUrl, protocol }) + "/models", { headers: { authorization: "Bearer " + apiKey },
         redirect: "error", signal: AbortSignal.timeout(12000) });
       if (!response.ok || !response.body) {
         await response.body?.cancel();

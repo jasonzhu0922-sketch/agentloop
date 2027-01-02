@@ -1,3 +1,4 @@
+import { catalogGeneration } from "../agents/design-agent/runtime/services.ts";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -96,7 +97,7 @@ test("model management rejects users and wrong Host identities before access; sc
  await assert.rejects(models.images.change({ ...create, id, expectedRevision: 2, baseUrl: "https://other.invalid", apiKey: undefined }, "admin"), /credential_required/);
  const client = new RouterModelCatalog({ routerUrl: url, runtimeId: "private-host", token: "synthetic-private-token", binding, state: runtimePersistence(db), fetchImpl: fetch });
  await client.refresh();
- const image = client.imageGeneration(async () => imageExecution);
+ const image = catalogGeneration(client,{runtimeId:"private-host",state:runtimePersistence(db),executionForRun:async () => imageExecution});
  assert.equal(image.enabled(), true);
  const upstream = t.mock.method(globalThis, "fetch", async (url: string | URL, init: RequestInit) => {
    assert.equal(new Headers(init.headers).get("authorization"), "Bearer image-secret");
@@ -112,10 +113,15 @@ test("model management rejects users and wrong Host identities before access; sc
  await image.request("fixture", "actor", "ocean", new AbortController().signal);
  assert.equal(upstream.mock.callCount(), 2);
  upstream.mock.restore();
- await models.images.change({ ...create, expectedRevision: 2, id, apiKey: "rotated" }, "admin");
- assert.equal((await (await resolveImage()).json()).apiKey, "rotated");
+ await assert.rejects(models.images.change({ ...create, expectedRevision: 2, id, protocol: "unknown" }, "admin"), /invalid_image_model_request/);
+ await models.images.change({ ...create, expectedRevision: 2, id, apiKey: "rotated", protocol: "seektoken-jobs" }, "admin");
+ assert.equal((await resolveImage()).status, 409);
+ const jobs = () => request(internal, "synthetic-private-token", { ...imageBody, imageJobs: true });
+ const ready = await (await jobs()).json();
+ assert.equal(ready.apiKey, "rotated");
+ assert.equal(ready.protocol, "seektoken-jobs");
  await registry.setUserAgents({tenantId:user.principal.tenantId,userId:user.principal.userId,agentIds:[]},'test');
- assert.equal((await resolveImage()).status, 403);
+ assert.equal((await jobs()).status, 403);
  await models.images.change({ ...bind, expectedRevision: 3, id: null }, "admin");
  await client.refresh();
  assert.equal(image.enabled(), false);

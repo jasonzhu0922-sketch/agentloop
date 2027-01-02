@@ -1,6 +1,42 @@
 # 设计 Agent 本地验收
 
-本次使用 Multi Runtime 已安装的内核。设计模块不修改内核和通用 Agent。初次验收包为 design-b46ed6f8dabb1d5c，独立 Host 为 design-02。新请求使用平台选择的对话模型，生图单独使用 Responses 工具。独立测试使用虚构内容，未对用户会话发任务。
+## 2027-01-01 · 标准 MCP 原图交付
+
+SeekToken `87558f5` 生效后，本机沿用 design-07 的模块包，更新随应用部署的视觉设计师执行代码，加载 MCP 目录版本 21。当前版本以本节为准。没有重放历史业务 Run 或发起新的收费生成，没有发布 AgentLoop 生产服务。
+
+- 公网只读验证。使用本机授权目录发现 `generate_image` 和 `get_image`。通过后者取回前次合成测试图，PNG 2587829 字节，与本地原件逐字节一致。第一次 150 秒超时，同号重取时 HTTP 响应头约 410 毫秒到达，完整读取约 302 秒。该时间只反映当次取图链路。将本机该服务单次超时从 60 秒调整为 420 秒，保留工具内部总时限 570 秒。其余四项服务配置未变。
+- 本机回环联测。加载已部署的 design-07 包和新版视觉执行代码，对接 SeekToken 的真实网关路由与模拟上游，使用同一份 2.59 MB PNG。延迟完成，故意丢弃首次 running 回执，连续两次通过 `get_image` 取回相同原图。观察到一次生成请求、一次模拟上游执行和一条模拟用量。撤权后读取返回 403。所有业务请求只走 MCP。
+- 本机 Multi Runtime 启动后核对 Router 的当前授权和实际路由。视觉设计师仅原账号可用，服务已加载，远端两项操作，模型侧仅 `design_generate_image`，原始 `get_image` 不可直接调用。通用和 Report 未绑定该服务。Router、Web 和八个 Host 均返回健康响应。
+- 类型检查通过。视觉、Report、Agent 工厂、授权、能力目录、平台集成、模型目录、前缀代理等测试共 88 项通过，1 项独立 PostgreSQL 测试未提供测试库而跳过。模拟模型的完整 Run 完成 MCP 取图、正式登记及附件摘要比对。专项覆盖立即返回、partial、丢回执、断流重取、缺少只读工具、陌生任务号、请求号变化、摘要错误、缺图、撤权及终态错误。没有在新版本上再次发起真实付费 Run。
+
+## 2027-01-01 · 本机视觉设计师使用 SeekToken MCP
+
+本机新会话已启用 `design-d641928101caf2dc`（design-07）。MCP 目录版本 20，原有四项保留，新增 `seektoken-image`。该服务只给视觉设计师，授权账号仍为使用 Report 的一个账号。直连模型绑定已解除，旧模型条目及历史会话保留。旧版需要新建会话使用 MCP。此次只切换本机 Multi Runtime，未发布 AgentLoop 生产服务，未重跑历史任务。
+
+### 证据与范围
+
+- 公网真实生图一次。通过平台已登记的 MCP 服务和标准客户端调用 `generate_image`。约 16 秒收到 running，约 66 秒观察到 completed。首次整图下载超时，同一任务分段下载成功。PNG 为 1122 × 1402，共 2587829 字节，SHA-256 为 `349b4cb2154ae271c21225a4c86f00d0bc0bdb0a67423d5f95c850cd90b11b07`。检查了原图摘要、完整解码和预览。这次验证发生在新包启用前，未以新包再次发起付费 Run。
+- 新包联测使用 SeekToken 提交 `0c26126` 的回环网关、真实 MCP 路由、ApiKeyAuth 和 ServiceJobs，身份、存储、上游和用量为模拟。测试将隔离域名映射到网关本地监听端口，丢弃首次提交回执，重复调用相同动作两次取回同一 PNG，观察到一次 tools/call、一次模拟推理和一条模拟用量，撤权后读取返回 403。
+- 完整本地 Run 使用打包模块、真实 Runtime 工厂与模拟模型和网关，验证只提交 prompt、每次动作的幂等头、轮询下载、文件登记及 Host 附件摘要。另测丢回执、重复调用、撤权、参数冲突、失败、过期、状态不明和发现时缺少工具。共享下载器覆盖断流、异常 Range、错误摘要、外部链接和损坏 PNG。
+- 本机启动日志显示 design-07 加载 1 个 MCP，跳过 0 个。按实际部署凭据只读核验 Router 配置、MCP 发现、Agent 能力和原账号授权。仅一个 `design_generate_image`，来源为 `seektoken-image/generate_image`，没有并列的原始收费工具。通用与 Report 未绑定此服务。Router、Web、四个视觉实例、两个通用实例和两个 Report 实例均返回健康响应。
+- `src/runtime-host`、公共 Agent 模块契约和工厂已移除生图专用代码。受信任部署在 `agents/runtime-services.ts` 登记视觉模组，按需加载 `agents/design-agent/runtime/`。此目录随应用部署，处于视觉实例进程内，独立于面向模型的 Skill 和工作区。旧直连实现仅供显式模型绑定使用。应用内部直接使用原 `RouterModelCatalog.imageGeneration` 或工厂 `imageGeneration` 参数的调用方已迁到视觉模组，第三方自定义调用方需要同步迁移。
+- `npm run typecheck` 通过。设计、Report、平台集成、能力目录、模型目录、Agent 契约和前缀代理 76 项通过，独立 PostgreSQL 目录测试未提供测试库而跳过。工厂、打包、授权和登记另 15 项通过。管理端 9 项中通过 8 项，包括生图模型和 MCP 绑定展示与凭据隐藏。另 1 项在 `tests/user-management.test.ts` 等待“全选当前清单”超时。基线的配置页已引导到 Skills 页签，旧断言仍在配置页查找该按钮，未修改无关的授权操作流程。
+
+## 初次验收
+
+当时使用 Multi Runtime 已安装的内核。设计模块不修改内核和通用 Agent。初次验收包为 design-b46ed6f8dabb1d5c，独立 Host 为 design-02。新请求使用平台选择的对话模型，生图单独使用 Responses 工具。独立测试使用虚构内容，未对用户会话发任务。
+
+## SeekToken 异步生图接入验证
+
+本机新会话已切换到 `design-d1a1af9b7b5a2928`（design-06），沿用已保存的模型和加密凭据，生图协议为 SeekToken 异步。授权仍限原 Report 使用账号一人。旧会话保留原版本，旧模块不支持异步生图，需要新建视觉设计师会话。未调用真实付费模型，未重放旧 Run。
+
+- 管理端生图设置、Router 的账号授权与新会话版本均已读回。新 Host 上报生图工具，账号可用技能为 ui-ux-pro-max、canvas-design、vector-illustration、design-export 和 frontend-design。Router、Web 和 7 个 Host 检查通过。
+- 已绑定的 Key 通过公网生图接口鉴权。空请求在参数校验阶段返回 HTTP 400（缺少模型），没有创建任务。此检查不验证模型出图能力。
+- 两份更新后的技能通过格式校验。用实际 design-06 包和临时 Redis 连接本地 SeekToken 网关，丢弃提交回执并重开 Redis 客户端，两次读取同一 PNG 仍只产生一次模拟推理。未验证真实扣费。
+
+- 在 Multi Runtime 目录执行 `npm run typecheck`、`node --test tests/design-agent-module.test.ts tests/platform-model-catalog.test.ts tests/agent-module-contract.test.ts tests/prompt-prefix-proxy.test.ts tests/resolver-catalog-prefix-proxy.test.ts`。类型检查通过，45 项通过，独立 PostgreSQL 目录测试因未提供测试库跳过。管理端浏览器用例 `node --test --test-name-pattern='image model editor' tests/user-management.test.ts` 通过。
+- 使用真实打包模块和 Host，模拟模型与网关。验证 202 轮询、200 回执、partial 提示、丢回执、重开 SQLite、相同任务去重、换用户或会话、模型协议变化、撤权、冲突、过期、失败和状态不明。验证 206 续传、200 重下、错误分段、非法地址、摘要错误和无法解码的 PNG。Host 正式交付的摘要与原图相同。
+- 另用 SeekToken 提交 `7d6ebd9` 的 HTTP 网关、ServiceJobs 与 Responses 处理器在本机回环地址联测。身份、存储和推理提供方使用合成数据。丢弃首次提交回执后，两次取回原图仅触发一次提交、一次模拟推理和一条模拟用量事件。撤销 image 权限后拒绝读取。这项验证不覆盖线上数据库、实际扣费或公网网络。
 
 ## 创作策略调整
 

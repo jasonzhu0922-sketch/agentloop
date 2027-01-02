@@ -143,7 +143,12 @@ function showAgent(agentId) {
   ]) + '<p class="dialog-error" id="agent-error" role="alert"></p>');
   bindAgentTabs(dialog, previousTab);
   void api('/models').then(data => { const target = $("agent-model-list"); if (!target || selectedAgentId !== agentId) return;
-    imageBinding($("agent-image-binding"), agentId, data.images, { api, perform, notify });
+    const imageTarget = $("agent-image-binding");
+    const imageMcp = snapshot.integrations?.mcpServers?.filter(server => server.enabled && settings.mcpServerKeys?.includes(server.key)
+      && server.operationCapabilities?.some(op => op.toolName === "generate_image" && op.capabilities?.some(c => c.id === "design.generate_image")));
+    if (imageTarget && imageMcp?.length) {
+      imageTarget.innerHTML = `<h3>AI 生图</h3><p class="note">已配置 MCP 服务「${imageMcp.map(server => e(server.displayName)).join("、")}」。可在「配置」页签管理，生图模型由服务端指定。</p>`;
+    } else imageBinding(imageTarget, agentId, data.images, { api, perform, notify });
     const config = data.configuration; target.innerHTML = table(["模型", "标识", "默认"], Object.entries(config.models).map(([key, model]) => `<tr><td>${e(model.displayName || key)}</td><td>${mono(key)}</td><td>${key === config.defaultModelKey ? badge("平台默认", "green") : "—"}</td></tr>`).join(""));
   }).catch(() => { const target = $("agent-model-list"); if (target) target.innerHTML = '<p class="note">平台模型目录暂不可用，请稍后重试。</p>'; });
   dialog.querySelector("[data-close]").onclick = () => dialog.close();

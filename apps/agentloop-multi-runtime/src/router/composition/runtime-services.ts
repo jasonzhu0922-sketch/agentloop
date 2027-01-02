@@ -96,8 +96,12 @@ export function createRuntimeServices(input: {
       return input.runSettings.snapshot();
     },
     async modelConfiguration(body, authorization) {
-      const value = body as { runtimeId?: string; revision?: number; binding?: unknown; imageExecution?: RuntimeDispatchEnvelope };
-      if (!value || typeof value.runtimeId !== "string" || Object.keys(value).some(k => !["runtimeId", "revision", "binding", "imageExecution"].includes(k)) || value.revision !== undefined && (!Number.isSafeInteger(value.revision) || value.revision < 1)) throw new PlatformError("invalid_model_configuration_request", 400);
+      const value = body as { runtimeId?: string; revision?: number; binding?: unknown; imageJobs?: true; imageExecution?: RuntimeDispatchEnvelope };
+      if (!value || typeof value.runtimeId !== "string" ||
+        Object.keys(value).some(k => !["runtimeId", "revision", "binding", "imageExecution", "imageJobs"].includes(k)) ||
+        value.imageJobs !== undefined && (value.imageJobs !== true || !value.imageExecution) ||
+        value.revision !== undefined && (!Number.isSafeInteger(value.revision) || value.revision < 1))
+        throw new PlatformError("invalid_model_configuration_request", 400);
       const deployment = authenticate(value.runtimeId, authorization);
       if (!input.models) throw new PlatformError("model_catalog_not_configured", 503);
       if (value.imageExecution !== undefined) {
@@ -105,7 +109,10 @@ export function createRuntimeServices(input: {
           || value.imageExecution?.binding?.runtimeId !== value.runtimeId || canonicalJson(value.imageExecution.binding) !== canonicalJson(value.binding))
           throw new PlatformError("image_execution_denied", 403);
         await authorizeEnvelope(value.imageExecution, authorization);
-        return input.models.images.forExecution(deployment.agentId);
+        const image = await input.models.images.forExecution(deployment.agentId);
+        if (image.protocol === "seektoken-jobs" && value.imageJobs !== true)
+          throw new PlatformError("image_jobs_host_upgrade_required", 409);
+        return image;
       }
       if (deployment) {
         if (canonicalJson({ ...executionScope(deployment), runtimeId: deployment.runtimeId, protocolVersion: 2 }) !== canonicalJson(value.binding)) throw new PlatformError("deployment_binding_denied", 403);

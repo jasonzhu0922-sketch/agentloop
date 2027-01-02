@@ -1,4 +1,5 @@
-import { RouterIntegrations, loadHostIntegrationTools } from "./service/router-integrations.ts";
+import { loadAgentServices } from "../../agents/runtime-services.ts";
+import { RouterIntegrations } from "./service/router-integrations.ts";
 import { HostDispatchStore } from "./persistence/host-dispatch-store.ts";
 import { loadRouterRunSettings, runtimeOptionsFromSettings } from "./service/router-run-settings.ts";
 import { assertRunSettingsPlacement } from "../shared/run-settings-contracts.ts";
@@ -136,7 +137,8 @@ const executionForRun = async (runId: string, actorUserId: string) =>
   actorUserId && await integrationLedger.ownerForRun(runId) === actorUserId ? integrationLedger.envelopeForRun(runId) : undefined;
 const integrationClient = new RouterIntegrations({ routerUrl, runtimeId, token: runtimeDispatchToken, executionForRun,
   ...(agentHostConfig ? { binding: { ...executionScope(agentHostConfig.deployment), runtimeId, protocolVersion: 2 } } : {}) });
-const hostIntegrations = await loadHostIntegrationTools({ client: integrationClient, mcpConfigPath: mcpServersConfigPath,
+const hostIntegrations = await loadAgentServices(agentHostConfig, { runtimeId, state: runtimeState, executionForRun, models: centralModels }, {
+  client: integrationClient, mcpConfigPath: mcpServersConfigPath,
   webDisabled: process.env.WEB_SEARCH_DISABLED === "1", webOptions: webToolsOptionsFromEnvironment(process.env),
   warn: message => process.stderr.write(`${runtimeId}: ${message}\n`) });
 const mcpIntegration = hostIntegrations.mcp;
@@ -169,13 +171,12 @@ const runtime = await createAgentRuntime({ runtimeId, state: runtimeState, catal
     commands: requiredRuntimeCommands(process.env.RUNTIME_REQUIRED_COMMANDS),
   },
   platformTools: hostIntegrations.tools,
-  imageGeneration: agentHostConfig?.deployment.capabilities.includes("image") ? centralModels?.imageGeneration(executionForRun) : undefined,
   maxConcurrentRuns, attachmentToken: agentHostConfig ? runtimeDispatchToken : routerAttachmentToken, attachmentBaseUrl: routerUrl,
   ...(stateConfig.backend === "redis" && historyUrl ? { historyConfig: { url: historyUrl,
     timeoutMs: positiveInteger(process.env.RUNTIME_HISTORY_TIMEOUT_MS, 3000), connectionLimit: positiveInteger(process.env.RUNTIME_HISTORY_CONNECTION_LIMIT, 2),
     batchSize: positiveInteger(process.env.RUNTIME_HISTORY_BATCH_SIZE, 100), intervalMs: positiveInteger(process.env.RUNTIME_HISTORY_INTERVAL_MS, 1000),
     retryBaseMs: positiveInteger(process.env.RUNTIME_HISTORY_RETRY_BASE_MS, 1000), retryMaxMs: positiveInteger(process.env.RUNTIME_HISTORY_RETRY_MAX_MS, 60000) } } : {}),
-  ...(agentHostConfig ? { ...agentHostConfig, modelKeys: () => centralModels?.retainedModelKeys() ?? providers.modelKeys(), moduleAccess: async subject => {
+  ...(agentHostConfig ? { ...agentHostConfig, module: hostIntegrations.module, modelKeys: () => centralModels?.retainedModelKeys() ?? providers.modelKeys(), moduleAccess: async subject => {
     const response = await fetch(new URL("/v1/internal/module-access", routerUrl), { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${runtimeDispatchToken}` },
       body: JSON.stringify({ runtimeId, subject }), signal: AbortSignal.timeout(5000) });
     if (!response.ok) throw await routerAuthorizationError(response, "module_access_denied"); return await response.json();
