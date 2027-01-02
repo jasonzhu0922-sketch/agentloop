@@ -1,93 +1,24 @@
 import { prepareRuntimeExecutor, runtimeExecutorOptions } from "@zhujun/agentloop";
 import { conversationDecisionArguments } from "../../../packages/agentloop/tests/fixtures/conversation-decision.ts";
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
-import { once } from "node:events";
 import { mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
-import { tmpdir, homedir } from "node:os";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { promisify, parseEnv } from "node:util";
+import { parseEnv } from "node:util";
 import { bindSkillInvocationRoots, directStepToolNames } from "../../../packages/agentloop/dist/runtime/skill-invocation-policy.js";
 import { createAgentRuntime } from "../src/platform/runtime-factory.ts";
 import { loadStepExecutionStrategyProfileConfig } from "../src/shared/config.ts";
 import { OpenAICompatibleModel, createStepExecutionStrategyProfile, runtimePersistence, skillActionToolName, AppDatabase, ComputerExecutor, createComputerTools, createSkillActionTools, inspectSkillPackage, readSkillExecutionManifest, ToolRegistry, RuntimeActionRepository, RuntimeResultRepository, createRuntimeResult, createCapabilityGrant, LlmProviderRegistry } from "@zhujun/agentloop";
 import { createResultJsonMaterializer } from "../../../packages/agentloop/dist/tools/result-materializer.js";
-import { loadHostIntegrationTools, RouterIntegrations } from "../src/runtime-host/service/router-integrations.ts";
+import { reportMcpFixture } from "./report-mcp-fixture.ts";
 import { packageReportAgent, reportAgentSourceRoot } from "../../../agents/report-agent/package.ts";
 
 /** Business services are always local fixtures. Real model calls require an explicit --live-* flag. */
-const exec = promisify(execFile);
-const serviceRoot = resolve(process.env.REPORT_DATA_MCP_SOURCE_ROOT ?? join(homedir(), "coding/shared-mcp/report-data-mcp"));
-const { createReportDataServer } = await import(pathToFileURL(join(serviceRoot, "src/server.mjs")).href);
 const root = await realpath(await mkdtemp(join(tmpdir(), "report-data-mcp-consumption-")));
 const python = resolve(process.env.REPORT_MODULE_PYTHON ?? "data/report-runtime-python/bin/python");
-const fixtureProgram = `import json,sys
-sys.path.insert(0,sys.argv[1])
-from report_agent_runtime.mock_data import mock_call
-operations={"finance-reports":["YFZK_RPT01","JR_RPT01","JR_RPT02","JR_RPT03"],"supplier-attachments":["S_BZ_OC_995","S_BZ_OC_996"],"enterprise-info":["search","detail","creditScore","entCreditRating","stockReport","investments","reportListByName","zCFZBList","zYCWZBList"]}
-args={"params":{"companyCode":["DEMO001"],"updateTime":"202609","yMonEnd":"202609"},"billNos":["DEMO001-202609-1","DEMO001-202609-2"],"busiName":"模拟企业有限公司"}
-print(json.dumps({source:{op:mock_call(source,op,({"billNos":args["billNos"]} if source=="supplier-attachments" else args)) for op in ops} for source,ops in operations.items()},ensure_ascii=False))`;
-const fixtures = JSON.parse((await exec(python, ["-I", "-c", fixtureProgram, join(reportAgentSourceRoot, "python")])).stdout);
-const config = JSON.parse(await readFile(join(serviceRoot, "config/upstream.example.json"), "utf8"));
-const environment: Record<string, string> = { REPORT_DATA_MCP_TOKEN: "isolated-fixture-token-1234567890" };
-for (const source of Object.values(config.sources) as any[]) {
-  for (const name of [source.auth?.clientIdEnv, source.auth?.clientSecretEnv]) if (name) environment[name] = "isolated-fixture-credential";
-  if (source.urlEnv) environment[source.urlEnv] = "https://fixture.invalid/hr";
-}
-let sourceCalls = 0, bindingActive = true, emptyFinance = false;
-const service = createReportDataServer({ config, configRoot: serviceRoot, environment, fetchImpl: async (url: URL, init: RequestInit) => {
-  sourceCalls++;
-  const body = JSON.parse(String(init.body));
-  if (String(url).endsWith("/token")) return Response.json({ success: true, code: 0, token: "fixture-enterprise-token" });
-  if (body.sql) return Response.json({ __sys__: { status: 0, traceId: "hr-fixture-request" }, __blocks__: { result: { rows: [{ MONTH: "202509", ORGANIZATION_CODE: "TEST", ORGANIZATION_NAME: "测试组织", METRIC: "在岗员工人数", AMOUNT: 100 }], attr: { count: 1 } } } });
-  if (body.apiCode) {
-    const operation = ({ advSearchNew: "search", detailAndContactByName: "detail" } as Record<string, string>)[body.apiCode] ?? body.apiCode;
-    return Response.json(fixtures["enterprise-info"][operation]);
-  }
-  const operation = [...Object.keys(fixtures["finance-reports"]), ...Object.keys(fixtures["supplier-attachments"])].find(operation => String(url).endsWith(operation));
-  if (!operation) throw new Error("unknown_fixture_operation");
-  const source = operation.startsWith("S_BZ") ? "supplier-attachments" : "finance-reports";
-  if (operation === "S_BZ_OC_995") {
-    assert.ok(body.billNos.length > 0);
-    return Response.json({ __sys__: { status: 0, traceId: "audit-trace" }, __blocks__: {},
-      result: Object.fromEntries(body.billNos.map((bill: string) => [bill, "1"])) });
-  }
-  if (emptyFinance && source === "finance-reports") return Response.json([]);
-  return Response.json(fixtures[source][operation]);
-} });
-service.listen(0, "127.0.0.1"); await once(service, "listening");
-const serverPort = service.address().port;
-const { createMcpHttpServer } = await import(pathToFileURL(join(serviceRoot, "../baowu-main-data-mcp/src/server.mjs")).href);
-const token = "fixture-directory-00000000000000000";
-let directoryCalls = 0;
-const directory = createMcpHttpServer({ token, source: { lookup: async (period: string) => {
-  directoryCalls++;
-  const rows = Array.from({ length: 189 }, (_, index) => ({
-    COMPANY_CODE: "DEMO" + String(index + 1).padStart(3, "0"),
-    COMPANY_CODE_CN: index === 2 ? "测试企业2有限公司" : index ? "测试企业" + index : "模拟华东公司",
-    COMPANY_ACCOUNT: "CNY", SHARE_CENTER_BRANCH_CN: index ? "其他" : "华东",
-  }));
-  return { rows, rowCount: rows.length, period, requestId: "fixture-accounts-" + directoryCalls,
-    connector: "report-eplat-connector", operation: "YFZK_RPT02", dataMode: "live" };
-} } });
-directory.listen(0, "127.0.0.1"); await once(directory, "listening");
-const registrations = JSON.parse(await readFile("config/mcp-servers.example.json", "utf8")).servers;
-const mcpServers = [["report-data", serverPort, environment.REPORT_DATA_MCP_TOKEN],
-  ["baowu-main-data-mcp", directory.address().port, token]].map(([key, port, credential]) => ({
-    key, operationCapabilities: registrations.find((s: any) => s.key === key).operationCapabilities,
-    transport: "http", url: "http://127.0.0.1:" + port + "/mcp", trust: "trusted",
-    auth: { kind: "custom_headers", headers: { Authorization: "Bearer " + credential } },
-  }));
-const stamp = "a".repeat(64);
-const initial = { schema: "agentloop.hostIntegrations/v1", revision: 1, mcpServers,
-  stamps: { "mcp:report-data": stamp, "mcp:baowu-main-data-mcp": stamp } };
-const platform = new RouterIntegrations({ routerUrl: "http://fixture.invalid", runtimeId: "fixture", token: "fixture", fetchImpl: async (_,init) => Response.json(JSON.parse(String(init?.body)).accessOnly
-  ? {schema:initial.schema,revision:initial.revision,stamps:bindingActive ? initial.stamps : {}} : initial) });
-const { tools, mcp: integration } = await loadHostIntegrationTools({ client: platform, webDisabled: true,
-  webOptions: {}, warn: message => { throw Error(message); } });
-assert.deepEqual(integration.failedServers, []);
-assert.equal(tools.length, 5);
+const fixture = await reportMcpFixture(python, reportAgentSourceRoot);
+const { tools, state } = fixture;
 const database = new AppDatabase(":memory:");
 const runId = "native-mcp-consumption", planId = "native-plan", stepId = "report", owner = "fixture-owner";
 try {
@@ -197,7 +128,7 @@ try {
   assert.equal(listing.data.matchCount, 189);
   assert.equal(listing.data.matches.length, 189);
   assert.equal(listing.data.source.version, search.data.source.version);
-  assert.equal(directoryCalls, 1);
+  assert.equal(state.directoryCalls, 1);
   await materialize(search.ref, "sources/search.json");
   const exportRequest = JSON.stringify({ period: "202609" });
   const exporter = "company-accounts-export/scripts/export.py";
@@ -205,7 +136,7 @@ try {
   const spreadsheet = await run(exporter, ["generate", "--request-json", exportRequest,
     "--input-file", accountInput, "--output", join(root, "accounts.xlsx")]);
   assert.equal(spreadsheet.value.rowCount, 189);
-  assert.equal(directoryCalls, 1);
+  assert.equal(state.directoryCalls, 1);
   const finance: Record<string, unknown> = {};
   for (const skill of ["prepay-overdue-report", "banned-supplier-report"]) {
     const request = JSON.stringify({ companies: ["DEMO001"], periodStart: "202609", periodEnd: "202609", kind: "report" });
@@ -216,7 +147,7 @@ try {
     assert.ok(receipt.mcpCalls.every((call: any) => call.sourceResultRef?.resultId));
     if (skill === "prepay-overdue-report") {
       assert.deepEqual(receipt.mcpCalls.map((c: any) => c.operation), ["baowu_get_company_accounts", "YFZK_RPT01"]);
-      assert.equal(directoryCalls, 1);
+      assert.equal(state.directoryCalls, 1);
       const reuse = await prepareReport(relative, ["prepare-inputs", "--request-json", request], join(root, "sources/search.json"));
       assert.deepEqual(reuse.value.calls.map((c: any) => c.arguments.operation), ["YFZK_RPT01"]);
       const detail = receipt.mcpCalls[1].sourceResultRef;
@@ -257,11 +188,11 @@ try {
     const skillId = "discovered:" + skillName;
     const pkg = await inspectSkillPackage(join(root, "package/skills", skillName));
     const actionName = (id: string) => skillActionToolName({ id: skillId, package: pkg }, "report", id);
-    const advisory = !settlement && !exportList && !emptyFinance && profile === "action-aware";
-    const goal = settlement ? "生成账套 DEMO001 在 2026年9月份的供应商结算管理报告。" : exportList ? "导出2026年9月份全部企业账套清单到 Excel。" : "生成账套 DEMO001 在 2026年9月份的预付账款超期提示报告" + (advisory || emptyFinance ? "。" : "，交付 DOCX。");
+    const advisory = !settlement && !exportList && !state.emptyFinance && profile === "action-aware";
+    const goal = settlement ? "生成账套 DEMO001 在 2026年9月份的供应商结算管理报告。" : exportList ? "导出2026年9月份全部企业账套清单到 Excel。" : "生成账套 DEMO001 在 2026年9月份的预付账款超期提示报告" + (advisory || state.emptyFinance ? "。" : "，交付 DOCX。");
     const request = exportList ? { period: "202609" } : { companies: ["DEMO001"], periodStart: "202609", periodEnd: "202609", kind: "report" };
     const output = exportList ? "fixture-accounts.xlsx" : "fixture-prepayment.docx";
-    const workRoot = join(root, profile, skillName, emptyFinance ? "empty" : "normal");
+    const workRoot = join(root, profile, skillName, state.emptyFinance ? "empty" : "normal");
     let turns = 0;
     const metrics: { tools: number; toolBytes: number; runtimeBytes: number; messageBytes: number; estimatedInputTokens: number }[] = [];
     const fixtureDb = new AppDatabase(":memory:");
@@ -283,15 +214,15 @@ try {
             return { content: "", finishReason: "tool_calls" as const, toolCalls: [{ id: "fixture-model-" + turns, name, arguments: args }] };
           };
           if (view.tools.some(tool => tool.name === "submit_first_decision")) return call("submit_first_decision", conversationDecisionArguments(view, {
-            skillIds: [skillId], taskIntent: { fileRequests: [{ purpose: goal, requestQuote: goal, ifMatches: emptyFinance || advisory,
-              format: emptyFinance || advisory ? null : exportList ? "xlsx" : "docx" }] },
+            skillIds: [skillId], taskIntent: { fileRequests: [{ purpose: goal, requestQuote: goal, ifMatches: state.emptyFinance || advisory,
+              format: state.emptyFinance || advisory ? null : exportList ? "xlsx" : "docx" }] },
             evidenceStrategy: "source_grounded", timeRequirements: [{ kind: "interval", expression: "2026年9月份", period: "2026-09" }],
           }));
           turns++;
           metrics.push({ tools: view.tools.length, toolBytes: Buffer.byteLength(JSON.stringify(view.tools)),
             runtimeBytes: Buffer.byteLength(view.runtimeContext?.content ?? ""), messageBytes: Buffer.byteLength(JSON.stringify(view.messages)),
             estimatedInputTokens: estimator.estimateInputTokens(view) });
-          if (emptyFinance && turns >= 2) {
+          if (state.emptyFinance && turns >= 2) {
             assert.equal(turns, 2);
             assert.match(JSON.stringify(view.runtimeContext), /verifiedNoMatches/);
             assert.ok(!view.tools.some(t => t.name === actionName("generate") || t.name.endsWith("report_data_call")), "No repeated generation or acquisition after confirmed empty");
@@ -343,9 +274,9 @@ try {
       assert.equal(events.filter(e => e.type === "work.transition.applied").length, 0);
       const intent = events.find(e => e.type === "conversation.turn.resolved")!.data.taskIntent as { deliverables: { format?: string; ifMatches?: true }[] };
       const [target] = intent.deliverables;
-      assert.equal(target!.format, emptyFinance || advisory ? undefined : exportList ? "xlsx" : "docx");
-      assert.equal(target!.ifMatches, emptyFinance || advisory ? true : undefined);
-      if (emptyFinance) {
+      assert.equal(target!.format, state.emptyFinance || advisory ? undefined : exportList ? "xlsx" : "docx");
+      assert.equal(target!.ifMatches, state.emptyFinance || advisory ? true : undefined);
+      if (state.emptyFinance) {
         const calls = events.filter(e => e.type === "tool.completed");
         assert.equal(calls.filter(e => String(e.data.toolName).endsWith("report_data_call")).length, settlement ? 2 : 1);
         assert.equal(calls.filter(e => ["register_artifacts", "verify_artifact_acceptance"].includes(String(e.data.toolName))).length, 0);
@@ -386,10 +317,10 @@ try {
   assert.equal(focused.length, full.length);
   const exported = await exercise("action-aware", true);
   assert.equal(exported.length, 3);
-  emptyFinance = true;
+  state.emptyFinance = true;
   await exercise("action-aware", false, true);
   await exercise("action-aware");
-  emptyFinance = false;
+  state.emptyFinance = false;
   // Optional real decisions on synthetic data, with no production business connection.
   const modelRuns = [];
   if (process.argv.includes("--live-model") || process.argv.includes("--live-empty") || process.argv.includes("--live-report")) {
@@ -428,7 +359,7 @@ try {
         ["xlsx", "帮我查询并导出2026年9月所有企业账套信息到 Excel。"],
         ["docx", "生成模拟华东公司2026年9月份的预付账款超期提示报告。"],
       ] as const) {
-        emptyFinance = extension === "empty";
+        state.emptyFinance = extension === "empty";
         const started = Date.now();
         const run = await host.runs.startConversation(owner, goal, { modelKey: key, allowDangerousTools: true });
         console.log({ extension, runId: run.id, root });
@@ -453,8 +384,8 @@ try {
           requests: events.filter(e => e.type === "model.request.completed").length,
           operations: events.filter(e => e.type === "tool.completed").map(e => e.data.toolName),
           failures: events.filter(e => /failed|rejected|stopped/.test(e.type)).map(e => [e.type, e.data.code]),
-          ...(emptyFinance ? { output: row.output?.slice(0, 400) } : {}),
-          delivered: emptyFinance ? files.length === 0 && transitions.length === 0
+          ...(state.emptyFinance ? { output: row.output?.slice(0, 400) } : {}),
+          delivered: state.emptyFinance ? files.length === 0 && transitions.length === 0
             && queries.length === (goal.includes("供应商") ? 2 : 1) && !!row.output?.includes("未生成")
             : files.length === 1 && files[0]!.bytes > 0 && files[0]!.name.endsWith("." + extension) };
         console.log(summary);
@@ -463,9 +394,9 @@ try {
       }
     } finally { await host.close(); await store.close(); }
   }
-  bindingActive = false;
-  const before = sourceCalls;
-  const beforeDirectory = directoryCalls;
+  state.bindingActive = false;
+  const before = state.sourceCalls;
+  const beforeDirectory = state.directoryCalls;
   for (const tool of tools) await assert.rejects(tool.execute(context, tool.parse(
     tool.source?.toolName === "baowu_search_company_accounts" ? { period: "202609", company_name: "模拟" }
     : tool.source?.toolName === "baowu_get_company_accounts" ? { period: "202609", codes: ["DEMO001"] }
@@ -473,15 +404,13 @@ try {
     : tool.source?.toolName === "report_data_call"
     ? { source: "hr-report", operation: "latest-period", arguments: {} }
     : { resultId: "unavailable", offset: 0, length: 1 })), /integration_changed_or_revoked_restart_host/);
-  assert.equal(sourceCalls, before);
-  assert.equal(directoryCalls, beforeDirectory);
+  assert.equal(state.sourceCalls, before);
+  assert.equal(state.directoryCalls, beforeDirectory);
   const summary = { fixtureOnly: true, realBusinessApisCalled: false, realModelCalled: modelRuns.length > 0, modelRuns, nativeRuntimeMcp: true, scriptNetworkBridge: false,
-    root, finance, directoryCalls, exportedAccounts: spreadsheet.value.rowCount, automaticSkillLoad: true, automaticRegistration: true, reportExecutionTurns: focused.length, decisionViews: { full, focused, exported }, enterprise: { status: enterprise.status, mcpCalls: enterprise.mcpCalls.length }, hr: { rows: hr.rows.length, html: "hr.html" }, revocationStoppedUpstream: true, sourceCalls };
+    root, finance, directoryCalls: state.directoryCalls, exportedAccounts: spreadsheet.value.rowCount, automaticSkillLoad: true, automaticRegistration: true, reportExecutionTurns: focused.length, decisionViews: { full, focused, exported }, enterprise: { status: enterprise.status, mcpCalls: enterprise.mcpCalls.length }, hr: { rows: hr.rows.length, html: "hr.html" }, revocationStoppedUpstream: true, sourceCalls: state.sourceCalls };
   await writeFile(join(root, "summary.json"), JSON.stringify(summary, null, 2));
   process.stdout.write(JSON.stringify(summary) + "\n");
 } finally {
   await database.close();
-  await integration.close();
-  directory.closeAllConnections(); directory.close();
-  await new Promise<void>(resolve => { service.close(resolve); service.closeAllConnections(); });
+  await fixture.close();
 }
