@@ -1,4 +1,4 @@
-import { REPORT_RESOLVER_PLANNING_GUIDANCE } from '../agents/report-agent/src/report-planning-context.ts';
+import { REPORT_RESOLVER_PLANNING_GUIDANCE } from '../../../agents/report-agent/src/report-planning-context.ts';
 import { createDefaultPlanner } from "@zhujun/agentloop-planner-default";
 import { GraphDecisionRuntime } from "../../../packages/agentloop/dist/planning/planner.js";
 import assert from 'node:assert/strict';
@@ -8,11 +8,11 @@ import { resolve } from 'node:path';
 import { createCanonicalRunState, understandTask, inspectSkillPackage, assertModelPromptSections } from '@zhujun/agentloop';
 import { planningCapabilitiesFromTools, planningCapabilitiesFromSkills } from '../../../packages/agentloop/dist/planning/step-execution-binding.js';
 import { compilePlanDraft } from '../../../packages/agentloop/dist/planning/planner.js';
-import reportModule from '../agents/report-agent/module.mjs';
+import reportModule from '../../../agents/report-agent/module.mjs';
 
 test.skip('df70bc47: archived draft uses the retired ledger-directory Skill and must be replaced by an MCP-backed replay', async t => {
   const fixture = JSON.parse(await readFile(new URL('./fixtures/planning/df70bc47-drafts.json', import.meta.url), 'utf8'));
-  const root = resolve(import.meta.dirname, '../agents/report-agent');
+  const root = resolve(import.meta.dirname, '../../../agents/report-agent');
   const catalog = await Promise.all(['prepay-overdue-report', 'enterprise-info-query', 'hr-report', 'banned-supplier-report'].map(async name => {
     const inspected = await inspectSkillPackage(resolve(root, 'skills', name));
     return { id: `discovered:${name}`, name, description: inspected.description, instructions: inspected.instructions,
@@ -32,7 +32,7 @@ test.skip('df70bc47: archived draft uses the retired ledger-directory Skill and 
     availableSkills: selected, availableToolNames: tools.map(tool => tool.name), availableTools: tools,
     availableCapabilities: [...planningCapabilitiesFromTools(tools), ...planningCapabilitiesFromSkills(selected as any)],
   };
-  const python = process.env.REPORT_MODULE_PYTHON ?? resolve(root, '../../data/report-runtime-python/bin/python');
+  const python = process.env.REPORT_MODULE_PYTHON ?? resolve(import.meta.dirname, '../data/report-runtime-python/bin/python');
   const domain = await reportModule.prepare({
     state: { records: { find: async (table: string) => table === 'runs' ? [{ owner_user_id: 'replay-owner' }] : [] } },
     moduleConfig: { python },

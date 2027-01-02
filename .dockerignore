@@ -7,17 +7,51 @@
 !package-lock.json
 !packages/
 !packages/**
-!apps/
-!apps/agentloop-app/
-!apps/agentloop-app/package.json
-!apps/agentloop-multi-runtime/
-!apps/agentloop-multi-runtime/**
+!agents/design-agent/module.mjs
+!agents/design-agent/image-tool.mjs
+!agents/design-agent/prototype-check.mjs
+!agents/design-agent/runtime/*.ts
+!agents/design-agent/skills/**
+!agents/report-agent/module.mjs
+!agents/report-agent/src/**
+!agents/report-agent/python/**
+!agents/report-agent/skills/**
+!agents/report-agent/requirements.txt
+!agents/*-agent/package.ts
+!apps/agentloop-account-service/package.json
+!apps/agentloop-account-service/tsconfig.json
+!apps/agentloop-account-service/src/**
+!apps/agentloop-account-service/web/**
+!apps/agentloop-account-service/scripts/**
+!apps/agentloop-multi-runtime/package.json
+!apps/agentloop-multi-runtime/tsconfig.json
+!apps/agentloop-multi-runtime/src/**
+!apps/agentloop-multi-runtime/scripts/**
+!apps/agentloop-multi-runtime/web/**
+!apps/agentloop-multi-runtime/patches/**
+!apps/agentloop-multi-runtime/config/*.example.json
+!apps/agentloop-multi-runtime/config/runtimes.json
+!apps/agentloop-multi-runtime/config/runtimes.compose.json
+!apps/agentloop-multi-runtime/config/practice-profiles.json
+!apps/agentloop-multi-runtime/config/skill-directories.json
+!apps/agentloop-multi-runtime/config/step-execution-strategy.json
 
-# Runtime state, generated browser packages, and local workspaces are neither
-# build inputs nor safe to send to the Docker daemon.  They previously made a
-# Host image rebuild upload nearly 2 GB before dependency installation began.
-apps/agentloop-app/data/
-apps/agentloop-app/workspace/
-apps/agentloop-app/web/node_modules/
-apps/agentloop-multi-runtime/data/
-apps/agentloop-multi-runtime/node_modules/
+# No mutable installations, credentials, workspaces or local test artifacts.
+**/node_modules
+**/dist
+**/.git
+**/.env*
+**/.DS_Store
+**/__pycache__
+**/*.pyc
+**/.venv
+**/*.sqlite*
+**/*.db
+**/*.pem
+**/*.key
+**/secrets
+**/credentials*
+**/verification
+agents/*/tests
+packages/*/tests
+**/outputs

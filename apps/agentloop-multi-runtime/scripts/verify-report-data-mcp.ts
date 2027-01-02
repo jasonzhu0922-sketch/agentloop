@@ -14,7 +14,7 @@ import { loadStepExecutionStrategyProfileConfig } from "../src/shared/config.ts"
 import { OpenAICompatibleModel, createStepExecutionStrategyProfile, runtimePersistence, skillActionToolName, AppDatabase, ComputerExecutor, createComputerTools, createSkillActionTools, inspectSkillPackage, readSkillExecutionManifest, ToolRegistry, RuntimeActionRepository, RuntimeResultRepository, createRuntimeResult, createCapabilityGrant, LlmProviderRegistry } from "@zhujun/agentloop";
 import { createResultJsonMaterializer } from "../../../packages/agentloop/dist/tools/result-materializer.js";
 import { loadHostIntegrationTools, RouterIntegrations } from "../src/runtime-host/service/router-integrations.ts";
-import { packageReportAgent, reportAgentSourceRoot } from "./package-report-agent.ts";
+import { packageReportAgent, reportAgentSourceRoot } from "../../../agents/report-agent/package.ts";
 
 /** Business services are always local fixtures. Real model calls require an explicit --live-* flag. */
 const exec = promisify(execFile);

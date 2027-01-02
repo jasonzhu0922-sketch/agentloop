@@ -26,10 +26,10 @@ export class AgentRegistry {
       await this.db.prepare("UPDATE mr_platform_records SET payload = ? WHERE kind = ? AND id = ?").run(canonicalJson(payload), kind, id);
     } else await this.db.prepare("INSERT INTO mr_platform_records(kind, id, payload) VALUES (?, ?, ?)").run(kind, id, canonicalJson(payload));
   }
-  async registerAgent(manifest: AgentManifest): Promise<void> {
+  async registerAgent(manifest: AgentManifest, update = false): Promise<void> {
     assertScope({ agentId: manifest.agentId, releaseId: "check", storageDomainId: "check" });
     if (manifest.schema !== "agentloop.agentManifest/v1" || !manifest.displayName || !Array.isArray(manifest.capabilities)) throw new PlatformError("invalid_manifest", 400);
-    await this.put("manifest", manifest.agentId, manifest, true);
+    await this.put("manifest", manifest.agentId, manifest, !update);
   }
   async registerRelease(release: AgentRelease): Promise<void> {
     assertScope({ ...release, storageDomainId: "check" });
@@ -73,6 +73,46 @@ export class AgentRegistry {
     const builtin = await this.get<BuiltinAgentRegistration>("builtin-agent", "general-agent");
     if (builtin && !access.some(row => row.agentId === builtin.agentId)) ids.add(builtin.agentId);
     return [...ids].sort();
+  }
+  /** Replace routable instances atomically. Old assignments retain their original binding and endpoint. */
+  async installCurrent(entries: readonly { deployment:AgentDeployment; release:AgentRelease; manifest?:AgentManifest }[]) {
+    const desired = new Map<string, AgentDeployment>(), builds = new Map<string,string>();
+    for (const {deployment:d,release,manifest} of entries) {
+      const key = canonicalJson([d.runtimeId,d.agentId,d.storageDomainId]);
+      if (desired.has(key) || release.agentId!==d.agentId || release.releaseId!==d.releaseId ||
+          manifest && manifest.agentId!==d.agentId || builds.has(d.agentId) && builds.get(d.agentId)!==d.releaseId)
+        throw new PlatformError("conflicting_agent_instances",400);
+      desired.set(key,d); builds.set(d.agentId,d.releaseId);
+    }
+    await this.db.transaction(async () => {
+      const prior = await this.list<AgentDeployment>("deployment");
+      const changed = prior.filter(d => canonicalJson(desired.get(canonicalJson([d.runtimeId,d.agentId,d.storageDomainId])) ?? null)!==canonicalJson(d));
+      if (changed.length) {
+        const pending = await this.db.prepare("SELECT a.runtime_id,b.binding_json FROM mr_assignments a LEFT JOIN mr_platform_assignment_bindings b ON a.id=b.assignment_id WHERE a.status IN ('reserved','accepted','unknown')").all<{runtime_id:string;binding_json:string|null}>();
+        const removed = new Set(changed.map(deploymentKey));
+        if (pending.some(row=>row.binding_json ? removed.has(deploymentKey(JSON.parse(row.binding_json))) : changed.some(d=>d.runtimeId===row.runtime_id)))
+          throw new PlatformError("runtime_has_unsettled_assignments",409);
+      }
+      for (const old of changed) {
+        const key = deploymentKey(old);
+        const next = desired.get(canonicalJson([old.runtimeId,old.agentId,old.storageDomainId]));
+        const state = await this.get<{status:string}>("deployment-state",key);
+        await this.audit("startup","instance.removed",old.agentId,{deployment:old,state});
+        await this.db.prepare("DELETE FROM mr_platform_records WHERE kind IN ('deployment','deployment-state') AND id=?").run(key);
+        if (state && next) await this.put("deployment-state",deploymentKey(next),{...executionScope(next),runtimeId:next.runtimeId,protocolVersion:2,status:state.status});
+      }
+      for (const {deployment,release,manifest} of entries) {
+        if (manifest) await this.registerAgent(manifest,true);
+        await this.registerRelease(release);
+        await this.registerDeployment(deployment);
+      }
+      for (const [agentId,releaseId] of builds) {
+        const before = await this.get<{releaseId:string;enabled:boolean}>("active",agentId);
+        if (before?.releaseId===releaseId) continue;
+        await this.put("active",agentId,{agentId,releaseId,enabled:before?.enabled ?? true});
+        await this.audit("startup","agent.loaded",agentId,{before,releaseId});
+      }
+    });
   }
   async registerDeployment(deployment: AgentDeployment): Promise<void> {
     assertScope(deployment);
@@ -237,7 +277,17 @@ export class AgentRegistry {
     const access = await this.get<UserAgentAccess>("agent-access", accessKey(tenantId, userId, scope.agentId));
     if (!active?.enabled || !(access?.enabled ?? (scope.agentId === "general-agent" && (await this.get<BuiltinAgentRegistration>("builtin-agent", "general-agent"))?.defaultAccess))) throw new PlatformError("agent_not_authorized", 403);
     if (!(await this.list<AgentDeployment>("deployment")).some(d => d.agentId === scope.agentId && d.releaseId === scope.releaseId && d.storageDomainId === scope.storageDomainId)) throw new PlatformError("agent_not_authorized", 403);
-    await this.release(scope.agentId, scope.releaseId); // Existing sessions may retain a prior immutable Release.
+    await this.release(scope.agentId, scope.releaseId);
+  }
+  /** A new turn follows the current implementation, never a different storage domain. */
+  async currentScope(tenant:string,user:string,previous:AgentExecutionScope) {
+    if (canonicalJson(executionScope(previous))===canonicalJson(LEGACY_GENERAL_SCOPE))
+      return this.resolve(tenant,user,previous.agentId);
+    const active = await this.get<{releaseId:string}>("active",previous.agentId);
+    if (!active) throw new PlatformError("agent_not_authorized",403);
+    const scope = {...executionScope(previous),releaseId:active.releaseId};
+    await this.authorize(tenant,user,scope);
+    return scope;
   }
   async moduleAccess(tenantId: string, userId: string, scope: AgentExecutionScope): Promise<{ skillNames: readonly string[] }> {
     await this.authorize(tenantId, userId, scope);

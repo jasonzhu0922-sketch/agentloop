@@ -1,0 +1,33 @@
+{
+  "schema": "agentloop.skillExecutors/v2",
+  "executors": [{
+    "id": "contrast",
+    "description": "计算 sRGB 文字对比度。",
+    "command": "node",
+    "script": "scripts/measure.cjs",
+    "actions": [{
+      "id": "measure",
+      "description": "比较文字色和背景色的相对亮度，按未舍入的比值核对 AA 阈值。",
+      "inputs": [
+        {
+          "name": "foreground",
+          "description": "文字颜色，格式 #RRGGBB。",
+          "required": true,
+          "serialization": "text",
+          "schema": { "type": "string", "minLength": 7, "maxLength": 7 }
+        },
+        {
+          "name": "background",
+          "description": "背景颜色，格式 #RRGGBB。",
+          "required": true,
+          "serialization": "text",
+          "schema": { "type": "string", "minLength": 7, "maxLength": 7 }
+        }
+      ],
+      "args": ["{{foreground}}", "{{background}}"],
+      "effect": "read",
+      "replayPolicy": "never",
+      "result": "JSON，ratio 为对比度，normalAA 与 largeAA 分别表示普通文字及大字是否达标。"
+    }]
+  }]
+}

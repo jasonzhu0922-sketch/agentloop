@@ -6,7 +6,7 @@ import { bindingKey } from "@zhujun/agentloop-agent";
 import { canonicalJson, type AgentDeployment } from "../src/platform/contracts.ts";
 import { registerPlatformConfig, type AgentPlatformConfig, type HostEntry } from "../src/platform/deployment-config.ts";
 import { AgentRegistry, installPlatformSchema } from "../src/platform/registry.ts";
-import { verifyExternalModule } from "../src/platform/module-package.ts";
+import { verifyExternalModule } from "@zhujun/agentloop-agent";
 
 const read = async (file:string)=>JSON.parse(await readFile(file,"utf8"));
 type NodeConfig = AgentPlatformConfig["runtimes"][number];
@@ -14,7 +14,8 @@ type NodeConfig = AgentPlatformConfig["runtimes"][number];
 /** Offline conversion. No registration, token resolution, module execution or changes to source files. */
 export async function migrateAgentConfig(platform:string,hosts:string[],destination:string,apply=false) {
   const previous=await read(platform);
-  if(previous.schema!=="agentloop.platformConfig/v2" || previous.legacyGeneral!==false)
+  if(previous.schema!=="agentloop.platformConfig/v2" || typeof previous.legacyGeneral!=="boolean" ||
+    previous.legacyGeneral && previous.agents?.some((agent:{agentId:string})=>agent.agentId==="general-agent"))
     throw Error("explicit_platform_deployments_required");
   const nodes=new Map<string,NodeConfig>();
   const pending=new Map<string,AgentDeployment>();
@@ -33,12 +34,16 @@ export async function migrateAgentConfig(platform:string,hosts:string[],destinat
   const db=new AppDatabase(":memory:");
   try {
     await installPlatformSchema(db);
-    await registerPlatformConfig(new AgentRegistry(db,false),config);
+    await registerPlatformConfig(new AgentRegistry(db,config.legacyGeneral),config);
   } finally {await db.close();}
-  const grouped=new Map<string,HostEntry[]>();
+  const grouped=new Map<string,(HostEntry & {localSourceRefresh?:boolean})[]>();
+  const environments=new Map<string,Record<string,string>>();
   for (const file of hosts) {
-    const {schema,deployment,release,modulePath,moduleConfig,preparedSkills,serviceConnectionIds}=await read(file);
+    const {schema,deployment,release,modulePath,moduleConfig,preparedSkills,serviceConnectionIds,environment={},localSourceRefresh}=await read(file);
     if(schema!=="agentloop.agentHost/v1") throw Error("invalid_host_schema");
+    if(!environment || typeof environment!=="object" || Array.isArray(environment) ||
+       Object.values(environment).some(value=>typeof value!=="string") ||
+       localSourceRefresh!==undefined && typeof localSourceRefresh!=="boolean") throw Error("invalid_host_launch_settings");
     const key=bindingKey(deployment);
     const expected=pending.get(key);
     const {maxConcurrentRuns,...actual}=deployment;
@@ -52,14 +57,18 @@ export async function migrateAgentConfig(platform:string,hosts:string[],destinat
       await verifyExternalModule(inventory,release.module.sha256);
     } else if(expected.agentId!=="general-agent" || inventory || release.module.sha256!==(await builtinRelease()).module.sha256) throw Error("builtin_identity_mismatch");
     const instances=grouped.get(expected.runtimeId)??[];
-    instances.push({deployment:expected,release,modulePath:inventory,moduleConfig,preparedSkills,serviceConnectionIds});
+    // Environment belongs to the process. Never merge credentials across instances.
+    if(instances.length && canonicalJson(environments.get(expected.runtimeId))!==canonicalJson(environment))
+      throw Error("conflicting_host_environment");
+    environments.set(expected.runtimeId,environment);
+    instances.push({deployment:expected,release,modulePath:inventory,moduleConfig,preparedSkills,serviceConnectionIds,localSourceRefresh});
     grouped.set(expected.runtimeId,instances);
     pending.delete(key);
   }
   if(pending.size || !grouped.size) throw Error("host_evidence_missing");
   const files=new Map([["platform.json",canonicalJson(config)]]);
   for(const [runtimeId,instances] of grouped) files.set("host-"+runtimeId+".json",canonicalJson({
-    schema:"agentloop.agentHost/v2",runtimeId,instances:instances.sort((a,b)=>bindingKey(a.deployment).localeCompare(bindingKey(b.deployment)))
+    schema:"agentloop.agentHost/v2",runtimeId,environment:environments.get(runtimeId),instances:instances.sort((a,b)=>bindingKey(a.deployment).localeCompare(bindingKey(b.deployment)))
   }));
   const result={nodes:nodes.size,deployments:deployments.length,files:[...files.keys()]};
   const output=resolve(destination);

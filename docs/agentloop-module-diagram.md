@@ -32,7 +32,7 @@ flowchart TB
 |---|---|
 | [Local](../packages/agentloop-local-runtime/src/service/local-runtime-factory.ts) | Desktop 经 Local Runtime 管理实例。Factory 注入决策模块、执行器、模型和注册工具 |
 | [Multi](../apps/agentloop-multi-runtime/src/platform/runtime-factory.ts) | 运行实例按宿主配置装配 RunService。应用可以声明固定工作、工具、专项核验和 Skill |
-| [Report](../apps/agentloop-multi-runtime/agents/report-agent/module.mjs) | 应用解释业务输出槽。执行器把实际成员与文件观察配对，通用内核消费回执 |
+| [Report](../agents/report-agent/module.mjs) | 应用解释业务输出槽。执行器把实际成员与文件观察配对，通用内核消费回执 |
 | [内核](../packages/agentloop/src/runtime/run-service.ts) | RunService 管理当前工作和事务。默认 [Resolver](../packages/agentloop-resolver-default/src/index.ts) 与 [Planner](../packages/agentloop-planner-default/src/index.ts) 通过模块契约接入 |
 | [公共入口](../packages/agentloop/src/index.ts) | 外部应用通过发布包消费。模型配置、业务权限、UI 和部署由各宿主拥有 |
 

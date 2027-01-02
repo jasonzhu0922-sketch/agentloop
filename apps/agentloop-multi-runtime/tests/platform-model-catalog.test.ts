@@ -1,4 +1,4 @@
-import { catalogGeneration } from "../agents/design-agent/runtime/services.ts";
+import { catalogGeneration } from "../src/runtime-host/design/services.ts";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";

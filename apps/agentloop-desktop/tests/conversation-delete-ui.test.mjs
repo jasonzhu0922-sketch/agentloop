@@ -53,7 +53,7 @@ async function fixture(preferencesStorage = new Map(), running = false, runtimeC
       const rejected = recovery.failures?.get(url.pathname);
       if (rejected) return { ok: false, status: rejected.status, json: async () => ({ error: rejected.error }) };
       if (url.pathname === '/api/session') data = { csrfToken: 'fixture-csrf', accountId: 'fixture', user: { email: 'test@example.test' } };
-      else if (url.pathname === '/api/agents') data = { agents: recovery.agents ?? [{ agentId: 'general-agent', displayName: '通用助手', connections: recovery.connections ?? [{id:'mail',displayName:'Mail',enabled:true,moduleAvailable:true}] }] };
+      else if (url.pathname === '/api/agents') data = { agents: recovery.agents ?? [{ agentId: 'general-agent', displayName: runtimeRows.find(r=>r.id===url.searchParams.get("runtimeId")).displayName, connections: recovery.connections ?? [{id:'mail',displayName:'Mail',enabled:true,moduleAvailable:true}] }] };
       else if (url.pathname === '/api/runtimes') data = { runtimes: runtimeRows };
       else if (url.pathname === '/api/connectors') data = { connections: recovery.connections ?? [{ id: 'mail', displayName: 'Mail', enabled: true, moduleAvailable: true }] };
       else if (url.pathname === '/api/models') data = { models: ['model-a', 'model-b'], displayNames: { 'model-a': '日常助手' } };
@@ -252,7 +252,7 @@ test('the text carousel previews without changing the draft or active Runtime un
   carousel.onkeydown({ key: 'ArrowLeft', preventDefault() {} });
   await carousel.onclick();
   assert.equal(ui.element('runtime-select').value, 'runtime-d');
-  assert.equal(track.children[3].lastChild.textContent, '当前 Runtime');
+  assert.equal(track.children[3].lastChild.textContent, '当前助手');
 });
 
 test('a single Runtime has no switching controls and running tasks disable switching', async () => {
@@ -332,10 +332,12 @@ test('changing the assistant scopes subsequent history', async () => {
   const {element, requests} = await fixture(new Map(), false, 1, {agents: [
     {agentId:'general-agent', displayName:'General',connections:[{id:'mail',displayName:'Mail',enabled:true,moduleAvailable:true}]}, {agentId:'design', displayName:'Design'}
   ]});
-  const picker = element('agent-select');
+  const picker = element('runtime-menu');
   assert.equal(picker.hidden, false);
   assert.equal(element('run-connectors').querySelectorAll('input').length,1);
-  await picker.onchange({target:{value:'design'}});
+  picker.onclick();
+  await element('runtime-options').children[1].onclick();
+  assert.equal(element('runtime-badge-name').textContent,'Design');
   assert.equal(element('run-connectors').querySelectorAll('input').length,0);
-  assert.ok(requests.some(item => item.path === '/api/conversations?agentId=design'));
+  assert.ok(requests.some(item => item.path === '/api/conversations?runtimeId=runtime-a&agentId=design'));
 });

@@ -137,6 +137,36 @@ test("direct Local Agent-style MCP credentials use the shared HTTP loader", asyn
   }
 });
 
+test("HTTP discovery shares a deadline without shortening a long-running tool call", async t => {
+  const deadline = 50;
+  let discover = false;
+  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    const { id, method } = JSON.parse(String(init.body));
+    if (method === "notifications/initialized") return new Response(null, { status:202 });
+    if (method === "tools/list" && !discover) {
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(resolve, 500);
+        init.signal!.addEventListener("abort", () => { clearTimeout(timer); reject(init.signal!.reason); }, { once:true });
+      });
+    }
+    if (method === "tools/call") assert.equal(init.signal!.aborted, false);
+    return Response.json({jsonrpc:"2.0", id, result: method === "initialize" ? { protocolVersion:"2025-06-18" }
+      : method === "tools/list" ? {tools:[{name:"render",inputSchema:{type:"object"}}]} : {content:[]} });
+  });
+  const config = parseMcpServersConfig({servers:[{key:"slow",transport:"http",url:"https://fixture.invalid/mcp",timeoutMs:420000}]});
+  const load = () => loadMcpToolsFromConfig(config, {discoveryTimeoutMs:deadline});
+  const failed = await load();
+  assert.equal(failed.failedServers[0]?.key, "slow");
+  assert.equal(failed.tools.length, 0);
+  discover = true;
+  const ready = await load();
+  const tool = ready.tools[0]!;
+  assert.equal(tool.timeoutMs, 420000);
+  await new Promise(resolve => setTimeout(resolve, deadline + 10));
+  await tool.execute(executionContext(tool.name), tool.parse({}));
+  await ready.close?.();
+});
+
 test("MCP startup handshake and discovery honor the configured request timeout", async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (_input, init) => await new Promise<Response>((_resolve, reject) => {

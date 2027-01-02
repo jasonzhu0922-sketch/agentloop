@@ -22,6 +22,7 @@ export interface DesktopOptions {
   readonly runtimeTurnDefaults?: Pick<LocalRuntimeManagerOptions, "planningMaxTurns" | "stepMaxTurns" | "webSearch">;
   readonly agentAccess?: ConstructorParameters<typeof DesktopAccountManagers>[0]["agentAccess"];
   readonly agents?: LocalRuntimeManagerOptions["agents"];
+  readonly mcpPresets?: readonly import("./builtin-agents.ts").DesktopMcpPreset[];
   readonly models?: LocalModelProviderPort;
   readonly cloudAuth?: CloudAuthPort;
   readonly port?: number;
@@ -56,6 +57,7 @@ async function assets(webDirectory?: string): Promise<ReadonlyMap<string, Static
     ["/composer-preferences.js", "composer-preferences.js", "text/javascript; charset=utf-8"],
     ["/runtime-picker.js", "runtime-picker.js", "text/javascript; charset=utf-8"],
     ["/model-settings.js", "model-settings.js", "text/javascript; charset=utf-8"],
+    ["/agent-settings.js", "agent-settings.js", "text/javascript; charset=utf-8"],
     ["/capability-settings.js", "capability-settings.js", "text/javascript; charset=utf-8"],
     ["/web-search-settings.js", "web-search-settings.js", "text/javascript; charset=utf-8"],
     ["/browser-settings.js", "browser-settings.js", "text/javascript; charset=utf-8"],
@@ -111,7 +113,7 @@ export async function startDesktop(options: DesktopOptions): Promise<DesktopAppl
     server.close(error => error ? reject(error) : resolve()); server.closeIdleConnections();
   });
   try {
-    api = new DesktopApi(lock.instanceId, await assets(options.webDirectory), options.cloudAuth, options.log, options.directoryPicker);
+    api = new DesktopApi(lock.instanceId, await assets(options.webDirectory), options.cloudAuth, options.log, options.directoryPicker, options.mcpPresets);
     await new Promise<void>((resolve, reject) => {
       server.once("error", reject);
       server.listen(options.port ?? 0, "127.0.0.1", () => { server.off("error", reject); resolve(); });

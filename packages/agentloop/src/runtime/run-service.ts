@@ -611,6 +611,7 @@ export class RunService {
     acceptanceProviders?: readonly ArtifactAcceptanceProvider[];
     /** Shared with RuntimeHistoryView/maintenance; acknowledged snapshots must be immediately readable. */
     artifactArchiveStore?: RuntimeArchiveStore;
+    checkArtifact?: import("./artifact-registration.ts").ArtifactCheck;
     runtimeExecutor?: RuntimeExecutorConfiguration;
     computerExecutableAliases?: Readonly<Record<string, string>>;
     computerCommandEnvironment?: Readonly<Record<string, string>>;
@@ -771,7 +772,7 @@ export class RunService {
     this.assessmentEvidenceBundles = new AssessmentEvidenceBundleVerifier(this.results);
     this.outcomeQueries = new RuntimeOutcomeQueryService(options.database, this.results);
     this.artifactRegistrations = new ArtifactRegistrationService(options.database,
-      options.artifactArchiveStore ?? new FileRuntimeArchiveStore(resolve(this.workspaceRoot, ".agentloop", "artifact-archive")), this.clock);
+      options.artifactArchiveStore ?? new FileRuntimeArchiveStore(resolve(this.workspaceRoot, ".agentloop", "artifact-archive")), this.clock, options.checkArtifact);
     this.liveTools = options.liveTools;
     this.fixedTools = createCoreTools({
       executor: computerExecutor,

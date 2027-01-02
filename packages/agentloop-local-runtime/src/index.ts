@@ -1,4 +1,6 @@
 export { createLocalRuntime, type LocalRuntime, type LocalRuntimeOptions, type LocalRunInput } from "./service/local-runtime.ts";
+export type { LocalAgentProfile } from "./configuration/agent-profile.ts";
+export type { LocalDeployment } from "./contracts/host.ts";
 export type { LocalExecutionContext, LocalIdentityPort, LocalSecretStorePort, LocalModelProviderPort, LocalRuntimeDefinition, LocalRuntimeMcpDiagnostic, LocalConnectorConfigurationPort, LocalConnectorRuntimeResolution } from "./contracts/host.ts";
 export type { LocalDirectoryScope } from "./persistence/directory-scope-store.ts";
 export { createLocalRuntimeManager, type LocalRuntimeManager, type LocalRuntimeManagerOptions, type ManagedLocalRuntime } from "./service/local-runtime-manager.ts";

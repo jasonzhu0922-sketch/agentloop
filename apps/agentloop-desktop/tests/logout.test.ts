@@ -26,7 +26,7 @@ for (const statusCode of [200, 401]) {
     ].join("\n"), {
       createRuntimePicker: () => ({ update() {} }), node() {}, startRuntimeConversation() {},
       element: (id: string) => controls.get(id) ?? null,
-      conversationRuntimeLocked: false, runtimeNames: new Map(), runtimeId: "desktop-default", steerAccount: undefined, conversationId: undefined,
+      agentId: "general-agent", conversationRuntimeLocked: false, runtimeNames: new Map(), runtimeId: "desktop-default", steerAccount: undefined, conversationId: undefined,
       csrf: "synthetic", generation: 0, locked: false, activeRun: undefined, cancelling: false,
       PENDING_KEY: "test-pending", sessionStorage: { removeItem() {} },
       location: { replace: (url: string) => navigations.push(url) },

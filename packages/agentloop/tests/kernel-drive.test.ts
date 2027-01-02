@@ -286,12 +286,13 @@ test("an unassigned helper file does not become an alternative of an unambiguous
       operation: { status: "succeeded" }, value: {}, result: { ref: resultRef, sha256, characters: 1 } }) };
   const state = { runId: "r", plan: { id: "p" }, steps: { s: { status: "running" } }, intent: {},
     targets: { file: { surface: "workspace_artifact", status: "open", ownerStepIds: ["s"], expectedCount: 1, artifactBindings: [{ ...binding, stepId: "s" }] } } };
-  const output = automaticRegistration({ context: { canonicalState: state, stepId: "s", step: { id: "s", executionBinding: { targetIds: ["file"] } } },
+  const input = { context: { canonicalState: state, stepId: "s", step: { id: "s", executionBinding: { targetIds: ["file"] } } },
     grant: { runId: "r", planId: "p", stepId: "s", workspaceRoot: "w", allowedToolNames: new Set(["register_artifacts"]), artifactTargetIds: ["file"] },
     facts: { admittedDeliveryTargets: [{ targetId: "file" }], semantics: { deliveryTargets: [binding], roles: [], rejected: [], issues: [] },
       observations: { workspaceId: "w", runId: "r", issues: [], observations: [final, helper],
         objects: [{ path: "final.txt", presence: "present", currentVersionId: "v", checks: [], versions: [{ id: "v", observationIds: ["final"] }] },
           { path: "helper.txt", presence: "present", currentVersionId: "h", checks: [], versions: [{ id: "h", observationIds: ["helper"] }] }],
-        operations: [{ status: "succeeded", source: final.source }] } }, evidence: [producer], fresh: [producer] });
-  assert.deepEqual(output, [binding]);
+        operations: [{ status: "succeeded", source: final.source }] } }, evidence: [producer], fresh: [producer] };
+  assert.deepEqual(automaticRegistration(input), [binding]);
+  assert.equal(automaticRegistration({ ...input, fresh: [{ ...producer, toolCallId: helper.source.toolCallId }] }), undefined);
 });

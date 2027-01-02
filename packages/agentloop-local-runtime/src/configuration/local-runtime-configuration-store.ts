@@ -1,3 +1,5 @@
+import { generalAgentModule } from "@zhujun/agentloop-agent";
+import type { LocalAgentProfile, ResolvedAgentProfile } from "./agent-profile.ts";
 import type { ResolvedLocalRuntimeConfiguration } from "../contracts/host.ts";
 export type { ResolvedLocalRuntimeConfiguration } from "../contracts/host.ts";
 import { createHash, randomUUID } from "node:crypto";
@@ -397,11 +399,19 @@ export class LocalRuntimeConfigurationStore {
         secret_storage_key TEXT,
         updated_at INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS local_agent_profiles (
+        runtime_id TEXT NOT NULL REFERENCES local_runtime_instances(runtime_id) ON DELETE CASCADE,
+        agent_id TEXT NOT NULL, display_name TEXT NOT NULL, icon_key TEXT NOT NULL,
+        description TEXT NOT NULL, knowledge TEXT NOT NULL, revision INTEGER NOT NULL,
+        mcp_ids TEXT NOT NULL, connector_ids TEXT NOT NULL,
+        PRIMARY KEY(runtime_id,agent_id)
+      );
       CREATE TABLE IF NOT EXISTS local_runtime_skill_bindings (
         runtime_id TEXT NOT NULL REFERENCES local_runtime_instances(runtime_id) ON DELETE CASCADE,
         package_id TEXT NOT NULL REFERENCES local_skill_packages(package_id),
         created_at INTEGER NOT NULL,
-        PRIMARY KEY(runtime_id, package_id)
+        agent_id TEXT NOT NULL DEFAULT 'general-agent',
+        PRIMARY KEY(runtime_id, agent_id, package_id)
       );
       CREATE TABLE IF NOT EXISTS local_device_mcp_servers (
         mcp_server_id TEXT PRIMARY KEY,
@@ -427,6 +437,21 @@ export class LocalRuntimeConfigurationStore {
         PRIMARY KEY(runtime_id, mcp_server_id)
       );
     `);
+    const bindingColumns = await this.database.prepare("PRAGMA table_info(local_runtime_skill_bindings)").all() as {name:string}[];
+    if (!bindingColumns.some(c=>c.name==="agent_id")) await this.database.transaction(async () => {
+      await this.database.exec(`
+        ALTER TABLE local_runtime_skill_bindings RENAME TO old_runtime_skill_bindings;
+        CREATE TABLE local_runtime_skill_bindings (
+          runtime_id TEXT NOT NULL REFERENCES local_runtime_instances(runtime_id) ON DELETE CASCADE,
+          package_id TEXT NOT NULL REFERENCES local_skill_packages(package_id),
+          created_at INTEGER NOT NULL, agent_id TEXT NOT NULL DEFAULT 'general-agent',
+          PRIMARY KEY(runtime_id,agent_id,package_id)
+        );
+        INSERT INTO local_runtime_skill_bindings(runtime_id,package_id,created_at)
+          SELECT runtime_id,package_id,created_at FROM old_runtime_skill_bindings;
+        DROP TABLE old_runtime_skill_bindings;
+      `);
+    });
     // An old development build briefly made source_key unique. It is only a
     // display/tool namespace, not a device-catalog identity.
     await this.database.exec("DROP INDEX IF EXISTS local_device_mcp_server_source_key_idx");
@@ -691,7 +716,7 @@ export class LocalRuntimeConfigurationStore {
     const now = Date.now();
     await this.database.transaction(async () => {
       for (const duplicate of matches.filter(row => row.package_id !== packageId)) {
-        await this.database.prepare("INSERT OR IGNORE INTO local_runtime_skill_bindings(runtime_id, package_id, created_at) SELECT runtime_id, ?, created_at FROM local_runtime_skill_bindings WHERE package_id = ?").run(packageId, duplicate.package_id);
+        await this.database.prepare("INSERT OR IGNORE INTO local_runtime_skill_bindings(runtime_id, agent_id, package_id, created_at) SELECT runtime_id, agent_id, ?, created_at FROM local_runtime_skill_bindings WHERE package_id = ?").run(packageId, duplicate.package_id);
         await this.database.prepare("DELETE FROM local_runtime_skill_bindings WHERE package_id = ?").run(duplicate.package_id);
         await this.database.prepare("DELETE FROM local_skill_metadata_revisions WHERE package_id = ?").run(duplicate.package_id);
         await this.database.prepare("DELETE FROM local_skill_packages WHERE package_id = ?").run(duplicate.package_id);
@@ -1053,7 +1078,12 @@ export class LocalRuntimeConfigurationStore {
     `).all(id) as Array<{ runtime_id: string; display_name: string }>;
     if (references.length && !this.sharedMcpCatalog) throw new LocalRuntimeConfigurationStoreError(409, "mcp_server_referenced_by_runtime");
     if (this.sharedMcpCatalog) await this.database.prepare("DELETE FROM local_runtime_mcp_bindings WHERE mcp_server_id = ?").run(id);
-    await this.database.prepare("DELETE FROM local_device_mcp_servers WHERE mcp_server_id = ?").run(id);
+    await this.database.transaction(async () => {
+      await this.database.prepare(`UPDATE local_agent_profiles SET revision=revision+1,
+        mcp_ids=(SELECT json_group_array(value) FROM json_each(mcp_ids) WHERE value<>?)
+        WHERE EXISTS(SELECT 1 FROM json_each(mcp_ids) WHERE value=?)`).run(id,id);
+      await this.database.prepare("DELETE FROM local_device_mcp_servers WHERE mcp_server_id = ?").run(id);
+    });
     await this.removeOrphanedSecrets();
   }
 
@@ -1108,7 +1138,7 @@ export class LocalRuntimeConfigurationStore {
     const mcpServerIds = unique(input.mcpServerIds ?? mcpServers.map(server => server.id!).filter((id): id is string => id !== undefined));
     if (input.mcpServerIds !== undefined) await this.assertDeviceMcpServers(mcpServerIds);
     const existingBindings = await this.database.prepare(
-      "SELECT package_id FROM local_runtime_skill_bindings WHERE runtime_id = ?",
+      "SELECT package_id FROM local_runtime_skill_bindings WHERE runtime_id = ? AND agent_id = 'general-agent'",
     ).all(runtimeId) as Array<{ package_id: string }>;
     const existingPackageIds = new Set(existingBindings.map(row => row.package_id));
     // Quarantine preserves the user's existing bindings for repair. Keeping or
@@ -1124,7 +1154,9 @@ export class LocalRuntimeConfigurationStore {
         ON CONFLICT(runtime_id) DO UPDATE SET updated_at = excluded.updated_at,
           icon_key = excluded.icon_key, memory_enabled = 0, settlement_model_key = NULL
       `).run(runtimeId, now, iconKey);
-      await this.database.prepare("DELETE FROM local_runtime_skill_bindings WHERE runtime_id = ?").run(runtimeId);
+      if (skillPackageIds.length !== existingPackageIds.size || skillPackageIds.some(id=>!existingPackageIds.has(id)))
+        await this.database.prepare("UPDATE local_agent_profiles SET revision=revision+1 WHERE runtime_id=? AND agent_id='general-agent'").run(runtimeId);
+      await this.database.prepare("DELETE FROM local_runtime_skill_bindings WHERE runtime_id = ? AND agent_id = 'general-agent'").run(runtimeId);
       for (const packageId of skillPackageIds) {
         await this.database.prepare(`
           INSERT INTO local_runtime_skill_bindings(runtime_id, package_id, created_at) VALUES (?, ?, ?)
@@ -1278,7 +1310,7 @@ export class LocalRuntimeConfigurationStore {
              p.manifest_json, p.validation_status, p.validation_detail, p.updated_at
       FROM local_runtime_skill_bindings b
       JOIN local_skill_packages p ON p.package_id = b.package_id
-      WHERE b.runtime_id = ? ORDER BY p.display_name, p.package_id
+      WHERE b.runtime_id = ? AND b.agent_id = 'general-agent' ORDER BY p.display_name, p.package_id
     `).all(runtimeId) as SkillPackageRow[];
     const mcpRows = await this.mcpRows(runtimeId);
     const memory = await this.deviceMemory();
@@ -1323,16 +1355,75 @@ export class LocalRuntimeConfigurationStore {
     await Promise.all(unique(secretStorageKeys).map((key) => this.secretStore.remove(key)));
   }
 
-  async resolve(runtimeId: string): Promise<ResolvedLocalRuntimeConfiguration> {
+  // Existing Desktop installations previously enabled the whole account library.
+  // Snapshot their grants once. New catalog entries never grant access.
+  async initializePrimaryAgent(runtimeId: string, existing: boolean) {
+    if (!this.sharedMcpCatalog || await this.database.prepare(
+      "SELECT 1 FROM local_agent_profiles WHERE runtime_id=? AND agent_id='general-agent'"
+    ).get(runtimeId)) return;
+    const connections = existing && await this.database.prepare(
+      "SELECT 1 FROM sqlite_master WHERE type='table' AND name='desktop_connector_settings'"
+    ).get() ? await this.database.prepare("SELECT id FROM desktop_connector_settings WHERE enabled=1").all() as {id:string}[] : [];
+    const servers = existing ? await this.deviceMcpRows() : [];
+    await this.database.prepare(`
+      INSERT INTO local_agent_profiles
+        (runtime_id,agent_id,display_name,icon_key,description,knowledge,revision,mcp_ids,connector_ids)
+      SELECT i.runtime_id,'general-agent',CASE WHEN i.is_default THEN ? ELSE i.display_name END,
+        c.icon_key,'','',0,?,?
+      FROM local_runtime_instances i JOIN local_runtime_configurations c ON c.runtime_id=i.runtime_id
+      WHERE i.runtime_id=?
+    `).run(generalAgentModule.manifest.displayName, JSON.stringify(servers.map(s=>s.mcp_server_id)),
+      JSON.stringify(connections.map(c=>c.id)),runtimeId);
+  }
+
+  async agentProfiles(runtimeId: string): Promise<LocalAgentProfile[]> {
+    const rows = await this.database.prepare("SELECT * FROM local_agent_profiles WHERE runtime_id = ? ORDER BY rowid")
+      .all(runtimeId) as Array<{ agent_id:string; display_name:string; icon_key:string; description:string; knowledge:string; revision:number; mcp_ids:string; connector_ids:string }>;
+    const bindings = await this.database.prepare("SELECT agent_id, package_id FROM local_runtime_skill_bindings WHERE runtime_id = ? ORDER BY package_id")
+      .all(runtimeId) as Array<{agent_id:string; package_id:string}>;
+    return rows.map(row => ({
+      runtimeId, agentId: row.agent_id, displayName: row.display_name, iconKey: row.icon_key,
+      description: row.description, knowledge: row.knowledge, revision: row.revision,
+      skillPackageIds: bindings.filter(b=>b.agent_id === row.agent_id).map(b=>b.package_id),
+      mcpServerIds: JSON.parse(row.mcp_ids), connectorConnectionIds: JSON.parse(row.connector_ids),
+    }));
+  }
+
+  async writeAgent(profile: LocalAgentProfile, previous: LocalAgentProfile | undefined, verify:()=>Promise<void>) {
+    const {runtimeId, agentId, skillPackageIds, mcpServerIds} = profile;
+    await this.assertValidPackages(skillPackageIds.filter(id=>!previous?.skillPackageIds.includes(id)));
+    await this.assertDeviceMcpServers(mcpServerIds);
+    const icon = runtimeIconKey(profile.iconKey);
+    await this.database.transaction(async () => {
+      const prior = (await this.agentProfiles(runtimeId)).find(p=>p.agentId===agentId);
+      if ((prior?.revision ?? 0) !== profile.revision)
+        throw new LocalRuntimeConfigurationStoreError(409,"agent_revision_stale");
+      await this.database.prepare(`INSERT INTO local_agent_profiles
+        (runtime_id,agent_id,display_name,icon_key,description,knowledge,revision,mcp_ids,connector_ids)
+        VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(runtime_id,agent_id) DO UPDATE SET
+        display_name=excluded.display_name, icon_key=excluded.icon_key, description=excluded.description,
+        knowledge=excluded.knowledge, revision=excluded.revision, mcp_ids=excluded.mcp_ids, connector_ids=excluded.connector_ids`)
+        .run(runtimeId,agentId,profile.displayName,icon,profile.description,profile.knowledge,profile.revision+1,
+          JSON.stringify(mcpServerIds),JSON.stringify(profile.connectorConnectionIds));
+      await this.database.prepare("DELETE FROM local_runtime_skill_bindings WHERE runtime_id=? AND agent_id=?").run(runtimeId,agentId);
+      for (const id of skillPackageIds) await this.database.prepare(
+        "INSERT INTO local_runtime_skill_bindings(runtime_id,agent_id,package_id,created_at) VALUES (?,?,?,?)"
+      ).run(runtimeId,agentId,id,Date.now());
+      await verify();
+    });
+  }
+
+  private async resolveSkills(runtimeId: string, agentId: string) {
     const packageRows = await this.database.prepare(`
       SELECT p.package_id, p.skill_name, p.source_kind, p.validation_status, p.validation_detail
       FROM local_runtime_skill_bindings b
       JOIN local_skill_packages p ON p.package_id = b.package_id
-      WHERE b.runtime_id = ? ORDER BY p.package_id
-    `).all(runtimeId) as Array<{ package_id: string; skill_name: string; source_kind: LocalSkillPackageSourceKind; validation_status: string; validation_detail: string | null }>;
+      WHERE b.runtime_id = ? AND b.agent_id = ? ORDER BY p.package_id
+    `).all(runtimeId,agentId) as Array<{ package_id: string; skill_name: string; source_kind: LocalSkillPackageSourceKind; validation_status: string; validation_detail: string | null }>;
     const skillDiagnostics: SkillLoadDiagnostic[] = [];
     const customSkillDirectories: string[] = [];
     const skillPackageDeclarations: Array<NonNullable<ResolvedLocalRuntimeConfiguration["skillPackageDeclarations"]>[number]> = [];
+    const skillNames: string[] = [];
     for (const row of packageRows) {
       const root = this.packageRoots.get(row.package_id);
       if (row.validation_status !== "valid" || root === undefined) {
@@ -1352,10 +1443,25 @@ export class LocalRuntimeConfigurationStore {
         }
       }
       customSkillDirectories.push(root);
+      skillNames.push(row.skill_name);
     }
+    return {customSkillDirectories,skillPackageDeclarations,skillNames,...(skillDiagnostics.length ? {skillDiagnostics} : {})};
+  }
+
+  async resolveAgent(profile: LocalAgentProfile, rows?: readonly McpServerRow[], primary?: ResolvedAgentProfile["skills"] & { skillNames: string[] }): Promise<ResolvedAgentProfile> {
+    const skills = primary ?? await this.resolveSkills(profile.runtimeId, profile.agentId);
+    const servers = rows ?? await this.mcpRows(profile.runtimeId);
+    return { ...profile, skills, skillNames: skills.skillNames,
+      mcpKeys: servers.filter(row => profile.mcpServerIds.includes(row.mcp_server_id)).map(row => row.source_key) };
+  }
+
+  async resolve(runtimeId: string): Promise<ResolvedLocalRuntimeConfiguration> {
+    const primary = await this.resolveSkills(runtimeId,"general-agent");
     const environment: Record<string, string | undefined> = {};
     const mcpServers: McpServerRegistration[] = [];
     const mcpRows = await this.mcpRows(runtimeId);
+    if (new Set(mcpRows.map(row=>row.source_key)).size !== mcpRows.length)
+      throw new LocalRuntimeConfigurationStoreError(409,"mcp_server_key_duplicate");
     for (const row of mcpRows) {
       mcpServers.push(await this.resolveMcpServer(row, environment));
     }
@@ -1365,7 +1471,11 @@ export class LocalRuntimeConfigurationStore {
     await this.assertValidMemoryConfiguration(memory);
     const search = await this.webSearchResolution();
     const webSearch = search.options;
-    return { customSkillDirectories, skillPackageDeclarations, mcpRevisions:Object.fromEntries(mcpRows.map(row=>[row.source_key,row.updated_at])), ...(skillDiagnostics.length === 0 ? {} : { skillDiagnostics }), mcpServers, integrationEnvironment: environment,
+    const profiles: ResolvedAgentProfile[] = [];
+    for (const profile of await this.agentProfiles(runtimeId)) {
+      profiles.push(await this.resolveAgent(profile, mcpRows, profile.agentId === "general-agent" ? primary : undefined));
+    }
+    return { ...primary, profiles, mcpRevisions:Object.fromEntries(mcpRows.map(row=>[row.source_key,row.updated_at])), mcpServers, integrationEnvironment: environment,
       ...(webSearch === undefined ? {} : { webSearch }),
       webSearchAvailability: { enabled: search.configuration.enabled, credentialConfigured: search.configuration.credentialConfigured,
         ...(search.configuration.unavailableReason === undefined ? {} : { unavailableReason: search.configuration.unavailableReason }) }, memory,

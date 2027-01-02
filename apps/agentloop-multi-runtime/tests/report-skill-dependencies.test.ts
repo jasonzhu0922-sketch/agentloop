@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 import { AppDatabase, RuntimeResultRepository, runtimePersistence, type ModelAdapter, type ModelResponse } from "@zhujun/agentloop";
 import { createAgentRuntime } from "../src/platform/runtime-factory.ts";
-import reportModule from "../agents/report-agent/module.mjs";
+import reportModule from "../../../agents/report-agent/module.mjs";
 import { reportPlanningTools } from "./fixtures/report-planning-tools.ts";
 
 const goal = "生成宝钢股份 2026 年 10 月份的供应商结算管理报告";
@@ -77,7 +77,7 @@ for (const via of ["planning", "transition", "no-observation", "denied"] as cons
   runtime = await createAgentRuntime({ runtimeId: "report-host", state, catalogue: db, namespace: "fixture",
     workspaceRoot: join(root, "workspace"), archiveRoot: join(root, "archive"),
     skillOptions: { skillDirectories: [], packageStoreRoot: join(root, "skills") },
-    moduleRoot: resolve(import.meta.dirname, "../agents/report-agent"), module: reportModule, moduleConfig: { python: process.env.REPORT_MODULE_PYTHON ?? resolve(import.meta.dirname, "../data/report-runtime-python/bin/python") },
+    moduleRoot: resolve(import.meta.dirname, "../../../agents/report-agent"), module: reportModule, moduleConfig: { python: process.env.REPORT_MODULE_PYTHON ?? resolve(import.meta.dirname, "../data/report-runtime-python/bin/python") },
     runOptions: { modelFactory: () => adapter, modelKeys: ["fixture"], requireExplicitModel: true, assessmentMode: "auto_approve", stepCandidateControl: true, maxSteps: 8 },
     platformTools, maxConcurrentRuns: 1, attachmentToken: "unused", resourceImporter: () => ({ importForRun: async () => [] }) });
   await runtime.history.worker?.close();
@@ -183,7 +183,7 @@ for (const emptyFile of [false, true]) test("prepay complete zero rows: " +
   runtime = await createAgentRuntime({ runtimeId: "report-host", state, catalogue: db, namespace: "fixture",
     workspaceRoot: join(root, "workspace"), archiveRoot: join(root, "archive"),
     skillOptions: { skillDirectories: [], packageStoreRoot: join(root, "skills") },
-    moduleRoot: resolve(import.meta.dirname, "../agents/report-agent"), module: reportModule, moduleConfig: { python: process.env.REPORT_MODULE_PYTHON ?? resolve(import.meta.dirname, "../data/report-runtime-python/bin/python") },
+    moduleRoot: resolve(import.meta.dirname, "../../../agents/report-agent"), module: reportModule, moduleConfig: { python: process.env.REPORT_MODULE_PYTHON ?? resolve(import.meta.dirname, "../data/report-runtime-python/bin/python") },
     runOptions: { modelFactory: () => adapter, modelKeys: ["fixture"], requireExplicitModel: true, assessmentMode: "auto_approve", stepCandidateControl: true, maxSteps: 8 },
     platformTools, maxConcurrentRuns: 1, attachmentToken: "unused", resourceImporter: () => ({ importForRun: async () => [] }) });
   const run = await runtime.runs.executeConversation("fixture", goal, { modelKey: "fixture", allowDangerousTools: true });

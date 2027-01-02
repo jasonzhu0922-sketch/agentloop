@@ -178,7 +178,7 @@ export class RouterService {
         ...(run === undefined ? {} : { run: mergeObservedFailure(run, refreshed ?? assignment) }),
       };
     } catch {
-      return { assignment: { ...assignment, status: "unknown" } };
+      return { assignment: ["completed","failed","cancelled"].includes(assignment.status) ? assignment : { ...assignment, status: "unknown" } };
     }
   }
 

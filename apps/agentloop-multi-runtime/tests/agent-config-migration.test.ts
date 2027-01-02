@@ -6,7 +6,7 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {migrateAgentConfig} from "../scripts/migrate-agent-config.ts";
 import {readPlatformConfig,readHostEntries} from "../src/platform/deployment-config.ts";
-import {materializeExternalModule,verifyExternalModule} from "../src/platform/module-package.ts";
+import {materializeExternalModule,verifyExternalModule} from "@zhujun/agentloop-agent";
 
 test("configuration migration requires complete evidence, rolls back and retries without overwriting",async t=>{
   const root=await mkdtemp(join(tmpdir(),"migration-"));
@@ -34,6 +34,18 @@ test("configuration migration requires complete evidence, rolls back and retries
   const path=join(out,"host-r1.json"),entries=await readHostEntries(path,"r1");
   assert.equal(entries.length,2);
   assert.deepEqual(entries.find(e=>e.deployment.agentId==="report-agent")?.serviceConnectionIds,["trusted"]);
+  const local = join(root,"local.json"), localHost = join(root,"local-host.json"), localOut = join(root,"local");
+  await writeFile(local, JSON.stringify({...config,legacyGeneral:true,agents:agents.slice(1),
+    deployments:deployments.slice(1),releases:releases.slice(1)}));
+  const environment = {RUNTIME_PYTHON:"/private/python"};
+  await writeFile(localHost,JSON.stringify({...JSON.parse(await readFile(join(root,"1.json"),"utf8")),
+    environment,localSourceRefresh:false}));
+  assert.equal((await migrateAgentConfig(local,[localHost],localOut,true)).state,"created");
+  assert.equal((await readPlatformConfig(join(localOut,"platform.json"))).legacyGeneral,true);
+  const localNode=JSON.parse(await readFile(join(localOut,"host-r1.json"),"utf8"));
+  assert.deepEqual(localNode.environment,environment);
+  assert.equal(localNode.instances[0].localSourceRefresh,false);
+  await assert.rejects(migrateAgentConfig(platform,[localHost,join(root,"0.json")],join(root,"conflict")),/conflicting_host_environment/);
   const oldMcp=join(root,"mcp.json");
   await writeFile(oldMcp,JSON.stringify({servers:[{key:"probe",transport:"http",url:"https://hidden.invalid/mcp"}]}));
   const preview=await previewHostCapabilities(path,oldMcp);

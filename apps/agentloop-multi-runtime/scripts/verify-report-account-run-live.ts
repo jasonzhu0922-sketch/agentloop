@@ -15,7 +15,7 @@ import { AgentRegistry } from '../src/platform/registry.ts';
 import { ModelCatalogService } from '../src/router/models/model-catalog-service.ts';
 import { IntegrationSettingsService } from '../src/router/settings/integration-settings-service.ts';
 import { resolverKnowledge } from "@zhujun/agentloop-agent";
-import reportModule from '../agents/report-agent/module.mjs';
+import reportModule from '../../../agents/report-agent/module.mjs';
 
 // Isolated state and workspace, real configured model and read-only MCP sources.
 const environment = { ...parseEnv(await readFile('.env', 'utf8')), ...process.env };
@@ -49,8 +49,8 @@ const skills = new SkillService(db, { ...domain.skillOptions, packageStoreRoot: 
 await skills.refreshSkillDirectory();
 const privateSkills = await skills.resolveForConversation('verification');
 const runs = new RunService({ decisions: { resolver: createDefaultResolver(), planner: createDefaultPlanner(), workPolicy: RESOLVER_ONLY_TEST_POLICY, resolverKnowledge: resolverKnowledge(domain.planningKnowledge) }, ...domain.runOptions, computerExecutableAliases:{python3:resolve("data/report-runtime-python/bin/python")},
-  computerCommandEnvironment:{PYTHONPATH:resolve("agents/report-agent/python")},
-  computerCommandSandbox:{mode:"required",readOnlyRoots:[resolve("agents/report-agent/python")]}, database: db, skills, tools: loaded.tools, workspaceRoot: join(root, 'workspace'),
+  computerCommandEnvironment:{PYTHONPATH:resolve(import.meta.dirname, "../../../agents/report-agent/python")},
+  computerCommandSandbox:{mode:"required",readOnlyRoots:[resolve(import.meta.dirname, "../../../agents/report-agent/python")]}, database: db, skills, tools: loaded.tools, workspaceRoot: join(root, 'workspace'),
   promptLayout: 'history-prefix-v1', assessmentMode: 'advisory', stepCandidateControl: true,
   maxSteps: 24, maxPlanningTurns: 2,
   skillInvocationBindings: privateSkills.map(skill => ({ skillId: skill.id, packageHash: skill.package!.packageHash, mode: 'named-actions' as const })),

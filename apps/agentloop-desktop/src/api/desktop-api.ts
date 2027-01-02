@@ -6,7 +6,7 @@ import { assertLoopback, assertWriteOrigin, AccountSessions, HttpError, security
 import type { CloudAuthPort } from "../auth/cloud-auth.ts";
 import { modelEndpoint } from "../security/model-endpoint.ts";
 import { LocalManagementError, LocalRuntimeConfigurationStoreError, LocalRuntimeSupervisorError, type ConnectorSettingInput } from "@zhujun/agentloop-local-runtime";
-import { configurationInput, mcpInput, memoryInput, storageInput, webSearchInput, record, skillImportInput } from "./settings-input.ts";
+import { agentProfileInput, configurationInput, mcpInput, memoryInput, storageInput, webSearchInput, record, skillImportInput } from "./settings-input.ts";
 import { DesktopAccountManagers } from "../accounts/account-managers.ts";
 import { localAccountId } from "../auth/cloud-auth.ts";
 import { pickNativeDirectory } from "../platform/directory-picker.ts";
@@ -78,7 +78,10 @@ export class DesktopApi {
   readonly #assets: ReadonlyMap<string, StaticAsset>;
   readonly #log?: (entry: string) => void;
   private readonly pickDirectory: typeof pickNativeDirectory;
-  constructor(instanceId: string, assets: ReadonlyMap<string, StaticAsset>, cloud?: CloudAuthPort, log?: (entry: string) => void, pickDirectory = pickNativeDirectory) {
+  private readonly mcpPresets: readonly import("../builtin-agents.ts").DesktopMcpPreset[];
+  constructor(instanceId: string, assets: ReadonlyMap<string, StaticAsset>, cloud?: CloudAuthPort, log?: (entry: string) => void, pickDirectory = pickNativeDirectory,
+    mcpPresets: DesktopApi["mcpPresets"] = []) {
+    this.mcpPresets = mcpPresets;
     this.instanceId = instanceId; this.#assets = assets; this.#cloud = cloud; this.#log = log;
     this.pickDirectory = pickDirectory;
   }
@@ -202,12 +205,14 @@ export class DesktopApi {
           connections:current.filter(c=>connectorConnectionIds.includes(c.id))}))});return;
       }
       if (request.method === "GET" && url.pathname === "/api/conversations") {
-        const summaries = await manager.runtimes();
+        const requested = url.searchParams.get("runtimeId");
+        const summaries = (await manager.runtimes()).filter(r=>requested === null || r.id === requested);
         const conversations = (await Promise.all(summaries.map(async summary => {
           try {
-            if(!(await manager.agents(summary.id)).some(agent=>agent.agentId===agentId)) return [];
+            const selected=(await manager.agents(summary.id)).find(agent=>agent.agentId===agentId);
+            if(!selected) return [];
             return (await manager.runtime(summary.id,agentId).conversations(context)).map(conversation => ({
-              ...conversation, agentId, runtimeId: summary.id, runtimeName: summary.displayName, runtimeIconKey: summary.iconKey,
+              ...conversation, agentId, runtimeId: summary.id, runtimeName: selected.displayName, runtimeIconKey: selected.iconKey ?? summary.iconKey,
             }));
           } catch (error) {
             if (error instanceof LocalRuntimeSupervisorError && error.message === "runtime_not_running") return [];
@@ -290,7 +295,6 @@ export class DesktopApi {
         json(response, 200, { models, ...(Object.keys(displayNames).length ? { displayNames } : {}) });
         return;
       }
-      if (request.method === "GET" && url.pathname === "/api/conversations") { json(response, 200, { conversations: (await runtime.conversations(context)).map(conversation => withRuntimeIdentity(runtimeId, conversation)) }); return; }
       if (request.method === "POST" && url.pathname === "/api/runs") {
         const body = await readJson(request);
         fields(body, ["requestId", "input", "modelKey", "conversationId", "uploadedSourceIds", "connectorConnectionIds"]);
@@ -355,6 +359,10 @@ export class DesktopApi {
 
   private async managementRoute(request: IncomingMessage, response: ServerResponse, path: string, owner: string, manager: LocalRuntimeManager): Promise<boolean> {
     const get = request.method === "GET", post = request.method === "POST";
+    if (path === "/api/agent-profiles") {
+      if(get) { json(response,200,{ profiles:await manager.agentProfiles(owner) }); return true; }
+      if(post) { json(response,200,{profile:await manager.saveAgent(owner,agentProfileInput(await readJson(request)))}); return true; }
+    }
     if (path === "/api/runtimes") {
       if (get) { json(response, 200, { runtimes: await manager.runtimes() }); return true; }
       if (post) { const b = await readJson(request); fields(b, ["displayName"]); json(response, 200, { runtime: await manager.createRuntime(text(b, "displayName", 100)) }); return true; }
@@ -378,7 +386,7 @@ export class DesktopApi {
     const installation = /^\/api\/skill-installations\/([a-f0-9-]{36})$/.exec(path);
     if (installation && get) { json(response, 200, await manager.skillInstallation(installation[1]!)); return true; }
     if (path === "/api/mcp") {
-      if (get) { json(response, 200, { servers: await manager.deviceMcpServers() }); return true; }
+      if (get) { json(response, 200, { servers: await manager.deviceMcpServers(), presets: this.mcpPresets }); return true; }
       if (post) { const b = await readJson(request); fields(b, ["server"]); json(response, 200, { server: await manager.configureDeviceMcpServer(mcpInput(b.server)) }); return true; }
     }
     if (post && path === "/api/mcp/test") { const b = await readJson(request); fields(b, ["server"]); json(response, 200, await manager.testDeviceMcpServer(mcpInput(b.server))); return true; }

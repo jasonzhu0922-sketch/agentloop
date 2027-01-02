@@ -7,9 +7,10 @@ import { tmpdir } from "node:os";
 import { existsSync } from "node:fs";
 import test from "node:test";
 import { chromium } from "playwright-core";
-import { AppDatabase, runtimePersistence, type RuntimeTool } from "@zhujun/agentloop";
+import { AppDatabase, runtimePersistence, removeSkillPackage, type RuntimeTool } from "@zhujun/agentloop";
 import { bundledSkillDirectories } from "@zhujun/agentloop-skills";
 import { IdentityService } from "@zhujun/agentloop-identity";
+import { SkillAssetService } from "../src/platform/skills/skill-assets.ts";
 import { AgentRegistry } from "../src/platform/registry.ts";
 import type { AgentDeployment, AgentRelease } from "../src/platform/contracts.ts";
 import { createAgentRuntime } from "../src/platform/runtime-factory.ts";
@@ -71,9 +72,13 @@ test("actual Agent Host catalog reaches authenticated management detail with ker
     if (id !== "offline-host") await store.heartbeat({ runtimeId: id, status: "ready", activeRunCount: 0, queuedRunCount: 0, observedAt: Date.now() });
   }
   const services = createRuntimeServices({ deployments: [{ ...deployment, endpoint }], environment: { BUSINESS_TOKEN: token }, legacyGeneral: true, legacyRuntimeIds: ["general-01", "old-host", "offline-host"], dispatchToken: token, attachmentToken: token, registry, store });
+  const assets = new SkillAssetService(control,registry,join(root,"assets"));
+  const skill = await assets.registerSource(join(custom,"host-skill"),"platform","host");
+  cleanups.push(() => removeSkillPackage(assets.root));
+  assets.sources.set(skill.skillId,skill);
   const capabilities = new AgentCapabilityService(registry, () => store.adminOperations(60000), services.agentCapabilities);
   const router = createRouterHttpServer({ submit: async () => { throw Error("not used"); }, assignment: async () => undefined, heartbeat: async () => {} }, { identity,
-    platformAdmin: (principal, method, path, body) => platformAdminRequest(registry, principal, [admin.principal], method, path, body, undefined, undefined, () => store.adminOperations(60000), undefined, undefined, undefined, undefined, undefined, capabilities) });
+    platformAdmin: (principal, method, path, body) => platformAdminRequest(registry, principal, [admin.principal], method, path, body, undefined, undefined, () => store.adminOperations(60000), undefined, undefined, undefined, undefined, undefined, capabilities, assets) });
   const routerUrl = await listen(router); cleanups.push(() => close(router));
   const path = "/v1/platform/admin/agents/business/capabilities";
   assert.equal((await fetch(routerUrl + path)).status, 401);
@@ -123,6 +128,15 @@ test("actual Agent Host catalog reaches authenticated management detail with ker
   await page.addInitScript(token => sessionStorage.setItem("agentloop.multi-runtime.auth-token.v1", token), admin.token);
   await page.goto(webUrl + "/admin/agents");
   await page.locator('[data-agent="business"]').click();
+  await page.getByRole("tab", { name: "Skills", exact: true }).click();
+  const picker=page.locator("#agent-skill-bindings");
+  await picker.getByRole("checkbox",{name:/host-skill/}).click();
+  await picker.locator("[data-skill-selected-list]").getByText("host-skill",{exact:true}).waitFor();
+  assert.equal(await picker.locator("select").count(),0);
+  await picker.getByRole("button",{name:"保存选择"}).click();
+  await picker.getByText("已保存，重启后加载。",{exact:true}).waitFor();
+  assert.deepEqual((await assets.bindingDraft(agentId)).bindings,[{versionId:skill.versionId}]);
+  assert.equal((await registry.list("deployment")).length,2);
   await page.getByRole("tab", { name: "能力目录", exact: true }).click();
   await page.locator("#agent-capabilities").getByText("business_tool", { exact: true }).waitFor();
   await page.locator("#agent-capabilities").getByText("Node " + process.versions.node,{exact:true}).waitFor();
@@ -135,10 +149,10 @@ test("actual Agent Host catalog reaches authenticated management detail with ker
   assert.equal(await page.locator('#agent-panel-overview').isVisible(), false);
   await page.getByRole('tab', { name: '配置', exact: true }).click();
   assert.equal(await page.locator('#agent-settings').isVisible(), true);
-  await page.getByRole('tab', { name: '部署版本', exact: true }).click();
+  await page.getByRole('tab', { name: '运行实例', exact: true }).click();
   assert.equal(await page.locator('#agent-settings').isVisible(), false);
   const deploymentPanel = page.locator('.agent-current-deployment');
-  await deploymentPanel.getByRole('heading', { name: '当前部署', exact: true }).waitFor();
+  await deploymentPanel.getByRole('heading', { name: '运行实例', exact: true }).waitFor();
   assert.equal(await deploymentPanel.getByText(deployment.runtimeId, { exact: true }).isVisible(), true);
   assert.equal(await deploymentPanel.getByText('business-old', { exact: true }).count(), 0);
   await page.getByRole('tab', { name: '概览', exact: true }).click();

@@ -16,7 +16,7 @@ function strings(value: unknown, max = 100) {
 export function mcpInput(value: unknown): LocalRuntimeMcpServerInput {
   const s = record(value, ["id", "displayName", "key", "transport", "url", "protocolVersion", "timeoutMs", "auth", "toolAllowlist", "toolBlocklist", "trust", "aliases", "operationCapabilities"]);
   string(s.id, 200, true); string(s.displayName, 100); string(s.key); string(s.url, 4096); string(s.protocolVersion, 100, true);
-  if (s.transport !== "http" || (s.timeoutMs !== undefined && (!Number.isSafeInteger(s.timeoutMs) || Number(s.timeoutMs) < 100 || Number(s.timeoutMs) > 60_000))) throw new HttpError(400, "mcp_configuration_invalid");
+  if (s.transport !== "http" || (s.timeoutMs !== undefined && (!Number.isSafeInteger(s.timeoutMs) || Number(s.timeoutMs) < 100 || Number(s.timeoutMs) > 600_000))) throw new HttpError(400, "mcp_configuration_invalid");
   let endpoint: URL; try { endpoint = new URL(s.url as string); } catch { throw new HttpError(400, "mcp_configuration_invalid"); }
   // URLs are public metadata: credentials belong only in the auth input.
   if (!["http:", "https:"].includes(endpoint.protocol) || endpoint.username || endpoint.password || endpoint.search || endpoint.hash) throw new HttpError(400, "mcp_url_must_not_contain_credentials_or_query");
@@ -42,6 +42,22 @@ export function mcpInput(value: unknown): LocalRuntimeMcpServerInput {
   }
   return s as unknown as LocalRuntimeMcpServerInput;
 }
+export function agentProfileInput(value:unknown): import("@zhujun/agentloop-local-runtime").LocalAgentProfile {
+  const profile=record(value,["runtimeId","agentId","displayName","description","knowledge","iconKey","revision",
+    "skillPackageIds","mcpServerIds","connectorConnectionIds"]);
+  string(profile.runtimeId); string(profile.displayName,100); string(profile.iconKey);
+  if(typeof profile.agentId!=="string" || profile.agentId.length>200 ||
+    typeof profile.description!=="string" || profile.description.length>1000 ||
+    typeof profile.knowledge!=="string" || profile.knowledge.length>16000 ||
+    !Number.isSafeInteger(profile.revision) || Number(profile.revision)<0)
+    throw new HttpError(400,"agent_profile_invalid");
+  for(const list of [profile.skillPackageIds,profile.mcpServerIds,profile.connectorConnectionIds]){
+    strings(list,200);
+    if(new Set(list as string[]).size!==(list as string[]).length) throw new HttpError(400,"agent_profile_invalid");
+  }
+  return profile as unknown as import("@zhujun/agentloop-local-runtime").LocalAgentProfile;
+}
+
 export function configurationInput(value: unknown): LocalRuntimeConfigurationInput {
   const c = record(value, ["iconKey", "skillPackageIds", "mcpServerIds"]);
   if (c.iconKey !== undefined) string(c.iconKey, 40);

@@ -288,7 +288,10 @@ test("the managed General pool keeps pre-migration reservations read-only after 
     await store.reserve(task,opts);
     const [entry]=await registerGeneralPool(registry,[node]);
     await assert.rejects(store.reserve(task,{...opts,now:20}),/legacy_session_read_only/);
-    await assert.rejects(store.reserve({...task,clientMessageId:"next"},{...opts,now:20}),/legacy_session_read_only/);
+    await store.heartbeat({runtimeId:node.id,status:"ready",activeRunCount:0,queuedRunCount:0,observedAt:20,
+      generation:2,sequence:1,instances:[{binding:entry.deployment,status:"ready",activeRunCount:0,capabilities:[]}]});
+    const next=await store.reserve({...task,clientMessageId:"next",requestedModelKey:"fixture"},{...opts,now:20});
+    assert.equal(next.binding?.releaseId,entry.release.releaseId);
     await registry.disable("general-agent","admin");
     await registry.registerBuiltinGeneral([node.id]);
     assert.deepEqual(await registerGeneralPool(registry,[node]),[entry]);
@@ -314,7 +317,7 @@ async function offlineHost(root:string,hostUrl:string,runtimeId:string,origin:st
 test("one Host reports General ready while Report is missing and adds Report after its verified package arrives",
   {timeout:30000, skip:!process.env.REPORT_MODULE_PYTHON},async t=>{
   const {builtinRelease}=await import("../src/platform/builtin-general.ts");
-  const {packageReportAgent}=await import("../scripts/package-report-agent.ts");
+  const {packageReportAgent}=await import("../../../agents/report-agent/package.ts");
   const {RunSettingsService}=await import("../src/router/settings/run-settings-service.ts");
   const root=await mkdtemp(join(tmpdir(),"managed-multi-host-"));
   const probe=createServer(),endpoint=await listen(probe);await close(probe);

@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { resolve, dirname } from "node:path";
-import { materializeExternalModule } from "../src/platform/module-package.ts";
+import { materializeExternalModule } from "@zhujun/agentloop-agent";
 
 /** Trusted offline packaging CLI. The recipe is deployment-owned, never a task input. */
 const path = process.argv[2];

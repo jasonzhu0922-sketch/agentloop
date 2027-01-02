@@ -13,7 +13,7 @@ import {
 import { createDefaultResolver } from "@zhujun/agentloop-resolver-default";
 import { createDefaultPlanner } from "@zhujun/agentloop-planner-default";
 import { skillOperationCapabilityId } from "../../../packages/agentloop/dist/planning/step-execution-binding.js";
-import reportModule from "../agents/report-agent/module.mjs";
+import reportModule from "../../../agents/report-agent/module.mjs";
 
 for (const via of ["initial", "transition"] as const) test(`Report export via ${via} consumes the approved list Result and publishes exactly one readable XLSX`, async t => {
   const root = await mkdtemp(join(tmpdir(), "report-export-fixture-"));
@@ -29,12 +29,12 @@ for (const via of ["initial", "transition"] as const) test(`Report export via ${
   const python = process.env.REPORT_EXPORT_TEST_PYTHON ?? (process.platform === "darwin" ? "/opt/homebrew/bin/python3" : "/usr/bin/python3");
   const domain = await reportModule.prepare({});
   const runOptions = { ...domain.runOptions, timeZone: "Asia/Shanghai" };
-  const library = resolve(import.meta.dirname, "../agents/report-agent/python");
+  const library = resolve(import.meta.dirname, "../../../agents/report-agent/python");
   const runtimeExecutor = await prepareRuntimeExecutor({ id: "report-export-fixture", python,
     environment: { PYTHONPATH: library }, sandbox: {mode:"required",readOnlyRoots:[library]} });
   await verifyRuntimeExecutor(runtimeExecutor, { workspaceRoot: root });
   const skills = new SkillService(database, {
-    skillPackageRoots: [resolve(import.meta.dirname, "../agents/report-agent/skills/company-accounts-export")],
+    skillPackageRoots: [resolve(import.meta.dirname, "../../../agents/report-agent/skills/company-accounts-export")],
     packageStoreRoot: join(root, "skills"),
   });
   await skills.refreshSkillDirectory();

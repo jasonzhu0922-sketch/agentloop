@@ -1,5 +1,7 @@
 # Multi Runtime 子 Agent 开发与接入指引
 
+新增能力和日常修订先看 [Agent 研发与迭代标准](agent-development-standard.md)。本文保留 Multi Runtime 的接入细节与历史部署示例。当前本地启动方式见[本地 Agent 与实例](../apps/agentloop-multi-runtime/README.md#本地-agent-与实例)，本地版本指纹由启动过程生成。
+
 版本：v1；2026-12-12 起草，2026-12-13 完成核对。以当前工作区的 Multi Runtime Report-agent 为案例，面向业务模块开发者、平台集成者和部署维护者。
 
 本文的“子 Agent”指 Multi Runtime 中可注册、授权、发布并拥有独立工作区的业务 Agent。它通过 `AgentModule` 接入平台，由宿主通过 `@zhujun/agentloop-agent` 装配实例。一个节点可承载多个实例，当前各 Agent 独立运行；未来需支持通用 Agent 下达任务、统一规划不同子 Agent 的工作及统一产物视图。未来协作尚未实现，但其职责边界约束当前开发，详见[讨论 D11](sub-agent-boundary-discussion-20261212.md#d11-未来跨-agent-协作与当前职责边界)。
@@ -52,20 +54,22 @@ Report 业务 API 已独立封装为 `shared-mcp/report-data-mcp`；平台统一
 
 ## 3. Report-agent 的现行参考实现
 
-源码唯一入口为 [`apps/agentloop-multi-runtime/agents/report-agent/`](../apps/agentloop-multi-runtime/agents/report-agent/README.md)，旧 `examples/report-agent-module/` 只保留迁移说明。
+源码唯一入口为 [`agents/report-agent/`](../agents/report-agent/README.md)，旧 `examples/report-agent-module/` 只保留迁移说明。
 
 | 文件 / 目录 | 可借鉴的职责 |
 | --- | --- |
-| [`module.mjs`](../apps/agentloop-multi-runtime/agents/report-agent/module.mjs) | `prepare`、模型包装、运行环境、当前授权与启动期动作索引 |
-| [`src/report-system-prompt.mjs`](../apps/agentloop-multi-runtime/agents/report-agent/src/report-system-prompt.mjs) | 固定报告规则、真实状态区分、候选交付要求 |
-| [`src/report-planning-context.ts`](../apps/agentloop-multi-runtime/agents/report-agent/src/report-planning-context.ts) | 领域 PlanningExtensionContext、候选范围保留、Resolver 与 Planner 提示边界 |
-| [`src/skill-catalog.ts`](../apps/agentloop-multi-runtime/agents/report-agent/src/skill-catalog.ts) | 发现带正式声明的业务包，按包来源和当前权限过滤 |
+| [`module.mjs`](../agents/report-agent/module.mjs) | `prepare`、领域知识、业务 Skill 选择与运行依赖声明 |
+| [`src/report-system-prompt.mjs`](../agents/report-agent/src/report-system-prompt.mjs) | 固定报告规则、真实状态区分、候选交付要求 |
+| [`src/report-planning-context.ts`](../agents/report-agent/src/report-planning-context.ts) | 领域 PlanningExtensionContext、候选范围保留、Resolver 与 Planner 提示边界 |
+| [`src/skill-catalog.ts`](../agents/report-agent/src/skill-catalog.ts) | 发现带正式声明的业务包，按包来源和当前权限过滤 |
 | `skills/` | 业务声明、完整 Skill 正文、动作清单、脚本、模板与静态资产 |
-| [`python/report_agent_runtime/runner.py`](../apps/agentloop-multi-runtime/agents/report-agent/python/report_agent_runtime/runner.py) | 报告执行、逐主体状态、文件摘要与证据回执 |
-| [`python/report_agent_runtime/mcp_client.py`](../apps/agentloop-multi-runtime/agents/report-agent/python/report_agent_runtime/mcp_client.py) | 消费 materialize_result_json 保存的原生 MCP Results；精确匹配请求参数、保留来源回执，大结果完整读回并校验 SHA-256；脚本不连接 MCP、不持有上游配置 |
-| [`scripts/package-report-agent.ts`](../apps/agentloop-multi-runtime/scripts/package-report-agent.ts) | 从维护源码产生不可变库存包 |
+| [`python/report_agent_runtime/runner.py`](../agents/report-agent/python/report_agent_runtime/runner.py) | 报告执行、逐主体状态、文件摘要与证据回执 |
+| [`python/report_agent_runtime/mcp_client.py`](../agents/report-agent/python/report_agent_runtime/mcp_client.py) | 消费 materialize_result_json 保存的原生 MCP Results；精确匹配请求参数、保留来源回执，大结果完整读回并校验 SHA-256；脚本不连接 MCP、不持有上游配置 |
+| [`package.ts`](../agents/report-agent/package.ts) | 从维护源码产生不可变库存包 |
 
-本次源码核对发现 **4 个**业务声明包：`prepay-overdue-report`、`banned-supplier-report`、`enterprise-info-query`、`hr-report`。历史接入记录中的“5 个包”和原模块 README 中的账套目录 Skill 描述已过时；本次已修正模块 README，公司／账套目录查询现走 Runtime MCP。`hr-report` 是 Report 的 Skill，不表示另一个 HR Agent 已接入。
+当前五个业务包为 `company-accounts-export`、`prepay-overdue-report`、`banned-supplier-report`、`enterprise-info-query`、`hr-report`。账套目录查询使用 Runtime MCP，账套清单导出由独立 Skill 处理。
+
+仓库内专业模块在根目录维护唯一构建入口。平台通过[受信源码选择](../apps/agentloop-multi-runtime/src/runtime-host/workspace-agents.ts)引用它，服务适配放在 `src/runtime-host/`。
 
 ## 4. 标准交付结构
 
@@ -125,18 +129,18 @@ export default {
 
 ### 5.2 SPI 对照表
 
-以 [`agent-module.ts`](../apps/agentloop-multi-runtime/src/platform/agent-module.ts) 和 [`runtime-factory.ts`](../apps/agentloop-multi-runtime/src/platform/runtime-factory.ts) 为准。该 SPI 当前位于 Multi Runtime 应用内，尚不是独立版本化开发 SDK。
+[公共 AgentModule 和 AgentContributions](../packages/agentloop-agent/src/index.ts) 定义模块契约，[runtime-factory.ts](../apps/agentloop-multi-runtime/src/platform/runtime-factory.ts) 负责云端装配。
 
 | 扩展点 | 用途及约束 |
 | --- | --- |
 | `manifest` | 业务身份与目录元数据；`capabilities` 是声明，不是授权证明 |
 | `requirements` | 声明 commands、pythonModules 或 pythonLibrary。宿主绑定解释器和模块根，通过实际执行器验证 |
-| `prepare(context)` | 接收受控 moduleConfig、preparedSkills 和可选 imageGeneration。领域服务由受信工厂注入 |
+| `prepare(context)` | 接收受控 moduleConfig 和 preparedSkills。生图等领域服务由受信适配器注入 |
 | `skillOptions` | 仅贡献 Skill 目录、包根或包声明；宿主合并来源，模块不替换 SkillService 存储或可见性实现 |
 | `skillSelection` | 声明 `{name, origin}`，origin 为 agent/kernel/host；宿主以实际加载来源、包身份及当前策略统一筛选。undefined 使用宿主候选，[] 不选任何 Skill |
 | `planningKnowledge` | name 及至少一项 forSkills(已选 Skill) 或 resolverGuidance；仅投影领域知识，不接收模型、Run 状态或持久化接口，不返回计划提案 |
 | `tools` | 标准 RuntimeTool 数组，增补 Host 与平台 Integration 工具；同名冲突明确拒绝，不覆盖原工具 |
-| `runOptions` | 仅允许 systemPrompt 和 skillActionContinuation。环境和执行器由宿主配置 |
+| `runOptions` | 仅允许 systemPrompt、skillActionContinuation 和 checkArtifact。环境和执行器由宿主配置 |
 | `runToolProvider`、`modelToolFilter`、`domainContext` | 按已授权连接分配工具来源，按 Run 收窄工具并从正式事实生成领域视图 |
 | `authorizeTool(call)` | 可补充非命令领域工具约束；computer_run_command 不经过该模块钩子，平台当前访问仍先独立核验 |
 | `startup()` / `close()` | 初始化和关闭模块资源，不注入 RunService 或状态访问；Host 统一负责 drain、HIL／恢复检查和退役 |
@@ -189,7 +193,7 @@ Report 已移除本地专用可见性／授权钩子和动作索引，moduleConf
 | `SKILL.md` | 完整业务规则、数据口径、输入解释、操作流程、异常语义、交付和验收要求 |
 | `agentloop.executors.json` | 现行 `skillExecutors/v2` 的确定性 command/script/actions；输入 schema、参数序列化、effect、replayPolicy、证据与交付输出声明 |
 
-可从 [HR 声明](../apps/agentloop-multi-runtime/agents/report-agent/skills/hr-report/agentloop.skill.json)、[HR 动作](../apps/agentloop-multi-runtime/agents/report-agent/skills/hr-report/agentloop.executors.json) 和[企业查询动作](../apps/agentloop-multi-runtime/agents/report-agent/skills/enterprise-info-query/agentloop.executors.json) 对照开发。没有稳定动作接口的 Skill 应省略 `execution`，不根据 `scripts/` 的存在推断权限。
+可从 [HR 声明](../agents/report-agent/skills/hr-report/agentloop.skill.json)、[HR 动作](../agents/report-agent/skills/hr-report/agentloop.executors.json) 和[企业查询动作](../agents/report-agent/skills/enterprise-info-query/agentloop.executors.json) 对照开发。没有稳定动作接口的 Skill 应省略 `execution`，不根据 `scripts/` 的存在推断权限。
 
 动作设计要求：
 
@@ -270,7 +274,7 @@ Report 使用专用打包器：
 npm run package:report-agent -- ./data/report-agent/releases/<new-release-directory>
 ```
 
-其他 Agent 使用通用 recipe。将下例保存为 `agents/example-agent/module-recipe.json`；先按第 4、6 节创建其中列出的文件，不需要的文件应从白名单删除：
+外部模块可用通用 recipe。将下例保存为仓库根目录下的 `agents/example-agent/module-recipe.json`；先按第 4、6 节创建其中列出的文件，不需要的文件应从白名单删除：
 
 ```json
 {
@@ -289,7 +293,7 @@ npm run package:report-agent -- ./data/report-agent/releases/<new-release-direct
 ```
 
 ```sh
-node scripts/materialize-agent-module.ts agents/example-agent/module-recipe.json
+node scripts/materialize-agent-module.ts ../../agents/example-agent/module-recipe.json
 ```
 
 recipe 路径相对 recipe 所在目录解析。入口单独写入 `module.mjs`，不要重复列进 `files`。最小无 Skill 模块可使用 `files: []`。

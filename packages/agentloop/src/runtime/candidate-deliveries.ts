@@ -80,6 +80,7 @@ export function resolveCandidateDeliveries(facts: WorkProductObservationState, t
 const version = (file: { path: string; sha256?: string; bytes?: number }) => JSON.stringify([file.path, file.sha256, file.bytes]);
 
 const deliveryActions = {
+  repair_failed_check: "Use the failed registration check to correct the file or its check inputs before retrying.",
   register_selected_versions: "File delivery requires immutable registration. Register the selected versions with register_artifacts.",
   select_registered_versions: "Select the intended registered artifactRefs in deliveries. If these do not cover the requested files, register only the missing versions.",
   check_and_register_existing_file: "Check the existing files and register the intended version with register_artifacts.",
@@ -94,6 +95,7 @@ export function remainingFileWork(pending: readonly WorkProductDeliveryTarget[],
   const registered = new Map(facts.observations.filter(o => o.source.toolName === "register_artifacts"
     && o.operationStatus === "succeeded" && o.artifactRef && o.sha256 && o.bytes && o.bytes > 0).map(o => [version(o), o]));
   const used = new Set(bindings.map(version));
+  const failedChecks = new Set(facts.operations.flatMap(op => op.failedArtifactCheck ? [version(op.failedArtifactCheck)] : []));
   const available = [...registered].filter(([key]) => !used.has(key));
   const current = facts.objects.flatMap(object => {
     const v = object.versions.find(v => v.id === object.currentVersionId);
@@ -108,8 +110,10 @@ export function remainingFileWork(pending: readonly WorkProductDeliveryTarget[],
     const matches = (file: { path: string }) => artifactMatchesExpectedTarget(file, target.kind, target.format);
     const choices = available.filter(([, file]) => matches(file)).map(([key]) => key).sort();
     const files = current.filter(matches).map(file => file.key).sort();
-    const action: keyof typeof deliveryActions = unregistered.length ? "register_selected_versions"
+    const action: keyof typeof deliveryActions = unregistered.some(file => failedChecks.has(version(file))) ? "repair_failed_check"
+      : unregistered.length ? "register_selected_versions"
       : choices.length ? "select_registered_versions"
+      : files.length && files.every(key => failedChecks.has(key)) ? "repair_failed_check"
       : files.length ? "check_and_register_existing_file" : "locate_or_produce_file";
     return [{ targetId: target.targetId, kind: target.kind, format: target.format, action, choices, files,
       unregistered: unregistered.map(version).sort() }];

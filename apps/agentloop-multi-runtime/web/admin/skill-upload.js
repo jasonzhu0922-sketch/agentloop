@@ -1,7 +1,7 @@
 import { escape as e, icon } from "./console-ui.js";
 
 export function skillUploadSteps(current = 0) {
-  return `<ol class="skill-upload-steps" aria-label="Skill 发布流程">${["选择文件", "确认元数据", "发布版本"].map((label, index) => `<li class="${index === current ? "current" : index < current ? "complete" : ""}" ${index === current ? 'aria-current="step"' : ""}><span>${index < current ? icon("check") : index + 1}</span>${label}</li>`).join("")}</ol>`;
+  return `<ol class="skill-upload-steps" aria-label="Skill 上传流程">${["选择文件", "确认元数据", "保存 Skill"].map((label, index) => `<li class="${index === current ? "current" : index < current ? "complete" : ""}" ${index === current ? 'aria-current="step"' : ""}><span>${index < current ? icon("check") : index + 1}</span>${label}</li>`).join("")}</ol>`;
 }
 const uploadIcon = '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>';
 const sizeLabel = size => size < 1024 * 1024 ? `${Math.max(1, Math.ceil(size / 1024))} KB` : `${(size / (1024 * 1024)).toFixed(1)} MB`;
@@ -12,7 +12,7 @@ export function openSkillUpload({ api, perform, notify, reload, editDraft }) {
   dialog.id = "skill-upload-dialog";
   dialog.className = "skill-upload-dialog";
   dialog.setAttribute("aria-labelledby", "skill-upload-title");
-  dialog.innerHTML = `<header class="skill-upload-heading"><div><h2 id="skill-upload-title">上传 Skill</h2><p>将 Skill 包导入资产库，确认后发布为可绑定的版本。</p></div><button type="button" class="icon-button" data-close aria-label="关闭">${icon("close")}</button></header>
+  dialog.innerHTML = `<header class="skill-upload-heading"><div><h2 id="skill-upload-title">上传 Skill</h2><p>将 Skill 包导入资产库，确认后保存即可绑定。</p></div><button type="button" class="icon-button" data-close aria-label="关闭">${icon("close")}</button></header>
     <form id="skill-upload-form" novalidate>
       <div class="skill-upload-body">
         ${skillUploadSteps()}
@@ -21,7 +21,7 @@ export function openSkillUpload({ api, perform, notify, reload, editDraft }) {
           <input type="file" id="skill-upload-file" class="skill-upload-input" accept=".zip" aria-label="选择 Skill ZIP 文件" tabindex="-1">
           <button type="button" class="skill-upload-dropzone" data-choose aria-describedby="skill-package-help"><span class="skill-upload-glyph">${uploadIcon}</span><strong>点击选择文件，或拖拽到这里</strong><span>支持单个 Skill，也支持包含多个 Skill 的 ZIP</span><span class="skill-upload-picker">选择 ZIP 文件</span></button>
           <div class="skill-upload-file" data-selected hidden><span class="skill-upload-file-icon">${icon("box")}</span><div><strong data-file-name></strong><span data-file-size></span></div><button type="button" class="link-button" data-replace>更换</button><button type="button" class="icon-button" data-remove aria-label="移除文件">${icon("close")}</button></div>
-          <aside class="skill-upload-help" id="skill-package-help"><span>${icon("box")}</span><div><strong>包内需包含 SKILL.md</strong><p>系统会读取说明与元数据。检查通过后，仍需确认元数据并发布，才能绑定到 Agent。</p></div></aside>
+          <aside class="skill-upload-help" id="skill-package-help"><span>${icon("box")}</span><div><strong>包内需包含 SKILL.md</strong><p>系统会读取说明与元数据。检查通过后，仍需确认元数据并保存，才能绑定到 Agent。</p></div></aside>
         </div>
         <p class="dialog-error" id="skill-upload-error" role="alert"></p>
         <div id="skill-upload-results" class="skill-upload-results" hidden></div>
@@ -81,7 +81,7 @@ export function openSkillUpload({ api, perform, notify, reload, editDraft }) {
         for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
         const result = await api("/skill-drafts", { archiveName: uploadedFile.name, archiveBase64: btoa(binary) });
         await reload().catch(() => notify("上传检查已完成，资产列表刷新失败，请刷新页面查看草稿。", true));
-        if (!isActive()) { notify(`上传检查完成，生成 ${result.drafts.length} 个草稿，请在待发布草稿中查看。`); return; }
+        if (!isActive()) { notify(`上传检查完成，生成 ${result.drafts.length} 个草稿，请在待确认草稿中查看。`); return; }
         if (result.drafts.length === 1 && !result.diagnostics.length) {
           dialog.close();
           await editDraft(result.drafts[0].draftId);

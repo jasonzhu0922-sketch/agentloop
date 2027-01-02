@@ -1,7 +1,9 @@
+import { applyAgentKnowledge } from "@zhujun/agentloop-agent";
 import {createHash} from "node:crypto";
 import {generalAgentModule,executorSummary,bindAgentExecutor,assembleAgentInstance,selectMcpServers,bindAgentSkills,verifyAgentDependencies,bindingKey,assertAgentContributions} from "@zhujun/agentloop-agent";
+import type { ResolvedAgentProfile } from "../configuration/agent-profile.ts";
 import type {LocalDeployment} from "../contracts/host.ts";
-import {localOwnedRuns} from "./local-run-admission.ts";
+import {assertLocalBinding,localAgentOwner,localOwnedRuns} from "./local-run-admission.ts";
 import { createDefaultPlanner } from "@zhujun/agentloop-planner-default";
 import { createDefaultResolver } from "@zhujun/agentloop-resolver-default";
 import { OPEN_WORK_POLICY, openRuntimeState, RuntimeRecordMaintenance, RuntimeResultRepository, FileRuntimeArchiveStore, type RuntimeStateConfig } from "@zhujun/agentloop";
@@ -199,7 +201,12 @@ export class LocalRuntimeFactory {
     let memoryOutcomes: LocalMemoryOutcomes | undefined;
     let hostContribution: import("../contracts/host.ts").LocalRuntimeToolContribution | undefined;
     let settlementTimer: NodeJS.Timeout | undefined;
-    const disposers:(()=>Promise<void>)[]=[];
+    const instances = new Map<string, LocalRuntimeControl & { catalog: SkillService; close(): Promise<void> }>();
+    const primary = () => instances.get("general-agent")!;
+    const closeAgents = async () => {
+      for (const instance of [...instances.values()].reverse()) await instance.close();
+      instances.clear();
+    };
     let planningRecoveryTimer: NodeJS.Timeout | undefined;
     try {
       if (memoryEnabled) {
@@ -301,27 +308,6 @@ export class LocalRuntimeFactory {
       const live = hostContribution?.prepare ? hostContribution : undefined;
       const packaged = environment.AGENTLOOP_BUNDLED_SKILL_DIRECTORIES?.split(",").map((path) => path.trim()).filter(Boolean);
       const kernelRoots=await Promise.all((packaged?.length ? packaged : bundledSkillDirectories()).map(root=>realpath(root).catch(()=>resolve(root))));
-      let personalDependencies: (()=>Map<string,string>) | undefined;
-      const skills = new SkillService(database, {
-        selectVisibleSkills: ({skills}) => {
-          const missing=personalDependencies?.();
-          return skills.filter(skill=>!missing?.has(skill.name));
-        },
-        packageStoreRoot: this.input.skillPackageStoreRoot,
-        skillDirectories: kernelRoots,
-        skillPackageRoots: [...configuration.customSkillDirectories, ...(live ? [] : hostContribution?.skillPackageRoots ?? [])],
-        ...(live ? { liveSkillPackageRoots: async () => {
-          await live.prepare!();
-          return live.skillPackageRoots ?? [];
-        } } : {}),
-        skillPackageDeclarations: configuration.skillPackageDeclarations,
-      });
-      if (!this.input.agentAccess) await skills.refreshSkillDirectory();
-      for (const diagnostic of [...(configuration.skillDiagnostics ?? []), ...skills.loadDiagnostics()]) {
-        // Operational log: avoid reflecting package-controlled messages or
-        // paths into the terminal; full diagnostics stay in the account API.
-        this.input.runEventLogSink?.(definition, `Local Runtime Skill excluded (${diagnostic.stage}: ${diagnostic.code})`);
-      }
       const policy = await this.input.loadExecutionPolicy?.();
       const connectorConfiguration = this.connectorConfigurations === undefined
         ? undefined
@@ -337,22 +323,44 @@ export class LocalRuntimeFactory {
         connectorRegistry,
         connectorConfiguration?.runtime ?? environmentConnectorRuntime([], {}),
       );
-      const integrations:LoadedMcpIntegration[]=[];
+      const secretValues = Object.values(configuration.integrationEnvironment).filter((value): value is string => !!value);
       const activeConnections = connectorConfiguration?.connections.filter(c=>c.status==="active").map(c=>c.id) ?? [];
       const activeRunIds=new Set<string>();
-      const instances=new Map<string,LocalRuntimeControl>();
-      const deployments:LocalDeployment[]=[{module:generalAgentModule,releaseId:"builtin-v1",enabled:()=>true},...this.input.agents?.(definition)??[]];
-      if(new Set(deployments.map(d=>d.module.manifest.agentId)).size!==deployments.length) throw new Error("duplicate_local_agent");
-      const mount = async (deployment:LocalDeployment) => {
+      const deployments: LocalDeployment[] = [
+        {module:generalAgentModule, releaseId:"builtin-v1", enabled:()=>true, configurable:true},
+        ...this.input.agents?.(definition) ?? [],
+      ];
+      const personalDeployment = (p: ResolvedAgentProfile): LocalDeployment => ({
+        module:{ ...generalAgentModule, manifest:{...generalAgentModule.manifest,agentId:p.agentId,displayName:p.displayName,description:p.description} },
+        releaseId:"personal-v1",enabled:()=>true,configurable:true,
+      });
+      const assemble = async (deployment: LocalDeployment, profile: ResolvedAgentProfile | undefined, disposers: (()=>Promise<void>)[]) => {
         const {module}=deployment, agentId=module.manifest.agentId, extra=module!==generalAgentModule;
         const binding={agentId,releaseId:deployment.releaseId,runtimeId:executionRuntimeId,storageDomainId:definition.storageKey,protocolVersion:2 as const};
         bindingKey(binding);
-        const contribution=await module.prepare(deployment.context??{});
-        if(contribution.close) disposers.push(()=>contribution.close!());
-        assertAgentContributions(contribution,agentId);
+        const selectedSkills = profile?.skills ?? configuration;
+        let personalDependencies: (()=>Map<string,string>) | undefined;
+        const skills = extra ? primary().catalog : new SkillService(database, {
+          selectVisibleSkills: ({skills}) => {
+            const missing=personalDependencies?.();
+            return skills.filter(skill=>!missing?.has(skill.name));
+          },
+          packageStoreRoot: this.input.skillPackageStoreRoot,
+          skillDirectories: kernelRoots,
+          skillPackageRoots: [...selectedSkills.customSkillDirectories, ...(live ? [] : hostContribution?.skillPackageRoots ?? [])],
+          ...(live ? { liveSkillPackageRoots: async () => {
+            await live.prepare!();
+            return live.skillPackageRoots ?? [];
+          } } : {}),
+          skillPackageDeclarations: selectedSkills.skillPackageDeclarations,
+        });
+        if (!extra && !this.input.agentAccess) await skills.refreshSkillDirectory();
+        if (!extra) for (const diagnostic of [...(selectedSkills.skillDiagnostics ?? []), ...skills.loadDiagnostics()]) {
+          // Operational log: avoid reflecting package-controlled messages or
+          // paths into the terminal; full diagnostics stay in the account API.
+          this.input.runEventLogSink?.(definition, `Local Runtime Skill excluded (${diagnostic.stage}: ${diagnostic.code})`);
+        }
         const services=deployment.serviceConnectionIds??[];
-        if (services.length && (!contribution.runToolProvider || services.some(id=>!id || connectorConfiguration?.connections.some(connection=>connection.id===id))))
-          throw new Error("local_service_connection_conflict");
         const {executor:boundExecutor,verification}=await bindAgentExecutor({
           preparedSkills:deployment.context?.preparedSkills,
           id:executionRuntimeId,workspaceRoot:sharedStorageRoot,moduleRoot:deployment.moduleRoot,
@@ -366,13 +374,16 @@ export class LocalRuntimeFactory {
         // Existing personal selections belong solely to the account's original deployment.
         const personal = !extra && !this.input.agentAccess;
         const readAccess = () => this.input.agentAccess ? this.input.agentAccess(definition,binding) : {
-          revision:0, mcpBindings:personal ? configuration.mcpServers.map(({key})=>({key,toolAllowlist:"*" as const})) : [],
-          connectorConnectionIds:personal ? activeConnections : [], skillNames:undefined,
+          revision:profile?.revision ?? 0,
+          mcpBindings:(profile ? profile.mcpKeys : personal ? configuration.mcpServers.map(s=>s.key) : [])
+            .map(key=>({key,toolAllowlist:"*" as const})),
+          connectorConnectionIds:profile?.connectorConnectionIds ?? (personal ? activeConnections : []), skillNames:undefined,
         };
         const access=structuredClone(readAccess());
         if (!Number.isSafeInteger(access.revision) || access.revision<0) throw Error("invalid_local_agent_revision");
         const accessKey=JSON.stringify(access);
         let stale=false;
+        disposers.push(async () => { stale = true; });
         const assertCurrentAccess=()=>{
           if (stale || !deployment.enabled() || accessKey!==JSON.stringify(readAccess())) {
             stale=true;
@@ -381,11 +392,44 @@ export class LocalRuntimeFactory {
         };
         const connectorConnectionIds=activeConnections.filter(id=>access.connectorConnectionIds?.includes(id));
         const mcpServers=selectMcpServers(configuration.mcpServers,access.mcpBindings ?? []);
-        const mcpIntegration=await loadMcpToolsFromConfig({servers:mcpServers},{
-          environment:integrationEnvironment, resolveExecutionHeaders:async()=>{assertCurrentAccess();return {};},
+        const servers = mcpServers.map(server=>({
+            key:server.key, timeoutMs:server.timeoutMs, operationCapabilities:server.operationCapabilities,
+            secure:new URL(server.url).protocol==="https:" && !server.headers,
+            stamp:createHash("sha256").update(JSON.stringify([bindingKey(binding),access.revision,
+              configuration.mcpRevisions?.[server.key],server.key,server.url,server.toolAllowlist,server.toolBlocklist])).digest("hex"),
+        }));
+        const adapter = deployment.prepareMcp?.({
+          module, state:runtimeState, runtimeId:executionRuntimeId, servers,
+          async authorize(runId,actor,key,stamp) {
+            assertCurrentAccess();
+            if(!servers.some(s=>s.key===key && s.stamp===stamp)) throw new AppError("FORBIDDEN","local_agent_access_changed",403);
+            return assertLocalBinding(runtimeState,binding,runId,actor);
+          },
         });
-        disposers.push(async()=>{await mcpIntegration.close?.()});
+        const loaded=await loadMcpToolsFromConfig({servers:mcpServers},{
+          discoveryTimeoutMs: 10_000,
+          environment:integrationEnvironment, resolveExecutionHeaders:async(server,context)=>{
+            assertCurrentAccess();
+            return adapter?.headers(server.key,context) ?? {};
+          },
+        });
+        disposers.push(async()=>{await loaded.close?.()});
+        const managed = adapter?.bind(loaded.tools);
+        const mcpIntegration = managed ? {...loaded,tools:managed.tools} : loaded;
+        const preparedContribution = await (managed?.module ?? module).prepare(deployment.context??{});
+        const contribution = profile && (profile.description || profile.knowledge || agentId.startsWith("personal-"))
+          ? applyAgentKnowledge(preparedContribution,profile) : preparedContribution;
+        if(contribution.close) disposers.push(()=>contribution.close!());
+        assertAgentContributions(contribution,agentId);
+        if (services.length && (!contribution.runToolProvider || services.some(id=>!id || connectorConfiguration?.connections.some(connection=>connection.id===id))))
+          throw new Error("local_service_connection_conflict");
         let skillSelection=contribution.skillSelection;
+        if (extra && profile) {
+          const standard = agentId.startsWith("personal-") ? skills.discovered()
+            .filter(s=>kernelRoots.includes(dirname(s.sourceDirectory))).map(s=>({name:s.name,origin:"kernel" as const}))
+            : skillSelection ?? [];
+          skillSelection = [...standard,...profile.skillNames.map(name=>({name,origin:"host" as const}))];
+        }
         // An explicit personal selection must resolve to one installed origin.
         if (!extra && !prepared && access.skillNames?.length) {
           await skills.refreshSkillDirectory();
@@ -397,7 +441,8 @@ export class LocalRuntimeFactory {
           });
         }
         const bound=personal ? [] : await bindAgentSkills({prepared,contribution:{...contribution,skillSelection},kernelDirectories:kernelRoots,
-          host:{skillDirectories:kernelRoots,skillPackageRoots:configuration.customSkillDirectories,skillPackageDeclarations:configuration.skillPackageDeclarations}});
+          host:{skillDirectories:kernelRoots,skillPackageRoots:profile?.skills.customSkillDirectories ?? configuration.customSkillDirectories,
+            skillPackageDeclarations:profile?.skills.skillPackageDeclarations ?? configuration.skillPackageDeclarations}});
         let unavailable=new Map<string,string>();
         const instanceSkills=personal ? skills : new SkillService(database,{
           packageStoreRoot:this.input.skillPackageStoreRoot,packageBindings:bound,
@@ -415,7 +460,7 @@ export class LocalRuntimeFactory {
         artifactArchiveStore,
         ...(assessmentMode === undefined ? {} : { assessmentMode }),
         executionRuntimeId,
-        skillLoadDiagnostics: personal ? configuration.skillDiagnostics : undefined,
+        skillLoadDiagnostics: personal ? selectedSkills.skillDiagnostics : profile?.skills.skillDiagnostics,
         requireExplicitModel: true,
         database: runtimeState, skills:instanceSkills, ...(extra || memory === undefined ? {} : { memory }), modelFactory: (onRetry, modelKey) => {
           const { provider, configuration: modelConfiguration } = currentModels();
@@ -441,12 +486,21 @@ export class LocalRuntimeFactory {
         runToolProvider: {resolve:async input=>{
           assertCurrentAccess();
           if(input.connectionIds.some(id=>!connectorConnectionIds.includes(id))) throw new AppError("FORBIDDEN","connector_scope_not_granted",403);
+          // History uses an agent-specific actor. Only translate to an account after
+          // checking that the selected connections belong to that exact actor.
+          if (extra && input.connectionIds.length) {
+            const owners = input.connectionIds.map(id=>connectorConfiguration?.connections.find(c=>c.id===id)?.ownerId);
+            const principal = owners[0];
+            if (!principal || owners.some(owner=>owner!==principal) || localAgentOwner(principal,binding)!==input.actorUserId)
+              throw new AppError("FORBIDDEN","connector_scope_not_granted",403);
+            return connectorRuntimeService.resolve({...input,actorUserId:principal});
+          }
           return connectorRuntimeService.resolve(input);
         }},
         skillInvocationBindings,
         decisionHost: {
-          capabilityRevision:this.input.agentAccess || mcpServers.length ? createHash("sha256").update(JSON.stringify([
-            bindingKey(binding), access, mcpServers.map(server=>[server.key,configuration.mcpRevisions?.[server.key],server.url,server.toolAllowlist,server.toolBlocklist])
+          capabilityRevision:profile || this.input.agentAccess || mcpServers.length ? createHash("sha256").update(JSON.stringify([
+            bindingKey(binding), access, profile?.revision, mcpServers.map(server=>[server.key,configuration.mcpRevisions?.[server.key],server.url,server.toolAllowlist,server.toolBlocklist])
           ])).digest("hex") : undefined,
           authorize: async (runId,reviewed) => {
           assertCurrentAccess();
@@ -484,50 +538,76 @@ export class LocalRuntimeFactory {
         if (prepared && unavailable.size) throw Error([...unavailable.values()][0]);
         assertCurrentAccess();
         await contribution.startup?.();
-        integrations.push(mcpIntegration);
-        return { ...definition,database,runtimeState,executionRuntimeId,executorVerification:verification,scopes,runs,binding,deployment,activeRunIds,
-          connectorConnectionIds,assertCurrentAccess,
+        const mcpDiagnostics: LocalRuntimeMcpDiagnostic[] = loaded.failedServers.map(server => {
+          const configured = mcpServers.find(candidate => candidate.key === server.key);
+          return { key: server.key, displayName: configured?.displayName,
+            message: redactMcpDiagnostic(server.message, secretValues, [configured?.url ?? ""]) };
+        });
+        for (const line of localRuntimeMcpStartupLogLines({ loadedServers: loaded.loadedServers, failedServers: mcpDiagnostics })) {
+          (line.stream === "stdout" ? process.stdout : process.stderr).write(line.text + "\n");
+        }
+        return { ...definition,database,runtimeState,executionRuntimeId,executorVerification:verification,scopes,runs,binding,deployment,profile,activeRunIds,
+          connectorConnectionIds,assertCurrentAccess, catalog: instanceSkills, mcpDiagnostics,
+          get skillDiagnostics() { return [...(profile?.skills.skillDiagnostics ?? (personal ? configuration.skillDiagnostics : undefined) ?? []), ...instanceSkills.loadDiagnostics()]; },
           capabilities:()=>{
             try {assertCurrentAccess()} catch {return {mcp:[],skills:[],reason:"access_changed"}}
+            const discovered = instanceSkills.discovered().filter(s => !access.skillNames || access.skillNames.includes(s.name));
+            const builtinSkills = discovered.flatMap(({name, description, sourceDirectory}) => {
+              const origin = personal
+                ? (kernelRoots.includes(dirname(sourceDirectory)) ? "kernel" : "host")
+                : bound.find(skill => skill.name === name)?.origin;
+              return origin === "agent" || origin === "kernel" ? [{name, description, origin}] : [];
+            });
             return {executor:executorSummary(verification),mcp:(access.mcpBindings??[]).map(({key})=>({key,
               operations:mcpIntegration.tools.filter(t=>t.source?.id===key).map(t=>t.source!.toolName!),
               state:mcpIntegration.loadedServers.some(s=>s.key===key)?"loaded":mcpIntegration.failedServers.some(s=>s.key===key)?"failed":"unavailable"})),
-              unavailable:Object.fromEntries(unavailable),skills:instanceSkills.discovered().map(s=>s.name).filter(name=>!unavailable.has(name) && (!access.skillNames || access.skillNames.includes(name)))};
+              builtinSkills, unavailable:Object.fromEntries([...unavailable].filter(([name])=>!access.skillNames || access.skillNames.includes(name))),
+              skills:discovered.map(s=>s.name).filter(name=>!unavailable.has(name))};
           },
           get modelKeys(){return currentModels().provider?.modelKeys().map(key=>"local:"+key)??[]},assertModelAvailable };
       };
-      for(const deployment of deployments){
-        if(!deployment.enabled()) continue;
-        const position=disposers.length;
-        try { instances.set(deployment.module.manifest.agentId,await mount(deployment)); }
-        catch(error) {
-          for(const release of disposers.splice(position).reverse()) await release().catch(()=>undefined);
-          if(deployment.module===generalAgentModule) throw error;
-          this.input.runEventLogSink?.(definition,"Local Agent unavailable: "+deployment.module.manifest.agentId);
+      const mount = async (deployment: LocalDeployment, profile?: ResolvedAgentProfile) => {
+        if (!deployment.enabled()) throw Error("local_agent_unavailable");
+        const disposers: (() => Promise<void>)[] = [];
+        const close = async () => {
+          for (const release of disposers.splice(0).reverse()) {
+            try { await release(); }
+            catch { this.input.runEventLogSink?.(definition, "Local Agent cleanup failed: " + deployment.module.manifest.agentId); }
+          }
+        };
+        try {
+          const agent = await assemble(deployment, deployment.configurable ? profile : undefined, disposers);
+          return Object.assign(agent, { close });
+        } catch (error) { await close(); throw error; }
+      };
+      const initial = new Map(configuration.profiles?.map(p => [p.agentId,p]));
+      const startup = [...deployments,...[...initial.values()].filter(p => p.agentId.startsWith("personal-")).map(personalDeployment)];
+      if (new Set(startup.map(d => d.module.manifest.agentId)).size !== startup.length) throw Error("duplicate_local_agent");
+      for (const deployment of startup) {
+        if (!deployment.enabled()) continue;
+        const id = deployment.module.manifest.agentId;
+        try { instances.set(id, await mount(deployment, initial.get(id))); }
+        catch (error) {
+          if (deployment.module === generalAgentModule) throw error;
+          this.input.runEventLogSink?.(definition, "Local Agent unavailable: " + id);
         }
       }
-      const runs=instances.get("general-agent")!.runs;
-      const secretValues = Object.values(configuration.integrationEnvironment).filter((value): value is string => typeof value === "string" && value.length > 0);
-      const mcpIntegration={loadedServers:integrations.flatMap(i=>i.loadedServers),failedServers:integrations.flatMap(i=>i.failedServers)};
-      const mcpUrls = new Map(configuration.mcpServers.map(server => [server.key, server.url]));
-      const sanitizedMcpIntegration = {
-        ...mcpIntegration,
-        failedServers: mcpIntegration.failedServers.map((server) => ({
-          ...server,
-          message: redactMcpDiagnostic(server.message, secretValues, [mcpUrls.get(server.key) ?? ""]),
-        })),
+      const prepareAgent: NonNullable<LocalRuntimeControl["prepareAgent"]> = async profile => {
+        const id = profile.agentId;
+        const deployment = deployments.find(d => d.module.manifest.agentId === id)
+          ?? (id.startsWith("personal-") ? personalDeployment(profile) : undefined);
+        if (!deployment?.configurable) throw Error("agent_profile_not_editable");
+        const next = await mount(deployment, profile);
+        return {
+          discard: next.close,
+          commit: async () => {
+            const previous = instances.get(id);
+            instances.set(id, next);
+            await previous?.close();
+          },
+        };
       };
-      for (const line of localRuntimeMcpStartupLogLines(sanitizedMcpIntegration)) {
-        (line.stream === "stdout" ? process.stdout : process.stderr).write(`${line.text}\n`);
-      }
-      // MCP is an optional capability boundary. A failed source must not take
-      // down the Runtime or hide unrelated tools; retain its sanitized loader
-      // diagnostic so management surfaces can report the real failure and the
-      // source can recover on a later Runtime restart.
-      const mcpDiagnostics: readonly LocalRuntimeMcpDiagnostic[] = sanitizedMcpIntegration.failedServers.map(server => {
-        const configured = configuration.mcpServers.find(candidate => candidate.key === server.key);
-        return { key: server.key, ...(configured?.displayName === undefined ? {} : { displayName: configured.displayName }), message: server.message };
-      });
+      const runs = primary().runs;
       if (settlementWorker !== undefined) {
         let settling = false;
         settlementTimer = setInterval(() => {
@@ -573,15 +653,17 @@ export class LocalRuntimeFactory {
         });
       }, 10_000);
       planningRecoveryTimer.unref();
-      return { ...definition, database, runtimeState, executionRuntimeId, executorVerification:instances.get("general-agent")!.executorVerification, scopes, runs, agents:instances,
-        get skillDiagnostics() { return [...(configuration.skillDiagnostics ?? []), ...skills.loadDiagnostics()]; },
-        ...(mcpDiagnostics.length === 0 ? {} : { mcpDiagnostics }),
+      return { ...definition, database, runtimeState, executionRuntimeId, scopes, agents:instances, prepareAgent,
+        get executorVerification() { return primary().executorVerification; },
+        get runs() { return primary().runs; },
+        get skillDiagnostics() { return [...instances.values()].flatMap(agent => agent.skillDiagnostics ?? []); },
+        get mcpDiagnostics() { return [...instances.values()].flatMap(agent => agent.mcpDiagnostics ?? []); },
         ...(memory === undefined || memoryTenantId === undefined ? {} : { memory: { store: memory.store, tenantId: memoryTenantId } }),
         close: async () => {
           if (settlementTimer !== undefined) clearInterval(settlementTimer);
           if (planningRecoveryTimer !== undefined) clearInterval(planningRecoveryTimer);
           await hostContribution?.close?.();
-          for(const release of disposers.reverse()) await release();
+          await closeAgents();
           await maintenance.close();
           try { await memory?.close?.(); }
           finally {
@@ -589,12 +671,12 @@ export class LocalRuntimeFactory {
             finally { this.databases.unregister(definition.id, runtimeState); if (stateConfig.backend === "redis") await runtimeState.close(); }
           }
         },
-        connectorConnectionIds: instances.get("general-agent")!.connectorConnectionIds,
+        get connectorConnectionIds() { return primary().connectorConnectionIds; },
         get modelKeys() { return currentModels().provider?.modelKeys().map((key) => `local:${key}`) ?? []; }, assertModelAvailable, activeRunIds };
     } catch (error) {
       if (settlementTimer !== undefined) clearInterval(settlementTimer);
       if (planningRecoveryTimer !== undefined) clearInterval(planningRecoveryTimer);
-      for(const release of disposers.reverse()) await release().catch(()=>undefined);
+      await closeAgents();
       await hostContribution?.close?.().catch(() => undefined);
       await maintenance.close().catch(() => undefined);
       await memory?.close?.().catch(() => undefined);

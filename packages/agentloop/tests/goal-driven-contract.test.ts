@@ -48,7 +48,7 @@ test("9dcddc41: aggregate consumption metadata creates no independent source ope
   assert.deepEqual(planningCapabilitiesFromSkills([skill]), []);
 });
 test("account export evidence belongs to generate and requires an admitted XLSX output", async () => {
-  const executionEntrypoints = await readSkillExecutionManifest(resolve(import.meta.dirname, "../../../apps/agentloop-multi-runtime/agents/report-agent/skills/company-accounts-export"));
+  const executionEntrypoints = await readSkillExecutionManifest(resolve(import.meta.dirname, "../../../agents/report-agent/skills/company-accounts-export"));
   const skill = { id: "export", name: "export", executionEntrypoints, agentLoop: { roles: ["primary_builder"], artifactKinds: ["spreadsheet"], sourceKinds: ["api"], qaKinds: [], executionProfiles: ["local_script"] } } as PrivateSkill;
   const operations = planningCapabilitiesFromSkills([skill]);
   assert.equal(operations.some(operation => operation.label?.startsWith("Read ")), false);

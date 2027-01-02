@@ -72,7 +72,8 @@ async function main(): Promise<void> {
   }));
   let browser: import("./browser/browser-host.ts").DesktopBrowserBinding | undefined;
   try { browser = await (await import("@zhujun/agentloop-browser")).defaultDesktopBrowserBinding(); } catch { /* Browser is optional; other Desktop capabilities remain usable. */ }
-  const app = await startDesktop({ mode: "development", dataDirectory: dataDirectory ?? defaultDataDirectory(), runtimeEnvironmentDirectory: DESKTOP_DEVELOPMENT_ENV_DIRECTORY, models: configuredModels(), openBrowser, port: DESKTOP_DEVELOPMENT_PORT, log,
+  const { desktopAgentOptions } = await import('./builtin-agents.ts');
+  const app = await startDesktop({ ...await desktopAgentOptions('development'), mode: "development", dataDirectory: dataDirectory ?? defaultDataDirectory(), runtimeEnvironmentDirectory: DESKTOP_DEVELOPMENT_ENV_DIRECTORY, models: configuredModels(), openBrowser, port: DESKTOP_DEVELOPMENT_PORT, log,
     computerCommandEnvironment: await developmentToolEnvironment(),
     browser,
     cloudAuth: authUrl ? new CloudAccountAuth(authUrl) : undefined,

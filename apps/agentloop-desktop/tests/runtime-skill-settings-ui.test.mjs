@@ -4,8 +4,9 @@ import test from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 
-async function fixture(tabName = 'runtimes', skillPackages) {
+async function fixture(tabName = 'agents', skillPackages) {
   const source = await readFile(new URL('../web/capability-settings.js', import.meta.url), 'utf8');
+  const editor = await readFile(new URL('../web/agent-settings.js', import.meta.url), 'utf8');
   const flatten = node => [node, ...node.children.flatMap(flatten)];
   class Element {
     children = []; dataset = {}; textContent = ''; className = ''; disabled = false; parent = null;
@@ -27,7 +28,7 @@ async function fixture(tabName = 'runtimes', skillPackages) {
   const element = id => { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id); };
   const body = element('capability-body');
   const tab = new Element(); tab.dataset.settingsTab = tabName;
-  const runtime = { id: 'desktop-default', displayName: '本机 Runtime', status: 'stopped', isDefault: true, iconKey: 'xuanwu' };
+  const runtime = { id: 'desktop-default', displayName: '本机 Runtime', status: 'ready', isDefault: true, iconKey: 'xuanwu' };
   const packages = skillPackages ?? [
     { packageId: 'healthy', skillName: 'data-analysis', validationStatus: 'valid' },
     { packageId: 'broken', skillName: 'data-platform-query', validationStatus: 'invalid', validationDetail: 'skill_package_not_available' },
@@ -38,23 +39,26 @@ async function fixture(tabName = 'runtimes', skillPackages) {
     if (path === '/api/runtimes') return { runtimes: [runtime] };
     if (path === '/api/skills') return { skills: packages };
     if (path === '/api/mcp') return { servers: [] };
-    if (path.endsWith('/configuration')) {
-      if (data) { selected = [...data.configuration.skillPackageIds]; writes.push(data); }
-      return { revision: 'revision-1', configuration: { iconKey: 'xuanwu', skills: selected.map(packageId => ({ packageId })), mcpServerIds: [], mcpServers: [] } };
+    if (path === '/api/connectors') return { connections: [] };
+    if (path.startsWith('/api/agents?')) return { agents: [{ agentId: 'general-agent', displayName: '通用助手', capabilities: { skills: ['data-analysis'] } }] };
+    if (path === '/api/agent-profiles') {
+      if (data) { selected = [...data.skillPackageIds]; writes.push(data); return { profile:data }; }
+      return { profiles: [{ runtimeId: runtime.id, agentId: 'general-agent', displayName: '通用助手', iconKey: 'xuanwu',
+        knowledge: '', description: '', skillPackageIds: selected, mcpServerIds: [], connectorConnectionIds: [], revision: 1 }] };
     }
     throw Error(path);
   };
-  const install = runInNewContext(source.replace(/^import .*;\n/gm, '').replace('export function', 'function') + '\ninstallCapabilitySettings', {
+  const install = runInNewContext(editor.replace('export async', 'async') + '\n' + source.replace(/^import .*;\n/gm, '').replace('export function', 'function') + '\ninstallCapabilitySettings', {
     connectorCredentialMessages, connectorCredentialStatus,
-    document: { createElement: tag => Object.assign(new Element(), { tag }), querySelectorAll: () => [tab] }, Node: Element,
+    document: { getElementById: element, createElement: tag => Object.assign(new Element(), { tag }), querySelectorAll: () => [tab] }, Node: Element,
     installModelSettings: () => ({ canLeave: () => true }), confirm: () => true,
   });
-  install({ api, element, refreshModels() {}, status() {}, currentRuntime: () => runtime.id, refreshCapabilities() {} });
+  install({ api, element, refreshModels() {}, status() {}, refreshCapabilities() {} });
   const click = async control => { assert.equal(control.disabled, false); control.onclick(); await new Promise(resolve => setImmediate(resolve)); };
   const button = title => flatten(body).find(node => node.tag === 'button' && node.textContent === title);
   const options = () => body.querySelectorAll('.runtime-skill-option');
-  const configure = async () => { await click(button('•••')); await click(button('配置')); };
-  await click(tab); if (tabName === 'runtimes') await configure();
+  const configure = async () => { await click(button('编辑')); await click(button('Skills')); };
+  await click(tab); if (tabName === 'agents') await configure();
   return { body, options, button, click, configure, writes };
 }
 
@@ -63,13 +67,13 @@ test('bound unavailable Skills can be unchecked while new invalid bindings stay 
   assert.equal(healthy.children[0].disabled, false);
   assert.equal(broken.children[0].checked, true);
   assert.equal(broken.children[0].disabled, false);
-  assert.match(broken.children[1].children[2].textContent, /当前绑定已隔离.*可取消勾选/);
+  assert.match(broken.children[1].children[1].textContent, /当前绑定已隔离.*可取消勾选/);
   assert.equal(unbound.children[0].checked, false);
   assert.equal(unbound.children[0].disabled, true);
-  assert.match(unbound.children[1].children[2].textContent, /<script>text only<\/script>/);
+  assert.match(unbound.children[1].children[1].textContent, /<script>text only<\/script>/);
   broken.children[0].checked = false;
-  await ui.click(ui.button('保存'));
-  assert.deepEqual([...ui.writes[0].configuration.skillPackageIds], ['healthy']);
+  await ui.click(ui.button('保存助手'));
+  assert.deepEqual([...ui.writes[0].skillPackageIds], ['healthy']);
   await ui.configure();
   assert.equal(ui.options()[1].children[0].checked, false);
   assert.equal(ui.options()[1].children[0].disabled, true);
@@ -77,9 +81,9 @@ test('bound unavailable Skills can be unchecked while new invalid bindings stay 
 
 test('unchecking a healthy Skill saves the exact selection even with an unavailable binding retained', async () => {
   const ui = await fixture(); ui.options()[0].children[0].checked = false;
-  await ui.click(ui.button('保存'));
-  assert.deepEqual([...ui.writes[0].configuration.skillPackageIds], ['broken']);
-  assert.equal(ui.writes[0].revision, 'revision-1');
+  await ui.click(ui.button('保存助手'));
+  assert.deepEqual([...ui.writes[0].skillPackageIds], ['broken']);
+  assert.equal(ui.writes[0].revision, 1);
   await ui.configure();
   assert.equal(ui.options()[0].children[0].checked, false);
   assert.equal(ui.options()[1].children[0].checked, true);

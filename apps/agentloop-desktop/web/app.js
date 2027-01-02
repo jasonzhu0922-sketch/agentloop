@@ -12,7 +12,7 @@ import { autoResizeComposerInput, resetComposerInput, shouldSubmitComposerOnKeyd
 import { createRuntimePicker } from './runtime-picker.js';
 const element = id => document.getElementById(id);
 let agentId="general-agent";
-let csrf; let conversationId; let activeRun; let pending; let selectedSources = []; let runtimeId; const runtimeNames = new Map(); const runtimeIcons = new Map();
+let csrf; let conversationId; let activeRun; let pending; let selectedSources = []; let runtimeId;
 let conversationRuntimeLocked = false; let conversationPersisted = false;
 let generation = 0; let selectedRunId; let cancelling = false;
 let locked = true; let operationLocked = true; const turns = new Map(); let orderedRunIds = [];
@@ -61,7 +61,7 @@ function navigation(open) {
 }
 function resetAttachments() { element('attachments').replaceChildren(); element('attachments').hidden = true; }
 async function api(path, body) {
-  const scoped = /^(\/api\/(?:models|conversations|runs|sources))(?:\/|$)/.test(path) && path !== '/api/conversations' && !path.includes('runtimeId=');
+  const scoped = /^(\/api\/(?:models|conversations|runs|sources))(?:\/|$)/.test(path) && !path.includes('runtimeId=');
   if (scoped) { const joiner = path.includes('?') ? '&' : '?'; path = `${path}${joiner}runtimeId=${encodeURIComponent(runtimeId || 'desktop-default')}`; }
   if (/^\/api\/(models|conversations|runs|sources)(\/|\?|$)/.test(path) && agentId !== "general-agent" && !path.includes("agentId="))
     path+=(path.includes("?")?"&":"?")+"agentId="+encodeURIComponent(agentId);
@@ -103,55 +103,41 @@ function busy(value) {
   for (const button of element('conversations').querySelectorAll('button')) button.disabled = value;
 }
 const runtimePicker = createRuntimePicker({ element, node, onSelect: startRuntimeConversation });
+let agentCatalog=[];
+const assistantKey=(id=runtimeId,agent=agentId)=>JSON.stringify([id,agent]);
+function activeAgent(id=runtimeId) {
+  return agentCatalog.find(a=>a.hostId===id && a.agentId===agentId);
+}
 function updateRuntimePicker() {
   const select = element('runtime-select');
   select.disabled = operationLocked || conversationRuntimeLocked;
   const badge = element('runtime-badge-name');
-  if (badge) badge.textContent = runtimeNames.get(runtimeId) || runtimeId || '本机 Runtime';
-  runtimePicker.update(runtimeId, operationLocked || Boolean(activeRun));
+  if (badge) badge.textContent = activeAgent()?.displayName || '助手未就绪';
+  runtimePicker.update(assistantKey(), operationLocked || Boolean(activeRun));
 }
 function decorateRun(run) {
   if (!run) return run;
-  return { ...run, runtimeName: runtimeNames.get(run.runtimeId) || run.runtimeName || run.runtimeId || '本机 Runtime', runtimeIconKey: runtimeIcons.get(run.runtimeId) || run.runtimeIconKey || 'xuanwu' };
+  const agent=activeAgent(run.runtimeId);
+  return { ...run, runtimeName:agent?.displayName || run.runtimeName, runtimeIconKey:agent?.iconKey || run.runtimeIconKey || 'xuanwu' };
 }
-async function loadRuntimes() {
-  const { runtimes } = await api('/api/runtimes');
-  runtimeNames.clear(); runtimeIcons.clear(); for (const runtime of runtimes) { runtimeNames.set(runtime.id, runtime.displayName); runtimeIcons.set(runtime.id, runtime.iconKey || 'xuanwu'); }
+async function loadRuntimes(snapshot) {
+  const { runtimes } = snapshot ?? await api('/api/runtimes');
+  const groups=await Promise.all(runtimes.filter(r=>r.status==='ready'||r.status==='draining').map(async runtime=>{
+    const agents = snapshot ? snapshot.agents.get(runtime.id) : (await api('/api/agents?runtimeId='+encodeURIComponent(runtime.id))).agents;
+    return agents.map(agent=>({...agent,hostId:runtime.id,id:assistantKey(runtime.id,agent.agentId),iconKey:agent.iconKey || runtime.iconKey}));
+  }));
+  agentCatalog=groups.flat();
   const select = element('runtime-select'); select.replaceChildren();
-  for (const runtime of runtimes) { const option = node('option', '', `${runtime.displayName} · ${runtime.status}`); option.value = runtime.id; select.append(option); }
-  select.value = runtimeId || runtimes[0]?.id || 'desktop-default'; runtimeId = select.value;
-  await loadAgents();
-  runtimePicker.setRuntimes(runtimes);
+  for (const runtime of runtimes) {
+    const option=node('option','',runtime.displayName);
+    option.value=runtime.id;select.append(option);
+  }
+  runtimeId ??= agentCatalog[0]?.hostId ?? runtimes[0]?.id ?? 'desktop-default';
+  select.value=runtimeId;
+  runtimePicker.setRuntimes(agentCatalog);
   updateRuntimePicker();
   return runtimes;
 }
-let agentCatalog=[];
-async function loadAgents() {
-  const id=runtimeId, picker=element("agent-select");
-  const {agents}=await api("/api/agents?runtimeId="+encodeURIComponent(id));
-  if(id!==runtimeId) return;
-  agentCatalog=agents;
-  picker.replaceChildren();
-  for (const agent of agents) {
-    const option = node('option', '', agent.displayName);
-    option.value = agent.agentId;
-    const scope = agent.capabilities;
-    option.title = [agent.runtimeId,agent.agentId,agent.releaseId,agent.storageDomainId,
-      scope?.reason ? "授权已改变，请重新加载" : "已加载，运行时复核授权",
-      ...(scope?.executor ? ["Node " + (scope.executor.nodeVersion ?? "未知") + " · Python " + (scope.executor.pythonVersion ?? "未知"),
-        "已核验驱动（连接另需授权） " + (scope.executor.databaseDrivers.join(", ") || "未知")] : []),
-      ...(scope?.mcp ?? []).map(server=>server.key+" · "+server.state+" · "+server.operations.join(", ")),
-      ...(scope?.skills ?? []),...Object.values(scope?.unavailable ?? {})].join("\n");
-    picker.append(option);
-  }
-  picker.hidden=agents.length<2;
-  picker.value=agentId;
-}
-element("agent-select").onchange=async event=>{
-  if(operationLocked || activeRun || pending) {event.target.value=agentId;status("请先处理当前任务或待确认消息。",true);return;}
-  agentId=event.target.value;resetConversation();resetComposerInput(element("message"));
-  try {await loadAgents();await loadConnectors();await conversations()} catch(error){status(error.message,true)}
-};
 function preferenceScope(id) {
   return agentId === 'general-agent' ? id : JSON.stringify([id, agentId]);
 }
@@ -166,8 +152,8 @@ element('model').addEventListener('change', () => preferences?.setModel(element(
 async function loadConnectors() {
   const container = element('run-connectors'); container.replaceChildren();
   try {
-    const { connections = [], capabilities } = agentCatalog.find(a=>a.agentId===agentId) ?? {};
-    if (capabilities?.reason) {status("助手授权已改变，请重新加载实例。",true);return;}
+    const { connections = [], capabilities } = activeAgent() ?? {};
+    if (capabilities?.reason) {status("助手授权已改变，请重新打开 Desktop。",true);return;}
     if (!connections.length) return;
     const title = node('span', 'desktop-connector-title', '本轮授权 Connector'); container.append(title);
     for (const connection of connections.filter(c => c.enabled && c.moduleAvailable)) { const label = node('label', 'desktop-connector-choice'); const checkbox = document.createElement('input'); checkbox.type = 'checkbox'; checkbox.value = connection.id; checkbox.checked = false; checkbox.disabled = locked; label.title = connectorCredentialStatus(connection); label.append(checkbox, node('span', '', `${connection.displayName}${connection.unavailableReason ? '（凭据待修复）' : ''}`)); container.append(label); }
@@ -175,7 +161,10 @@ async function loadConnectors() {
   } catch { status('Connector 列表读取失败；本轮不会自动授权连接。', true); }
 }
 async function conversations() {
-  const { conversations } = await api('/api/conversations'); element('conversations').replaceChildren();
+  const selected = assistantKey();
+  const { conversations } = await api('/api/conversations');
+  if (selected !== assistantKey()) return;
+  element('conversations').replaceChildren();
   for (const item of conversations) {
     const isCurrent = item.id === conversationId && (!item.runtimeId || item.runtimeId === runtimeId);
     const row = node('div', `session-wrap${isCurrent ? ' active' : ''}`);
@@ -289,7 +278,7 @@ async function selectConversation(id, conversationScope) {
   restoreConnectors();
   resetAttachments(); turns.clear(); orderedRunIds = []; selectedRunId = undefined; view.clear(); renderDetails();
   try {
-    if (runtimeChanged) await refreshModels();
+    if (runtimeChanged) {await refreshModels();await loadConnectors();}
     if (token !== generation) return;
     const runs = await transcript(token); if (token !== generation) return; await conversations();
     const last = runs?.at(-1);
@@ -302,6 +291,7 @@ let addingSteer = false;
 element('composer').onsubmit = async event => {
   event.preventDefault();
   if (operationLocked) return;
+  if (!activeAgent()) { status('此助手当前不可用，请在「Agent 管理」中检查或切换助手。', true); return; }
   const input = element('message').value;
   if (activeRun) {
     if (!input.trim() || addingSteer) return;
@@ -362,10 +352,10 @@ element('new-conversation').onclick = () => {
   resetConversation(); status(element('model').value ? '新对话 · 可直接发送任务。' : '新对话 · 请选择模型后发送任务。'); busy(false);
   void conversations().catch(error => status(error.message, true));
 };
-async function startRuntimeConversation(targetRuntimeId) {
-  if (operationLocked) return;
-  if (!runtimeNames.has(targetRuntimeId) || targetRuntimeId === runtimeId) return;
-  if (activeRun) { status('当前任务仍在执行，请完成或取消后再切换 Runtime。', true); return; }
+async function startRuntimeConversation(key) {
+  const selected=agentCatalog.find(agent=>agent.id===key);
+  if (operationLocked || !selected || key===assistantKey()) return;
+  if (activeRun) { status('当前任务仍在执行，请完成或取消后再切换助手。', true); return; }
   const hasRounds = orderedRunIds.length > 0 || turns.size > 0;
   const shouldRemoveEmpty = !hasRounds && conversationPersisted && conversationId;
   busy(true);
@@ -374,16 +364,16 @@ async function startRuntimeConversation(targetRuntimeId) {
       await api(`/api/conversations/${encodeURIComponent(conversationId)}/remove`, {});
       preferences?.removeConversation(preferenceScope(runtimeId), conversationId);
     }
-    runtimeId = targetRuntimeId;agentId="general-agent";await loadAgents();
+    runtimeId=selected.hostId;agentId=selected.agentId;
     element('runtime-select').value = runtimeId; updateRuntimePicker();
     resetConversation();
     await refreshModels(); await loadConnectors(); await conversations();
     status('');
   } catch (error) {
-    status(`Runtime 会话切换失败：${error.message}`, true);
+    status(`助手切换失败：${error.message}`, true);
   } finally { busy(false); }
 }
-element('runtime-select').onchange = event => { if (event.target.value) void startRuntimeConversation(event.target.value); };
+element('runtime-select').onchange = event => { if (event.target.value) void startRuntimeConversation(assistantKey(event.target.value,"general-agent")); };
 element('file').onchange = async event => {
   const file = event.target.files[0]; if (!file) return;
   if (file.size > 4 * 1024 * 1024 || file.size === 0) { status('附件必须为 1 字节至 4 MiB。', true); return; }
@@ -452,9 +442,10 @@ element('message').oninput = () => autoResizeComposerInput(element('message'));
 for (const button of document.querySelectorAll('.suggestion')) button.onclick = () => { if (!locked) { element('message').value = button.textContent; autoResizeComposerInput(element('message')); element('message').focus(); } };
 document.addEventListener('keydown', event => { if (event.key === 'Escape' && element('model-settings').hidden) { details(false); navigation(false); } });
 async function refreshModels() {
-  const scope = runtimeId;
+  const scope = assistantKey();
+  if (!activeAgent()) { element('model').replaceChildren(); return []; }
   const { models, displayNames = {} } = await api('/api/models');
-  if (runtimeId !== scope) return models;
+  if (assistantKey() !== scope) return models;
   modelDisplayNames = new Map(Object.entries(displayNames));
   const selection = preferences?.model() || element('model').value;
   element('model').replaceChildren(node('option', '', '请选择模型')); element('model').firstChild.value = '';
@@ -467,7 +458,10 @@ async function refreshModels() {
   if (turns.size) renderTurns();
   return models;
 }
-const settings = installCapabilitySettings({ api, element, refreshModels, status, currentRuntime: () => runtimeId, refreshCapabilities: async () => { await loadRuntimes(); await loadConnectors(); } });
+const settings = installCapabilitySettings({ api, element, refreshModels, status, refreshCapabilities: async snapshot => {
+  await loadRuntimes(snapshot);
+  await Promise.all([refreshModels(), loadConnectors(), conversations()]);
+} });
 busy(true);
 let initializationPhase = '账号确认';
 try {
@@ -490,8 +484,12 @@ try {
     const restored = JSON.parse(saved);
     if (typeof restored.requestId !== 'string' || typeof restored.payload?.input !== 'string' || !Array.isArray(restored.payload?.uploadedSourceIds)) throw new Error('待确认发送记录无效，请检查当前标签页的本机存储。');
     if (restored.runtimeId !== undefined && typeof restored.runtimeId !== 'string') throw new Error('待确认发送记录无效，请检查当前标签页的本机存储。');
-    if (restored.runtimeId && restored.runtimeId !== runtimeId) { runtimeId = restored.runtimeId; await loadRuntimes(); await refreshModels(); await loadConnectors(); }
-    agentId=restored.agentId??"general-agent";await loadAgents();await loadConnectors();
+    runtimeId = restored.runtimeId ?? runtimeId;
+    agentId = restored.agentId ?? "general-agent";
+    element('runtime-select').value = runtimeId;
+    updateRuntimePicker();
+    await refreshModels(); await loadConnectors(); await conversations();
+    if (!activeAgent()) throw new Error('待确认消息所属助手未加载，请在「Agent 管理」中恢复后刷新。');
     pending = { ...restored, agentId }; conversationId = pending.payload.conversationId || crypto.randomUUID(); conversationRuntimeLocked = true; conversationPersisted = false; selectedSources = pending.payload.uploadedSourceIds;
     element('message').value = pending.payload.input; element('model').value = pending.payload.modelKey;
     const pendingConnectors = new Set(pending.payload.connectorConnectionIds || []);
@@ -503,7 +501,14 @@ try {
   busy(false);
   if (!saved) {
     const active = JSON.parse(sessionStorage.getItem(ACTIVE_KEY) || 'null');
-    if (typeof active?.conversationId === 'string' && typeof active?.runtimeId === 'string') {agentId=active.agentId??'general-agent';await selectConversation(active.conversationId, active.runtimeId);await loadAgents();await loadConnectors();}
+    if (typeof active?.conversationId === 'string' && typeof active?.runtimeId === 'string') {
+      const target = assistantKey(active.runtimeId, active.agentId ?? 'general-agent');
+      if (agentCatalog.some(agent => agent.id === target)) {
+        agentId = active.agentId ?? 'general-agent';
+        await selectConversation(active.conversationId, active.runtimeId);
+        updateRuntimePicker(); await loadConnectors();
+      } else status('上次使用的助手未加载，请在「Agent 管理」中恢复后重新打开会话。', true);
+    }
   }
 } catch (error) {
   busy(true);

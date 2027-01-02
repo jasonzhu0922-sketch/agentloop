@@ -116,7 +116,12 @@ export class ConnectorSettings implements LocalConnectorConfigurationPort {
   async remove(owner: string, id: string) {
     const row = (await this.rows()).find(row => row.id === id && row.owner_id === owner);
     if (!row) throw new LocalManagementError(404, "connector_not_found");
-    await this.database.prepare("DELETE FROM desktop_connector_settings WHERE id = ? AND owner_id = ?").run(id, owner);
+    await this.database.transaction(async () => {
+      await this.database.prepare("DELETE FROM desktop_connector_settings WHERE id = ? AND owner_id = ?").run(id, owner);
+      await this.database.prepare(`UPDATE local_agent_profiles SET revision=revision+1,
+        connector_ids=(SELECT json_group_array(value) FROM json_each(connector_ids) WHERE value<>?)
+        WHERE EXISTS(SELECT 1 FROM json_each(connector_ids) WHERE value=?)`).run(id,id);
+    });
     let credentialCleanupPending = false;
     if (row.secret_ref) await this.secrets.remove(row.secret_ref).catch(() => { credentialCleanupPending = true; });
     return { removed: true, credentialCleanupPending };

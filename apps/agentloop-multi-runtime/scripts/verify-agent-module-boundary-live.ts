@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import { AppDatabase, runtimePersistence, LlmProviderRegistry } from "@zhujun/agentloop";
 import { bundledSkillDirectories } from "@zhujun/agentloop-skills";
-import reportModule from "../agents/report-agent/module.mjs";
+import reportModule from "../../../agents/report-agent/module.mjs";
 import { createAgentRuntime } from "../src/platform/runtime-factory.ts";
 
 // Real provider, explicit mock business source, isolated execution data. No running service is changed.

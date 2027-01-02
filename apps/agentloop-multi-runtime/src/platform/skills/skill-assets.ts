@@ -6,18 +6,30 @@ import { validateSkillArchive, safeArchivePath, isPrivateSkillPath } from "../..
 import { canonicalJson, PlatformError, type AgentRelease } from "../contracts.ts";
 import type { AgentRegistry } from "../registry.ts";
 import { parseSkillVersionPolicy } from "./contracts.ts";
-import type { SkillAsset, SkillDraft, SkillVersion, SkillVersionPolicy, SkillBindingDraft, SkillDiagnostic, PreparedAgentSkill, SkillDeploymentOperation } from "./contracts.ts";
+import type { SkillAsset, SkillDraft, SkillVersion, SkillVersionPolicy, SkillBindingDraft, SkillDiagnostic, PreparedAgentSkill } from "./contracts.ts";
 const digest = (value: unknown) => createHash("sha256").update(canonicalJson(value)).digest("hex");
 const field = (value: unknown, key: string): string => { if (typeof value !== "string" || !value.trim() || value.length > 200) throw new PlatformError(`invalid_${key}`, 400); return value.trim(); };
 const object = (value: unknown): Record<string, any> => { if (!value || typeof value !== "object" || Array.isArray(value)) throw new PlatformError("invalid_skill_request", 400); return value as Record<string, any>; };
-export interface SkillDeploymentPort {
-  supports(agentId: string): boolean;
-  baseline(agentId: string): Promise<AgentRelease>;
-  apply(draft: SkillBindingDraft, actor: string, key: string): Promise<SkillDeploymentOperation>;
-}
 /** Platform owns assets; the kernel owns task-level method selection and execution. */
 export class SkillAssetService {
-  deployment?: SkillDeploymentPort;
+  sources = new Map<string,SkillVersion>();
+  private async currentSkills(versions:readonly SkillVersion[]) {
+    const selected = new Map(this.sources);
+    const heads = new Set((await this.registry.list<{versionId:string}>("skill-head")).map(h=>h.versionId));
+    for (const v of versions) {
+      if (this.sources.has(v.skillId) || v.publishedBy==="deployment-import") continue;
+      const prior=selected.get(v.skillId);
+      if (!prior || heads.has(v.versionId) || !heads.has(prior.versionId) && prior.publishedAt<v.publishedAt) selected.set(v.skillId,v);
+    }
+    return selected;
+  }
+  async currentSkill(id:string) {
+    const local=this.sources.get(id);
+    if (local) return local;
+    const current=(await this.currentSkills(await this.registry.list<SkillVersion>("skill-version"))).get(id);
+    if (!current) throw new PlatformError("skill_source_missing",409);
+    return current;
+  }
   readonly database: SqlConnection; readonly registry: AgentRegistry; readonly root: string;
   constructor(database: SqlConnection, registry: AgentRegistry, root: string) { this.database = database; this.registry = registry; this.root = root; }
   async cas(kind: string, id: string, before: unknown, after: unknown) {
@@ -88,11 +100,7 @@ export class SkillAssetService {
   }
   async publish(id: string, body: unknown, actor: string) {
     const input = object(body), before = await this.registry.get<SkillDraft>("skill-draft", id); if (!before) throw new PlatformError("skill_draft_not_found", 404);
-    const version = field(input.version, "skill_version");
-    if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.test(version)) throw new PlatformError("invalid_skill_version", 400);
-    const prerelease = version.split("+")[0].match(/^\d+\.\d+\.\d+-(.*)$/)?.[1];
-    if (prerelease?.split(".").some(part => /^\d+$/.test(part) && part.length > 1 && part.startsWith("0"))) throw new PlatformError("invalid_skill_version", 400);
-    if (before.publishedVersionId) { const existing = await this.version(before.publishedVersionId); if (existing.version !== version) throw new PlatformError("skill_draft_already_published", 409); return existing; }
+    if (before.publishedVersionId) return this.version(before.publishedVersionId);
     if (input.expectedRevision !== before.revision) throw new PlatformError("skill_revision_conflict", 409);
     const staging = await mkdtemp(join(this.root, ".version-"));
     try {
@@ -100,12 +108,13 @@ export class SkillAssetService {
       if (original.packageHash !== before.sourceHash) throw new PlatformError("skill_package_hash_mismatch", 409);
       for (const file of original.files) { const target = join(staging, file); await mkdir(dirname(target), { recursive: true }); await writeFile(target, await readFile(join(source, file)), { mode: 0o600 }); }
       await writeFile(join(staging, "agentloop.skill.json"), serializeSkillDeclaration(before.declaration), { mode: 0o600 });
-      const frozen = await this.freeze(staging), versionId = digest([before.skillId, version]);
+      const frozen = await this.freeze(staging), version = frozen.packageHash, versionId = digest([before.skillId, version]);
       const next: SkillVersion = { versionId, skillId: before.skillId, version, packageHash: frozen.packageHash, declaration: before.declaration, files: frozen.files, publishedAt: Date.now(), publishedBy: actor, sourceHash: before.sourceHash };
       await this.database.transaction(async () => {
         const prior = await this.registry.get<SkillVersion>("skill-version", versionId);
         if (prior && prior.packageHash !== next.packageHash) throw new PlatformError("skill_version_conflict", 409);
         if (!prior) { await this.cas("skill-version", versionId, undefined, next); await this.cas("skill-version-policy", versionId, undefined, { versionId, status: "available", revision: 0, reason: "" }); }
+        if (actor!=="deployment-import") await this.registry.put("skill-head",before.skillId,{versionId});
         await this.cas("skill-draft", id, before, { ...before, publishedVersionId: versionId, revision: before.revision + 1 });
         await this.registry.audit(actor, "skill.version.publish", before.skillId, { versionId, version, packageHash: next.packageHash });
       });
@@ -117,7 +126,7 @@ export class SkillAssetService {
     const existing = (await this.registry.list<SkillVersion>("skill-version")).find(version => version.skillId === skillId && version.sourceHash === inspection.packageHash);
     if (existing) return existing;
     const draft = await this.importDirectory(directory, namespace, origin, "deployment-import");
-    return this.publish(draft.draftId, { version: `0.0.0-import.h${inspection.packageHash.slice(0, 16)}`, expectedRevision: 0 }, "deployment-import");
+    return this.publish(draft.draftId, { expectedRevision: 0 }, "deployment-import");
   }
   async references(skillId: string) {
     await this.asset(skillId); const versions = (await this.registry.list<SkillVersion>("skill-version")).filter(v => v.skillId === skillId), ids = new Set(versions.map(v => v.versionId));
@@ -129,37 +138,51 @@ export class SkillAssetService {
       this.registry.list<SkillAsset>("skill-asset"), this.registry.list<SkillVersion>("skill-version"), this.registry.list<AgentRelease>("release"),
       this.registry.list<{agentId:string;releaseId:string}>("active"), this.registry.list<SkillVersionPolicy>("skill-version-policy"), this.registry.list<SkillDraft>("skill-draft"),
     ]);
+    const selected = await this.currentSkills(versions);
     const byVersion = new Map(versions.map(version => [version.versionId, version]));
     const byPolicy = new Map(policies.map(policy => [policy.versionId, policy]));
-    for (const version of versions) parseSkillVersionPolicy(byPolicy.get(version.versionId), version.versionId);
+    for (const version of selected.values()) parseSkillVersionPolicy(byPolicy.get(version.versionId), version.versionId);
     return { editorSchema: SKILL_DECLARATION_EDITOR_SCHEMA, assets: assets.map(asset => ({ ...asset,
       references: releases.filter(release => release.skillBindings?.some(binding => byVersion.get(binding.versionId)?.skillId === asset.skillId)).map(release => ({agentId:release.agentId,releaseId:release.releaseId,current:active.some(value=>value.agentId===release.agentId&&value.releaseId===release.releaseId)})),
-    })), versions: versions.map(version => ({ ...version, policy: byPolicy.get(version.versionId)! })), drafts: drafts.filter(draft => !draft.publishedVersionId) };
+    })), versions: [...selected.values()].map(version => ({ ...version, policy: byPolicy.get(version.versionId)! })), drafts: drafts.filter(draft => !draft.publishedVersionId) };
   }
   async bindingDraft(agentId: string): Promise<SkillBindingDraft> {
     const current = await this.registry.get<{ releaseId: string }>("active", agentId);
     const release = current ? await this.registry.release(agentId, current.releaseId) : undefined;
-    const saved = await this.registry.get<SkillBindingDraft>("agent-skill-draft", agentId);
-    return saved ?? { agentId, baseReleaseId: release?.releaseId ?? "", bindings: [...release?.skillBindings ?? (this.deployment?.supports(agentId) ? (await this.deployment.baseline(agentId)).skillBindings : []) ?? []], revision: 0 };
+    const saved = await this.registry.get<{skillIds:string[];revision:number}>("agent-skills",agentId);
+    const ids = saved?.skillIds ?? await Promise.all((release?.skillBindings ?? []).map(async b=>(await this.version(b.versionId)).skillId));
+    const bindings = await Promise.all(ids.map(async id=>({versionId:(await this.currentSkill(id)).versionId})));
+    return {agentId,baseReleaseId:current?.releaseId ?? "",bindings,revision:saved?.revision ?? 0};
   }
-  async saveBinding(agentId: string, body: unknown, actor: string) {
-    if (!await this.registry.get("manifest", agentId)) throw new PlatformError("agent_not_found", 404);
-    const input = object(body), before = await this.registry.get<SkillBindingDraft>("agent-skill-draft", agentId), current = await this.bindingDraft(agentId);
-    if (input.expectedRevision !== current.revision || input.baseReleaseId !== current.baseReleaseId) throw new PlatformError("binding_baseline_changed", 409);
-    if (!Array.isArray(input.bindings) || input.bindings.length > 512 || input.bindings.some((b: any) => !b || typeof b.versionId !== "string" || Object.keys(b).some(k => k !== "versionId"))) throw new PlatformError("invalid_skill_bindings", 400);
-    const next: SkillBindingDraft = { agentId, baseReleaseId: current.baseReleaseId, bindings: input.bindings.map((b: any) => ({ versionId: b.versionId })).sort((a: {versionId:string}, b: {versionId:string}) => a.versionId.localeCompare(b.versionId)), revision: current.revision + 1 };
-    await this.database.transaction(async () => { await this.cas("agent-skill-draft", agentId, before, next); await this.registry.audit(actor, "agent.skills.draft", agentId, { revision: next.revision, bindings: next.bindings }); }); return next;
+  async saveBinding(agentId:string,body:unknown,actor:string) {
+    if (!await this.registry.get("manifest",agentId)) throw new PlatformError("agent_not_found",404);
+    const input=object(body),before=await this.registry.get<{revision:number}>("agent-skills",agentId);
+    const current=await this.bindingDraft(agentId);
+    if (input.expectedRevision!==current.revision || input.baseReleaseId!==current.baseReleaseId) throw new PlatformError("binding_baseline_changed",409);
+    if (!Array.isArray(input.bindings) || input.bindings.length>512 || input.bindings.some((b:any)=>!b || typeof b.versionId!=="string" || Object.keys(b).length!==1))
+      throw new PlatformError("invalid_skill_bindings",400);
+    const next:SkillBindingDraft={...current,bindings:input.bindings,revision:current.revision+1};
+    const check=await this.check(next,current.bindings);
+    if (!check.valid) throw new PlatformError(check.diagnostics.map(d=>d.message).join(", "),400);
+    for(const v of check.versions) if ((await this.currentSkill(v.skillId)).versionId!==v.versionId)
+      throw new PlatformError("skill_catalog_changed",409);
+    const selection={revision:next.revision,skillIds:check.versions.map(v=>v.skillId)};
+    await this.database.transaction(async()=>{
+      await this.cas("agent-skills",agentId,before,selection);
+      await this.registry.audit(actor,"agent.skills.save",agentId,selection);
+    });
+    return next;
   }
-  async check(draft: SkillBindingDraft) {
+  async check(draft: SkillBindingDraft, existing:readonly {versionId:string}[] = []) {
     const diagnostics: SkillDiagnostic[] = [], selected: SkillVersion[] = [], names = new Map<string, number>();
     const seen = new Set<string>();
     for (const [index, binding] of draft.bindings.entries()) { const path = `bindings[${index}]`;
       try { const version = await this.version(binding.versionId), policy = await this.policy(version.versionId);
-        if (seen.has(version.versionId)) diagnostics.push({ path, code: "skill_version_duplicate", message: "同一版本重复选择" }); seen.add(version.versionId);
-        if (policy.status !== "available") diagnostics.push({ path, code: `skill_version_${policy.status}`, message: "该版本不再允许新增绑定" });
+        if (seen.has(version.versionId)) diagnostics.push({ path, code: "skill_version_duplicate", message: "重复选择了同一个 Skill" }); seen.add(version.versionId);
+        if (policy.status !== "available" && !(policy.status === "retired" && existing.some(b=>b.versionId===version.versionId))) diagnostics.push({ path, code: `skill_version_${policy.status}`, message: "该 Skill 不允许新增绑定" });
         const name = version.declaration.identity.name;
         if (names.has(name)) diagnostics.push({ path, code: "skill_name_conflict", message: `名称 ${name} 与第 ${names.get(name)! + 1} 项冲突` }); names.set(name, index); selected.push(version);
-      } catch (error) { diagnostics.push({ path, code: (error as any).code ?? "skill_version_not_found", message: "版本不存在或不可读取" }); }
+      } catch (error) { diagnostics.push({ path, code: (error as any).code ?? "skill_version_not_found", message: "Skill 不存在或不可读取" }); }
     }
     for (const [i, version] of selected.entries()) for (const dependency of version.declaration.workflow.requiredSkills) if (!names.has(dependency)) diagnostics.push({ path: `bindings[${i}].workflow.requiredSkills`, code: "skill_dependency_missing", message: `缺少依赖 ${dependency}` });
     const visiting = new Set<string>(), visited = new Set<string>();
@@ -182,16 +205,13 @@ export class SkillAssetService {
       if (method === "GET" && match[3] === "files") { const file = safeArchivePath(url.searchParams.get("path") ?? ""); if (!version.files.includes(file)) throw new PlatformError("skill_file_not_found", 404); const content = await readFile(join(this.blob(version.packageHash), file)); if (content.length > 256 * 1024 || content.includes(0)) throw new PlatformError("skill_file_preview_unavailable", 400); return { path: file, content: content.toString("utf8") }; }
       if (method === "GET") return { ...version, policy: await this.policy(version.versionId) };
     }
-    match = relative.match(/^\/agents\/([^/]+)\/skill-draft(?:\/(check|apply|reset))?$/);
-    if (match) { const agentId = decodeURIComponent(match[1]); if (!await this.registry.get("manifest", agentId)) throw new PlatformError("agent_not_found", 404);
-      if (method === "GET") return { ...await this.bindingDraft(agentId), currentReleaseId: (await this.registry.get<{ releaseId: string }>("active", agentId))?.releaseId, currentReleaseSchema: await this.registry.get<{ releaseId: string }>("active", agentId).then(active => active ? this.registry.release(agentId, active.releaseId).then(release => release.schema) : undefined), deploymentAvailable: this.deployment?.supports(agentId) ?? false, settings: await this.registry.agentSettings(agentId), ...await this.snapshot() };
-      if (method === "POST" && !match[2]) return this.saveBinding(agentId, body, actor);
-      if (method === "POST" && match[2] === "reset") { const before = await this.registry.get<SkillBindingDraft>("agent-skill-draft", agentId), current = await this.registry.get<{ releaseId: string }>("active", agentId); if (input.expectedRevision !== (before?.revision ?? 0)) throw new PlatformError("skill_revision_conflict", 409); const release = current ? await this.registry.release(agentId, current.releaseId) : undefined; const next = { agentId, baseReleaseId: current?.releaseId ?? "", bindings: [...release?.skillBindings ?? (this.deployment?.supports(agentId) ? (await this.deployment.baseline(agentId)).skillBindings : []) ?? []], revision: (before?.revision ?? 0) + 1 }; await this.cas("agent-skill-draft", agentId, before, next); return next; }
-      const draft = await this.bindingDraft(agentId);
-      if (method === "POST" && match[2] === "check") return this.check(draft);
-      if (method === "POST" && match[2] === "apply") { if (!this.deployment) throw new PlatformError("skill_deployment_not_configured", 503); if (input.expectedRevision !== draft.revision) throw new PlatformError("skill_revision_conflict", 409); return this.deployment.apply(draft, actor, field(input.idempotencyKey, "idempotency_key")); }
+    match = relative.match(/^\/agents\/([^/]+)\/skill-draft$/);
+    if (match) {
+      const agentId=decodeURIComponent(match[1]);
+      if (!await this.registry.get("manifest",agentId)) throw new PlatformError("agent_not_found",404);
+      if (method==="GET") return {...await this.bindingDraft(agentId),settings:await this.registry.agentSettings(agentId),...await this.snapshot()};
+      if (method==="POST") return this.saveBinding(agentId,body,actor);
     }
-    match = relative.match(/^\/operations\/([^/]+)$/); if (match && method === "GET") { const op = await this.registry.get("skill-deployment-operation", match[1]); if (!op) throw new PlatformError("operation_not_found", 404); return op; }
     throw new PlatformError("unknown_skill_action", 404);
   }
 }

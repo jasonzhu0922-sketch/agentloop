@@ -40,7 +40,9 @@ try {
   Object.assign(process.env, computerCommandEnvironment);
   let browser;
   try { browser = await (await import("@zhujun/agentloop-browser")).defaultDesktopBrowserBinding(); } catch { /* Optional component; unrelated capabilities remain usable. */ }
+  const { desktopAgentOptions } = await import('./dist/builtin-agents.js');
   desktop = await startDesktop({
+    ...await desktopAgentOptions('packaged'),
     browser,
     computerCommandEnvironment,
     executorRequirements: { pythonModules: config.python.requiredModules },

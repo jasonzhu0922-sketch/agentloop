@@ -8,13 +8,13 @@ import { understandTask } from '@zhujun/agentloop';
 import { planningCapabilitiesFromTools, planningCapabilitiesFromSkills } from '../../../../packages/agentloop/dist/planning/step-execution-binding.js';
 import type { TaskSpec, ConversationTurnResolution } from '@zhujun/agentloop';
 import type { PrivateSkill } from '../../../../packages/agentloop/dist/skills/skill-service.js';
-import { discoverReportSkillNames } from '../../agents/report-agent/src/skill-catalog.ts';
-import { reportPlanningExtensionContext } from '../../agents/report-agent/src/report-planning-context.ts';
+import { discoverReportSkillNames } from '../../../../agents/report-agent/src/skill-catalog.ts';
+import { reportPlanningExtensionContext } from '../../../../agents/report-agent/src/report-planning-context.ts';
 
 /** Same business request and resolver source=none boundary as 9ca156be/66613736. */
 export async function reportPlanningTask(runId = 'report-method-replay', evidenceDemand: 'none' | 'source_grounded' = 'none'): Promise<TaskSpec> {
   const goal = '生成账套 5651 在 2026 年 10 月的禁入供应商结算管理提示报告，交付 DOCX。';
-  const root = resolve(import.meta.dirname, '../../agents/report-agent/skills');
+  const root = resolve(import.meta.dirname, '../../../../agents/report-agent/skills');
   const skills: PrivateSkill[] = await Promise.all((await discoverReportSkillNames(root)).map(async name => {
     const s = await inspectSkillPackage(resolve(root, name));
     return { id: `discovered:${name}`, name, description: s.description, instructions: s.instructions,

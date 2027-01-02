@@ -4,11 +4,11 @@ export const pages = {
   overview: { title: "平台概览", eyebrow: "OVERVIEW", description: "掌握 Agent 服务、运行容量与平台访问情况。", icon: "grid", url: "/platform-admin" },
   users: { title: "平台用户", eyebrow: "IDENTITY & ACCESS", description: "管理使用 Agent 的业务用户、登录安全与访问授权。", icon: "users", url: "/admin/users" },
   administrators: { title: "管理员账号", eyebrow: "ADMINISTRATORS", description: "独立查看后台管理员身份与登录安全，不与业务用户混列。", icon: "shield", url: "/admin/administrators" },
-  models: { title: "模型管理", eyebrow: "MODELS & PROVIDERS", description: "管理平台模型与供应商配置，按版本向 Runtime 提供执行策略。", icon: "grid", url: "/admin/models" },
+  models: { title: "模型管理", eyebrow: "MODELS & PROVIDERS", description: "管理平台模型与供应商配置，向 Runtime 提供执行策略。", icon: "grid", url: "/admin/models" },
   mcp: { title: "MCP 管理", eyebrow: "MCP SERVICES", description: "登记 MCP 服务与认证信息，供 Agent 按需选择。", icon: "server", url: "/admin/mcp" },
   search: { title: "联网搜索", eyebrow: "WEB SEARCH", description: "统一管理联网搜索端点和 API Key。", icon: "search", url: "/admin/search" },
   evaluation: { title: "运行设置", eyebrow: "RUN SETTINGS", description: "统一管理答案评估方式与模型请求的前缀缓存布局。", icon: "check", url: "/admin/evaluation" },
-  skills: { title: "Skill 管理", eyebrow: "SKILL ASSETS", description: "上传 Skill、确认元数据并发布版本，供 Agent 选择使用。", icon: "grid", url: "/admin/skills" },
+  skills: { title: "Skill 管理", eyebrow: "SKILL ASSETS", description: "上传 Skill 并选择使用它的 Agent。", icon: "grid", url: "/admin/skills" },
   agents: { title: "Agent 管理", eyebrow: "AGENT WORKSPACE", description: "管理通用助手、业务 Agent 与可用 MCP 服务。", icon: "agent", url: "/admin/agents" },
   runs: { title: "运行记录", eyebrow: "RUN TRACKING", description: "追踪每次提问的模型、Runtime、回复、终态与 Token 消耗。", icon: "clock", url: "/admin/runs" },
   runtimes: { title: "Runtime 实例", eyebrow: "INFRASTRUCTURE", description: "观察真实心跳、执行容量与实例调度状态。", icon: "server", url: "/admin/runtimes" },
@@ -45,19 +45,19 @@ export function overview(snapshot, summary, audits, accountError) {
   const active = nodes.length && nodes.every(n => n.activeRunCount === null) ? "—" : nodes.reduce((sum, n) => sum + (n.activeRunCount ?? 0), 0), capacity = nodes.filter(n => n.status === "ready").reduce((sum, n) => sum + n.maxConcurrentRuns, 0);
   const registered = snapshot.agents.length;
   const recent = normalizeAudit(snapshot, audits).slice(0, 5);
-  return `${metrics([["注册 Agent", registered, `${snapshot.releases.length} 个运行配置版本`, "agent"], ["就绪 Runtime", `${online} / ${nodes.length}`, "基于当前有效心跳", "server", "green"], ["活跃执行", active, `${capacity} 个可调度并发槽位`, "grid", "purple"], ["平台用户", summary?.total, summary ? `${summary.enabled} 个正常 · ${summary.disabled} 个已停用` : "账号统计暂不可用", "users", "amber"]])}
+  return `${metrics([["注册 Agent", registered, `${snapshot.releases.length} 个已配置服务`, "agent"], ["就绪 Runtime", `${online} / ${nodes.length}`, "基于当前有效心跳", "server", "green"], ["活跃执行", active, `${capacity} 个可调度并发槽位`, "grid", "purple"], ["平台用户", summary?.total, summary ? `${summary.enabled} 个正常 · ${summary.disabled} 个已停用` : "账号统计暂不可用", "users", "amber"]])}
   <div class="overview-grid">${card("运行容量", "当前实例负载 · 实时心跳快照", `<div class="card-body">${capacities(snapshot)}</div>`, `<a class="subtle-link" href="/admin/runtimes">全部实例 ${icon("arrow")}</a>`)}
   ${card("最近活动", "平台变更与账号操作", `<div class="card-body"><div class="timeline">${recent.length ? recent.map(r => `<div class="timeline-item"><span class="timeline-marker">${icon(r.source === "统一账号" ? "users" : "box")}</span><div class="timeline-text">${e(actionName(r.action))}<span class="mono">${e(r.target)}</span><small>${dateTime(r.at)} · ${e(r.source)}</small></div></div>`).join("") : empty("暂无管理操作", "完成首个操作后，这里会显示近期活动。", "audit")}</div>${accountError ? `<p class="small text-danger">账号审计暂不可用</p>` : ""}</div>`, `<a class="subtle-link" href="/admin/audit">全部记录 ${icon("arrow")}</a>`)}</div>
-  ${card("Agent 服务", "已注册 Agent 的版本与部署情况", agentsTable(snapshot), `<a class="subtle-link" href="/admin/agents">管理 Agent ${icon("arrow")}</a>`)}
-  <div class="quick-links">${[["users", "账号与访问", "创建用户、管理权限和登录安全"], ["agents", "Agent 配置", "查看助手部署、运行版本与可用状态"], ["audit", "操作审计", "查看账号及平台的变更记录"]].map(([key, title, note]) => `<a class="quick-link" href="${pages[key].url}">${icon(pages[key].icon)}<div><strong>${title}</strong><small>${note}</small></div></a>`).join("")}</div>`;
+  ${card("Agent 服务", "查看服务状态和实例", agentsTable(snapshot), `<a class="subtle-link" href="/admin/agents">管理 Agent ${icon("arrow")}</a>`)}
+  <div class="quick-links">${[["users", "账号与访问", "创建用户、管理权限和登录安全"], ["agents", "Agent 配置", "查看助手实例与可用状态"], ["audit", "操作审计", "查看账号及平台的变更记录"]].map(([key, title, note]) => `<a class="quick-link" href="${pages[key].url}">${icon(pages[key].icon)}<div><strong>${title}</strong><small>${note}</small></div></a>`).join("")}</div>`;
 }
 export function agentsTable(snapshot, query = "") {
   const rows = snapshot.agents.filter(a => `${a.displayName} ${a.agentId}`.toLowerCase().includes(query.toLowerCase()));
-  return table(["Agent", "当前版本", "服务状态", "部署实例", "能力", "操作"], rows.length ? rows.map(a => {
+  return table(["Agent", "服务状态", "部署实例", "能力", "操作"], rows.length ? rows.map(a => {
     const active = snapshot.active.find(v => v.agentId === a.agentId), deployments = snapshot.deployments.filter(d => d.agentId === a.agentId && d.releaseId === active?.releaseId);
     const builtin = snapshot.builtinAgents?.find(value => value.agentId === a.agentId);
-    return `<tr><td><div class="resource-name"><span class="resource-symbol">${icon("agent")}</span><div><strong>${e(a.displayName)}</strong><small>${e(a.agentId)}</small></div></div></td><td>${builtin ? '内置通用配置<small>兼容执行</small>' : mono(active?.releaseId)}</td><td>${builtin ? badge("已启用", "green") : active?.enabled ? badge("已启用", "green") : badge(active ? "已禁用" : "未发布", "neutral")}</td><td>${builtin ? builtin.runtimeIds.length : deployments.length} 个实例</td><td>${(a.capabilities || []).map(c => badge(c, "blue")).join(" ") || '<span class="muted">—</span>'}</td><td class="actions"><button class="link-button" data-agent="${e(a.agentId)}">详情</button>${active?.enabled ? `<button class="link-button text-danger" data-disable-agent="${e(a.agentId)}">禁用</button>` : ""}</td></tr>`;
-  }).join("") : `<tr><td colspan="6">${empty("尚未注册业务 Agent", snapshot.legacyGeneral ? "通用助手通过兼容入口提供服务。业务 Agent 完成受信任部署注册后，将显示在这里。" : "通过受信任的部署配置注册 Agent、Release 与实例后，即可管理服务。", "agent")}</td></tr>`, "agents");
+    return `<tr><td><div class="resource-name"><span class="resource-symbol">${icon("agent")}</span><div><strong>${e(a.displayName)}</strong><small>${e(a.agentId)}</small></div></div></td><td>${builtin ? badge("已启用", "green") : active?.enabled ? badge("已启用", "green") : badge(active ? "已禁用" : "未发布", "neutral")}</td><td>${builtin ? builtin.runtimeIds.length : deployments.length} 个实例</td><td>${(a.capabilities || []).map(c => badge(c, "blue")).join(" ") || '<span class="muted">—</span>'}</td><td class="actions"><button class="link-button" data-agent="${e(a.agentId)}">详情</button>${active?.enabled ? `<button class="link-button text-danger" data-disable-agent="${e(a.agentId)}">禁用</button>` : active ? `<button class="link-button" data-enable-agent="${e(a.agentId)}">启用</button>` : ""}</td></tr>`;
+  }).join("") : `<tr><td colspan="5">${empty("暂无 Agent", "配置 Agent 和实例后重启服务。", "agent")}</td></tr>`, "agents");
 }
 export function agentDeploymentsMarkup(snapshot, agentId) {
   const active = snapshot.active.find(value => value.agentId === agentId);
@@ -66,12 +66,7 @@ export function agentDeploymentsMarkup(snapshot, agentId) {
 
   const deployments = snapshot.deployments.filter(value => value.agentId === agentId && value.releaseId === release.releaseId);
   const runtimes = new Map(effectiveRuntimes(snapshot).map(node => [node.id, node]));
-  const packagedDate = release.packagedAt
-    ? new Date(release.packagedAt).toLocaleDateString("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" })
-    : "未记录";
-  return `<div class="agent-current-deployment"><h3>当前部署</h3>
-    ${table(["部署包 SHA-256", "打包更新日期"], `<tr><td>${mono(release.module.sha256)}</td><td>${e(packagedDate)}</td></tr>`)}
-    <h3>实例</h3>
+  return `<div class="agent-current-deployment"><h3>运行实例</h3>
     ${deployments.length ? table(["节点","存储域","实例状态","调度"], deployments.map(({runtimeId,storageDomainId})=>{
       const node=runtimes.get(runtimeId);
       const matches=b=>b.runtimeId===runtimeId && b.agentId===agentId && b.releaseId===release.releaseId && b.storageDomainId===storageDomainId;

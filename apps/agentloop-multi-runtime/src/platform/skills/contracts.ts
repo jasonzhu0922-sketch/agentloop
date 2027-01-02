@@ -8,8 +8,6 @@ export interface AgentSkillBinding { versionId: string }
 export type { PreparedAgentSkill } from "@zhujun/agentloop-agent";
 export interface SkillBindingDraft { agentId: string; baseReleaseId: string; bindings: AgentSkillBinding[]; revision: number }
 export interface SkillDiagnostic { path: string; code: string; message: string }
-export interface SkillDeploymentOperation { operationId: string; agentId: string; releaseId: string; baseReleaseId: string; actor: string; status: "preparing" | "succeeded" | "failed"; phase: string; createdAt: number; updatedAt: number; error?: string }
-
 /** A missing or unrecognized policy never restores an old permission. */
 export function parseSkillVersionPolicy(value: unknown, versionId: string): SkillVersionPolicy {
   const policy = value as SkillVersionPolicy | undefined;

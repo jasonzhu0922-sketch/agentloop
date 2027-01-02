@@ -24,7 +24,7 @@ export function automaticRegistration(input: {
       || state.intent.turnResolution?.decisionObligations?.some(item => item.status === "pending")
       || !grant.workspaceRoot || history.workspaceId !== grant.workspaceRoot || history.runId !== grant.runId
       || !grant.allowedToolNames.has("register_artifacts") || grant.directToolNames?.has("register_artifacts") === false
-      || !instances?.length || !fresh.length
+      || !instances?.length
       || history.issues.length || semantics.rejected.length || semantics.deliverySelections?.some(item => !item.current)
 ) return;
 
@@ -49,7 +49,9 @@ export function automaticRegistration(input: {
       || semantics.issues.some(item => item.applicability === "current" && paths.has(item.path))) return;
 
   const pending = selected.filter(binding => binding.registrationToolCallId === undefined);
-  if (!pending.length) return;
+  // A new producer receipt can complete a collection from earlier turns.
+  // Inspection and unrelated source edits cannot retry a rejected collection.
+  if (!pending.some(binding => fresh.some(item => item.toolCallId === binding.observedByToolCallId))) return;
   for (const binding of pending) {
     const { path, targetId, deliveryTargetId, versionId, sha256, bytes, observedByToolCallId: callId } = binding;
     if (!step.executionBinding.targetIds.includes(deliveryTargetId)

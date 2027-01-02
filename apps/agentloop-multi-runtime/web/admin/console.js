@@ -132,15 +132,15 @@ function showAgent(agentId) {
   const settings = snapshot.agentSettings?.find(value => value.agentId === agentId) ?? { agentId, skillNames: ["*"], revision: 0 };
   const options = authorizationOptions(snapshot, agentId);
   const domains = [...new Set(deployments.filter(value => !active || value.releaseId === active.releaseId).map(value => value.storageDomainId))];
-  const executionSettings = builtin ? '<p class="note">内置通用助手使用现有 Runtime 池，保留历史会话、工作区和部署 Skill 配置。可在下方统一选择 MCP 服务。</p>' : `<label>存储位置<select id="agent-storage"><option value="">使用部署默认位置</option>${[...new Set([...(settings.storageDomainId ? [settings.storageDomainId] : []), ...domains])].map(id => `<option value="${e(id)}" ${settings.storageDomainId === id ? "selected" : ""}>${e(id)}</option>`).join("")}</select><small>选择已部署的位置；新授权使用此配置，已有数据不自动迁移。</small></label><p class="muted small">Skill 版本请在 Skills 页签中管理。</p>`;
+  const executionSettings = builtin ? '<p class="note">内置通用助手使用现有 Runtime 池，保留历史会话、工作区和部署 Skill 配置。可在下方统一选择 MCP 服务。</p>' : `<label>存储位置<select id="agent-storage"><option value="">使用部署默认位置</option>${[...new Set([...(settings.storageDomainId ? [settings.storageDomainId] : []), ...domains])].map(id => `<option value="${e(id)}" ${settings.storageDomainId === id ? "selected" : ""}>${e(id)}</option>`).join("")}</select><small>选择已部署的位置；新授权使用此配置，已有数据不自动迁移。</small></label><p class="muted small">Skill 请在 Skills 页签中管理。</p>`;
   const editableSkills = !builtin && snapshot.releases.some(r=>r.agentId===agentId && r.releaseId===active?.releaseId && r.schema==="agentloop.agentRelease/v1");
   const settingsMarkup = `<form id="agent-settings" class="form-stack"><h3>Agent 配置</h3>${executionSettings}<div id="agent-skills">${editableSkills ? skillPickerMarkup(options,settings.skillNames) : ""}</div><div id="agent-mcp">${mcpPickerMarkup(snapshot, settings.mcpBindings ?? [])}</div><p class="muted small">此配置统一作用于获得该 Agent 授权的用户。</p><button class="primary" type="submit">保存 Agent 配置</button></form>`;
-  const overview = `<dl class="details-grid"><dt>Agent ID</dt><dd>${e(agentId)}</dd><dt>描述</dt><dd>${e(agent.description)}</dd><dt>当前版本</dt><dd>${e(builtin ? "内置通用配置" : active?.releaseId || "尚未部署")}</dd><dt>执行实例</dt><dd>${builtin ? builtin.runtimeIds.map(e).join("、") || "尚无实例" : `${deployments.filter(d => d.releaseId === active?.releaseId).length} 个实例`}</dd></dl>`;
+  const overview = `<dl class="details-grid"><dt>Agent ID</dt><dd>${e(agentId)}</dd><dt>描述</dt><dd>${e(agent.description)}</dd><dt>执行实例</dt><dd>${builtin ? builtin.runtimeIds.map(e).join("、") || "尚无实例" : `${deployments.filter(d => d.releaseId === active?.releaseId).length} 个实例`}</dd></dl>`;
   const models = (agent.capabilities?.includes("image") ? '<div id="agent-image-binding"></div>' : '') + '<h3>对话模型</h3><p class="section-intro">所有 Agent 共用平台模型目录。新增任务使用最新配置，已开始的 Run 保留调用版本。</p><div id="agent-model-list"><p class="muted" role="status">正在读取模型…</p></div><p><a href="/admin/models">前往平台模型管理</a></p>';
   const releases = builtin ? '<p class="note">内置通用助手由平台统一部署。</p>' : agentDeploymentsMarkup(snapshot, agentId);
   dialog.innerHTML = dialogMarkup(agent.displayName, agentTabsMarkup([
     ['overview', '概览', overview], ['models', '模型', models], ['skills', 'Skills', '<div id="agent-skill-bindings"></div>'], ['settings', '配置', settingsMarkup],
-    ['capabilities', '能力目录', '<h3>Skill 与工具</h3><div id="agent-capabilities"></div>'], ['deployments', '部署版本', releases],
+    ['capabilities', '能力目录', '<h3>Skill 与工具</h3><div id="agent-capabilities"></div>'], ['deployments', '运行实例', releases],
   ]) + '<p class="dialog-error" id="agent-error" role="alert"></p>');
   bindAgentTabs(dialog, previousTab);
   for (const button of dialog.querySelectorAll("[data-deployment]")) button.onclick=()=>void perform(async()=>{
@@ -163,15 +163,16 @@ function showAgent(agentId) {
   }).catch(() => { const target = $("agent-model-list"); if (target) target.innerHTML = '<p class="note">平台模型目录暂不可用，请稍后重试。</p>'; });
   dialog.querySelector("[data-close]").onclick = () => dialog.close();
   void loadAgentCapabilities($("agent-capabilities"), agentId, api, builtin?.runtimeIds ?? deployments.filter(value => value.releaseId === active?.releaseId).map(value => value.runtimeId));
-  void loadAgentSkillBindings($("agent-skill-bindings"), agentId, { api, perform, notify, applied: async () => { await reloadSnapshot(); showAgent(agentId); } }).catch(error => { const target = $("agent-skill-bindings"); if (target) target.textContent = error.message; });
+  void loadAgentSkillBindings($("agent-skill-bindings"), agentId, { api, perform, notify }).catch(error => { const target = $("agent-skill-bindings"); if (target) target.textContent = error.message; });
   $("agent-settings").onsubmit = event => { event.preventDefault(); void perform(() => mutate("/agent-settings", { agentId, ...(options.releaseId ? { catalogReleaseId: options.releaseId } : {}), expectedRevision: settings.revision,
     ...(!builtin ? { storageDomainId: $("agent-storage").value || null } : {}), ...(snapshot.releases.find(release => release.agentId === agentId && release.releaseId === active?.releaseId)?.schema === "agentloop.agentRelease/v2" ? {} : { skillNames: editableSkills ? selectedSkills($("agent-skills")) : settings.skillNames }), mcpBindings: selectedMcpBindings($("agent-mcp")) }, "Agent 配置已保存；新增或修改 MCP 后请重启对应 Runtime Host"), event.submitter, "agent-error"); };
   if (!dialog.open) dialog.showModal();
 }
 function bindActions() {
   const handleAction = event => {
-    const button = event.target.closest("[data-agent], [data-disable-agent], [data-runtime], [data-audit], [data-edit-grant]"); if (!button) return;
+    const button = event.target.closest("[data-agent], [data-disable-agent], [data-enable-agent], [data-runtime], [data-audit], [data-edit-grant]"); if (!button) return;
     if (button.dataset.agent) return showAgent(button.dataset.agent);
+    if (button.dataset.enableAgent) return void perform(() => mutate("/activate",{agentId:button.dataset.enableAgent},"Agent 已启用"),button);
     if (button.dataset.disableAgent) return void confirm({ title: "禁用 Agent", description: "此操作将拒绝该 Agent 的新任务和后续访问，包含已有运行的授权检查。请确认业务影响。", label: "确认禁用", danger: true, action: () => mutate("/disable", { agentId: button.dataset.disableAgent }, "Agent 已禁用") });
     if (button.dataset.runtime) {
       const id = button.dataset.runtime, node = snapshot.runtimeNodes.find(n => n.id === id);

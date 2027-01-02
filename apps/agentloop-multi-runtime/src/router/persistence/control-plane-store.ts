@@ -297,8 +297,8 @@ export class ControlPlaneStore implements ControlPlaneRepository {
         insert: `INSERT INTO mr_runtime_nodes(id, display_name, endpoint, kind, profile, capabilities_json, max_concurrent_runs, status, active_run_count, queued_run_count, updated_at)
           VALUES (?, ?, ?, 'cloud', ?, ?, ?, 'offline', 0, 0, ?)`,
         conflictTarget: "id",
-        sqliteAndPostgresUpdate: "display_name = excluded.display_name, endpoint = excluded.endpoint, profile = excluded.profile, capabilities_json = excluded.capabilities_json, updated_at = excluded.updated_at",
-        tidbUpdate: "display_name = VALUES(display_name), endpoint = VALUES(endpoint), profile = VALUES(profile), capabilities_json = VALUES(capabilities_json), updated_at = VALUES(updated_at)",
+        sqliteAndPostgresUpdate: "display_name = excluded.display_name, endpoint = excluded.endpoint, profile = excluded.profile, capabilities_json = excluded.capabilities_json, max_concurrent_runs = excluded.max_concurrent_runs, updated_at = excluded.updated_at",
+        tidbUpdate: "display_name = VALUES(display_name), endpoint = VALUES(endpoint), profile = VALUES(profile), capabilities_json = VALUES(capabilities_json), max_concurrent_runs = VALUES(max_concurrent_runs), updated_at = VALUES(updated_at)",
       }));
       for (const runtime of runtimes) {
         await statement.run(runtime.id, runtime.displayName ?? null, runtime.endpoint, runtime.profile, JSON.stringify(runtime.capabilities), runtime.maxConcurrentRuns, now);
@@ -399,8 +399,16 @@ export class ControlPlaneStore implements ControlPlaneRepository {
     this.runtimeHeartbeats.set(heartbeat.runtimeId, structuredClone(heartbeat));
   }
 
+  private async currentNodes() {
+    const deployed = (await this.registry.list<AgentDeployment>("deployment")).map(d=>d.runtimeId);
+    const builtin = await this.registry.builtinAgent("general-agent");
+    return new Set([...deployed,...builtin?.runtimeIds ?? []]);
+  }
+
   async runtimeEndpoints(tenantId?: string, ownerUserId?: string): Promise<readonly StoredRuntimeEndpoint[]> {
-    return await this.database.prepare("SELECT id, endpoint FROM mr_runtime_nodes WHERE kind = 'cloud' ORDER BY id").all() as StoredRuntimeEndpoint[];
+    const current = await this.currentNodes();
+    const rows = await this.database.prepare("SELECT id, endpoint FROM mr_runtime_nodes WHERE kind = 'cloud' ORDER BY id").all<StoredRuntimeEndpoint>();
+    return rows.filter(row=>!current.size || current.has(row.id));
   }
 
   /** Admin projection uses the SAME live heartbeat authority as capacity admission. No SQL liveness fallback. */
@@ -408,7 +416,8 @@ export class ControlPlaneStore implements ControlPlaneRepository {
     const nodes = await this.database.prepare("SELECT id, endpoint, max_concurrent_runs FROM mr_runtime_nodes WHERE kind = 'cloud' ORDER BY id")
       .all<{ id: string; endpoint: string; max_concurrent_runs: number }>();
     const states = await this.registry.list<{ runtimeId: string; status: "ready" | "draining" | "offline" }>("runtime-state");
-    return { observedAt: now, runtimeNodes: nodes.map(node => {
+    const current = await this.currentNodes();
+    return { observedAt: now, runtimeNodes: nodes.filter(n=>!current.size || current.has(n.id)).map(node => {
       const heartbeat = this.runtimeHeartbeats.get(node.id), fresh = !!heartbeat && heartbeat.observedAt >= now - heartbeatTtlMs;
       const override = states.find(state => state.runtimeId === node.id)?.status;
       const heartbeatStatus = fresh ? heartbeat.status : "offline";
@@ -424,7 +433,8 @@ export class ControlPlaneStore implements ControlPlaneRepository {
   /** Cloud Hosts only; old device registrations are retained as historical records. */
   async runtimeCatalog(_tenantId?: string, _ownerUserId?: string): Promise<readonly RuntimeCatalogEntry[]> {
     const rows = await this.database.prepare("SELECT id, display_name, profile, status FROM mr_runtime_nodes WHERE kind = 'cloud' ORDER BY id").all() as Array<{ id: string; display_name: string | null; profile: RuntimeProfile; status: "ready" | "draining" | "offline" }>;
-    return rows.map(row => ({ id: row.id, ...(row.display_name === null ? {} : { displayName: row.display_name }), profile: row.profile, kind: "cloud", status: this.runtimeHeartbeats.get(row.id)?.status ?? row.status }));
+    const current = await this.currentNodes();
+    return rows.filter(n=>!current.size || current.has(n.id)).map(row => ({ id: row.id, ...(row.display_name === null ? {} : { displayName: row.display_name }), profile: row.profile, kind: "cloud", status: this.runtimeHeartbeats.get(row.id)?.status ?? row.status }));
   }
 
   /** Router-owned conversation index, ordered by the latest task activity. */
@@ -670,12 +680,13 @@ export class ControlPlaneStore implements ControlPlaneRepository {
         if (prior) {
           const scope = JSON.parse(prior.scope_json) as AgentExecutionScope;
           if ((task.agentId ?? "general-agent") !== scope.agentId || requestHash(task) !== prior.request_hash) throw new PlatformError("idempotency_conflict");
-          await this.registry.authorize(task.tenantId, task.ownerUserId, scope);
+          const current = await this.registry.currentScope(task.tenantId,task.ownerUserId,scope);
           const original = await this.latestAssignment(existing.id);
           if (!original) throw new PlatformError("assignment_binding_missing");
           // Uncertain acknowledgements and expired leases never permit migration or a new dispatch key.
           if (!original.remote_run_id && canonicalJson(scope)===canonicalJson(LEGACY_GENERAL_SCOPE) &&
               await this.registry.get("active","general-agent")) throw new PlatformError("legacy_session_read_only",409);
+          if (current.releaseId!==scope.releaseId && !["completed","failed","cancelled"].includes(original.status)) throw new PlatformError("assignment_implementation_changed",409);
           if (original.status === "expired") {
             await this.database.prepare("UPDATE mr_assignments SET status = 'reserved', reservation_expires_at = ? WHERE id = ?").run(now + input.reservationTtlMs, original.id);
             original.status = "reserved";
@@ -897,8 +908,7 @@ export class ControlPlaneStore implements ControlPlaneRepository {
     const row = await this.database.prepare("SELECT scope_json FROM mr_platform_sessions WHERE tenant_id = ? AND owner_user_id = ? AND conversation_id = ?").get<{ scope_json: string }>(tenantId, userId, conversationId);
     const scope: AgentExecutionScope = row ? JSON.parse(row.scope_json) : LEGACY_GENERAL_SCOPE;
     if (agentId && scope.agentId !== agentId) throw new PlatformError("conversation_agent_conflict");
-    await this.registry.authorize(tenantId, userId, scope);
-    return scope;
+    return this.registry.currentScope(tenantId,userId,scope);
   }
 
   async bindUploadSession(tenantId: string, userId: string, conversationId: string, agentId: string): Promise<AgentExecutionScope> {
@@ -908,7 +918,7 @@ export class ControlPlaneStore implements ControlPlaneRepository {
   async authorizeAssignment(id: string, tenantId: string, userId: string): Promise<StoredAssignment | undefined> {
     const assignment = await this.assignment(id);
     if (!assignment || assignment.tenantId !== tenantId || assignment.ownerUserId !== userId) return undefined;
-    await this.registry.authorize(tenantId, userId, assignment.binding
+    await this.registry.currentScope(tenantId, userId, assignment.binding
       ? { agentId: assignment.binding.agentId, releaseId: assignment.binding.releaseId, storageDomainId: assignment.binding.storageDomainId }
       : LEGACY_GENERAL_SCOPE);
     return assignment;
@@ -990,7 +1000,7 @@ export class ControlPlaneStore implements ControlPlaneRepository {
       throw new ConversationRuntimeBindingError(affinity.runtime_id, "conflict");
     }
     const eligible = eligibleCandidates
-      .filter(node => (!scoped || legacy || !affinity || node.id === affinity.runtime_id)
+      .filter(node => (!scoped || legacy || !affinity || !matching.some(d=>d.runtimeId===affinity.runtime_id) || node.id === affinity.runtime_id)
         && (matching.some(d => d.runtimeId === node.id) || (legacy && !deployments.some(d => d.runtimeId === node.id)))
         && (selectedRuntimeId === null || node.id === selectedRuntimeId)
         && (task.requested_profile === null || node.profile === task.requested_profile)
@@ -1025,13 +1035,17 @@ export class ControlPlaneStore implements ControlPlaneRepository {
     if (row) {
       scope = JSON.parse(row.scope_json);
       if (scope.agentId !== (task.agentId ?? "general-agent")) throw new PlatformError("conversation_agent_conflict");
-      await this.registry.authorize(task.tenantId, task.ownerUserId, scope);
+      const current = await this.registry.currentScope(task.tenantId,task.ownerUserId,scope);
+      if (current.releaseId!==scope.releaseId) {
+        await this.database.prepare("UPDATE mr_platform_sessions SET scope_json=? WHERE tenant_id=? AND owner_user_id=? AND conversation_id=?")
+          .run(canonicalJson(current),task.tenantId,task.ownerUserId,task.conversationId);
+        scope=current;
+      }
     } else {
       // Existing general history cannot be claimed by a business Agent.
       const old = await this.database.prepare("SELECT id FROM mr_tasks WHERE tenant_id = ? AND owner_user_id = ? AND conversation_id = ? LIMIT 1").get(task.tenantId, task.ownerUserId, task.conversationId);
       if (old && task.agentId && task.agentId !== "general-agent") throw new PlatformError("conversation_agent_conflict");
-      scope = old ? LEGACY_GENERAL_SCOPE : await this.registry.resolve(task.tenantId, task.ownerUserId, task.agentId ?? "general-agent");
-      if (old) await this.registry.authorize(task.tenantId, task.ownerUserId, scope);
+      scope = await this.registry.resolve(task.tenantId, task.ownerUserId, task.agentId ?? "general-agent");
       await this.database.prepare("INSERT INTO mr_platform_sessions(tenant_id,owner_user_id,conversation_id,scope_json) VALUES (?,?,?,?)").run(task.tenantId, task.ownerUserId, task.conversationId, canonicalJson(scope));
     }
     if (task.clientMessageId !== "upload" && scope.releaseId !== LEGACY_GENERAL_SCOPE.releaseId) {

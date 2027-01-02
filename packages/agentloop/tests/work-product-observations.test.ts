@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { remainingFileWork } from "../src/runtime/candidate-deliveries.ts";
 import { deriveWorkProductObservations, normalizeWorkProductObservations, type WorkProductToolEvent } from "../src/runtime/work-product-observations.ts";
 
 const scope = { runId: "run", workspaceId: "workspace" };
@@ -18,6 +19,25 @@ function check(seq: number, sha256: string | undefined = h1, path = "output.bin"
     verdict: "accepted", checks: [{ id: "archive_structure", status: "passed" }] }, "verify_artifact_acceptance");
 }
 function derive(events: WorkProductToolEvent[]) { return deriveWorkProductObservations({ ...scope, events }); }
+
+test("check repair follows only the failed registration member until replacement or a successful recheck", () => {
+  const path = "output.bin", file = { path, sha256: h1, bytes: 10 };
+  const target = { targetId: "file", purpose: "output", format: "bin" } as const;
+  const events = [changes(1, "created", file)];
+  const work = () => remainingFileWork([target], [], derive(events))[0]!.action;
+  const failure = (seq: number, member = file, tool = "register_artifacts") =>
+    event(seq, { failedArtifactCheck: member }, tool, { isError: true });
+  events.push(failure(2, file, "computer_run_command"), failure(3, { ...file, path: "other.bin" }),
+    failure(4, { ...file, sha256: h2 }));
+  assert.equal(work(), "check_and_register_existing_file");
+  events.push(failure(5));
+  assert.equal(work(), "repair_failed_check");
+  const registered = event(6, { schema: "agentloop.artifactRegistration/v1",
+    artifacts: [{...file, artifactRef: "ar_ok", registration: {status: "registered"}}] }, "register_artifacts");
+  assert.equal(remainingFileWork([target], [], derive([...events, registered]))[0]!.action, "select_registered_versions");
+  events.push(changes(7, "modified", { ...file, sha256: "c".repeat(64) }));
+  assert.equal(work(), "check_and_register_existing_file");
+});
 
 for (const id of ["a", "b"]) test(`persisted fixture ${id}: reproducible factual inventory and provenance`, () => {
   const fixture = JSON.parse(readFileSync(new URL(`./fixtures/work-product/${id}.json`, import.meta.url), "utf8"));

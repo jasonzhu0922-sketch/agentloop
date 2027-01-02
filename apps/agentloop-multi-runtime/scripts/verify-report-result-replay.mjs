@@ -13,7 +13,7 @@ import { AgentRegistry } from '../src/platform/registry.ts';
 import { ModelCatalogService } from '../src/router/models/model-catalog-service.ts';
 import { IntegrationSettingsService } from '../src/router/settings/integration-settings-service.ts';
 import { createAgentRuntime } from '../src/platform/runtime-factory.ts';
-import { packageReportAgent } from './package-report-agent.ts';
+import { packageReportAgent } from '../../../agents/report-agent/package.ts';
 
 if (process.argv[2] !== '--live-model') throw Error('Explicit --live-model required to send the case to the original model');
 const env = { ...parseEnv(await readFile('.env', 'utf8')), ...process.env };

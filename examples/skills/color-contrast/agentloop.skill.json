@@ -1,0 +1,20 @@
+{
+  "schema": "agentloop.skillDeclaration/v1",
+  "identity": {
+    "name": "color-contrast",
+    "description": "计算两种不透明 sRGB 纯色的文字对比度，判断是否达到 WCAG 2.2 AA 文字要求。"
+  },
+  "activation": {
+    "semanticTags": ["contrast", "accessibility"],
+    "intentExamples": ["白底上的 #777777 正文能达到 AA 吗？"]
+  },
+  "workflow": {
+    "roles": ["qa"],
+    "artifactKinds": ["none"],
+    "sourceKinds": [],
+    "qaKinds": ["visual"],
+    "requiredSkills": []
+  },
+  "requirements": { "commands": ["node"], "environment": [], "mcpServers": [] },
+  "execution": { "manifest": "agentloop.executors.json" }
+}

@@ -1,5 +1,7 @@
 # AgentLoop Multi Runtime
 
+开发和导入扩展见[标准 Skill 开发与接入指南](../../docs/skill-development-and-integration.md)。新建助手或排查失败任务时，参见 [Agent 研发与迭代标准](../../docs/agent-development-standard.md)。
+
 Multi Runtime 是云端应用，提供公共产品首页、Web 工作台、Router 和可独立扩缩容的 Runtime Host。Desktop 是唯一的设备端应用，持有本机账号数据、目录授权、Skills、模型、Connector、Memory 和本机 Runtime 生命周期。首页公开说明产品用途，并链接到在线账号入口和已发布的 Desktop 安装包；`/app` 保持 Web 工作台入口。
 
 ```text
@@ -339,17 +341,44 @@ Router 与 Runtime Host 启动时会各自执行其版本化 TiDB 迁移；`rebu
 
 ## 视觉设计师
 
-独立的 [design-agent](agents/design-agent/README.md) 支持 UI 效果图、交互原型、海报、矢量插画及 PNG 导出。管理员在「模型管理 → 生图模型」配置 Responses 服务，再到「Agent 管理 → 视觉设计师 → 模型」绑定。用 `npm run package:design-agent` 打包，按 Agent 单独授权。
+独立的 [design-agent](../../agents/design-agent/README.md) 支持 UI 效果图、交互原型、海报、矢量插画及 PNG 导出。SeekToken 生图通过管理端的 MCP 配置接入，只选择需要该服务的 Agent，并独立授权用户。
+
+## 本地 Agent 与实例
+
+本地只维护一份私有配置。将应用目录下的 `.env` 中的 AGENT_PLATFORM_CONFIG_PATH 指向 data/private/agents.json。未配置业务 Agent 时，默认只启动通用池。通用池实例数由 RUNTIME_COUNT 控制。下面的示例只展示一个业务 Agent，实例可以共享同一个实现。
+
+```json
+{
+  "agents": [{
+    "agentId": "design-agent",
+    "storageDomainId": "design-local",
+    "capabilities": ["image", "html"],
+    "moduleConfig": {"kernelSkillNames": ["frontend-design"]}
+  }],
+  "runtimes": [{
+    "runtimeId": "design-07",
+    "endpoint": "http://127.0.0.1:8825",
+    "serviceTokenEnv": "DESIGN_AGENT_SERVICE_TOKEN",
+    "maxConcurrentRuns": 2,
+    "agents": ["design-agent"]
+  }]
+}
+```
+
+- 在私有环境中设置对应服务凭据。每个业务实例保留自己的 runtimeId、端口、工作区和存储域。配置只引用受信任的 Agent，不能指定任意代码。新增 Agent 时在 [宿主选择](src/runtime-host/workspace-agents.ts) 中引用根目录 `agents/<agentId>/package.ts`。[本地启动器](scripts/local-agents.mjs) 只调用受信入口，核验库存后再加载。
+- 修改模块或 Skill 后，排空并重启本地服务即可。启动命令为 `npm run start:local`。启动器在临时目录准备并核验文件，退出后清理。管理端「Agent 管理 → Skills」保存选择后下次启动加载。暂停使用、账号撤权和 Agent 禁用对后续访问即时生效。
+- 新消息使用当前实现，保留相同 Agent 和存储域。在原实例仍配置时沿用该实例。已退役实例的会话可以发送新消息，归档、历史任务和执行回执仍指向原记录。实例私有工作区及未归档的执行状态不会自动搬迁。启动检测到正在执行、等待用户或回执不明的旧绑定时拒绝替换，先核实原任务。
+- 代码和 Skill 的内容指纹由程序计算，用于 Router 与 Host 校验和追溯旧任务。管理员无需填写、发布或切换版本。服务端的工具协议标识、权限校验和并发修改检查保留。
+- 从旧的本地双配置迁移时，先备份控制库、原配置和各实例数据。保留旧环境运行 `node scripts/convert-local-agents.mjs`，核对生成的 data/private/agents.json 后更新 AGENT_PLATFORM_CONFIG_PATH 并删除 AGENT_HOST_CONFIG_PATHS。转换器只提取当前实例，不覆盖已有文件。
 
 ## Report Agent 无头模块
 
 基于 Report 接入方式编写的通用开发文档见[子 Agent 开发与接入指引](../../docs/sub-agent-development-and-integration-guide.md)，职责划分和待讨论问题见[边界与优化讨论](../../docs/sub-agent-boundary-discussion-20261212.md)。
 
-D1–D5 的源码改造与验证见[实施记录](../../docs/sub-agent-boundaries-d1-d5-results-20261213.md)。新模块使用 skillSelection、planningKnowledge 和标准 tools 贡献；平台配置使用 agentloop.platformConfig/v3，Host 使用 agentloop.agentHost/v2。旧 grants 初始化与管理接口已移除。见[部署与迁移](deploy/platform/README.md)。
 
-源码位于 [`agents/report-agent/`](agents/report-agent/README.md)，模块入口为 `module.mjs`。业务 Skill、Python 运行库、规划上下文和系统规则均在本仓库维护，打包、测试和 Runtime 不读取旧 Report 应用仓库。平台继续统一提供账号、模型、会话和执行宿主。
+源码位于仓库根目录 [`agents/report-agent/`](../../agents/report-agent/README.md)，模块入口为 `module.mjs`。业务 Skill、Python 运行库、规划上下文和系统规则均在本仓库维护，打包、测试和 Runtime 不读取旧 Report 应用仓库。平台继续统一提供账号、模型、会话和执行宿主。
 
-`npm run package:report-agent -- <新产物目录>` 生成不可变部署包；`npm run test:report-agent` 运行离线模块/授权/沙箱/Prompt 协议验证。先按模块 README 安装独立 Python 依赖。配置、凭据和运行数据保留在包外。
+先按模块 README 安装独立 Python 依赖。配置、凭据和运行数据保留在模块之外。
 
 本机 `node scripts/start-local.mjs` 会先加载应用 `.env`（以及显式 `LLM_PROVIDER_ENV_FILE`），再解析业务 Host 部署设置；显式进程环境优先。不需要额外加 `--env-file` 才能启动已配置的业务 Host。模型清单仍由平台模型目录管理，不存放在 `.env`。
 

@@ -76,15 +76,21 @@ test("Agent/Release/domain/model capacity selection and durable endpoint survive
   } finally { await f.db.close(); }
 });
 
-test("session Release persists after activate/rollback; permission revocation blocks existing bindings", async () => {
+test("session follows the current implementation without rewriting history; permission revocation blocks existing bindings", async () => {
   const f = await fixture(); const input = { heartbeatTtlMs: 1000, reservationTtlMs: 1000, now: 101 };
   try {
     const a = await f.store.reserve(f.task("session"), input); await f.store.markAccepted(a.id, "run", 102);
     await f.store.observeRun(a.id, { remoteRunId: "run", status: "completed" }, 103);
-    await f.registry.registerRelease(release("report", "r2")); await f.registry.activate("report", "r2", "test-admin");
+    const d = deployment("report",a.runtimeId,"r2");
+    await f.registry.installCurrent([{deployment:d,release:release("report","r2")}]);
+    await f.store.heartbeat({generation:2,sequence:1,instances:[{binding:d,status:"ready",activeRunCount:0,capabilities:d.capabilities}],runtimeId:d.runtimeId,activeRunCount:0,queuedRunCount:0,status:"ready",observedAt:104});
+    assert.equal((await f.store.authorizeAssignment(a.id,"tenant","user"))?.binding?.releaseId,"r1");
+    assert.equal((await f.store.reserve(f.task("session"),input)).id,a.id);
     const next = await f.store.reserve({ ...f.task("session"), clientMessageId: "next" }, input);
-    assert.equal(next.binding?.releaseId, "r1");
-    await assert.rejects(f.store.reserve({ ...f.task("new"), requestedModelKey: "bad" }, input), /agent_deployment_not_configured/); // r2 has no registered deployment: no r1 fallback.
+    assert.equal(next.binding?.releaseId, "r2");
+    assert.equal(next.runtimeId,a.runtimeId);
+    await assert.rejects(f.registry.installCurrent([]),/runtime_has_unsettled_assignments/);
+    await assert.rejects(f.store.reserve({ ...f.task("new"), requestedModelKey: "bad" }, input), /model_not_authorized/);
     await assert.rejects(f.store.reserve({ ...f.task("session", "hr"), clientMessageId: "attack" }, input), /conversation_agent_conflict/);
     await f.registry.setUserAgents({ tenantId: "tenant", userId: "user", agentIds: ["hr", "third"] }, "test-admin");
     await assert.rejects(f.store.authorizeAssignment(a.id, "tenant", "user"), /agent_not_authorized/);
@@ -104,7 +110,7 @@ test("unknown dispatch is retried with original instance and key after lease exp
   } finally { await f.db.close(); }
 });
 
-test("bootstrap config cannot overwrite an existing current release and admins cannot switch historical packages", async () => {
+test("startup updates the implementation but preserves disabled state and admins cannot switch historical packages", async () => {
   const f = await fixture();
   const { platformAdminRequest } = await import("../src/router/admin/service/platform-admin-service.ts");
   const { registerPlatformConfig } = await import("../src/platform/deployment-config.ts");
@@ -120,9 +126,9 @@ test("bootstrap config cannot overwrite an existing current release and admins c
   try {
     await f.registry.disable("report", "test-admin");
     await registerPlatformConfig(f.registry, config);
-    assert.deepEqual(await f.registry.get("active", "report"), { agentId: "report", releaseId: "r1", enabled: false });
+    assert.deepEqual(await f.registry.get("active", "report"), { agentId: "report", releaseId: "r2", enabled: false });
     await assert.rejects(platformAdminRequest(f.registry, principal, admins, "POST", "/v1/platform/admin/activate",
-      { agentId: "report", releaseId: "r2" }, async () => true), /release_managed_by_deployment/);
+      { agentId: "report", releaseId: "r2" }, async () => true), /unexpected_admin_field/);
     assert.equal((await f.registry.release("report", "r1")).releaseId, "r1");
     await assert.rejects(registerPlatformConfig(f.registry, { ...config, currentReleases: [...config.currentReleases, ...config.currentReleases] }), /invalid_current_releases/);
   } finally { await f.db.close(); }
@@ -135,7 +141,7 @@ test("administrator grant and drain operations are authorized, audited, and surv
   try {
     await assert.rejects(platformAdminRequest(f.registry, principal, [], "POST", "/v1/platform/admin/disable", { agentId: "report" }), /platform_admin_required/);
     const admins = [{ tenantId: "tenant", userId: "user" }];
-    await assert.rejects(platformAdminRequest(f.registry, principal, admins, "POST", "/v1/platform/admin/activate", { agentId: "report", releaseId: "r1" }, async () => false), /release_has_no_ready_deployment/);
+    await assert.rejects(platformAdminRequest(f.registry, principal, admins, "POST", "/v1/platform/admin/activate", { agentId: "report" }, async () => false), /release_has_no_ready_deployment/);
     await platformAdminRequest(f.registry, principal, admins, "POST", "/v1/platform/admin/runtime-state", { runtimeId: "report-a", status: "draining" });
     const assignment = await f.store.reserve(f.task("drain"), { heartbeatTtlMs: 1000, reservationTtlMs: 1000, now: 101 });
     assert.equal(assignment.runtimeId, "report-b");

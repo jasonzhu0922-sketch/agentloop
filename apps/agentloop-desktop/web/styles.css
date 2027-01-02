@@ -156,6 +156,7 @@ button:focus-visible,a:focus-visible,select:focus-visible { outline:2px solid va
   grid-area:1/2; display:inline-flex; align-items:center; gap:6px; padding:5px 10px;
   border:1px solid var(--outline); border-radius:20px; background:var(--bg-2); color:var(--text-2); font-size:12px;
 }
+.settings-local-badge:empty { display:none; }
 .settings-local-badge::before {
   content:""; width:14px; height:14px; background:currentColor;
   mask:center / contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round'%3E%3Crect x='4.5' y='10' width='15' height='11' rx='2.5'/%3E%3Cpath d='M8 10V7a4 4 0 0 1 8 0v3m-4 5v2'/%3E%3C/svg%3E");
@@ -206,7 +207,7 @@ button:focus-visible,a:focus-visible,select:focus-visible { outline:2px solid va
 .desktop-settings-content :disabled { cursor:not-allowed; }
 .desktop-settings-content :is(button,summary,input[type=checkbox]):focus-visible { outline:2px solid var(--brand); outline-offset:3px; }
 .capability-actions,.model-actions,.desktop-settings-save>div { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
-.settings-panel>.capability-actions,.browser-footer,.connector-binding-actions,.mcp-editor-actions,.runtime-create-panel>.capability-actions {
+.settings-panel>.capability-actions,.browser-footer,.connector-binding-actions,.mcp-editor-actions {
   padding-top:16px; border-top:1px solid var(--border); justify-content:flex-end;
 }
 .capability-field,.local-memory-model-field,.model-field {
@@ -265,6 +266,23 @@ button:focus-visible,a:focus-visible,select:focus-visible { outline:2px solid va
 .settings-panel:has(.web-search-fields) > .capability-actions > :first-child { margin-right:auto; }
 
 /* Lists and detail views */
+.agent-editor,.agent-fields { display:grid; gap:16px; min-width:0; }
+.agent-fields[hidden] { display:none; }
+.skill-owners { grid-column:1; font-size:12px; color:var(--text-2); overflow-wrap:anywhere; }
+.builtin-skill-list { display:grid; min-width:0; gap:10px; }
+.builtin-skill { display:flex; align-items:center; flex-wrap:wrap; gap:4px 10px; min-width:0; padding:12px; border:1px solid var(--border); border-radius:10px; }
+.builtin-skill strong { font-size:13px; overflow-wrap:anywhere; }
+.builtin-skill small { color:var(--text-2); font-size:12px; overflow-wrap:anywhere; }
+.builtin-skill .runtime-tag { margin-left:auto; }
+.builtin-skill p { flex-basis:100%; overflow-wrap:anywhere; }
+.agent-fields textarea { width:100%; padding:12px; line-height:1.65; resize:vertical; font:inherit; }
+.agent-fields small { color:var(--text-2); overflow-wrap:anywhere; }
+.agent-fields .runtime-skill-option span { min-width:0; }
+.agent-tabs { display:flex; flex-wrap:wrap; gap:6px; border-bottom:1px solid var(--border); padding-bottom:10px; }
+.agent-tabs button[aria-pressed=true] { background:var(--bg-3); border-color:var(--brand); color:var(--brand); }
+.agent-identity { display:grid; grid-template-columns:48px minmax(0,1fr) minmax(150px,0.65fr); gap:14px; align-items:end; }
+.agent-identity img { width:48px; height:48px; object-fit:contain; }
+@media(max-width:640px){.agent-identity{grid-template-columns:48px minmax(0,1fr)}.agent-identity label:last-child{grid-column:2}}
 .connector-catalog,.runtime-manager-list,.mcp-server-list { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; }
 .connector-catalog { grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr)); }
 .connector-catalog:empty,.desktop-provider-list:empty,.model-choice-list:empty,.connector-editor:empty,.skill-upload-inputs { display:none; }
@@ -384,56 +402,16 @@ button:focus-visible,a:focus-visible,select:focus-visible { outline:2px solid va
 .desktop-settings-content.agent-settings-content .connector-binding-close { display:grid; place-items:center; flex:none; width:28px; height:28px; padding:0; border:0; border-radius:7px; background:transparent; color:var(--text-3); font-size:25px; font-weight:300; line-height:1; }
 .desktop-settings-content.agent-settings-content .connector-binding-close:hover { background:var(--bg-3); color:var(--text); }
 .connector-binding-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr)); gap:10px; }
-.runtime-manager-card.selected { border-color:color-mix(in srgb,var(--brand) 44%,var(--border)); background:color-mix(in srgb,var(--brand-soft) 52%,var(--bg-2)); }
 .runtime-manager-main { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:3px 14px; }
 .runtime-manager-main>:not(img) { grid-column:2; }
 .runtime-manager-title { display:flex; flex-wrap:wrap; align-items:center; gap:7px; }
 .runtime-manager-icon { grid-row:1/4; width:52px; height:52px; object-fit:contain; }
 .runtime-manager-main small { color:var(--muted); font-size:12px; }
-.runtime-tag.default { color:var(--accent); background:var(--brand-soft); }
-.runtime-tag.default::before { display:none; }
-.runtime-manager-actions { position:relative; display:flex; align-items:center; gap:6px; }
-.desktop-settings-content .runtime-more { width:36px; padding:7px 0; white-space:nowrap; font-weight:700; letter-spacing:1px; }
-.runtime-action-menu { position:absolute; z-index:3; top:calc(100% + 5px); right:0; display:grid; min-width:94px; padding:5px; border:1px solid var(--border); border-radius:7px; background:var(--bg-2); box-shadow:0 10px 24px rgb(15 23 42 / 14%); }
-.runtime-action-menu button { justify-content:flex-start; border:0!important; background:transparent; color:var(--text-2); text-align:left; white-space:nowrap; }
-.runtime-action-menu button:hover { background:var(--bg-3); color:var(--text); }
-.runtime-detail-identity { display:flex; align-items:center; gap:8px; font-size:14px; }
-.runtime-detail-panel .capability-card { box-shadow:none; background:var(--canvas); padding:16px; gap:10px; }
-.runtime-detail-heading { display:grid; gap:8px; padding:0 0 2px; }
-.desktop-settings-content.agent-settings-content .runtime-back { justify-self:start; padding:0; border:0; background:transparent; color:var(--brand); }
-.runtime-detail-heading>div { display:grid; gap:3px; }
-.runtime-detail-heading strong { font-size:15px; }
-.runtime-detail-heading small { color:var(--text-3); font-size:12px; }
-.runtime-detail-actions { justify-self:start; margin-top:3px; }
-.runtime-detail-modal { position:fixed; z-index:30; inset:0; display:grid; grid-template-columns:minmax(0,1fr); place-items:center; padding:28px; background:rgb(15 23 42 / 48%); backdrop-filter:blur(3px); }
-.runtime-detail-panel { display:grid; align-content:start; gap:12px; width:min(760px,100%); max-height:min(80dvh,760px); overflow:auto; padding:22px; border:1px solid var(--border); border-radius:16px; background:var(--bg-2); box-shadow:0 28px 80px rgb(0 0 0 / 24%); }
-.runtime-detail-modal-head { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; padding-bottom:3px; }
-.runtime-detail-modal-head>div { display:grid; gap:5px; }
-.runtime-detail-modal-head strong { font-size:18px; }
-.runtime-detail-modal-head p { margin:0; color:var(--text-3); font-size:12px; line-height:1.5; }
-.runtime-icon-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(112px,1fr)); gap:8px; margin-top:10px; }
-.desktop-settings-content .runtime-icon-option { display:grid; justify-items:center; gap:3px; padding:9px 7px; border:1px solid var(--border); border-radius:12px; background:var(--bg-2); color:var(--text-2); cursor:pointer; }
-.runtime-icon-option:hover,.runtime-icon-option:focus-visible { border-color:var(--brand); background:var(--bg-3); }
-.desktop-settings-content .runtime-icon-option.selected { border-color:var(--brand); background:color-mix(in srgb,var(--brand-soft) 30%,var(--bg-2)); box-shadow:0 0 0 2px color-mix(in srgb,var(--brand) 14%,transparent); }
-.runtime-icon-option img { width:52px; height:52px; border-radius:14px; background:var(--bg-2); object-fit:contain; }
-.runtime-icon-option span { font-size:12px; font-weight:700; }
-.runtime-icon-option small { color:var(--text-3); font-size:12px; }
-.runtime-detail-icon { width:54px; height:54px; object-fit:contain; flex:none; }
-.desktop-settings-content.agent-settings-content .runtime-detail-close { display:grid; place-items:center; flex:none; width:30px; height:30px; padding:0; border:0; border-radius:7px; background:transparent; color:var(--text-3); font-size:25px; font-weight:300; line-height:1; }
-.desktop-settings-content.agent-settings-content .runtime-detail-close:hover { background:var(--bg-3); color:var(--text); }
-.runtime-capability-tabs { display:flex; gap:4px; border-bottom:1px solid var(--border); }
-.desktop-settings-content.agent-settings-content .runtime-capability-tabs button { border:0; border-bottom:2px solid transparent; border-radius:0; padding:8px 10px; background:transparent; color:var(--text-3); font-size:12px; }
-.desktop-settings-content.agent-settings-content .runtime-capability-tabs button.active { border-bottom-color:var(--brand); color:var(--brand); }
-.runtime-capability-tab-panel { display:grid; gap:12px; min-width:0; }
-.runtime-skill-options { display:grid; gap:7px; }
 .desktop-settings-content.agent-settings-content .runtime-skill-option { display:grid; grid-template-columns:18px minmax(0,1fr); align-items:start; gap:10px; padding:10px; border:1px solid var(--border); border-radius:7px; background:var(--bg); color:var(--text); }
 .desktop-settings-content.agent-settings-content .runtime-skill-option input { width:16px; height:16px; margin:2px 0 0; padding:0; accent-color:var(--brand); }
 .runtime-skill-option>span { display:grid; gap:3px; min-width:0; }
 .runtime-skill-option strong { font-size:12px; overflow-wrap:anywhere; }
 .runtime-skill-option small { color:var(--text-3); font-size:10px; font-weight:400; line-height:1.45; overflow-wrap:anywhere; }
-.runtime-config-actions { position:sticky; bottom:-22px; z-index:2; display:flex; justify-content:flex-end; gap:8px; margin:4px -22px -22px; padding:13px 22px 18px; border-top:1px solid var(--border); background:var(--bg); }
-.runtime-config-actions button { min-width:74px; }
-.runtime-detail-choice { padding:9px 10px; border:1px solid var(--border); border-radius:7px; background:var(--bg); color:var(--text-2); font-size:12px; line-height:1.45; }
 
 /* Artifact workspace: independent preview and file selection, as in Multi Runtime. */
 .desktop-artifact { width:100%; text-align:left; font:inherit; cursor:pointer; }
@@ -604,10 +582,6 @@ button:focus-visible,a:focus-visible,select:focus-visible { outline:2px solid va
 @media(max-width:560px) {
   .skill-package-actions:has(>button:nth-child(4)) { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
   .runtime-manager-card { grid-template-columns:minmax(0,1fr); }
-  .runtime-manager-actions { justify-content:flex-end; }
-  .runtime-detail-modal { padding:12px; }
-  .runtime-detail-panel { max-height:80dvh; padding:18px; }
-  .runtime-config-actions { bottom:-18px; margin:4px -18px -18px; padding:12px 18px 14px; }
   .browser-connection { padding:12px; gap:8px; }
   .browser-connection>div { display:contents; }
   .browser-connection small { grid-column:1/-1; overflow-wrap:anywhere; }

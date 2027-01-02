@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
-import { readPlatformConfig, registerPlatformConfig } from "../src/platform/deployment-config.ts";
+import { readPlatformConfig } from "../src/platform/deployment-config.ts";
 import { AgentRegistry } from "../src/platform/registry.ts";
 import { openStateDatabase, stateDatabaseConfigFromEnvironment } from "../src/shared/persistence/state-database.ts";
 import { migrateRouterState } from "../src/router/persistence/state-migrations.ts";
@@ -15,9 +15,9 @@ const database = await openStateDatabase(stateDatabaseConfigFromEnvironment({ en
 try {
   await migrateRouterState(database);
   const registry = new AgentRegistry(database, config.legacyGeneral);
-  await registerPlatformConfig(registry, config);
-  // This command is an explicit trusted deployment, unlike Router bootstrap on reopen.
-  for (const current of config.currentReleases ?? []) await registry.activate(current.agentId, current.releaseId, "trusted-deployment-cli", "deploy");
+  if (config.deployments.length || config.releases.length || config.currentReleases?.length || config.initialActive.length)
+    throw new Error("Only offline directory imports are supported. Start the configured agents to load implementations.");
+  for (const manifest of config.agents) await registry.registerAgent(manifest);
   await registry.audit("trusted-deployment-cli", "platform.register", "platform", {
     agents: config.agents.map(agent => agent.agentId), releases: config.releases.map(release => [release.agentId, release.releaseId]),
     runtimeIds: config.deployments.map(deployment => deployment.runtimeId),

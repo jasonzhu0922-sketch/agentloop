@@ -184,17 +184,17 @@ export function createSkillMetadataForm(meta, packages) {
 }
 
 const CHECK_STATES = { satisfied: '已满足', missing: '缺失', incompatible: '版本不符', unknown: '待核实', manual: '需手动处理', skipped: '当前环境不需要' };
-const PHASES = { preparing: '准备共享环境', installing: '安装 Python 依赖', checking: '验证依赖', activating: '重载 Runtime', finished: '已结束' };
+const PHASES = { preparing: '准备共享环境', installing: '安装 Python 依赖', checking: '验证依赖', activating: '重载助手', finished: '已结束' };
 const INSTALL_ERRORS = {
-  skill_requirements_plan_stale: '依赖或 Runtime 配置已变化，请重新诊断并查看安装方案。',
+  skill_requirements_plan_stale: '依赖或助手配置已变化，请重新诊断并查看安装方案。',
   runtime_active_runs_prevent_reconfiguration: '仍有活动任务，请等待任务结束后再安装。',
-  runtime_operation_in_progress: 'Runtime 正在执行其他管理操作，请稍后重试。',
+  runtime_operation_in_progress: '正在更新本机配置，请稍后重试。',
   skill_requirements_install_not_available: '当前依赖不能直接安装，请先处理诊断中的缺口。',
   skill_requirements_process_timeout: '安装超时，请检查网络和软件包是否可用后重试。',
   skill_requirements_process_unavailable: '解释器或安装工具不可用，请检查 Python 环境。',
   skill_requirements_process_failed: '安装进程未成功。请查看下方日志，检查版本冲突或是否缺少可用的二进制软件包。',
   skill_requirements_verification_failed: '安装后的依赖检查未通过，新共享环境未启用。',
-  skill_requirements_runtime_reload_failed: 'Python 依赖已安装并通过检查，但本机 Runtime 重载失败。请到 Runtime 管理查看原因并重启。',
+  skill_requirements_runtime_reload_failed: 'Python 依赖已安装并通过检查，但助手重载失败。请在「Agent 管理」中检查并恢复。',
   skill_installation_interrupted: '上次安装因服务退出而中断，请重新诊断后重试。',
   skill_installation_record_failed: '安装操作已结束，但安装记录保存失败。请重新诊断确认当前环境。',
 };
@@ -202,7 +202,7 @@ const INSTALL_ERRORS = {
 export async function renderSkillRequirements({ container, pkg, api, changed, back }) {
   const title = el('div', undefined, 'skill-metadata-heading'); title.append(el('strong', `${pkg.displayName || pkg.skillName} · 依赖诊断`));
   const content = el('div', undefined, 'skill-requirements-content'), actions = el('div', undefined, 'capability-actions');
-  container.replaceChildren(title, el('p', '检查本机共享运行环境。依赖安装一次，供各 Runtime 使用；点击安装后才会下载软件包。'), actions, content);
+  container.replaceChildren(title, el('p', '检查本机共享运行环境。依赖安装一次，供各助手使用；点击安装后才会下载软件包。'), actions, content);
   let busy = false;
   const button = (text, operation) => { const control = el('button', text); control.type = 'button'; control.onclick = () => void work(operation); return control; };
   const path = action => `/api/skills/${pkg.packageId}/requirements/${action}`;
@@ -233,7 +233,7 @@ export async function renderSkillRequirements({ container, pkg, api, changed, ba
   }
   async function showPlan() {
     const plan = await api(path('plan'), {});
-    content.replaceChildren(el('strong', '安装到本机共享环境'), el('p', '合并本机 Skill 库的 Python 依赖。安装并检查通过后，所有运行中的 Runtime 会使用新环境；已停止的 Runtime 保持停止。'));
+    content.replaceChildren(el('strong', '安装到本机共享环境'), el('p', '合并本机 Skill 库的 Python 依赖。安装并检查通过后，已加载的助手会使用新环境。'));
     const list = el('pre', plan.packages.join('\n'), 'skill-install-packages'); content.append(list);
     content.append(el('p', '自动安装仅使用二进制软件包。系统命令、MCP 连接和凭据需按诊断说明配置。'));
     const controls = el('div', undefined, 'capability-actions'); controls.append(button('返回诊断', diagnose));
@@ -254,11 +254,11 @@ export async function renderSkillRequirements({ container, pkg, api, changed, ba
   await work(diagnose);
 }
 
-/** Upload adds to the shared library; Runtime selection is maintained in Runtime settings. */
+/** Upload adds to the shared library; selection is maintained in Agent settings. */
 export async function renderSkillSetup({ container, pkg, api, changed, close, navigate }) {
   const title = el('div', undefined, 'skill-metadata-heading'); title.append(el('strong', pkg.displayName || pkg.skillName), el('span', '本机运行条件', 'skill-metadata-badge'));
   const content = el('div', undefined, 'skill-requirements-content'), actions = el('div', undefined, 'capability-actions');
-  container.replaceChildren(title, el('p', pkg.description || '按包内说明使用此 Skill。'), el('p', '已加入本机 Skill 库，各 Runtime 可在自身配置中选择。运行资源在本机共享。', 'skill-field-help'), content, actions);
+  container.replaceChildren(title, el('p', pkg.description || '按包内说明使用此 Skill。'), el('p', '已加入本机 Skill 库，在 Agent 管理中为助手选择。运行资源在本机共享。', 'skill-field-help'), content, actions);
   let busy = false, report;
   const button = (text, operation) => { const node = el('button', text); node.type = 'button'; node.onclick = () => void work(operation); return node; };
   async function work(operation) {

@@ -1,6 +1,6 @@
 # Multi Runtime 代码结构与职责
 
-本应用是多 Agent 平台的产品宿主。用户工作台、平台管理和内部服务使用独立源码入口，共用账号与平台状态；每个业务 Agent 在独立 Runtime Host 中执行，复用 AgentLoop 内核。
+本应用是多 Agent 平台的产品宿主。用户工作台、平台管理和内部服务使用独立源码入口，共用账号与平台状态；每个业务 Agent 在独立实例中执行，同一 Host 可承载多个实例，复用 AgentLoop 内核。
 
 ## 入口与归属
 
@@ -14,7 +14,7 @@
 | 原有运维配置 | `web/admin/cloud-*.html/js/css` | `web/server/admin/` → 固定运维 socket | Skill/MCP 及旧文件模型配置的 operator 认证；统一模型目录启用时旧模型页跳转新后台，旧文件写入拒绝 |
 | Host 内部服务 | 无浏览器页面 | `src/router/api/internal/host-routes.ts` | 服务身份校验、心跳、实时模块权限、绑定附件读取 |
 | 公共能力 | `web/shared/` | `src/router/api/shared/`、`src/shared/` | 登录、HTTP 传输、静态资源、响应/SSE 工具及 wire 契约 |
-| 执行宿主 | 无独立业务前端 | `src/runtime-host/main.ts` → `src/platform/runtime-factory.ts` | 单 Agent/Release 装配、Kernel 执行、恢复、产物、dispatch ledger |
+| 执行宿主 | 无独立业务前端 | `src/runtime-host/main.ts` → `src/platform/runtime-factory.ts` | 按实例装配 Agent/Release、Kernel 执行、恢复、产物、dispatch ledger |
 
 `src/router/api/server.ts` 只负责 HTTP 服务、公开登录入口、认证、受众分发和统一错误响应。`router-api.ts` 保留原导出路径供嵌入调用方使用；具体路由不再写回该文件。
 
@@ -46,7 +46,8 @@
 | 用户运行交互 | `web/user/ui`、`state`、`projections`、`presentation`；API 放 `router/api/user` |
 | 管理页面与管理动作 | `web/admin`；HTTP 放 `router/api/admin`，用例放 `router/admin/service` |
 | Host 服务调用 | `router/api/internal`；服务凭据装配放 `router/composition` |
-| Report Agent 业务 | `agents/report-agent/` 独立无头模块；由平台 Host 装配，`scripts/package-report-agent.ts` 从本仓库打包 |
+| 专业模块 | 仓库根目录 `agents/design-agent/` 与 `agents/report-agent/`，分别由同目录 `package.ts` 构建 |
+| 云端装配 | `src/runtime-host/workspace-agents.ts` 选择受信入口，`runtime-services.ts` 绑定服务，`design/` 管理派发与网关任务 |
 | 其他新 Agent 业务 | 独立无头模块 + 注册/Release/部署配置，参考 `examples/platform-third-module` |
 | 跨宿主执行能力 | 优先复用 Kernel 公共 API；必要改动须按根 AGENTS.md 验证消费路径 |
 

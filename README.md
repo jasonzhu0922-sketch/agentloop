@@ -28,6 +28,8 @@ AgentLoop 围绕用户目标执行工作，按需规划。一个 Runtime 可以�
 
 ```text
 agentloop/
+├── agents/                       专业 Agent 源码、Skill、构建入口与领域测试
+├── packages/agentloop-agent/     模块契约、实例装配和库存核验
 ├── packages/agentloop/           Runtime 内核：planning/runtime/tools/storage
 ├── packages/agentloop-skills/    可发布的内置 Skills 包
 ├── packages/agentloop-identity/  独立账号权威与共享认证协议
@@ -38,6 +40,10 @@ agentloop/
 ```
 
 ## 应用形态与定位
+
+[视觉设计师](agents/design-agent/README.md)由 Desktop 和 Multi Runtime 共用，[报告助手](agents/report-agent/README.md)由 Multi Runtime 装配。宿主分别选择和授权。独立验证运行 `npm run test:agents`，详见[迁移与验收记录](docs/verification/agent-host-decoupling/README.md)。
+
+开发或优化业务助手时，从 [Agent 研发与迭代标准](docs/agent-development-standard.md) 进入。文档包括职责划分、双端验证、发布回退和可复用的案例记录。
 
 `packages/agentloop` 是可复用的 Runtime 内核；`apps/` 目录提供不同应用形态与部署拓扑，并不是同一个服务的不同开关。Desktop 开发态也使用真实账号流程；独立账号服务的启动、共享身份与部署边界见 [Account Service README](apps/agentloop-account-service/README.md)，本机应用见 [Desktop README](apps/agentloop-desktop/README.md)。
 
@@ -277,6 +283,8 @@ Desktop 按账号隔离本机 Run、附件、工作区及模型等配置。macOS
 Provider 配置不应包含密钥值；部署环境使用对应的密钥管理方式。推送前可检查 `git status --short --untracked-files=all` 和已跟踪文件，确认没有误提交本地状态。
 
 ## Skills
+
+开发自己的 Skill 请从[标准 Skill 开发与接入指南](docs/skill-development-and-integration.md)开始。可复制[对比度示例](examples/skills/color-contrast/)，执行 `npm run pack:skill -- examples/skills/color-contrast color-contrast.zip`，再把同一份 ZIP 导入 Desktop 和 Multi Runtime。
 
 内置 Skills 位于 `packages/agentloop-skills/skills/`，由 `@zhujun/agentloop-skills` 通过 `bundledSkillDirectories()` 暴露给宿主，例如 `presentation-skill`、`xlsx`、`pdf`、`docx`、`frontend-design` 等。
 

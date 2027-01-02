@@ -12,12 +12,11 @@
   <div id="chat-page" class="app-shell">
     <aside id="sidebar" class="sidebar" aria-label="会话导航">
       <div class="brand"><img class="logo logo-image" src="/assets/xuanwu-mascot-icon.png" alt="玄武"><div class="brand-text"><strong>玄武</strong><small>Desktop · 本机智能助手</small></div></div>
-      <select id="agent-select" aria-label="当前助手" hidden style="margin:8px 16px;padding:8px;border:1px solid var(--line);border-radius:8px;background:inherit;color:inherit"></select>
-      <div id="runtime-dock" class="runtime-dock" role="group" aria-label="切换 Runtime" hidden>
+      <div id="runtime-dock" class="runtime-dock" role="group" aria-label="切换助手" hidden>
         <button id="runtime-carousel" type="button" aria-roledescription="走马灯" aria-keyshortcuts="ArrowLeft ArrowRight" disabled>
           <span id="runtime-track" aria-hidden="true"></span>
         </button>
-        <button id="runtime-menu" type="button" aria-label="选择 Runtime" aria-haspopup="dialog" aria-controls="runtime-picker" hidden>
+        <button id="runtime-menu" type="button" aria-label="选择助手" aria-haspopup="dialog" aria-controls="runtime-picker" hidden>
           <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="m7 7 3-3 3 3m-6 6 3 3 3-3"/></svg>
         </button>
         <select id="runtime-select" hidden disabled aria-hidden="true" aria-label="当前执行 Runtime"></select>
@@ -41,11 +40,11 @@
       </div>
     </aside>
     <dialog id="runtime-picker" aria-labelledby="runtime-picker-title">
-      <header><strong id="runtime-picker-title">选择 Runtime</strong><button id="runtime-close" type="button" class="icon-btn" aria-label="关闭选择">×</button></header>
+      <header><strong id="runtime-picker-title">选择助手</strong><button id="runtime-close" type="button" class="icon-btn" aria-label="关闭选择">×</button></header>
       <div id="runtime-options"></div>
     </dialog>
     <main class="main">
-      <header class="topbar"><div class="topbar-left"><button id="navigation-toggle" class="icon-btn mobile-navigation" type="button" aria-label="展开会话导航" aria-expanded="false" aria-controls="sidebar">☰</button><div class="crumb">会话 / <b id="conversation-title">新对话</b></div></div><div class="topbar-right"><span id="active-runtime-badge" class="status-pill"><i class="status-dot"></i><span id="runtime-badge-name">本机 Runtime</span></span><button id="model-settings-mobile" class="artifact-head-button mobile-settings" type="button" disabled>设置</button></div></header>
+      <header class="topbar"><div class="topbar-left"><button id="navigation-toggle" class="icon-btn mobile-navigation" type="button" aria-label="展开会话导航" aria-expanded="false" aria-controls="sidebar">☰</button><div class="crumb">会话 / <b id="conversation-title">新对话</b></div></div><div class="topbar-right"><span id="active-runtime-badge" class="status-pill"><i class="status-dot"></i><span id="runtime-badge-name">通用助手</span></span><button id="model-settings-mobile" class="artifact-head-button mobile-settings" type="button" disabled>设置</button></div></header>
       <div id="workspace" class="workspace">
         <section class="conversation" aria-label="本机对话工作区">
           <div id="conversation-scroll" class="conversation-scroll">
@@ -84,7 +83,7 @@
           <button type="button" data-settings-tab="skills"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c0 6 4 10 10 10-6 0-10 4-10 10 0-6-4-10-10-10 6 0 10-4 10-10Z"/></svg>Skill 管理</button>
           <button type="button" data-settings-tab="connectors"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 15l6-6m-5-2 2-2a5 5 0 1 1 7 7l-2 2m-3 3-2 2a5 5 0 1 1-7-7l2-2"/></svg>Connector 配置</button>
           <button type="button" data-settings-tab="mcp"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v4m-7 4v-4h14v4M9 3h6v5H9zM2 16h6v5H2zm14 0h6v5h-6z"/></svg>MCP 配置</button>
-          <button type="button" data-settings-tab="runtimes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm7 13v3m-5 0h10M7 8l2 2-2 2m5 0h4"/></svg>Runtime 管理</button>
+          <button type="button" data-settings-tab="agents"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4h8a5 5 0 0 1 5 5v6a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5V9a5 5 0 0 1 5-5ZM8 10v2m8-2v2m-7 3h6M12 1v3"/></svg>Agent 管理</button>
       </nav>
       <p class="settings-privacy">配置按账号保存在本机，API Key 使用当前账号的独立密钥加密存储。</p>
     </aside>

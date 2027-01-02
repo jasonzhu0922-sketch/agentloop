@@ -1,6 +1,5 @@
-import { registerGeneralPool } from "../platform/builtin-general.ts";
+import { loadCurrentAgents } from "../platform/current-agents.ts";
 import { SkillAssetService } from "../platform/skills/skill-assets.ts";
-import { ProcessSkillDeployment, type SkillHostTemplate } from "../platform/skills/process-skill-deployment.ts";
 import { AgentCapabilityService } from "./admin/service/agent-capability-service.ts";
 import { IntegrationProbeService } from "./settings/integration-probe-service.ts";
 import { IntegrationSettingsService } from "./settings/integration-settings-service.ts";
@@ -10,15 +9,13 @@ import { RunTrackingService } from "./admin/service/run-tracking-service.ts";
 import { platformAdminRequest } from "./admin/service/platform-admin-service.ts";
 import { AccountUserClient } from "./admin/infrastructure/account-user-client.ts";
 import { ModelCatalogService, modelCatalogEncryptionKey } from "./models/model-catalog-service.ts";
-import { readPlatformConfig, registerPlatformConfig } from "../platform/deployment-config.ts";
 import { AgentRegistry } from "../platform/registry.ts";
-import type { AgentDeployment } from "../platform/contracts.ts";
 import { createRuntimeServices } from "./composition/runtime-services.ts";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import { readFile } from "node:fs/promises";
 import { SharedFilesystemAttachmentBroker } from "./attachments/shared-filesystem-attachment-broker.ts";
-import { loadMultiRuntimeConfig, toRuntimeInstance } from "../shared/config.ts";
+import { loadMultiRuntimeConfig, loadSkillDirectoriesConfig, toRuntimeInstance } from "../shared/config.ts";
 import { ControlPlaneStore } from "./persistence/control-plane-store.ts";
 import { createRouterHttpServer } from "./api/router-api.ts";
 import { RouterService } from "./service/router-service.ts";
@@ -46,21 +43,11 @@ const database = await openStateDatabase(stateDatabaseConfigFromEnvironment({
   environmentPrefix: "AGENTLOOP_ROUTER_STATE",
 }), { schema: "router" });
 await migrateRouterState(database);
-const platformConfig = process.env.AGENT_PLATFORM_CONFIG_PATH ? await readPlatformConfig(resolve(appRoot, process.env.AGENT_PLATFORM_CONFIG_PATH)) : undefined;
-const registry = new AgentRegistry(database, platformConfig?.legacyGeneral ?? true);
-if (platformConfig) await registerPlatformConfig(registry, platformConfig, {
-  localLatestReportAgent: process.env.AGENTLOOP_LOCAL_LATEST_REPORT_AGENT === "1",
-});
-await registry.registerBuiltinGeneral(config.runtimes.map(runtime => runtime.id));
-const generalPool=await registerGeneralPool(registry,config.runtimes);
-const deployments = await registry.list<AgentDeployment>("deployment");
+const registry = new AgentRegistry(database,true);
 const store = new ControlPlaneStore(database, registry);
 await store.ready();
 const skillAssets = new SkillAssetService(database, registry, resolve(appRoot, process.env.SKILL_ASSET_ROOT ?? "./data/skill-assets"));
-const skillTemplates: SkillHostTemplate[] = JSON.parse(process.env.SKILL_DEPLOYMENT_TEMPLATES ?? "[]");
-if (!Array.isArray(skillTemplates)) throw new Error("Invalid SKILL_DEPLOYMENT_TEMPLATES");
-const skillDeployment = skillTemplates.length ? new ProcessSkillDeployment(skillAssets, store, deployments, appRoot, skillTemplates) : undefined;
-if (skillDeployment) { await skillDeployment.initialize(); skillAssets.deployment = skillDeployment; }
+const directories = await loadSkillDirectoriesConfig({appRoot,configPath:resolve(appRoot,process.env.SKILL_DIRECTORIES_CONFIG_PATH ?? "config/skill-directories.json")});
 const identityServiceUrl = process.env.IDENTITY_SERVICE_URL;
 if (identityServiceUrl === undefined || identityServiceUrl.trim().length === 0) {
   await database.close();
@@ -69,7 +56,7 @@ if (identityServiceUrl === undefined || identityServiceUrl.trim().length === 0) 
 const identity = new RemoteIdentityService(identityServiceUrl);
 await identity.ready();
 const accountUsers = process.env.ACCOUNT_ADMIN_SERVICE_TOKEN ? new AccountUserClient(identityServiceUrl, process.env.ACCOUNT_ADMIN_SERVICE_TOKEN) : undefined;
-if (platformConfig && !accountUsers) throw new Error("ACCOUNT_ADMIN_SERVICE_TOKEN is required for platform user management and live account authorization");
+if (process.env.AGENT_PLATFORM_CONFIG_PATH && !accountUsers) throw new Error("ACCOUNT_ADMIN_SERVICE_TOKEN is required for platform user management and live account authorization");
 const modelCatalog = process.env.PLATFORM_MODEL_CATALOG_ENABLED === "1" ? new ModelCatalogService(database, registry,
   await modelCatalogEncryptionKey(resolve(appRoot, process.env.PLATFORM_MODEL_KEY_PATH ?? "./data/private/model-catalog.key"), !!await registry.get("model-catalog-head", "current"))) : undefined;
 if (modelCatalog && !await registry.get("model-catalog-head", "current")) await modelCatalog.seed(JSON.parse(await readFile(resolve(appRoot, process.env.LLM_PROVIDER_CONFIG_PATH ?? "./config/llm-providers.json"), "utf8")), process.env);
@@ -83,8 +70,9 @@ const runSettings = new RunSettingsService(database, registry, {
 await runSettings.migratePolicy();
 const artifactsCatalog = new SharedWorkspaceArtifactCatalog(database, sharedWorkspaceRoot);
 await artifactsCatalog.ready();
+const { generalPool,deployments,runtimes } = await loadCurrentAgents(skillAssets,config.runtimes,process.env.AGENT_PLATFORM_CONFIG_PATH,directories);
 await store.seedRuntimes(config.runtimes.map((runtime) => ({ ...toRuntimeInstance(runtime), endpoint: runtime.endpoint })));
-if (platformConfig) await store.seedRuntimes(platformConfig.runtimes.map(d => ({ id: d.runtimeId, endpoint: d.endpoint, profile: "general", capabilities: [...new Set(platformConfig.deployments.filter(i=>i.runtimeId===d.runtimeId).flatMap(i=>i.capabilities))], maxConcurrentRuns: d.maxConcurrentRuns, status: "ready", activeRunCount: 0 })));
+await store.seedRuntimes(runtimes.map(d => ({ id: d.runtimeId, endpoint: d.endpoint, profile: "general", capabilities: [...new Set(deployments.filter(i=>i.runtimeId===d.runtimeId).flatMap(i=>i.capabilities))], maxConcurrentRuns: d.maxConcurrentRuns, status: "ready", activeRunCount: 0 })));
 const runtimeServices = createRuntimeServices({
   generalPool, deployments, environment: process.env, legacyGeneral: false,
   dispatchToken: runtimeDispatchToken, attachmentToken: runtimeAttachmentToken, store, registry,
@@ -122,8 +110,7 @@ const server = createRouterHttpServer(router, {
   ...(process.env.WEB_ORIGIN === undefined ? {} : { webOrigin: process.env.WEB_ORIGIN }),
 });
 server.listen(port, host, () => {
-  void skillDeployment?.restore().catch(() => process.stderr.write("Skill Runtime restore failed; inspect deployment operations.\n"));
-  process.stdout.write(`AgentLoop multi-runtime Router listening on http://${host}:${port}; registered ${config.runtimes.length} Runtime Host(s)\n`);
+  process.stdout.write(`AgentLoop multi-runtime Router listening on http://${host}:${port}; registered ${config.runtimes.length+runtimes.length} Runtime Host(s)\n`);
 });
 const stopReconciliation = startAssignmentReconciler(router, {
   onError: (error) => process.stderr.write(`Assignment reconciliation failed: ${error instanceof Error ? error.message : String(error)}\n`),
@@ -134,7 +121,7 @@ function shutdown(): void {
   if (closing) return;
   closing = true;
   server.close(() => {
-    void stopReconciliation().then(() => skillDeployment?.close()).then(() => database.close()).then(() => { process.exitCode = 0; });
+    void stopReconciliation().then(() => database.close()).then(() => { process.exitCode = 0; });
   });
 }
 process.on("SIGINT", shutdown);

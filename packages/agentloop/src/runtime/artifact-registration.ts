@@ -3,13 +3,26 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open, realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute, relative, resolve, sep } from "node:path";
-import { badRequest, conflict, forbidden, notFound } from "../shared/errors.ts";
+import { AppError, badRequest, conflict, forbidden, notFound } from "../shared/errors.ts";
 import { recordTransaction, runtimePersistence, type RuntimePersistence, type RuntimePersistenceInput } from "../storage/runtime-records.ts";
 import type { RuntimeArchiveStore } from "../storage/runtime-record-maintenance.ts";
 import { artifactMimeType, artifactPreviewable, type ProcessArtifact } from "./process-artifacts.ts";
 
 export interface ArtifactRegistrationFile { readonly path: string; readonly title?: string }
 export interface RegistrationVersion { readonly path: string; readonly bytes: number; readonly sha256: string }
+/** Only the snapshot owner can identify the exact member that was checked. */
+export class ArtifactCheckError extends AppError {
+  readonly version: RegistrationVersion;
+  constructor(error: AppError, version: RegistrationVersion) {
+    super(error.code, error.message, error.status, error.details);
+    this.version = version;
+  }
+}
+/** Application check on the exact candidate, before any file in the batch is published. */
+export type ArtifactCheck = (candidate: RegistrationVersion & {
+  readonly content: Uint8Array;
+  readCompanion(suffix: string): Promise<Uint8Array | undefined>;
+}) => Promise<void>;
 export interface RegisteredArtifact extends ProcessArtifact {
   readonly registration: { readonly status: "registered"; readonly versionId: string; readonly registeredAt: number; readonly sourceRunId: string };
 }
@@ -26,7 +39,9 @@ export class ArtifactRegistrationService {
   private readonly state: RuntimePersistence;
   private readonly archive: RuntimeArchiveStore;
   private readonly clock: () => number;
-  constructor(state: RuntimePersistenceInput, archive: RuntimeArchiveStore, clock = Date.now) {
+  private readonly check?: ArtifactCheck;
+  constructor(state: RuntimePersistenceInput, archive: RuntimeArchiveStore, clock = Date.now, check?: ArtifactCheck) {
+    this.check = check;
     this.archive = archive;
     this.clock = clock;
     this.state = runtimePersistence(state);
@@ -99,6 +114,23 @@ export class ArtifactRegistrationService {
         storageKind: "archive", storageRef: legacy ? `artifacts/${sha256}.bin` : `artifacts/${digest(input.owner)}/${sha256}.bin`,
       };
       snapshots.push({ artifact, content });
+    }
+    if (this.check && !input.legacy) for (const { artifact, content } of snapshots) {
+      const version = { path: artifact.path, sha256: artifact.sha256!, bytes: content.length };
+      const candidate: Parameters<ArtifactCheck>[0] = { ...version, content: Uint8Array.from(content),
+        async readCompanion(suffix) {
+          if (!/^\.[\w.-]{1,64}$/.test(suffix)) throw badRequest("Invalid companion file suffix");
+          try { return (await snapshotWorkspaceFile(input.workspaceRoot, artifact.path + suffix, 64 * 1024)).content; }
+          catch (error) {
+            if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+            throw error;
+          }
+        } };
+      try { await this.check(candidate); }
+      catch (error) {
+        if (error instanceof AppError) throw new ArtifactCheckError(error, version);
+        throw error;
+      }
     }
     for (const { artifact, content } of snapshots) {
       await this.archive.put(artifact.storageRef, content, artifact.sha256!);

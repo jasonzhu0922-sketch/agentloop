@@ -4,8 +4,8 @@ import { parseEnv } from 'node:util';
 import { resolve } from 'node:path';
 import { inspectSkillPackage } from '../../../packages/agentloop/src/skills/skill-package.ts';
 import { selectPlanningSkills, selectPlanningSkillRoles } from '../../../packages/agentloop/src/runtime/run-service.ts';
-import { discoverReportSkillNames } from '../agents/report-agent/src/skill-catalog.ts';
-import { reportPlanningExtensionContext } from '../agents/report-agent/src/report-planning-context.ts';
+import { discoverReportSkillNames } from '../../../agents/report-agent/src/skill-catalog.ts';
+import { reportPlanningExtensionContext } from '../../../agents/report-agent/src/report-planning-context.ts';
 import { PgConnection } from '../../../packages/agentloop/src/storage/pg-connection.ts';
 import { LlmProviderRegistry } from '../../../packages/agentloop/src/runtime/provider-registry.ts';
 import { GraphDecisionRuntime } from '../../../packages/agentloop/src/planning/planner.ts';
@@ -37,7 +37,7 @@ const resolution = { schema: 'agentloop.conversationTurnResolution/v3', mode: 'e
   memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [], source: 'model' } as const;
 const understanding = understandTask({ objective: goal, resolvedTaskIntent: taskIntent, userConstraints: resolution.userConstraints, evidenceDemand: 'source_grounded' });
 const canonicalState = createCanonicalRunState({ runId, userInput: goal, understanding, turnResolution: resolution, now: 1 });
-const skillRoot = resolve('agents/report-agent/skills');
+const skillRoot = resolve(import.meta.dirname, '../../../agents/report-agent/skills');
 const skills = await Promise.all((await discoverReportSkillNames(skillRoot)).map(async name => {
   const s = await inspectSkillPackage(resolve(skillRoot, name));
   return { id: `discovered:${name}`, name, description: s.description, instructions: s.instructions, ownerUserId: 'verification', version: 1,

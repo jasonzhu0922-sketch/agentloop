@@ -3,38 +3,18 @@ import type { RuntimeDispatchEnvelope } from '../src/shared/contracts.ts';
 import { RouterModelCatalog } from "../src/runtime-host/service/router-model-catalog.ts";
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { bitmap, fixture } from '../../../agents/design-agent/tests/fixture.ts';
 import test from 'node:test';
-import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { readFile, readdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import sharp from 'sharp';
-import { AppDatabase, ComputerExecutor, prepareRuntimeExecutor, runtimeExecutorOptions, runtimePersistence } from '@zhujun/agentloop';
+import { AppDatabase, runtimePersistence } from '@zhujun/agentloop';
 import { bundledSkillDirectories } from '@zhujun/agentloop-skills';
-import { packageDesignAgent } from '../scripts/package-design-agent.ts';
-import { verifyExternalModule } from '../src/platform/module-package.ts';
+import { packageDesignAgent } from '../../../agents/design-agent/package.ts';
+import { verifyExternalModule } from '@zhujun/agentloop-agent';
 import { createAgentRuntime } from '../src/platform/runtime-factory.ts';
-import { bindDesignService, catalogGeneration, type DesignModule } from '../agents/design-agent/runtime/services.ts';
-import { loadAgentServices } from '../agents/runtime-services.ts';
-
-async function fixture(t: test.TestContext) {
-  const root = await mkdtemp(resolve('.design-test-'));
-  t.after(async () => {
-    execFileSync('/bin/chmod', ['-R', 'u+w', root]);
-    await rm(root, { recursive: true, force: true });
-  });
-  const dir = join(root, 'package');
-  const pkg = await packageDesignAgent(dir);
-  const path = await verifyExternalModule(pkg.inventoryPath, pkg.inventorySha256);
-  const module: DesignModule = (await import(pathToFileURL(path).href)).default;
-  const agentId = module.manifest.agentId;
-  const release = { schema: 'agentloop.agentRelease/v1' as const, agentId, releaseId: 'test', module: { specifier: 'private', sha256: pkg.inventorySha256 },
-    kernel: 'local', skills: pkg.inventorySha256, python: 'none', executionConfig: 'test', modelKeys: ['test'] };
-  const deployment = { agentId, releaseId: 'test', storageDomainId: 'studio', runtimeId: 'studio-01', protocolVersion: 2 as const,
-    endpoint: 'http://localhost', serviceTokenEnv: 'TEST_TOKEN', modelKeys: ['test'], capabilities: module.manifest.capabilities };
-  const context = { release, deployment, workspaceRoot: root };
-  return { module, root, dir, pkg, context };
-}
+import { bindDesignService, catalogGeneration } from '../src/runtime-host/design/services.ts';
+import { loadAgentServices } from '../src/runtime-host/runtime-services.ts';
 
 test('isolated packaged Host loads only its selected skills and applies current access', async t => {
   const { module, root, dir, pkg, context } = await fixture(t);
@@ -74,50 +54,6 @@ test('isolated packaged Host loads only its selected skills and applies current 
   await assert.rejects(verifyExternalModule(pkg.inventoryPath, pkg.inventorySha256), /integrity_mismatch/);
 });
 
-test('standard sandbox renders an editable graphic and refuses overwrite and traversal', async t => {
-  const { root, dir } = await fixture(t);
-  const script = join(dir, 'skills/design-export/scripts/export.cjs');
-  const config = await prepareRuntimeExecutor({ id: 'design-check', commands: ['node'], nodeModules: ['sharp'], sandbox: { mode: 'required' } });
-  const executor = new ComputerExecutor(root, runtimeExecutorOptions(config));
-  await writeFile(join(root, 'art.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="180" height="260"><circle cx="90" cy="130" r="54" fill="#ff5533"/></svg>');
-  const exportTo = (out: string) => executor.runCommand({ command: 'node', args: [script, 'art.svg', out], cwd: '.', timeoutMs: 15000 });
-  const result = await exportTo('art.png');
-  assert.equal(result.exitCode, 0, result.stderr);
-  assert.equal(JSON.parse(result.stdout).transparent, true);
-  const image = await sharp(join(root, 'art.png')).metadata();
-  assert.deepEqual([image.width, image.height], [180, 260]);
-  assert.notEqual((await exportTo('art.png')).exitCode, 0);
-  await assert.rejects(exportTo('../outside.png'), { code: 'FORBIDDEN' });
-});
-
-test('packaged export uses the Run workspace from a read-only Skill cwd, including Runtime-expanded file paths', async t => {
-  const { root, dir } = await fixture(t);
-  const workspace = join(root, 'conversation');
-  const skill = join(dir, 'skills/design-export');
-  await mkdir(join(workspace, '图稿'), { recursive: true });
-  const config = await prepareRuntimeExecutor({ id: 'design-export-check', commands: ['node'], nodeModules: ['sharp'], sandbox: { mode: 'required' } });
-  const cwd = '@skills/design-export';
-  const executor = new ComputerExecutor(workspace, { ...runtimeExecutorOptions(config), commandRoots: [{ id: cwd, path: skill }] });
-  const render = (source: string, output: string) => executor.runCommand({ command: 'node', args: ['scripts/export.cjs', source, output], cwd, timeoutMs: 15000 });
-  const source = '图稿/插画 1.svg';
-  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="80"><path d="M1 1L50 60" stroke="red" fill="none"/></svg>';
-  await writeFile(join(workspace, source), svg.replace('fill=', 'stroke='));
-  const invalid = await render('@workspace/' + source, '@workspace/图稿/成品.png');
-  assert.notEqual(invalid.exitCode, 0);
-  assert.match(invalid.stderr, /stroke|XML parse/i);
-  await writeFile(join(workspace, source), svg);
-  for (const [prefix, target] of [['@workspace/', '图稿/成品.png'], ['', '预览.png']]) {
-    const result = await render(prefix + source, prefix + target);
-    assert.equal(result.exitCode, 0, result.stderr);
-    assert.equal(JSON.parse(result.stdout).path, target);
-    assert.equal((await sharp(join(workspace, target)).metadata()).height, 80);
-    await assert.rejects(readFile(join(skill, target)), { code: 'ENOENT' });
-  }
-  await symlink(join(workspace, '图稿'), join(workspace, 'alias'));
-  assert.notEqual((await render('alias/插画 1.svg', 'forbidden.png')).exitCode, 0);
-  assert.notEqual((await render(source, join(skill, 'outside.png'))).exitCode, 0);
-});
-
 test('image generation accepts only final pixels, respects the grant and never returns provider bytes or secrets', async t => {
   const { module, root, context } = await fixture(t);
   const catalog = new RouterModelCatalog({ routerUrl: "https://router.invalid", runtimeId: "test", token: "token",
@@ -147,93 +83,6 @@ test('image generation accepts only final pixels, respects the grant and never r
   assert.equal((await sharp(await readFile(join(root, receipt.artifact.path))).metadata()).width, 45);
 });
 
-test('packaged image tool rejects ambiguous repeats after a mid-image reset and isolates Runs', async t => {
-  const { module, root, context } = await fixture(t);
-  const start = 'data: {"type":"response.image_generation_call.completed"}\n\n';
-  const partial = 'data: {"type":"response.output_item.done","item":{"result":"iVBOR';
-  let calls = 0;
-  const imageGeneration = { enabled: () => true, request: async () => {
-    calls++;
-    const body = new ReadableStream<Uint8Array>({
-      start(c) { c.enqueue(Buffer.from(start + partial)); },
-      pull(c) { c.error(Object.assign(new TypeError('private-upstream-text'), {
-        cause: Object.assign(new Error('fake-secret'), { code: 'EADDRNOTAVAIL' }),
-      })); },
-    });
-    return { model: 'fixture', response: new Response(body, { headers: {'content-type':'text/event-stream'} }) };
-  }};
-  const tool = (await module.prepare({ ...context, imageGeneration })).tools![0]!;
-  const grant = { runId:'run-a', actorUserId:'artist', workspaceRoot:root, allowedToolNames:new Set([tool.name]) } as any;
-  const input = tool.parse({prompt:'private-brief'});
-  const first = tool.execute({grant},input);
-  await assert.rejects(tool.execute({grant},input), /design_duplicate_blocked/);
-  await assert.rejects(first, (e: Error) => {
-    assert.match(e.message, /design_stream_failed.*EADDRNOTAVAIL.*HTTP 200/);
-    assert.match(e.message, new RegExp('已收 ' + Buffer.byteLength(start+partial) + ' 字节'));
-    assert.match(e.message, /response\.image_generation_call\.completed/);
-    assert.doesNotMatch(e.message, /fake-secret|private-|iVBOR/);
-    return true;
-  });
-  await assert.rejects(tool.execute({grant},input), /design_duplicate_blocked/);
-  assert.equal(calls,1);
-  await assert.rejects(tool.execute({grant:{...grant,runId:'run-b'}},input), /design_stream_failed/);
-  await assert.rejects(tool.execute({grant:{...grant,actorUserId:'artist-b'}},input), /design_stream_failed/);
-  assert.equal(calls,3);
-  assert.deepEqual(await readdir(root),['package']);
-});
-
-test('packaged image tool saves complete final pixels even if the SSE separator is lost', async t => {
-  const { module, root, context } = await fixture(t);
-  const png = await sharp({create:{width:19,height:13,channels:3,background:'orange'}}).png().toBuffer();
-  const item = {type:'image_generation_call',status:'completed',result:png.toString('base64')};
-  let calls=0;
-  const imageGeneration = {enabled:()=>true, request:async () => {
-    const n=++calls;
-    const event = n===1 ? {type:'response.output_item.done',item}
-      : n===2 ? {type:'response.completed',response:{output:[item]}}
-      : {type:'response.image_generation_call.partial_image',partial_image_b64:item.result};
-    const data='data: '+JSON.stringify(event);
-    const body=new ReadableStream<Uint8Array>({
-      start(c) { for(let i=0;i<data.length;i+=11) c.enqueue(Buffer.from(data.slice(i,i+11))); },
-      pull(c) { if(n===2) c.close(); else c.error(new TypeError('terminated')); },
-    });
-    return {model:'fixture',response:new Response(body,{headers:{'content-type':'text/event-stream'}})};
-  }};
-  const tool = (await module.prepare({ ...context, imageGeneration })).tools![0]!;
-  const grant = {runId:'run',actorUserId:'artist',workspaceRoot:root,allowedToolNames:new Set([tool.name])} as any;
-  for(const prompt of ['first','second']) {
-    const {artifact} = await tool.execute({grant},tool.parse({prompt})) as any;
-    const saved=await readFile(join(root,artifact.path));
-    assert.equal((await sharp(saved).metadata()).width,19);
-    assert.equal(artifact.bytes,saved.length);
-    assert.equal(artifact.height,13);
-  }
-  await assert.rejects(tool.execute({grant},tool.parse({prompt:'preview'})),/design_stream_failed/);
-  assert.equal(calls,3);
-  const files=await readdir(root);
-  assert.equal(files.filter(f=>f.endsWith('.png')).length,2);
-  assert.ok(!files.some(f=>f.endsWith('.part')));
-});
-
-test('pre-dispatch denial permits a corrected binding and cancellation never starts a paid action', async t => {
-  const { module, root, context } = await fixture(t);
-  let calls=0;
-  const imageGeneration = {enabled:()=>true, request:async () => {
-    if (++calls===1) throw Error('design_provider_not_authorized');
-    return {model:'fixture',response:new Response('data: {"type":"response.output_item.done","item":',
-      {headers:{'content-type':'text/event-stream'}})};
-  }};
-  const tool = (await module.prepare({ ...context, imageGeneration })).tools![0]!;
-  const grant = {runId:'run',actorUserId:'artist',workspaceRoot:root,allowedToolNames:new Set([tool.name])} as any;
-  const input=tool.parse({prompt:'test'});
-  await assert.rejects(tool.execute({grant,signal:AbortSignal.abort()},input),{name:'AbortError'});
-  assert.equal(calls,0);
-  await assert.rejects(tool.execute({grant},input),{code:'CAPABILITY_UNAVAILABLE'});
-  await assert.rejects(tool.execute({grant},input),/design_stream_truncated/);
-  await assert.rejects(tool.execute({grant},input),/design_duplicate_blocked/);
-  assert.equal(calls,2);
-});
-
 async function mockImageTool(t: test.TestContext) {
   const { module, root, context } = await fixture(t);
   const file = join(root, 'state.sqlite');
@@ -257,7 +106,6 @@ async function mockImageTool(t: test.TestContext) {
     reopen:async () => { await db.close(); db = new AppDatabase(file); } };
 }
 
-const bitmap = () => sharp({ create:{ width:15, height:9, channels:3, background:'blue' } }).png().toBuffer();
 const receipt = (id:string, png:Buffer) => ({ id, service:'image', request_id:'req_0123456789abcdef', status:'completed',
   content_url:'/v1/jobs/'+id+'/content', mime_type:'image/png', size:png.length, sha256:createHash('sha256').update(png).digest('hex') });
 const content = (png:Buffer) => new Response(new Uint8Array(png), { headers:{'content-type':'image/png'} });
@@ -533,19 +381,22 @@ test('MCP image recovery reads only the original job and respects authorization 
   await load();
 });
 
-for (const method of ['export','jobs','mcp']) test('formal PNG delivery through packaged '+method+', registration and Host artifacts', async t => {
-  const jobs = method!=='export';
+for (const method of ['export','jobs','mcp','prototype']) test('formal delivery through packaged '+method+', registration and Host artifacts', async t => {
+  const prototype = method === 'prototype';
+  const jobs = method === 'jobs' || method === 'mcp';
   const { conversationDecisionArguments } = await import('../../../packages/agentloop/tests/fixtures/conversation-decision.ts');
   const f = await fixture(t);
   const { module, root, context } = f;
   const db = new AppDatabase(':memory:');
-  const goal = jobs ? '生成一张纯蓝色 PNG 插画。' : '用纯矢量路径绘制图标，导出一张 PNG。';
-  let path = '图标.png';
+  const goal = prototype ? '做一个可以点击提交的 HTML 原型。' : jobs ? '生成一张纯蓝色 PNG 插画。' : '用纯矢量路径绘制图标，导出一张 PNG。';
+  let path = prototype ? 'demo.html' : '图标.png';
+  const corrected = '<button id="send">提交</button>';
+  let stage = 0;
   const source = '图稿.svg';
   let turn = 0;
   const call = (name: string, args: unknown) => ({ content: '', finishReason: 'tool_calls' as const,
     toolCalls: [{ id: 'call-' + ++turn, name, arguments: args }] });
-  const selection = jobs ? { skillIds: [], capabilityIds: ['design.generate_image'] } : { skillIds: ['discovered:vector-illustration', 'discovered:design-export'],
+  const selection = prototype ? {skillIds:['discovered:ui-ux-pro-max'], capabilityIds:['skill_operation:discovered%3Aui-ux-pro-max:prototype:build']} : jobs ? { skillIds: [], capabilityIds: ['design.generate_image'] } : { skillIds: ['discovered:vector-illustration', 'discovered:design-export'],
     capabilityIds: ['skill_operation:discovered%3Adesign-export:artboard:png'] };
   const knowledge = (await module.prepare({})).planningKnowledge!;
   const policy = (knowledge.forSkills!([]).content as { creativeMethods: string }).creativeMethods;
@@ -562,10 +413,37 @@ for (const method of ['export','jobs','mcp']) test('formal PNG delivery through 
       } else if (available('design_generate_image')) generationOffered = true;
       if (available('submit_first_decision')) return call('submit_first_decision', conversationDecisionArguments(request, {
         ...selection,
-        mode: 'execute', taskIntent: { fileRequests: [{ targetId: 'art', purpose: goal, requestQuote: goal, kind: 'image', format: 'png' }] },
+        mode: 'execute', taskIntent: { fileRequests: [{ targetId: 'art', purpose: goal, requestQuote: goal,
+          ...(prototype ? { kind: 'html', format: 'html' } : { kind: 'image', format: 'png' }) }] },
         evidenceStrategy: 'none', userConstraints: [], memoryIntents: [], requiredCapabilityReferences: [],
       }));
       const used = (name: string) => request.messages.some(m => m.role === 'tool' && m.name === name);
+      if (prototype) {
+        switch (++stage) {
+          case 1: return call('computer_write_file', {path:'broken.html', content:'<main></main><script></script>const source="${photo}"</script>'});
+          case 2: return call('register_artifacts', {files:[{path:'broken.html'}]});
+          case 3:
+            assert.match(JSON.stringify(request.messages), /HTML 验收失败/);
+            return call('computer_write_file', {path:'src/check.json', content:JSON.stringify({steps:[{click:'#send',expect:'#send',text:'已提交'}]})});
+          case 4: return call('computer_write_file', {path:'src/body.html', content:corrected});
+          case 5: return call('computer_write_file', {path:'src/style.css', content:'button { color: navy }'});
+          case 6: return call('computer_write_file', {path:'src/app.js', content:"const art = {blue:[1]}; art.missing[0]"});
+          case 7:
+          case 10: {
+            const build = request.tools.find(tool => tool.name.startsWith('skill_') && JSON.stringify(tool.inputSchema).includes('"source"'));
+            assert.ok(build);
+            assert.match(JSON.stringify(build.inputSchema), /只读取已存在的 PNG/);
+            return call(build.name, {source:'src', output:stage === 7 ? 'draft.html' : path});
+          }
+          case 8:
+            assert.match(JSON.stringify(request.messages), /脚本异常 TypeError.*读取 undefined.*源稿 app.js:1:\d+/);
+            assert.ok(request.runtimeContext?.content.includes('repair_failed_check'), 'repair the checked version before registration');
+            return call('computer_read_file', {path:'src/app.js'});
+          case 9: return call('computer_write_file', {path:'src/app.js', mode:'overwrite', content:"document.querySelector('#send').onclick = e => e.target.textContent='已提交'"});
+          default: return available('submit_step_candidate') ? call('submit_step_candidate', {output:'已验证提交交互并交付 HTML。'})
+            : { content:'已验证提交交互并交付 HTML。', finishReason:'stop', toolCalls:[] };
+        }
+      }
       if (jobs) {
         if (!used('design_generate_image')) return call('design_generate_image',{prompt:'blue rectangle'});
         const found=JSON.stringify(request.messages).match(/visual-[0-9a-f-]{36}\.png/);
@@ -603,7 +481,7 @@ for (const method of ['export','jobs','mcp']) test('formal PNG delivery through 
   const runtime = await createAgentRuntime({ ...context, module:bound, runtimeId, state: runtimePersistence(db), catalogue: db,
     namespace: 'design-delivery', workspaceRoot: join(root, 'work'), archiveRoot: join(root, 'archive'),
     skillOptions: { skillDirectories: bundledSkillDirectories(), packageStoreRoot: join(root, 'store') },
-    runOptions: { modelFactory: () => model, modelKeys: ['test'], stepCandidateControl: true, assessmentMode: 'auto_approve', maxSteps: 8 },
+    runOptions: { modelFactory: () => model, modelKeys: ['test'], stepCandidateControl: true, assessmentMode: 'auto_approve', maxSteps: prototype ? 12 : 8 },
     maxConcurrentRuns: 1, attachmentToken: 'test',
     moduleAccess: async () => ({ skillNames: ['*'] }), authorize: async () => {},
     resourceImporter: () => ({ importForRun: async () => [] }) });
@@ -630,6 +508,20 @@ for (const method of ['export','jobs','mcp']) test('formal PNG delivery through 
     assert.deepEqual(requests,['https://art.invalid/v1/services/image','https://art.invalid/v1/jobs/'+jobId,'https://art.invalid/v1/jobs/'+jobId+'/content']);
   } else assert.doesNotMatch(JSON.stringify(plan), /design_generate_image/);
   const files = await runtime.host.artifacts(remoteRunId);
+  if (prototype) {
+    const registrations = events.filter(e => e.type === 'tool.planned' && e.data.toolName === 'register_artifacts');
+    assert.deepEqual(registrations.map(e => [e.data.step, !!e.data.runtimeOwned]), [[2,false],[7,true],[10,true]]);
+    assert.ok(events.some(e => e.type === 'tool.completed' && e.data.toolName === 'computer_read_file' && e.data.step === 8));
+    assert.ok(!events.some(e => e.type === 'execution.failure_circuit_opened'));
+    const final = files.filter(file => file.role === 'final');
+    assert.deepEqual(final.map(file => file.path), [path]);
+    assert.deepEqual(files.filter(file => file.registration).map(file => file.path), [path]);
+    const download = await runtime.host.readArtifact(remoteRunId, final[0]!.id);
+    const html = Buffer.from(download.content).toString();
+    assert.ok(html.includes(corrected));
+    assert.ok(html.endsWith('</body></html>\n'));
+    assert.equal(final[0]!.registration?.versionId, createHash('sha256').update(html).digest('hex'));
+  }
   assert.ok(files.some(file => file.path === path && file.bytes > 0));
   if (jobs) assert.ok(files.some(file=>file.sha256===receipt(jobId,png).sha256));
 });

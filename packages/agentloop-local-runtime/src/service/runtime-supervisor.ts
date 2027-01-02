@@ -1,6 +1,7 @@
 import { LocalRuntimeSupervisorError } from "../contracts/host.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
+import type { LocalAgentProfile } from "../configuration/agent-profile.ts";
 import type { AppDatabase, SkillLoadDiagnostic } from "@zhujun/agentloop";
 import {
   LocalRuntimeConfigurationStore,
@@ -134,6 +135,7 @@ export class LocalRuntimeSupervisor {
           await this.configurations.initializeFromLegacy(row.runtime_id, []);
         }
       }
+      await this.configurations.initializePrimaryAgent(row.runtime_id, legacyRuntimeIds.has(row.runtime_id));
       const configurationRequiresCredentials = (await this.configurations.missingCredentialServerKeys(row.runtime_id)).length > 0;
       if (configurationRequiresCredentials) {
         await this.database.prepare(`
@@ -290,6 +292,7 @@ export class LocalRuntimeSupervisor {
         VALUES (?, ?, ?, 0, 'ready', ?, ?)
       `).run(id, name, id, now, now);
       await this.configurations.apply(id, configuration);
+      await this.configurations.initializePrimaryAgent(id, false);
     });
     try {
       await this.startInstance({ id, displayName: name, storageKey: id, isDefault: false }, "ready");
@@ -321,6 +324,28 @@ export class LocalRuntimeSupervisor {
   async configuration(runtimeId: string): Promise<LocalRuntimeConfiguration> {
     await this.row(runtimeId);
     return this.configurations.configuration(runtimeId);
+  }
+
+  /** Verify just this agent under the device gate. No business call can cross the swap. */
+  async saveAgentProfile(profile:LocalAgentProfile, previous?:LocalAgentProfile) {
+    if (!this.reconfigurationOwner || this.reconfigurationContext.getStore()!==this.reconfigurationOwner)
+      throw new LocalRuntimeSupervisorError(409,"runtime_operation_in_progress");
+    const runtime = this.runtime(profile.runtimeId, true);
+    const prepare = runtime.prepareAgent;
+    if (!prepare) throw new LocalRuntimeSupervisorError(409, "agent_mount_failed");
+    let staged: Awaited<ReturnType<typeof prepare>> | undefined;
+    try {
+      await this.configurations.writeAgent(profile, previous, async () => {
+        const resolved = await this.configurations.resolveAgent({ ...profile, revision: profile.revision + 1 });
+        try { staged = await prepare(resolved); }
+        catch { throw new LocalRuntimeSupervisorError(409, "agent_mount_failed"); }
+      });
+    } catch (error) {
+      await staged?.discard();
+      throw error;
+    }
+    await staged!.commit();
+    this.emit();
   }
 
   async updateConfiguration(runtimeId: string, configuration: LocalRuntimeConfigurationInput, displayName?: string, expectedRevision?: string): Promise<LocalRuntimeConfiguration> {

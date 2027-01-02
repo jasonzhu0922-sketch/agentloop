@@ -1,48 +1,30 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { parseEnv } from "node:util";
 import { runtimeHostPaths, assertRuntimeHistoryConfiguration } from "./local-deployment-paths.mjs";
 import { colorizeTerminalLogLabel } from "@zhujun/agentloop";
 import { ensureLocalRuntimeTools, localRuntimeHostEnvironment } from "../../../packages/agentloop-agent/runtime-tools/local-runtime-tools.mjs";
 import { localServiceEnvironment } from "./local-service-environment.mjs";
 import { loadLocalLaunchEnvironment } from "./local-launch-environment.mjs";
-import { readHostEntries } from "../src/platform/deployment-config.ts";
-import { packageReportAgent } from "./package-report-agent.ts";
-import { prepareLocalReportHosts } from "./local-report-hosts.mjs";
+import { prepareLocalAgents } from "./local-agents.mjs";
 
 const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 loadLocalLaunchEnvironment(appRoot);
-const tempRoot = await mkdtemp(join(tmpdir(), "agentloop-multi-runtime-"));
+await mkdir(join(appRoot,"data"),{recursive:true});
+const tempRoot = await mkdtemp(join(appRoot,"data",".startup-"));
+// Preflight failures (including an occupied port) never leave a runnable copy behind.
+process.once("exit", () => rmSync(tempRoot,{recursive:true,force:true}));
 const runtimeCount = parseRuntimeCount(process.argv.slice(2));
 const routerPort = positiveInteger(process.env.PORT, 8788);
 const webPort = positiveInteger(process.env.WEB_PORT, 5174);
 const runtimePort = positiveInteger(process.env.RUNTIME_BASE_PORT, 8791);
 const runtimeHost = process.env.RUNTIME_HOST ?? "127.0.0.1";
-// Trusted deployment paths only; each business module runs in its own ordinary Host.
-let extraHostPaths = JSON.parse(process.env.AGENT_HOST_CONFIG_PATHS ?? "[]");
-if (!Array.isArray(extraHostPaths) || extraHostPaths.some(path => typeof path !== "string")) throw new Error("AGENT_HOST_CONFIG_PATHS must be a JSON path array");
-const preparedReportHosts = await prepareLocalReportHosts({
-  appRoot, tempRoot, hostPaths: extraHostPaths,
-  platformConfigPath: process.env.AGENT_PLATFORM_CONFIG_PATH, packageReportAgent,
-});
-extraHostPaths = preparedReportHosts.hostPaths;
-const localPlatformConfigPath = preparedReportHosts.platformConfigPath;
-const refreshLocalLatestReportAgent = !!preparedReportHosts.inventorySha256;
-if (refreshLocalLatestReportAgent) process.stdout.write(`Packaged latest Report Agent source for this launch (${preparedReportHosts.inventorySha256}).\n`);
-const extraHosts = await Promise.all(extraHostPaths.map(async path => {
-  const configPath = path.startsWith(tempRoot) ? path : resolve(appRoot, path);
-  const raw = JSON.parse(readFileSync(configPath, "utf8"));
-  const instances = await readHostEntries(configPath, raw.runtimeId);
-  const config = instances[0];
-  const endpoint = new URL(config.deployment.endpoint);
-  if (endpoint.hostname !== runtimeHost || endpoint.protocol !== "http:" || !endpoint.port) throw new Error("Local Agent Host endpoint must match RUNTIME_HOST and use an explicit HTTP port");
-  return { ...config, instances, configPath, port: positiveInteger(endpoint.port), environment: raw.environment ?? {} };
-}));
+if (process.env.AGENT_HOST_CONFIG_PATHS) throw Error("Run node scripts/convert-local-agents.mjs before startup");
+const {hosts:extraHosts, path:localPlatformConfigPath} = await prepareLocalAgents(appRoot,tempRoot,process.env.AGENT_PLATFORM_CONFIG_PATH,runtimeHost);
 const routerHost = process.env.HOST ?? "127.0.0.1";
 const publicRouterHost = process.env.PUBLIC_HOST ?? (routerHost === "0.0.0.0" ? "127.0.0.1" : routerHost);
 const publicRouterUrl = process.env.ROUTER_URL ?? `http://${publicRouterHost}:${routerPort}`;
@@ -117,7 +99,7 @@ try {
       host: runtimeHost,
       port: runtimePort + index,
     })),
-    ...extraHosts.map(item => ({ label: `Runtime Host ${item.deployment.runtimeId}`, host: runtimeHost, port: item.port })),
+    ...extraHosts.map(item => ({ label: `Runtime Host ${item.runtimeId}`, host: runtimeHost, port: item.port })),
   ]);
 } catch (error) {
   process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
@@ -171,10 +153,6 @@ children.push(start("router", "src/router/main.ts", {
   PORT: String(routerPort),
   RUNTIME_CONFIG_PATH: configPath,
   SKILL_ASSET_ROOT: resolve(runtimeDataRoot, "skill-assets"),
-  SKILL_DEPLOYMENT_TEMPLATES: JSON.stringify([
-    { agentId: "general-agent", modelCredentialKeys, skillDirectories: JSON.parse(readFileSync(resolve(appRoot, process.env.SKILL_DIRECTORIES_CONFIG_PATH ?? "config/skill-directories.json"), "utf8")).customSkillDirectories ?? [], environment: { ROUTER_URL: publicRouterUrl, WORKSPACE_ROOT: sharedWorkspaceRoot, LLM_PROVIDER_CONFIG_PATH: providerConfigPath, STEP_EXECUTION_STRATEGY_CONFIG_PATH: stepExecutionStrategyConfigPath, MAX_CONCURRENT_RUNS: String(positiveInteger(process.env.MAX_CONCURRENT_RUNS, 2)), PLATFORM_MODEL_CATALOG_ENABLED: process.env.PLATFORM_MODEL_CATALOG_ENABLED ?? providerEnvironment.PLATFORM_MODEL_CATALOG_ENABLED ?? "0" } },
-    ...extraHosts.flatMap(host => host.instances.map(entry => ({...host,...entry}))).filter((item, index, all) => all.findIndex(other => other.deployment.agentId === item.deployment.agentId) === index).map(item => ({ agentId: item.deployment.agentId, modelCredentialKeys, hostConfigPath: item.configPath, environment: { ...item.environment, ROUTER_URL: publicRouterUrl, WORKSPACE_ROOT: resolve(appRoot, `data/${item.deployment.runtimeId}/workspace`), LLM_PROVIDER_CONFIG_PATH: providerConfigPath, MAX_CONCURRENT_RUNS: String(positiveInteger(process.env.MAX_CONCURRENT_RUNS, 2)), PATH: [item.moduleConfig?.python ? dirname(item.moduleConfig.python) : "", common.PATH].filter(Boolean).join(":"), PLATFORM_MODEL_CATALOG_ENABLED: "1" } })),
-  ]),
   IDENTITY_SERVICE_URL: process.env.IDENTITY_SERVICE_URL ?? "http://127.0.0.1:8795",
   WEB_ORIGIN: process.env.WEB_ORIGIN ?? defaultWebOrigins,
   ATTACHMENT_BASE_URL: process.env.ATTACHMENT_BASE_URL ?? publicRouterUrl,
@@ -182,8 +160,7 @@ children.push(start("router", "src/router/main.ts", {
   // conversation-relative paths. Passing the mount only to Hosts makes
   // execution succeed while every artifact list/read fails at the Router.
   RUNTIME_WORKSPACE_ROOT: sharedWorkspaceRoot,
-  ...(localPlatformConfigPath === undefined ? {} : { AGENT_PLATFORM_CONFIG_PATH: localPlatformConfigPath }),
-  ...(refreshLocalLatestReportAgent ? { AGENTLOOP_LOCAL_LATEST_REPORT_AGENT: "1" } : {}),
+  AGENT_PLATFORM_CONFIG_PATH: extraHosts.length ? localPlatformConfigPath : "",
   AGENTLOOP_STATE_DRIVER: process.env.AGENTLOOP_STATE_DRIVER ?? "sqlite",
   AGENTLOOP_STATE_SQLITE_PATH: sharedStateDatabasePath,
 }, localEnvFiles));
@@ -216,17 +193,17 @@ for (let index = 0; index < runtimeCount; index += 1) {
   }, providerEnvFiles));
 }
 for (const item of extraHosts) {
-  const runtimeId = item.deployment.runtimeId;
+  const runtimeId = item.runtimeId;
   const hostPaths = runtimeHostPaths(appRoot, runtimeId);
   await mkdir(dirname(hostPaths.DATABASE_PATH), { recursive: true });
   await mkdir(dirname(hostPaths.RUNTIME_CATALOGUE_FILE), { recursive: true });
   await mkdir(hostPaths.SKILL_PACKAGE_STORE_ROOT, { recursive: true });
   await mkdir(hostPaths.RUNTIME_ARCHIVE_ROOT, { recursive: true });
   await mkdir(resolve(appRoot, `data/${runtimeId}/workspace`), { recursive: true });
-  const token = process.env[item.deployment.serviceTokenEnv] ?? providerEnvironment[item.deployment.serviceTokenEnv];
+  const token = process.env[item.serviceTokenEnv] ?? providerEnvironment[item.serviceTokenEnv];
   if (!token || token.length < 16) throw new Error(`Missing service identity for ${runtimeId}`);
   children.push(start(`runtime-${runtimeId}`, "src/runtime-host/main.ts", {
-    ...common, ...item.environment, HOST: runtimeHost, PORT: String(item.port), RUNTIME_ID: runtimeId,
+    ...common, ...item.environment, MAX_CONCURRENT_RUNS:String(item.maxConcurrentRuns), HOST: runtimeHost, PORT: String(item.port), RUNTIME_ID: runtimeId,
     PATH: [item.moduleConfig?.python ? dirname(item.moduleConfig.python) : "", common.PATH].filter(Boolean).join(":"),
     ...hostPaths,
     AGENT_HOST_CONFIG_PATH: item.configPath, ROUTER_URL: publicRouterUrl,
@@ -258,7 +235,6 @@ function shutdown(signal) {
   if (closing) return;
   closing = true;
   for (const child of children) child.kill(signal);
-  void rm(tempRoot, { recursive: true, force: true });
 }
 process.on("SIGINT", () => shutdown("SIGINT"));
 process.on("SIGTERM", () => shutdown("SIGTERM"));

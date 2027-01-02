@@ -5,6 +5,18 @@ import type { LocalRuntimeControl } from "../contracts/host.ts";
 import type { LocalRunInput } from "./local-runtime.ts";
 
 const scope="local-agent-binding/v1";
+export function localAgentOwner(owner: string, binding: LocalRuntimeControl["binding"]) {
+  if (!binding || binding.agentId === "general-agent") return owner;
+  return "agent:" + createHash("sha256").update(JSON.stringify([owner, bindingKey(binding)])).digest("hex");
+}
+export async function assertLocalBinding(state:RuntimePersistence,binding:import("@zhujun/agentloop-agent").AgentExecutionBinding,runId:string,owner:string) {
+  const pin = (await state.records.find("runtime_observations",{scope,id:runId}))[0];
+  const executor = (await state.records.find("runtime_executors",{remote_run_id:runId,owner_user_id:owner}))[0];
+  if (!executor || executor.runtime_id !== binding.runtimeId || pin?.payload_json !== bindingKey(binding))
+    throw new AppError("NOT_FOUND","local_run_binding_unverified",404);
+  return [pin.payload_json, executor.dispatch_key];
+}
+
 export async function localOwnedRuns(runtime:LocalRuntimeControl, migrate = false){
   const state=runtime.runtimeState??runtimePersistence(runtime.database), ids:string[]=[];
   for(const row of await state.records.find("local_run_admissions")){
@@ -225,10 +237,7 @@ export class LocalRunAdmissionService {
 
   async assertControl(runId: string, owner: string) {
     if (!this.runtime.binding) return;
-    const pin = (await this.state.records.find("runtime_observations", {scope,id:runId}))[0];
-    const executor = (await this.state.records.find("runtime_executors", {remote_run_id:runId,owner_user_id:owner}))[0];
-    if (!executor || executor.runtime_id !== this.runtime.executionRuntimeId || pin?.payload_json !== bindingKey(this.runtime.binding))
-      throw new AppError("NOT_FOUND","local_run_binding_unverified",404);
+    await assertLocalBinding(this.state,this.runtime.binding,runId,owner);
   }
 
   async refresh(): Promise<void> {

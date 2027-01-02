@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { assertAgentContributions, generalAgentModule, partitionProviders } from "@zhujun/agentloop-agent";
-import { verifyExternalModule } from "../apps/agentloop-multi-runtime/src/platform/module-package.ts";
+import { verifyExternalModule } from "@zhujun/agentloop-agent";
 
 const root=resolve(import.meta.dirname,"..");
 const read=async file=>readFile(resolve(root,file));

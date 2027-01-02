@@ -41,6 +41,7 @@ export interface LocalConnectorConfigurationPort {
 }
 
 export interface ResolvedLocalRuntimeConfiguration {
+  readonly profiles?: readonly import("../configuration/agent-profile.ts").ResolvedAgentProfile[];
   readonly skillDiagnostics?: readonly SkillLoadDiagnostic[];
   readonly modelConfiguration?: ResolvedLocalModelConfiguration;
   readonly customSkillDirectories: readonly string[];
@@ -80,6 +81,10 @@ export interface LocalDeployment {
   readonly module: import("@zhujun/agentloop-agent").AgentModule;
   readonly releaseId:string;
   /** Verified host paths and fixed service sources, never accepted from Desktop requests. */
+  /** Only trusted host registrations may opt into account configuration or adapt scoped MCP tools. */
+  readonly configurable?: boolean;
+  readonly iconKey?: string;
+  readonly prepareMcp?: import("@zhujun/agentloop-agent").AgentMcpAdapter;
   readonly moduleRoot?:string;
   readonly python?:string;
   readonly nodeModules?:readonly string[];
@@ -90,9 +95,15 @@ export interface LocalDeployment {
 export interface LocalRuntimeControl extends LocalRuntimeDefinition {
   readonly binding?:import("@zhujun/agentloop-agent").AgentExecutionBinding;
   readonly agents?: ReadonlyMap<string,LocalRuntimeControl>;
+  /** Stage an idle host's replacement. Publish only after the profile transaction commits. */
+  readonly prepareAgent?: (profile: import("../configuration/agent-profile.ts").ResolvedAgentProfile) =>
+    Promise<{ commit(): Promise<void>; discard(): Promise<void> }>;
   readonly deployment?:LocalDeployment;
+  readonly profile?:import("../configuration/agent-profile.ts").ResolvedAgentProfile;
   readonly assertCurrentAccess?: () => void;
-  readonly capabilities?: () => { executor?: ReturnType<typeof import("@zhujun/agentloop-agent").executorSummary>; mcp: {key:string; operations:string[]; state:string}[]; skills:string[]; reason?:string; unavailable?:Record<string,string> };
+  readonly capabilities?: () => { executor?: ReturnType<typeof import("@zhujun/agentloop-agent").executorSummary>; mcp: {key:string; operations:string[]; state:string}[]; skills:string[];
+    builtinSkills?: { name:string; description:string; origin:"agent"|"kernel" }[];
+    reason?:string; unavailable?:Record<string,string> };
   readonly executorVerification?: RuntimeExecutorVerification;
   readonly skillDiagnostics?: readonly SkillLoadDiagnostic[];
   readonly mcpDiagnostics?: readonly LocalRuntimeMcpDiagnostic[];

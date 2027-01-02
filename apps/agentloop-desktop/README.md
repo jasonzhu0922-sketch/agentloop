@@ -1,8 +1,10 @@
 # AgentLoop Desktop（开发预览）
 
-Desktop 是标准 `@zhujun/agentloop-local-runtime` 的独立宿主，不依赖 Multi Runtime 的 Router、配对或内部模块。前端沿用 Multi Runtime 的展示效果；包括开发态在内均使用独立 [Account Service](../agentloop-account-service/README.md) 注册、登录，不回退为开发身份。支持源码开发预览和独立原生托盘包；界面统一在 Google Chrome 中运行。
+开发和导入扩展见[标准 Skill 开发与接入指南](../../docs/skill-development-and-integration.md)。内置助手的验证及升级边界见 [Agent 研发与迭代标准](../../docs/agent-development-standard.md)。
 
-默认只启用 General。受信启动方可通过 `agents(runtime)` 注入已验收的 LocalDeployment，提供模块、releaseId、可用性和所需资源。Report 需提供 moduleRoot 和 python，Design 由宿主控制生图服务。切换助手只影响对应目录和新会话，已有 Run 按原账号与绑定处理。未提供 DataServices 时不得启用 Data。见[本机验证](../../docs/verification/agent-adapter/P6.md)。
+Desktop 是标准 `@zhujun/agentloop-local-runtime` 的独立宿主，开发版和安装包均可独立运行，无需连接 Multi Runtime 的 Router。前端沿用 Multi Runtime 的展示效果；包括开发态在内均使用独立 [Account Service](../agentloop-account-service/README.md) 注册、登录，不回退为开发身份。支持源码开发预览和独立原生托盘包；界面统一在 Google Chrome 中运行。
+
+默认运行环境内置通用助手和视觉设计师。侧边栏按助手切换，历史会话跟随原账号、运行环境和助手。已有独立 Runtime 继续使用原来的数据目录和会话，原有非默认实例的名称用于显示其中的通用助手。新建个人助手直接复用默认运行环境。其他受信宿主可用 `agents(runtime)` 提供 `LocalDeployment`。Report 需提供 moduleRoot 和 python，Data 需提供 DataServices。见[本机验证](../../docs/verification/agent-adapter/P6.md)。
 
 Desktop 是唯一设备端宿主。Multi Runtime 已收敛为云端应用；未来远程任务由 Router 经设备明确授权后提交到 Desktop，当前尚未实现。旧 Local Agent 不再作为独立产品维护，旧设备数据不自动导入 Desktop。详见[应用边界与退役说明](../../docs/MULTI-RUNTIME-DESKTOP-BOUNDARY.md)。
 
@@ -106,13 +108,26 @@ Desktop 模型基础地址支持 HTTP 或 HTTPS，包括域名和局域网地址
 
 ## 本机能力设置
 
-“本机能力 → 设置”由 Desktop 自己提供常规（含当前账号 Memory）、模型、Skills、Connector、Runtime、MCP 页面。Multi Runtime 只作为交互和展示参考，Desktop 不导入它的 Router、Store、Installer 或内部类。
+在「设置 → Agent 管理」编辑已有助手，或选择「新建助手」。填写名称、图标和职责，在「业务知识」里写入或追加 Markdown、TXT，合计最多 16,000 个字符。可为视觉设计师添加品牌规范，为数据治理专家添加术语和指标口径。资料保存在当前账号的本机目录，任务执行时会发送给所选模型，请勿填写凭据。
 
-- **Skills**：上传 ZIP 或目录到当前账号 Skill 库。导入器独立校验 ZIP 路径、CRC、压缩比、文件类型和大小；导入后不会自动启用，也不会上传账号服务。Runtime 页勾选 Skill 绑定，停止 Runtime 后保存，重新启动后才进入执行上下文。声明元数据可编辑，原始 Skill 文件保持不可变。
-- **Runtime**：创建、重命名、停止、启动、排空、重启和删除独立 Runtime。Runtime 配置有版本号，过期页面不能覆盖新配置；活动 Run 或未退出的执行会阻止修改和关闭。默认 Runtime 不可删除。
-- **MCP**：按 Runtime 配置 HTTP MCP 服务和工具策略，可使用无认证、Bearer、API Key Header、Basic、Query Parameter、Custom Headers。凭据只进独立本机密钥库；服务地址变更不会沿用旧凭据。探测只在内存中完成，不保存草稿。服务地址禁止 userinfo、查询参数和片段。
-- **Connector**：Desktop 启动时由宿主批准并加载内置的飞书、126 邮箱和金山文档模块；网页不能提交任意代码路径。设置页管理当前账号的本机连接、Scopes、启用状态和加密凭据；连接按账号隔离，并由当前账号的 Runtime 共享。对话中必须逐项勾选本轮授权的连接，不能自动授予设备上的全部连接。
-- **常规 / Memory**：当前账号开关和沉淀模型仅接受本机模型目录；保存会在无活动任务时重新加载运行实例，失败则恢复原配置。不会显示无法由运行时持久化的占位控件。
+- **Skill 管理** 在当前账号的列表中查看本机扩展及已加载助手的内置 Skill。相同内核 Skill 合并展示，按助手标明可用情况。上传 ZIP 或目录只加入本机库。在「Agent 管理 → 编辑 → Skills」勾选扩展并保存，同一扩展可以分配给多个助手。取消勾选只解除当前助手的绑定。更新同名包、编辑元数据或移除前，请先在关联助手中取消勾选。内置 Skill 随模块加载，只读展示。
+- **MCP 配置** 维护服务地址、凭据和工具策略。新服务加入账号目录后，还需在助手里勾选。升级时，原通用助手沿用已有的服务和已启用连接。新助手不自动获得外部服务。
+- **Connector 配置** 管理飞书、126 邮箱和金山文档等连接。先在助手设置中选择连接，再在对话里勾选本轮需要的连接。移除授权后，原请求也不能继续使用该连接。
+- **Agent 管理** 是助手能力的唯一设置入口。保存助手时需等待活动任务结束。配置未变且助手状态正常时直接沿用当前版本。修改后只重新装配当前助手，提交成功后替换，其他助手的连接和会话保持不变。版本冲突会拒绝覆盖，装配失败会回滚修改。历史实例及会话归属保持不变。曾停用的助手可在此点击「恢复助手」，同时恢复同一实例的其他助手。
+
+本机加载每个 MCP 服务时，初始化、通知和工具目录读取合计最多等待 10 秒。单次请求原有的更短超时仍生效。绑定多个服务时依次检查。可选 MCP 加载失败会在页面提示，修复连接后可以再次保存重试。实际工具调用沿用服务配置的执行时限。
+
+### 视觉设计师与共享模块
+
+视觉设计师内置 UI、平面设计、矢量插画、PNG 导出和前端设计五项 Skill。制作矢量稿或 HTML 原型无需配置生图服务。需要 AI 生图时，进入「设置 → MCP 配置 → SeekToken AI 生图 → 配置」。核对服务地址，填写有 image 权限的 Bearer Token，测试连接并保存。测试只握手和发现工具。回到「Agent 管理 → 视觉设计师 → 编辑 → MCP」，勾选该服务并保存助手。预设只提供公开参数，不读取平台密钥，也不自动授权。手动配置其他相同协议的服务时，参照[操作声明和白名单](../../agents/design-agent/README.md#在管理端配置-seektoken-mcp-生图)。调用由所选服务计费。
+
+交互原型使用与 Multi Runtime 相同的 [制作和修订流程](../../agents/design-agent/skills/ui-ux-pro-max/SKILL.md)。视觉设计师从源稿构建离线 HTML，在登记时用独立的沙箱 Chromium 验证用例。验收依赖与环境要求见 [HTML 原型验收](../../agents/design-agent/README.md#html-原型验收)。开发模式直接加载共享源码，安装版需重新打包更新。
+
+[Desktop 内置选择](scripts/builtin-agents.ts)由开发入口和打包器共同读取。安装版只读取客户端内的 `agents/registry.mjs`。两端复用[构建函数](../../agents/design-agent/package.ts)、[设计模块](../../agents/design-agent/module.mjs)、Skill 包、原图校验和 `assembleAgentInstance`。Desktop 的 `agents(runtime)` 加载受信模块，个人助手仅能配置通用模块的数据和能力选择，页面不能指定代码路径。Multi Runtime 由平台决定部署版本与授权，普通用户没有新建入口。Desktop 核验本地 Run 和账号，Multi Runtime 核验平台派发与实时授权。打包器核验相同的模块清单，宿主适配器独立打包。
+
+助手资料通过共享的 `applyAgentKnowledge` 合入模块的规划知识和执行提示。理解与规划使用职责和前 12 个一至三级标题的索引，执行读取完整资料。业务知识不新增用户要求，不授予工具权限，也不能证明任务已完成。
+
+「常规」中的 Memory 沿用原本机模型设置，和助手业务知识分开管理。
 
 Desktop 的内置 Connector 由启动宿主决定：开发模式解析工作区源码，安装包应在 Desktop 旁携带对应的 `connectors/*.mjs` bundle。可以通过 `AGENTLOOP_DESKTOP_CONNECTOR_MODULES_JSON` 再注册额外的宿主批准模块：
 

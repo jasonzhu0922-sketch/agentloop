@@ -28,14 +28,6 @@ test("Adopting general-agent preserves existing pool scope while current user an
   await registry.setUserAgents({tenantId:"tenant",userId:"user",agentIds:[]},"admin");await assert.rejects(registry.authorize("tenant","user",LEGACY_GENERAL_SCOPE),/agent_not_authorized/);
   await registry.authorize("tenant","other-user",LEGACY_GENERAL_SCOPE);await registry.disable("general-agent","admin");await assert.rejects(registry.authorize("tenant","other-user",LEGACY_GENERAL_SCOPE),/agent_not_authorized/);
 });
-test("Trusted source registration imports shared assets without changing an adopted Agent selection", async t => {
-  const f=await fixture(t), { ProcessSkillDeployment }=await import("../src/platform/skills/process-skill-deployment.ts"), {fileURLToPath}=await import("node:url");
-  const agentId="general-agent";await f.registry.registerAgent({schema:"agentloop.agentManifest/v1",agentId,displayName:"General",description:"Synthetic",capabilities:[]});
-  const templates=[{agentId,environment:{}}], controller=new ProcessSkillDeployment(f.assets,f.store,[],fileURLToPath(new URL("../",import.meta.url)),templates);await controller.initialize();
-  const first=await f.assets.snapshot();assert.ok(first.assets.some(asset=>asset.namespace==="agentloop"));const baseline=await controller.baseline(agentId);assert.ok(baseline.skillBindings!.length>0);
-  const release={...baseline,schema:"agentloop.agentRelease/v2" as const,releaseId:"adopted",skillBindings:baseline.skillBindings!.slice(0,1)};await f.registry.registerRelease(release);await f.registry.activate(agentId,release.releaseId,"admin");
-  const reopened=new ProcessSkillDeployment(f.assets,f.store,[],fileURLToPath(new URL("../",import.meta.url)),templates);await reopened.initialize();assert.deepEqual((await reopened.baseline(agentId)).skillBindings,release.skillBindings);assert.equal((await f.assets.snapshot()).versions.length,first.versions.length);
-});
 test("Immutable package inspection does not modify cache files and preserves the canonical package identity", async t => {
   const f=await fixture(t), source=join(f.root,"readonly-source");await mkdir(source);await writeFile(join(source,"SKILL.md"),"---\nname: readonly-example\ndescription: Read-only inspection\n---\nExample");await writeFile(join(source,".DS_Store"),"transient");
   const readonly=await inspectSkillPackage(source,{normalize:false});assert.equal(await readFile(join(source,".DS_Store"),"utf8"),"transient");
@@ -49,7 +41,7 @@ test("Skill upload, declaration editing and publication freeze one exact version
   assert.deepEqual((await inspectSkillPackage(f.assets.blob(version.packageHash))).declaration, declaration);
   assert.equal((await f.assets.publish(draft.draftId, { expectedRevision: edited.revision, version: "1.0.0" }, "admin")).versionId, version.versionId);
   const second = await f.upload("example", "Changed instructions.");
-  await assert.rejects(f.assets.publish(second.draftId, { expectedRevision: 0, version: "1.0.0" }, "admin"), /skill_version_conflict/);
+  assert.equal((await f.assets.currentSkill(version.skillId)).versionId,version.versionId);
   const next = await f.assets.publish(second.draftId, { expectedRevision: 0, version: "1.0.1" }, "admin"); assert.notEqual(next.packageHash, version.packageHash);
   assert.equal((await f.assets.version(version.versionId)).packageHash, version.packageHash);
   assert.ok((await readFile(join(f.assets.blob(version.packageHash),"SKILL.md"),"utf8")).includes("Use this method"));
@@ -95,160 +87,87 @@ test("A managed Runtime consumes only its exact Release packages and rechecks cu
   await f.assets.route("POST",`/v1/platform/admin/skill-versions/${version.versionId}/policy`,{expectedRevision:0,status:"revoked"},"admin");assert.deepEqual((await f.registry.moduleAccess("test","user",deployment)).skillNames,[]);
   await f.registry.put("skill-version-policy",version.versionId,{versionId:version.versionId,status:"unknown",revision:2,reason:"synthetic corruption"});await assert.rejects(f.registry.moduleAccess("test","user",deployment),/skill_version_policy_unavailable/);
 });
-test("Applying an Agent binding starts a real isolated Host and activates only after its exact inventory heartbeat", async t => {
-  const { once } = await import("node:events"), { createServer } = await import("node:http");
-  const { ProcessSkillDeployment } = await import("../src/platform/skills/process-skill-deployment.ts");
-  const { createRuntimeServices } = await import("../src/router/composition/runtime-services.ts");
-  const { createRouterHttpServer } = await import("../src/router/api/router-api.ts");
-  const { RunSettingsService } = await import("../src/router/settings/run-settings-service.ts");
-  const { fileURLToPath } = await import("node:url");
-  const f=await fixture(t), draft=await f.upload(), version=await f.assets.publish(draft.draftId,{expectedRevision:0,version:"1.0.0"},"admin");
-  const agentId="general-agent", token="synthetic-skill-host-token-123";
-  const oldToken=process.env.SKILL_TEST_HOST_TOKEN;process.env.SKILL_TEST_HOST_TOKEN=token;
-  t.after(()=>{if(oldToken===undefined)delete process.env.SKILL_TEST_HOST_TOKEN;else process.env.SKILL_TEST_HOST_TOKEN=oldToken;});
-  await f.registry.registerAgent({schema:"agentloop.agentManifest/v1",agentId,displayName:"General",description:"Synthetic",capabilities:[]});
-  const initial={schema:"agentloop.agentRelease/v2" as const,agentId,releaseId:"initial",module:(await builtinRelease()).module,kernel:"fixture",skills:"fixture",python:"host",executionConfig:"fixture",modelKeys:["fixture"],skillBindings:[]};
-  const deployments=[{agentId,releaseId:"initial",runtimeId:"old-host",storageDomainId:"general-managed",protocolVersion:2 as const,endpoint:"http://127.0.0.1:1",serviceTokenEnv:"SKILL_TEST_HOST_TOKEN",modelKeys:["fixture"],capabilities:[]}];
-  await f.registry.registerRelease(initial);await f.registry.registerDeployment(deployments[0]);await f.registry.activate(agentId,"initial","admin");
-  const services=createRuntimeServices({deployments,environment:process.env,registry:f.registry,store:f.store,legacyGeneral:false,dispatchToken:token,attachmentToken:token,runSettings:new RunSettingsService(f.db,f.registry)});
-  const { IdentityService } = await import("@zhujun/agentloop-identity");
-  const accounts=new AppDatabase(":memory:"), identity=new IdentityService(accounts), admin=await identity.register("skill-admin@example.test","synthetic-skill-password-123");
-  const server=createRouterHttpServer({submit:async()=>{throw Error("unexpected");},assignment:async()=>undefined,heartbeat:input=>f.store.heartbeat(input)},{...services.api,integrationConfiguration:undefined,identity,platformAdmin:(principal,method,path,body)=>platformAdminRequest(f.registry,principal,[admin.principal],method,path,body,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,f.assets)});
-  server.listen(0,"127.0.0.1");await once(server,"listening");const routerUrl=`http://127.0.0.1:${(server.address() as any).port}`;
-  const provider=join(f.root,"providers.json"),mcp=join(f.root,"mcp.json");
-  await writeFile(provider,JSON.stringify({defaultModelKey:"fixture",providers:{synthetic:{kind:"openai-compatible",baseUrl:"http://127.0.0.1:1/v1",apiKeyEnv:"SKILL_TEST_HOST_TOKEN",defaultModel:"fixture",protocol:"chat-completions"}},models:{fixture:{providerKey:"synthetic",providerModel:"fixture",contextWindowTokens:32000,maxOutputTokens:1024}}}));await writeFile(mcp,JSON.stringify({servers:[]}));
-  const controller=new ProcessSkillDeployment(f.assets,f.store,deployments,fileURLToPath(new URL("../",import.meta.url)),[{agentId,environment:{ROUTER_URL:routerUrl,WORKSPACE_ROOT:join(f.root,"workspace"),LLM_PROVIDER_CONFIG_PATH:provider,MCP_SERVERS_CONFIG_PATH:mcp,AGENTLOOP_RUNTIME_STATE_BACKEND:"sqlite",PLATFORM_MODEL_CATALOG_ENABLED:"0",RUNTIME_ATTACHMENT_TOKEN:token,RUNTIME_DISPATCH_TOKEN:token,HEARTBEAT_INTERVAL_MS:"200",MAX_CONCURRENT_RUNS:"1"}}]);
-  // A managed baseline already exists, so no source-directory migration is necessary.
-  f.assets.deployment=controller;
-  f.cleanups.push(async()=>{await controller.close();server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));await accounts.close();});
-  const bindings=await f.assets.saveBinding(agentId,{baseReleaseId:"initial",expectedRevision:0,bindings:[{versionId:version.versionId}]},"admin");
-  let operation=await controller.apply(bindings,"admin","apply-once");assert.equal(operation.status,"preparing");
-  assert.equal((await f.registry.get<any>("active",agentId)).releaseId,"initial");
-  for(let attempt=0;attempt<150;attempt++){await new Promise(resolve=>setTimeout(resolve,100));operation=(await f.registry.get<any>("skill-deployment-operation",operation.operationId))!;if(operation.status!=="preparing")break;}
-  if(operation.status!=="succeeded") { const launches=await f.registry.list<any>("skill-runtime-launch"); for(const launch of launches) console.error((await readFile(join(f.root,"assets/runtimes",launch.runtimeId,"runtime.log"),"utf8")).slice(-3500)); }
-  assert.equal(operation.status,"succeeded",operation.error ?? "Runtime must be ready");
-  assert.equal((await f.registry.get<any>("active",agentId)).releaseId,operation.releaseId);
-  const options=await f.registry.authorizationOptions(agentId);assert.deepEqual(options.skills?.map(s=>s.versionId),[version.versionId]);
-  assert.equal((await controller.apply(bindings,"admin","apply-once")).operationId,operation.operationId);
-  await assert.rejects(controller.apply({...bindings,bindings:[]},"admin","apply-once"),/skill_idempotency_conflict/);
-  const { createWebServer } = await import("../web/server.mjs"), { chromium } = await import("playwright-core");
-  const web=createWebServer({routerUpstreamUrl:routerUrl});web.listen(0,"127.0.0.1");await once(web,"listening");const webUrl=`http://127.0.0.1:${(web.address() as any).port}`;
-  const browser=await chromium.launch({executablePath:"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",headless:true});
-  f.cleanups.push(async()=>{await browser.close();web.closeAllConnections();await new Promise<void>(resolve=>web.close(()=>resolve()));});
-  const page=await browser.newPage({viewport:{width:1440,height:1000}}), errors:string[]=[];page.on("pageerror",error=>errors.push(error.message));
-  for (const name of ["available-one", "available-two", "available-three"]) { const candidate=await f.upload(name); await f.assets.publish(candidate.draftId,{expectedRevision:candidate.revision,version:"1.0.0"},"admin"); }
-  await page.addInitScript(token=>sessionStorage.setItem("agentloop.multi-runtime.auth-token.v1",token),admin.token);
-  await page.goto(webUrl+"/admin/skills");await page.getByRole("button",{name:"上传 Skill",exact:true}).click();
-  const uploadOutput=join(f.root,"skill-upload-ui-20261227/");await mkdir(uploadOutput,{recursive:true});
-  const uploadDialog=page.locator("#skill-upload-dialog"), uploadButton=uploadDialog.getByRole("button",{name:"上传并检查",exact:true});
-  assert.equal(await uploadButton.isDisabled(),true);await page.screenshot({path:join(uploadOutput,"upload-empty-desktop.png")});
-  await page.setViewportSize({width:390,height:844});assert.equal(await uploadDialog.evaluate(element=>element.scrollWidth<=element.clientWidth),true);
-  await page.screenshot({path:join(uploadOutput,"upload-empty-mobile.png")});await page.setViewportSize({width:1440,height:1000});
-  await page.locator("#skill-upload-file").setInputFiles({name:"readme.txt",mimeType:"text/plain",buffer:Buffer.from("Invalid archive")});
-  await uploadDialog.getByText("请选择 ZIP 格式的 Skill 安装包。",{exact:true}).waitFor();assert.equal(await uploadButton.isDisabled(),true);
-  const zip=new JSZip();zip.file("SKILL.md","---\nname: browser-example\ndescription: Browser upload example\n---\nSynthetic browser workflow.\n\n<script>globalThis.SKILL_DOCUMENT_EXECUTED=true</script>\n\n[不安全链接](javascript:alert(1))\n\n![外部图片](https://example.invalid/skill.png)\n");
-  await page.locator("#skill-upload-file").setInputFiles({name:"browser.zip",mimeType:"application/zip",buffer:await zip.generateAsync({type:"nodebuffer"})});
-  assert.equal(await uploadButton.isEnabled(),true);await uploadDialog.getByText("browser.zip",{exact:true}).waitFor();
-  await uploadDialog.getByRole("button",{name:"移除文件",exact:true}).click();assert.equal(await uploadButton.isDisabled(),true);
-  const zipBase64=await zip.generateAsync({type:"base64"});
-  await uploadDialog.locator("[data-file-stage]").evaluate((element,base64)=>{const transfer=new DataTransfer();transfer.items.add(new File([Uint8Array.from(atob(base64),c=>c.charCodeAt(0))],"browser.zip",{type:"application/zip"}));element.dispatchEvent(new DragEvent("drop",{bubbles:true,dataTransfer:transfer}));},zipBase64);
-  await uploadDialog.getByText("browser.zip",{exact:true}).waitFor();await page.screenshot({path:join(uploadOutput,"upload-selected-desktop.png")});
-  await page.setViewportSize({width:390,height:844});assert.equal(await uploadDialog.evaluate(element=>element.scrollWidth<=element.clientWidth),true);
-  await page.screenshot({path:join(uploadOutput,"upload-selected-mobile.png")});await page.setViewportSize({width:1440,height:1000});
-  const uploadRoute="**/v1/platform/admin/skill-drafts";
-  await page.route(uploadRoute,route=>route.fulfill({status:400,contentType:"application/json",body:JSON.stringify({error:"skill_upload_invalid"})}),{times:1});
-  await uploadButton.click();await uploadDialog.getByText("ZIP 未通过校验，请检查目录、文件类型及大小。",{exact:true}).waitFor();
-  assert.equal(await uploadButton.isEnabled(),true);await page.screenshot({path:join(uploadOutput,"upload-error-desktop.png")});
-  await uploadButton.click();await page.getByRole("heading",{name:"确认 Skill 元数据",exact:true}).waitFor();
-  await page.setViewportSize({width:390,height:844});assert.equal(await page.locator("#form-dialog").evaluate(element=>element.scrollWidth<=element.clientWidth),true);
-  await page.screenshot({path:join(uploadOutput,"metadata-mobile.png")});await page.setViewportSize({width:1440,height:1000});
-  await page.locator('[data-meta="activation.intentExamples"]').fill("浏览器合成验收");await page.locator("#skill-version").fill("2.0.0");
-  const metadataBounds=await page.locator("#skill-metadata footer").evaluate(element=>({bottom:element.getBoundingClientRect().bottom,height:innerHeight}));
-  assert.ok(metadataBounds.bottom<=metadataBounds.height,JSON.stringify(metadataBounds));
-  await page.locator(".skill-metadata-body").evaluate(element=>element.scrollTop=0);
-  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
-  const output=join(f.root,"skill-assets-20261227/");await mkdir(output,{recursive:true});await page.screenshot({path:join(output,"metadata-desktop.png")});
-  await page.screenshot({path:join(uploadOutput,"metadata-desktop.png")});
-  await page.getByRole("button",{name:"发布版本",exact:true}).click();await page.locator("#form-dialog").waitFor({state:"hidden"});
-  const published=(await f.assets.snapshot()).versions.find(v=>v.declaration.identity.name==="browser-example")!;assert.ok(published);assert.equal(published.version,"2.0.0");
-  await page.goto(webUrl+"/admin/agents");await page.locator('[data-agent="general-agent"]').click();await page.getByRole("tab",{name:"Skills",exact:true}).click();
-  await page.locator("[data-skill-search]").fill("available");assert.equal(await page.locator("[data-skill-available-list] [data-bind-skill]").count(),3);assert.equal(await page.locator("[data-skill-selected-list] .agent-skill-selected").count(),0);
-  await page.locator("[data-skill-search]").fill("");
-  await page.locator(`[data-bind-skill="${published.skillId}"]`).click();await page.locator(`[data-bind-version="${published.skillId}"]`).waitFor();
-  await page.locator("[data-skill-search]").fill("browser-example");assert.equal(await page.locator("[data-skill-selected-list] .agent-skill-selected").count(),1);assert.equal(await page.locator("[data-skill-selected-list] .agent-skill-selected strong").innerText(),"browser-example");
-  await page.locator("[data-skill-search]").fill("");await page.getByRole("button",{name:"检查依赖",exact:true}).click();await page.getByText("版本与 Skill 依赖检查通过",{exact:false}).waitFor();
-  assert.equal(await page.locator("[data-skill-selected-count]").innerText(),"2");
-  await page.getByRole("button",{name:"应用到 Agent",exact:true}).click();await page.getByText("Skill 绑定已应用，目标 Runtime 已就绪",{exact:true}).waitFor({timeout:20000});
-  const actual=await f.registry.authorizationOptions(agentId);assert.deepEqual(actual.skills?.map(s=>s.name).sort(),["browser-example","example"]);
-  await page.screenshot({path:join(output,"agent-bindings-desktop.png")});await page.setViewportSize({width:390,height:844});
-  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);assert.equal(await page.locator("#agent-dialog").evaluate(element=>element.scrollWidth<=element.clientWidth),true);
-  await page.screenshot({path:join(output,"agent-bindings-mobile.png")});assert.deepEqual(errors,[]);
-  const detailOutput=join(f.root,"skill-detail-drawer-20261227/");await mkdir(detailOutput,{recursive:true});
-  const newerDraft=await f.upload("browser-example", "# 新版本说明\n\n支持 **清晰的版本阅读**。\n\n## 使用方法\n\n- 选择需要的版本\n- 查看运行条件与 Agent 绑定\n\n## 版本说明\n\n当前版本完善了信息阅读体验，发布后可由管理员绑定到需要的 Agent。\n");
-  const newer=await f.assets.publish(newerDraft.draftId,{expectedRevision:0,version:"2.1.0"},"admin");
-  await page.setViewportSize({width:1440,height:1000});await page.goto(webUrl+"/admin/skills");
-  await page.locator(`[data-skill="${published.skillId}"]`).click();
-  const drawer=page.locator("#skill-detail-drawer");await drawer.getByRole("heading",{name:"新版本说明",exact:true}).waitFor();
-  assert.equal(await drawer.locator("#skill-detail-version").inputValue(),newer.versionId);
-  assert.equal(await drawer.locator("[data-version-binding-count]").innerText(),"此版本尚未绑定 Agent");
-  await drawer.evaluate(element=>Promise.all(element.getAnimations().map(animation=>animation.finished)));
-  assert.equal(await drawer.evaluate(element=>Math.abs(element.getBoundingClientRect().right-innerWidth)<1&&element.getBoundingClientRect().left>0),true);
-  await drawer.getByRole("button",{name:"查看源码",exact:true}).click();await drawer.locator(".skill-document-source").waitFor();
-  assert.ok((await drawer.locator(".skill-document-source").innerText()).includes("name: browser-example"));
-  await drawer.getByRole("button",{name:"阅读视图",exact:true}).click();await drawer.getByRole("heading",{name:"新版本说明",exact:true}).waitFor();
-  const fileRoute=/\/skill-versions\/[^/]+\/files\?path=SKILL\.md$/;let delayed=false;
-  await page.route(fileRoute,async route=>{if(!delayed&&route.request().url().includes(published.versionId)){delayed=true;await new Promise(resolve=>setTimeout(resolve,200));}await route.continue();});
-  await drawer.locator("#skill-detail-version").selectOption(published.versionId);await drawer.locator("#skill-detail-version").selectOption(newer.versionId);
-  await drawer.getByRole("heading",{name:"新版本说明",exact:true}).waitFor();await page.waitForTimeout(300);
-  assert.equal(await drawer.locator("#skill-detail-version").inputValue(),newer.versionId);assert.ok((await drawer.locator("#skill-document-content").innerText()).includes("清晰的版本阅读"));await page.unroute(fileRoute);
-  await page.screenshot({path:join(detailOutput,"skill-detail-desktop.png")});
-  await drawer.locator("#skill-detail-version").selectOption(published.versionId);await drawer.getByText("Synthetic browser workflow.",{exact:true}).waitFor();
-  assert.equal(await page.evaluate(()=>Reflect.get(globalThis,"SKILL_DOCUMENT_EXECUTED")),undefined);
-  assert.equal(await drawer.locator('a[href^="javascript:"]').count(),0);assert.equal(await drawer.locator(".skill-document-content img").count(),0);
-  assert.equal(await drawer.locator("[data-version-binding-count]").innerText(),"1 个 Agent 绑定此版本");
-  await drawer.getByRole("tab",{name:"Agent 绑定",exact:true}).click();await drawer.getByText("General",{exact:true}).waitFor();
-  await drawer.locator("#skill-detail-version").selectOption(newer.versionId);await drawer.getByRole("heading",{name:"此版本尚未绑定 Agent",exact:true}).waitFor();
-  await drawer.getByRole("tab",{name:"版本信息",exact:true}).click();await drawer.getByText("完整版本号",{exact:true}).waitFor();
-  assert.equal(await drawer.locator("[data-detail-version]").count(),2);await page.screenshot({path:join(detailOutput,"skill-version-desktop.png")});
-  await drawer.getByRole("tab",{name:"包内文件",exact:true}).click();await drawer.locator("#skill-detail-file").selectOption("agentloop.skill.json");await drawer.locator(".skill-document-source").waitFor();
-  assert.ok((await drawer.locator(".skill-document-source").innerText()).includes("agentloop.skillDeclaration/v1"));
-  await drawer.getByRole("tab",{name:"SKILL.md",exact:true}).click();await drawer.getByRole("heading",{name:"新版本说明",exact:true}).waitFor();
-  await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);assert.equal(await drawer.evaluate(element=>element.scrollWidth<=element.clientWidth),true);
-  await page.screenshot({path:join(detailOutput,"skill-detail-mobile.png")});await page.keyboard.press("Escape");await drawer.waitFor({state:"hidden"});assert.deepEqual(errors,[]);
-  await page.setViewportSize({width:1440,height:1000});
-  // Multi-Skill results remain actionable; the same archive cannot be resubmitted from its result screen.
-  await page.getByRole("button",{name:"上传 Skill",exact:true}).click();
-  const multiZip=new JSZip();for(const name of ["batch-one","batch-two"])multiZip.file(`${name}/SKILL.md`,`---\nname: ${name}\ndescription: Batch upload verification\n---\nSynthetic instructions.`);
-  await page.locator("#skill-upload-file").setInputFiles({name:"batch.zip",mimeType:"application/zip",buffer:await multiZip.generateAsync({type:"nodebuffer"})});
-  await uploadButton.click();await uploadDialog.getByRole("heading",{name:"已生成 2 个草稿",exact:true}).waitFor();
-  assert.equal(await uploadDialog.locator('[type="submit"]').count(),0);await page.screenshot({path:join(uploadOutput,"upload-results-desktop.png")});
-  await page.setViewportSize({width:390,height:844});assert.equal(await uploadDialog.evaluate(element=>element.scrollWidth<=element.clientWidth),true);
-  await page.screenshot({path:join(uploadOutput,"upload-results-mobile.png")});await page.setViewportSize({width:1440,height:1000});
-  await uploadDialog.getByRole("button",{name:"确认元数据",exact:true}).first().click();await page.getByRole("heading",{name:"确认 Skill 元数据",exact:true}).waitFor();
-  await page.keyboard.press("Escape");await page.locator("#form-dialog").waitFor({state:"hidden"});
-  // Closing an in-flight upload cannot replace a newly opened upload with an old response.
-  await page.getByRole("button",{name:"上传 Skill",exact:true}).click();
-  await page.locator("#skill-upload-file").setInputFiles({name:"background.zip",mimeType:"application/zip",buffer:await multiZip.generateAsync({type:"nodebuffer"})});
-  let releaseUpload!:()=>void, uploadStarted!:()=>void;
-  const uploadHeld=new Promise<void>(resolve=>releaseUpload=resolve), started=new Promise<void>(resolve=>uploadStarted=resolve);
-  await page.route(uploadRoute,async route=>{uploadStarted();await uploadHeld;await route.continue();},{times:1});
-  await uploadButton.click();await started;
-  await uploadDialog.getByRole("button",{name:"关闭",exact:true}).click();await page.getByRole("button",{name:"上传 Skill",exact:true}).click();
-  releaseUpload();await page.getByText("上传检查完成，生成 2 个草稿，请在待发布草稿中查看。",{exact:true}).waitFor();
-  assert.equal(await uploadButton.isDisabled(),true);assert.equal(await uploadDialog.locator("[data-selected]").isVisible(),false);
-  await page.keyboard.press("Escape");assert.deepEqual(errors,[]);
-  const stable=(await f.registry.get<any>("active",agentId)).releaseId;
-  const bad=await f.upload("missing-method"), changed=await f.assets.updateDraft(bad.draftId,{expectedRevision:0,declaration:{...bad.declaration,workflow:{...bad.declaration.workflow,requiredToolCapabilities:["synthetic.missing"]}}},"admin"), badVersion=await f.assets.publish(bad.draftId,{expectedRevision:changed.revision,version:"1.0.0"},"admin");
-  const saved=await f.assets.bindingDraft(agentId), failedDraft=await f.assets.saveBinding(agentId,{baseReleaseId:stable,expectedRevision:saved.revision,bindings:[...saved.bindings,{versionId:badVersion.versionId}]},"admin");
-  let failed=await controller.apply(failedDraft,"admin","missing-capability");
-  for(let attempt=0;attempt<100;attempt++){await new Promise(resolve=>setTimeout(resolve,100));failed=(await f.registry.get<any>("skill-deployment-operation",failed.operationId))!;if(failed.status!=="preparing")break;}
-  assert.equal(failed.status,"failed");assert.equal(failed.error,"skill_tool_capability_missing:missing-method:synthetic.missing");assert.equal((await f.registry.get<any>("active",agentId)).releaseId,stable);
-  await controller.close();
-  const restored=new ProcessSkillDeployment(f.assets,f.store,deployments,fileURLToPath(new URL("../",import.meta.url)),controller.templates.map(template=>({...template,environment:{...template.environment,WORKSPACE_ROOT:join(f.root,"wrong-workspace")}})));f.cleanups.push(()=>restored.close());
-  await restored.restore();
-  const activeRuntime=deployments.find(d=>d.releaseId===stable)!;
-  for(let attempt=0;attempt<100&&!await f.store.deploymentReady(activeRuntime);attempt++)await new Promise(resolve=>setTimeout(resolve,100));
-  assert.equal(await f.store.deploymentReady(activeRuntime),true);assert.equal((await f.registry.get<any>("active",agentId)).releaseId,stable);await assert.rejects(lstat(join(f.root,"wrong-workspace")),{code:"ENOENT"});
+test("portable Skill ZIP runs through the Multi Runtime managed binding and Host", async t => {
+  const { contrastFixture } = await import("../../../examples/skills/contrast-fixture.ts");
+  const { loadCurrentAgents } = await import("../src/platform/current-agents.ts");
+  const { pkg, model, input, verify } = await contrastFixture();
+  const f = await fixture(t);
+  const registry = new AgentRegistry(f.db,true);
+  const assets = new SkillAssetService(f.db,registry,join(f.root,"assets"));
+  const node = { id:"general-01", endpoint:"http://127.0.0.1:8791", profile:"general" as const, capabilities:[], maxConcurrentRuns:1 };
+  const start = async () => (await loadCurrentAgents(assets,[node])).generalPool[0];
+  const first = await start();
+  const upload = await assets.upload({ archiveName:pkg.name+".zip", archiveBase64:pkg.bytes.toString("base64") }, "admin");
+  assert.deepEqual(upload.diagnostics, []);
+  const version = await assets.publish(upload.drafts[0].draftId,{expectedRevision:0},"admin");
+  const agentId = "general-agent";
+  await assets.saveBinding(agentId,{baseReleaseId:first.release.releaseId,expectedRevision:0,bindings:[{versionId:version.versionId}]},"admin");
+  const { deployment, release, preparedSkills } = await start();
+  const { releaseId, runtimeId, storageDomainId, protocolVersion } = deployment;
+  const binding = { agentId, releaseId, runtimeId, storageDomainId, protocolVersion };
+  const subject = { tenantId:"test", userId:"user" };
+  await registry.setUserAgents({...subject,agentIds:[agentId]},"admin");
+  const db = new AppDatabase(":memory:");
+  f.cleanups.push(async () => { await db.close(); });
+  const runtime = await createAgentRuntime({
+    runtimeId, deployment, release, preparedSkills, state:runtimePersistence(db), catalogue:db, namespace:"contrast",
+    workspaceRoot:join(f.root,"workspace"), archiveRoot:join(f.root,"archive"),
+    skillOptions:{packageStoreRoot:join(f.root,"runtime-packages")},
+    runOptions:{modelFactory:()=>model,modelKeys:["fixture"],stepCandidateControl:true,assessmentMode:"auto_approve"},
+    maxConcurrentRuns:1, attachmentToken:"fixture", modelKeys:()=>["fixture"],
+    authorize:async () => { await registry.authorize(subject.tenantId,subject.userId,binding); },
+    moduleAccess:actor=>registry.moduleAccess(actor.tenantId,actor.userId,binding),
+    resourceImporter:()=>({importForRun:async()=>[]}),
+  });
+  f.cleanups.push(async () => { await runtime.close(); });
+  await registry.registerRuntimeSkills(binding,runtime.skillCatalog);
+  assert.deepEqual(runtime.skillCatalog.map(s=>s.packageHash),[version.packageHash]);
+  const envelope = { schema:"agentloop.runtimeDispatch/v2" as const, binding, subject, assignmentId:"contrast",
+    dispatchKey:"contrast", conversationId:"contrast", input, requestedModelKey:"fixture", allowDangerousTools:true, resourceRefs:[] };
+  // A package binding cannot grant command execution. The model proposes the same action.
+  const restricted = { ...envelope, assignmentId:"restricted", dispatchKey:"restricted",
+    conversationId:"restricted", allowDangerousTools:false };
+  const denied = await runtime.host.dispatch(restricted);
+  await runtime.runs.whenRunIdle(denied.remoteRunId);
+  const deniedEvents = await runtime.runs.events(await runtime.ledger.actorFor(restricted),denied.remoteRunId);
+  assert.ok(deniedEvents.some(e=>e.type==="conversation.turn.resolution_rejected"));
+  assert.ok(!deniedEvents.some(e=>e.type==="tool.dispatched"));
+  const { remoteRunId } = await runtime.host.dispatch(envelope);
+  await runtime.runs.whenRunIdle(remoteRunId);
+  verify((await runtime.host.getRun(remoteRunId)).status, await runtime.runs.events(await runtime.ledger.actorFor(envelope),remoteRunId));
+});
 
-
+test("Skill selection changes only at normal startup, keeps node identity and refreshes content", async t => {
+  const f=await fixture(t);
+  const {loadCurrentAgents}=await import("../src/platform/current-agents.ts");
+  const registry=new AgentRegistry(f.db,true), assets=new SkillAssetService(f.db,registry,join(f.root,"assets"));
+  const node={id:"general-01",endpoint:"http://127.0.0.1:8791",profile:"general" as const,capabilities:[],maxConcurrentRuns:2};
+  const start=async()=> (await loadCurrentAgents(assets,[node])).generalPool[0];
+  const first=await start(), again=await start();
+  assert.deepEqual(again.deployment,first.deployment);
+  const agentId="general-agent";
+  const draft=await f.upload();
+  const v=await assets.publish(draft.draftId,{expectedRevision:0},"admin");
+  await assets.saveBinding(agentId,{baseReleaseId:first.release.releaseId,expectedRevision:0,bindings:[{versionId:v.versionId}]},"admin");
+  assert.deepEqual(await registry.list("deployment"),[first.deployment]);
+  const changed=await start();
+  assert.equal(changed.deployment.runtimeId,node.id);
+  assert.equal(changed.deployment.endpoint,node.endpoint);
+  assert.deepEqual(changed.release.skillBindings,[{versionId:v.versionId}]);
+  const updated=await f.upload("example","new content");
+  const fresh=await assets.publish(updated.draftId,{expectedRevision:0},"admin");
+  const last=await start();
+  assert.deepEqual(last.release.skillBindings,[{versionId:fresh.versionId}]);
+  assert.deepEqual(await registry.list("deployment"),[last.deployment]);
+  assert.equal((await registry.release(agentId,changed.release.releaseId)).skillBindings![0].versionId,v.versionId);
+  await assert.rejects(registry.authorize("tenant","user",changed.deployment),/agent_not_authorized/);
+  assert.equal((await registry.currentScope("tenant","user",changed.deployment)).releaseId,last.release.releaseId);
+  await registry.setDeploymentState(last.deployment,"draining","admin");
+  await assets.route("POST","/v1/platform/admin/skill-versions/"+fresh.versionId+"/policy",{expectedRevision:0,status:"revoked"},"admin");
+  const revoked=await start();
+  assert.deepEqual(revoked.preparedSkills,[]);
+  assert.equal(await registry.deploymentEnabled(revoked.deployment),false);
+  assert.deepEqual((await assets.snapshot()).versions.filter(s=>s.skillId===v.skillId).map(s=>s.versionId),[fresh.versionId]);
+  await registry.disable(agentId,"admin"); await start();
+  await assert.rejects(registry.currentScope("tenant","user",changed.deployment),/agent_not_authorized/);
 });

@@ -12,7 +12,7 @@ export function createRuntimePicker({ element, node, onSelect }) {
     track.style.transform = `translateX(${-100 * preview}%)`;
     const name = runtimes[preview]?.displayName ?? '';
     carousel.title = name;
-    carousel.setAttribute('aria-label', `${name}，${preview === current ? '当前 Runtime' : '点击切换'}`);
+    carousel.setAttribute('aria-label', `${name}，${preview === current ? '当前助手' : '点击切换'}`);
   }
   function pause() { clearTimeout(timer); }
   function browse(delay = 400) {
@@ -74,7 +74,6 @@ export function createRuntimePicker({ element, node, onSelect }) {
     setRuntimes(rows) {
       runtimes = rows;
       dock.hidden = !rows.length;
-      menu.hidden = rows.length < 2;
       track.replaceChildren();
       for (const runtime of rows) {
         const card = node('span', 'runtime-card');
@@ -84,10 +83,11 @@ export function createRuntimePicker({ element, node, onSelect }) {
     },
     update(runtimeId, locked) {
       current = runtimes.findIndex(runtime => runtime.id === runtimeId);
-      carousel.disabled = menu.disabled = locked || runtimes.length < 2;
+      menu.hidden = !runtimes.length || (runtimes.length === 1 && current >= 0);
+      carousel.disabled = menu.disabled = locked || menu.hidden;
       if (dialog.open) dialog.close();
       runtimes.forEach((_, index) => {
-        track.children[index].lastChild.textContent = index === current ? '当前 Runtime' : '点击切换';
+        track.children[index].lastChild.textContent = index === current ? '当前助手' : '点击切换';
       });
       reset();
     },

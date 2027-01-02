@@ -11,7 +11,8 @@ import { join } from "node:path";
 import { AppDatabase } from "../src/storage/database.ts";
 import { runtimePersistence } from "../src/storage/runtime-records.ts";
 import { FileRuntimeArchiveStore } from "../src/storage/runtime-record-maintenance.ts";
-import { ArtifactRegistrationService } from "../src/runtime/artifact-registration.ts";
+import { ArtifactCheckError, ArtifactRegistrationService } from "../src/runtime/artifact-registration.ts";
+import { badRequest } from "../src/shared/errors.ts";
 import { RuntimeArtifactQueryService } from "../src/runtime/runtime-artifact-query-service.ts";
 import { createArtifactRegistrationTool } from "../src/tools/artifact-registration-tool.ts";
 import { ToolRegistry } from "../src/tools/tool-registry.ts";
@@ -28,13 +29,13 @@ import { CanonicalRunStateRepository } from "../src/runtime/canonical-run-state-
 import { SkillService } from "../src/skills/skill-service.ts";
 import { TEST_MODEL_LIMITS, approvingTestAssessor } from "./runtime-test-helpers.ts";
 
-async function fixture(t: test.TestContext) {
+async function fixture(t: test.TestContext, check?: import("../src/runtime/artifact-registration.ts").ArtifactCheck) {
   const root = await mkdtemp(join(tmpdir(), "artifact-registration-"));
   const workspaceRoot = join(root, "workspace"); await mkdir(workspaceRoot);
   const database = new AppDatabase(join(root, "state.db")); await database.ready();
   const state = runtimePersistence(database);
   const archive = new FileRuntimeArchiveStore(join(root, "archive"));
-  const service = new ArtifactRegistrationService(state, archive);
+  const service = new ArtifactRegistrationService(state, archive, Date.now, check);
   const insertRun = async (id: string, owner = "owner", parent: string | null = null) => state.records.insert("runs", {
     id, owner_user_id: owner, conversation_id: null, parent_run_id: parent, depth: parent ? 1 : 0,
     allow_dangerous_tools: 0, model_key: null, status: "running", input: "Conversation answer only", output: null, error_code: null, created_at: 1, finished_at: null,
@@ -52,6 +53,38 @@ async function fixture(t: test.TestContext) {
   t.after(async () => { await database.close(); await rm(root, { recursive: true, force: true }); });
   return { root, workspaceRoot, state, database, archive, service, query, tool, grant, register, insertRun };
 }
+
+test("application checks inspect the exact pinned snapshot and reject a whole batch before publication", async t => {
+  const f = await fixture(t, async candidate => {
+    if (candidate.path === "rows.csv") {
+      Object.assign(candidate, { path: "other.txt", bytes: 0, sha256: "0".repeat(64) });
+      throw badRequest("missing column");
+    }
+    if (candidate.path !== "demo.txt") return;
+    assert.equal(candidate.sha256, createHash("sha256").update("original").digest("hex"));
+    await assert.rejects(candidate.readCompanion("../escape"));
+    const check = await candidate.readCompanion(".test");
+    if (!check) throw Error("missing test");
+    assert.equal(Buffer.from(check).toString(), "ok");
+    candidate.content.fill(0);
+    await writeFile(join(f.workspaceRoot, candidate.path), "changed");
+  });
+  await writeFile(join(f.workspaceRoot, "other.txt"), "ok");
+  await writeFile(join(f.workspaceRoot, "rows.csv"), "id\n1");
+  await assert.rejects(f.register([{ path: "other.txt" }, { path: "rows.csv" }]), error => {
+    assert.ok(error instanceof ArtifactCheckError);
+    assert.equal(error.message, "missing column");
+    assert.deepEqual(error.version, { path: "rows.csv", bytes: 4, sha256: createHash("sha256").update("id\n1").digest("hex") });
+    return true;
+  });
+  await writeFile(join(f.workspaceRoot, "demo.txt"), "original");
+  await assert.rejects(f.register([{ path: "other.txt" }, { path: "demo.txt" }]), /missing test/);
+  assert.deepEqual(await f.service.list("owner", "run"), []);
+  await writeFile(join(f.workspaceRoot, "demo.txt.test"), "ok");
+  await f.register([{ path: "demo.txt" }]);
+  const [result] = await f.service.list("owner", "run");
+  assert.equal((await f.service.read(result)).toString(), "original");
+});
 
 test("one target-free, Skill-free call publishes immutable versions with immediate authorized reads", async t => {
   const f = await fixture(t);

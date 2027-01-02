@@ -52,8 +52,13 @@ COPY packages/agentloop-memory ./packages/agentloop-memory
 COPY packages/agentloop-local-runtime ./packages/agentloop-local-runtime
 COPY packages/agentloop-identity ./packages/agentloop-identity
 COPY packages/connector-sdk ./packages/connector-sdk
+# Replace the app tree, including any stale modules and configuration in the local base.
+# A distributable image must start from a clean base: deletions do not scrub lower layers.
+RUN rm -rf /app/apps/agentloop-multi-runtime /app/agents
+COPY packages/agentloop-conversation-ui ./packages/agentloop-conversation-ui
+COPY agents ./agents
 COPY apps/agentloop-multi-runtime ./apps/agentloop-multi-runtime
-RUN npm install --workspace agentloop-multi-runtime --ignore-scripts --no-audit --no-fund \
+RUN npm install --workspace agentloop-multi-runtime --workspace @zhujun/agentloop-local-runtime --ignore-scripts --no-audit --no-fund \
   && npm rebuild sharp --workspace agentloop-multi-runtime --foreground-scripts \
   && npm run build --workspace @zhujun/agentloop \
   && npm run build --workspace @zhujun/agentloop-agent \

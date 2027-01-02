@@ -161,6 +161,14 @@ Desktop Local Runtime 和 Multi Runtime 的每个受管实例均须通过标准�
 
 当前 `stable-prefix-v1` 只保证固定指令前缀，动态 Runtime 状态仍在历史之前。`history-prefix-v1` 使保留且不变的历史具备前缀复用条件，不保证实际历史始终只追加。新增布局或改变消息角色／历史投影协议时，须独立版本化，并验证供应商能力、指令权威、当前状态生效和下游流程。调整默认布局须依据真实供应商和下游验证结果，不得静默切换。实施依据见 [实施方案](docs/context-compression-prefix-cache-implementation-plan-20261204.md)、[首期实现和验证边界](docs/prefix-cache-implementation-results-20261205.md) 与 [长历史布局实现结果](docs/history-prefix-implementation-results-20261205.md)。回归入口另含 `packages/agentloop/tests/history-prefix-contract.test.ts`。
 
+## Agent 研发与迭代
+
+专业 Agent 的模块、领域代码、Skill、依赖清单、构建入口和独立测试放在根目录 `agents/<agentId>/`。模块和类型不得导入宿主或其他专业 Agent，公共包不得依赖具体 Agent。每个模块只维护一份构建定义，使用 `@zhujun/agentloop-agent` 物化与核验库存。Desktop 自有预装选择、图标和连接预设，Multi Runtime 自有节点选择、派发和服务适配。两端各自授权，开发和打包不能依赖另一应用源码。变更入口时运行 `npm run test:agents` 及受影响宿主测试，核对交付脚本、镜像和历史绑定。见[解耦验证记录](docs/verification/agent-host-decoupling/README.md)。
+
+开发可接入 Desktop 或 Multi Runtime 的 Skill，按[标准 Skill 开发与接入指南](docs/skill-development-and-integration.md)交付单一源目录，复用现有声明、动作和授权机制。优先用同一个 ZIP 验证两端，只有预装需求才改 Agent 模块与分发清单。
+
+新建或修改 Agent、内置 Skill、业务工具和交付检查时，按[Agent 研发与迭代标准](docs/agent-development-standard.md)确定用户任务、责任方、基线、回归和受影响宿主。复用现有测试与验证记录，分别说明缺陷修复、模型自主完成、正式交付和目标环境生效的证据。
+
 ## 长文件与工具输出读取
 
 处理长设计文档、事件流、日志或大批量源码时，必须先用 `rg`、`rg -n` 或等价索引定位相关段落，再按明确的行号范围分批读取。单次读取和一次 `functions.exec` 聚合输出应保持有界；多个独立文件不要无上限并行合并。若输出可能被截断，应缩小范围后重读，并在分析中记录已读取的段落范围；不得把被截断的结果当作完整证据。

@@ -83,6 +83,8 @@ export interface McpSession {
 
 /** Deployment-owned values used to resolve MCP credentials. */
 export interface McpLoaderOptions {
+  /** Per-server HTTP discovery budget across initialization and tools/list. Does not change tool execution. */
+  readonly discoveryTimeoutMs?: number;
   readonly environment?: Readonly<Record<string, string | undefined>>;
   /** Trusted Host callback. Undefined retains the existing shared connection. Never exposed to the model. */
   readonly resolveExecutionHeaders?: (server: McpServerRegistration, context: ToolExecutionContext) => Promise<Readonly<Record<string, string>> | undefined>;
@@ -144,7 +146,8 @@ export async function loadMcpToolsFromConfigDocument(raw: string, label: string,
 export async function loadMcpToolsFromConfig(config: McpServersConfig, options: McpLoaderOptions = {}): Promise<LoadedMcpIntegration> {
   const environment = options.environment ?? process.env;
   return loadMcpToolsFromConfigWithFactory(config, {
-    create: async (server, sessionOptions) => createHttpMcpSession(server, environment, undefined, sessionOptions?.disposable),
+    create: async (server, sessionOptions) => createHttpMcpSession(server, environment, undefined, sessionOptions?.disposable,
+      sessionOptions?.disposable ? undefined : options.discoveryTimeoutMs),
   }, options);
 }
 
@@ -614,12 +617,15 @@ async function listAllTools(session: McpSession): Promise<readonly McpToolDefini
   });
 }
 
-async function createHttpMcpSession(server: McpServerRegistration, environment: Readonly<Record<string, string | undefined>>, inspectInitialize?: (response: JsonRpcResponse, accepted: boolean) => void, disposable = false): Promise<McpSession> {
+async function createHttpMcpSession(server: McpServerRegistration, environment: Readonly<Record<string, string | undefined>>, inspectInitialize?: (response: JsonRpcResponse, accepted: boolean) => void, disposable = false, discoveryTimeoutMs?: number): Promise<McpSession> {
   const baseUrl = resolveHttpRequestUrl(server, environment);
   const requestedVersion = server.protocolVersion ?? MCP_PROTOCOL_VERSION;
   if (!MCP_HTTP_PROTOCOL_VERSIONS.includes(requestedVersion)) throw new Error(`Unsupported MCP requested protocol version: ${requestedVersion.slice(0, 64)}`);
   let protocolVersion = requestedVersion;
   const startupTimeoutMs = server.timeoutMs ?? DEFAULT_MCP_REQUEST_TIMEOUT_MS;
+  const deadline = discoveryTimeoutMs === undefined ? undefined : AbortSignal.timeout(discoveryTimeoutMs);
+  const startupSignal = () => deadline
+    ? AbortSignal.any([deadline, AbortSignal.timeout(startupTimeoutMs)]) : AbortSignal.timeout(startupTimeoutMs);
   const headers = createMcpRequestHeaders(server, environment, "initialize", protocolVersion, { includeProtocolVersion: false });
   const initResponse = await postJsonRpc(baseUrl, headers, {
     jsonrpc: "2.0",
@@ -630,7 +636,7 @@ async function createHttpMcpSession(server: McpServerRegistration, environment: 
       capabilities: { tools: {} },
       clientInfo: { name: MCP_CLIENT_NAME, version: MCP_CLIENT_VERSION },
     },
-  }, AbortSignal.timeout(startupTimeoutMs));
+  }, startupSignal());
   if (initResponse._mcpSessionId !== undefined) headers.set("mcp-session-id", initResponse._mcpSessionId);
   const closeProbeSession = async () => {
     if ((inspectInitialize || disposable) && headers.has("mcp-session-id")) {
@@ -651,13 +657,12 @@ async function createHttpMcpSession(server: McpServerRegistration, environment: 
     await postNotification(baseUrl, createMcpRequestHeadersFrom(headers, protocolVersion, "notifications/initialized"), {
       jsonrpc: "2.0",
       method: "notifications/initialized",
-    }, AbortSignal.timeout(startupTimeoutMs));
+    }, startupSignal());
   } catch (error) { await closeProbeSession().catch(() => undefined); throw error; }
   let requestId = 2;
   return {
-    // tools/list is called during Runtime startup without a caller signal;
-    // bound it to the same per-server timeout as the initialization handshake.
-    request: (method, params, signal, requestHeaders) => requestHttpJsonRpc(baseUrl, headers, protocolVersion, method, params, signal ?? AbortSignal.timeout(startupTimeoutMs), requestId++, requestHeaders),
+    request: (method, params, signal, requestHeaders) => requestHttpJsonRpc(baseUrl, headers, protocolVersion, method, params,
+      signal ?? (method === "tools/list" ? startupSignal() : AbortSignal.timeout(startupTimeoutMs)), requestId++, requestHeaders),
     // Only disposable probe sessions are closed; loaded Tool sessions keep their existing lifecycle.
     close: closeProbeSession,
   };

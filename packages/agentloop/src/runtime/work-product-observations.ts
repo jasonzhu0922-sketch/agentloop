@@ -58,6 +58,7 @@ export interface WorkProductObservationIssue {
 }
 
 export interface WorkProductOperation {
+  readonly failedArtifactCheck?: import("./artifact-registration.ts").RegistrationVersion;
   readonly source: WorkProductSource;
   readonly status: WorkProductObservation["operationStatus"];
   readonly contentRefs: readonly { readonly path: string; readonly sha256: string; readonly bytes?: number }[];
@@ -142,7 +143,10 @@ export function normalizeWorkProductObservations(event: WorkProductToolEvent): {
     const paths = record(value)?.paths;
     return Array.isArray(paths) && paths.length > 0 && paths.every(path => typeof path === "string") ? [paths as string[]] : [];
   }) : [];
+  const failedArtifactCheck = evidence.toolName === "register_artifacts" && evidence.isError
+    ? failedRegistrationVersion(root) : undefined;
   const operation: WorkProductOperation = { source, status, contentRefs,
+    ...(failedArtifactCheck && { failedArtifactCheck }),
     ...(formalOutputSets.length === 0 ? {} : { formalOutputSets, formalOutputPaths: formalOutputSets.flat() }),
     ...(outputBindings === undefined ? {} : { outputBindings }) };
   if (root === undefined) {
@@ -386,6 +390,13 @@ function operationStatus(evidence: AgentLoopToolEvidence, result: Record<string,
   // Legacy evidence has only isError. A completed non-command tool result is observable.
   if (evidence.toolName !== "computer_run_command" && evidence.operationStatus !== "unknown") return "succeeded";
   return "unknown";
+}
+
+export function failedRegistrationVersion(result: unknown) {
+  const check = record(parseJsonRecord(result)?.failedArtifactCheck);
+  if (!check) return;
+  const path = workspacePath(check.path), sha256 = hash(check.sha256), { bytes } = size(check.bytes);
+  return path && sha256 && bytes !== undefined ? { path, sha256, bytes } : undefined;
 }
 
 function workspacePath(value: unknown): string | undefined {

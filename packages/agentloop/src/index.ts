@@ -315,7 +315,7 @@ export type {
   RuntimeDecisionCommit,
   RuntimeDecisionOption,
 } from "./runtime/decision-ledger.ts";
-export { RunService } from "./runtime/run-service.ts";
+export { RunService, DEFAULT_RUNNER_SYSTEM_PROMPT } from "./runtime/run-service.ts";
 // Hosts with their own cached transcript must apply the same delivery boundary
 // as Runtime event replay, including to pre-upgrade records.
 export { publicDeliveryText as publicRuntimeDeliveryText } from "./runtime/internal-runtime-markup.ts";

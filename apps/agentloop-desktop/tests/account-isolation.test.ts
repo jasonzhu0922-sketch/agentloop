@@ -181,6 +181,67 @@ async function start(t: test.TestContext, root?: string, models?: LocalModelProv
   } };
 }
 
+test("agent permissions bind uploaded packages and active connections per account and enforce revocation", async t => {
+  const f = await start(t, undefined, modelPort());
+  await f.login(aliceEmail);
+  const path = "/api/agent-profiles";
+  const { connector } = await f.json("/api/connectors", { connector: {
+    connectorKey:"126-mail", displayName:"测试邮箱", enabled:true, scopes:["email:read"],
+    credentials:{username:"test@example.test",password:"synthetic-only-secret"},
+  } });
+  const { skills } = await f.json("/api/skills/import", { files:[{ path:"recipe/SKILL.md",
+    contentBase64: Buffer.from("---\nname: recipe\ndescription: Review product metadata\n---\nCheck the source.\n").toString("base64") }] });
+  const { profile } = await f.json(path, { ...(await f.json(path)).profiles[0], agentId:"", displayName:"产品审核",
+    knowledge:"隔离资料-3715", connectorConnectionIds:[connector.id], skillPackageIds:[skills[0].packageId] });
+  const { agents } = await f.json("/api/agents");
+  assert.deepEqual(agents[0].connections, []);
+  assert.ok(!agents[0].capabilities.skills.includes("recipe"));
+  assert.ok(agents[1].capabilities.skills.includes("recipe"));
+  assert.ok(!agents[1].capabilities.builtinSkills.some((s:{name:string})=>s.name==="recipe"));
+  assert.equal(agents[1].connections[0].id,connector.id);
+  const url = "/api/runs?agentId="+profile.agentId;
+  const input = {requestId:"authorized", input:"你好",modelKey:"local:test",connectorConnectionIds:[connector.id]};
+  let { run } = await f.json(url,input);
+  for(let i=0; i<200 && run.status==="running"; i++) {
+    await new Promise(resolve=>setTimeout(resolve,20));
+    run = (await f.json("/api/runs/"+run.id+"?agentId="+profile.agentId)).run;
+  }
+  assert.equal(run.status,"completed");
+  await f.json(path,{...profile,connectorConnectionIds:[],skillPackageIds:[]});
+  assert.equal((await f.call(url,{...input,requestId:"revoked"})).status,409);
+  assert.ok(!(await f.json("/api/agents")).agents[1].capabilities.skills.includes("recipe"));
+  await f.login(bobEmail);
+  assert.doesNotMatch(JSON.stringify(await f.json(path)),/隔离资料-3715|产品审核/);
+  assert.equal((await f.call(path,profile)).status,403);
+});
+
+test("legacy Skill choices and existing MCP grants migrate once to the original general agent",async t=>{
+  const f = await start(t);
+  await f.login(aliceEmail);
+  const pkg = (await f.json("/api/skills/import", { files:[{path:"old/SKILL.md",
+    contentBase64:Buffer.from("---\nname: old-skill\ndescription: Original skill\n---\nBase.\n").toString("base64")}] })).skills[0];
+  const { server } = await f.json("/api/mcp",{server:{displayName:"Existing",key:"existing",transport:"http",
+    url:"http://127.0.0.1:1/mcp",auth:{kind:"none"}}});
+  await f.close();
+  const db = new DatabaseSync(join(accountDataDirectory(f.root,owner(aliceEmail)),"supervisor.db"));
+  try {
+    db.exec("DROP TABLE local_agent_profiles; DROP TABLE local_runtime_skill_bindings; CREATE TABLE local_runtime_skill_bindings(runtime_id TEXT, package_id TEXT, created_at INTEGER, PRIMARY KEY(runtime_id,package_id))");
+    db.prepare("INSERT INTO local_runtime_skill_bindings VALUES (?,?,?)").run("desktop-default",pkg.packageId,Date.now());
+  } finally { db.close(); }
+  await f.reopen(); await f.login(aliceEmail);
+  const path = "/api/agent-profiles";
+  const [base] = (await f.json(path)).profiles;
+  assert.deepEqual(base.skillPackageIds,[pkg.packageId]);
+  assert.deepEqual(base.mcpServerIds,[server.id]);
+  await f.json(path,{...base,agentId:"",displayName:"独立助手",mcpServerIds:[]});
+  await f.json(path,{...base,skillPackageIds:[],mcpServerIds:[]});
+  await f.reopen(); await f.login(aliceEmail);
+  const {profiles} = await f.json(path);
+  assert.deepEqual(profiles[0].skillPackageIds,[]);
+  assert.deepEqual(profiles[0].mcpServerIds,[]);
+  assert.deepEqual(profiles[1].skillPackageIds,[pkg.packageId]);
+});
+
 test("native storage selection remains account scoped and survives restart", async t => {
   const parent = await mkdtemp(join(tmpdir(), "desktop-selected-storage-"));
   t.after(() => rm(parent, { recursive: true, force: true }));

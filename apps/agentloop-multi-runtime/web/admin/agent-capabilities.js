@@ -5,7 +5,7 @@ const conditions = { skill: "加载 Skill 时提供", uploaded_source: "绑定�
 export function capabilityMarkup(data, currentRuntimeIds) {
   const current = (data.runtimes ?? []).filter(runtime => currentRuntimeIds
     ? currentRuntimeIds.includes(runtime.runtimeId) : runtime.current === true || data.currentReleaseId !== undefined && runtime.releaseId === data.currentReleaseId);
-  if (!current.length) return empty("当前版本尚无执行实例", "完成当前版本部署后可查看能力。");
+  if (!current.length) return empty("尚无执行实例", "实例启动后可查看能力。");
   const status = item => {
     if (item.unavailable) return badge("依赖缺失 · " + item.unavailable);
     if (!item.mcp) return "";
@@ -23,7 +23,7 @@ export function capabilityMarkup(data, currentRuntimeIds) {
     const state = enabled===false ? "已停用" : enabled===undefined ? "服务状态未知" : !loaded.size ? "未加载" : "已加载 "+loaded.size+" 项";
     return badge(key+" · "+state+(missing.length ? " · 未加载 "+missing.join(", ") : ""));
   }).join("");
-  return `<p class="muted small">仅展示当前服务版本实例加载的 Skill 和工具，当前用户和 Run 授权未知，使用时独立核验。</p>${current.map(runtime => `<section class="capability-runtime"><h4>${e(runtime.runtimeId)} <span class="muted small">${e([runtime.agentId, runtime.releaseId, runtime.storageDomainId].map(v=>v || "未知").join(" / "))}</span></h4>${runtime.status === "available" ? `<p class="muted small">读取时间 ${dateTime(runtime.observedAt)}</p>${executor(runtime.executor)}${configured(runtime)}${list("Skills", runtime.skills)}${list("工具", runtime.tools)}` : `<p class="note">${e(runtime.message)}</p>`}</section>`).join("")}`;
+  return `<p class="muted small">仅展示当前实例加载的 Skill 和工具，当前用户和 Run 授权未知，使用时独立核验。</p>${current.map(runtime => `<section class="capability-runtime"><h4>${e(runtime.runtimeId)} <span class="muted small">${e([runtime.agentId, runtime.storageDomainId].map(v=>v || "未知").join(" / "))}</span></h4>${runtime.status === "available" ? `<p class="muted small">读取时间 ${dateTime(runtime.observedAt)}</p>${executor(runtime.executor)}${configured(runtime)}${list("Skills", runtime.skills)}${list("工具", runtime.tools)}` : `<p class="note">${e(runtime.message)}</p>`}</section>`).join("")}`;
 }
 
 export async function loadAgentCapabilities(container, agentId, api, currentRuntimeIds) {

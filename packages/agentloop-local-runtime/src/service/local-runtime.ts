@@ -1,9 +1,7 @@
-import {createHash} from "node:crypto";
-import {bindingKey} from "@zhujun/agentloop-agent";
 import { AppError, type RunService, type McpServerRegistration } from "@zhujun/agentloop";
 import type { LocalExecutionContext, LocalIdentityPort, LocalModelProviderPort, LocalRuntimeControl, LocalRuntimeDefinition, LocalConnectorConfigurationPort } from "../contracts/host.ts";
 import { LocalRuntimeFactory } from "./local-runtime-factory.ts";
-import { LocalRunAdmissionService } from "./local-run-admission.ts";
+import { LocalRunAdmissionService, localAgentOwner } from "./local-run-admission.ts";
 
 export interface LocalRuntimeOptions {
   readonly id: string;
@@ -93,9 +91,7 @@ export class RuntimeFacade implements LocalRuntime {
   }
   #owner(context: LocalExecutionContext): string {
     if (!context.ownerUserId?.trim()) throw new TypeError("owner_user_id_required");
-    const binding=this.#control.binding;
-    if(!binding || binding.agentId==="general-agent") return context.ownerUserId;
-    return "agent:"+createHash("sha256").update(JSON.stringify([context.ownerUserId,bindingKey(binding)])).digest("hex");
+    return localAgentOwner(context.ownerUserId, this.#control.binding);
   }
   models(): readonly string[] { return [...this.#ready().modelKeys]; }
   async #use<T>(operation: (runtime: LocalRuntimeControl) => Promise<T>): Promise<T> {

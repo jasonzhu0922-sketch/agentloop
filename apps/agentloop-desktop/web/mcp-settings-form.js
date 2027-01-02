@@ -67,7 +67,7 @@ export function createMcpServerForm({ document, config, onDirty = () => {} }) {
     if (Object.keys(value.auth).some(key => !['kind', 'credentialConfigured', ...AUTH_FIELDS[value.auth.kind]].includes(key))) fail('认证配置包含不支持的字段，请检查认证方式。');
     for (const name of ['displayName', 'key', 'url', 'protocolVersion']) if (value[name] !== undefined && typeof value[name] !== 'string') fail('名称、标识、地址和协议版本必须是文本。');
     for (const name of ['aliases', 'toolAllowlist', 'toolBlocklist']) if (value[name] !== undefined && (!Array.isArray(value[name]) || value[name].some(item => typeof item !== 'string'))) fail('别名和工具列表必须是文本数组。');
-    if (value.timeoutMs !== undefined && (!Number.isSafeInteger(value.timeoutMs) || value.timeoutMs < 100 || value.timeoutMs > 60000)) fail('超时时间应为 100–60000 毫秒的整数。');
+    if (value.timeoutMs !== undefined && (!Number.isSafeInteger(value.timeoutMs) || value.timeoutMs < 100 || value.timeoutMs > 600000)) fail('超时时间应为 100–600000 毫秒的整数。');
     if (value.trust !== undefined && !['trusted', 'untrusted'].includes(value.trust)) fail('请选择有效的信任级别。');
     for (const name of AUTH_FIELDS[value.auth.kind].filter(name => !['headers', 'headerNames'].includes(name))) if (value.auth[name] !== undefined && typeof value.auth[name] !== 'string') fail('认证名称和凭据必须是文本。');
     if (value.auth.headerNames !== undefined && (!Array.isArray(value.auth.headerNames) || value.auth.headerNames.some(name => typeof name !== 'string'))) fail('请求头名称必须是文本数组。');
@@ -116,7 +116,7 @@ export function createMcpServerForm({ document, config, onDirty = () => {} }) {
     const key = control('key', value.key ?? '');
     const url = control('url', value.url ?? '', 'url'); url.placeholder = 'https://example.com/mcp';
     const transport = select('transport', [['http', 'HTTP / HTTPS']], 'http');
-    const timeout = control('timeoutMs', value.timeoutMs === undefined ? '' : String(value.timeoutMs), 'number'); timeout.min = '100'; timeout.max = '60000'; timeout.step = '1'; timeout.placeholder = '使用默认值';
+    const timeout = control('timeoutMs', value.timeoutMs === undefined ? '' : String(value.timeoutMs), 'number'); timeout.min = '100'; timeout.max = '600000'; timeout.step = '1'; timeout.placeholder = '使用默认值';
     grid.append(field('显示名称', name), field('服务标识', key, '用于识别此服务，应保持唯一。'), field('连接方式', transport), field('超时时间（毫秒）', timeout));
     base.append(field('服务地址', url, '凭据请填写在下方认证区域。'));
 
@@ -238,6 +238,9 @@ export function createMcpServerForm({ document, config, onDirty = () => {} }) {
       let url; try { url = new URL(server.url); } catch { fail('请输入有效的 HTTP 或 HTTPS 服务地址。'); }
       if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) fail('服务地址应为 HTTP 或 HTTPS，且不能包含凭据、查询参数或片段。');
       const auth = server.auth;
+      if (auth.kind === 'bearer' && !auth.token?.trim() &&
+          !(config.auth.credentialConfigured && config.auth.kind === auth.kind && config.url === server.url))
+        fail('请填写 Bearer Token。');
       for (const name of ['headerName', 'parameterName']) if (auth.kind === (name === 'headerName' ? 'api_key_header' : 'query_parameter') && !/^[A-Za-z][A-Za-z0-9_-]*$/.test(auth[name] ?? '')) fail('请填写有效的认证名称。');
       if (auth.kind === 'basic' && !auth.username?.trim()) fail('请填写用户名。');
       if (auth.kind === 'custom_headers') {

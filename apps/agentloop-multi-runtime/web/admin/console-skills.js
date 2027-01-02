@@ -24,14 +24,14 @@ export function createSkillsController({ api, perform, notify, confirm, getSnaps
   const details = createSkillDetails({ api, perform, notify, confirm, getData: () => data, getSnapshot, reload: load, origins, policies });
   function rows() {
     const assets = (data?.assets ?? []).filter(asset => `${asset.displayName} ${asset.namespace} ${asset.key}`.toLowerCase().includes(query.toLowerCase()));
-    return table(["Skill", "来源", "已发布版本", "当前绑定 Agent", "操作"], assets.length ? assets.map(asset => {
+    return table(["Skill", "来源", "可用状态", "当前绑定 Agent", "操作"], assets.length ? assets.map(asset => {
       const versions = data.versions.filter(v => v.skillId === asset.skillId).sort((a,b) => b.publishedAt - a.publishedAt), references = [...new Set(asset.references.filter(r => r.current).map(r => r.agentId))];
-      return `<tr><td><strong>${e(asset.displayName)}</strong><small>${e(asset.namespace)} / ${e(asset.key)}</small></td><td>${badge(origins[asset.origin] || asset.origin)}</td><td>${versions.length ? `${e(versions[0].version)} ${badge(policies[versions[0].policy.status])}<small>共 ${versions.length} 个版本</small>` : '尚未发布'}</td><td>${references.length ? references.map(e).join("、") : '—'}</td><td><button class="link-button" data-skill="${e(asset.skillId)}">查看详情</button></td></tr>`;
-    }).join("") : `<tr><td colspan="5">${empty("暂无 Skill 资产", "上传 ZIP 并确认元数据后发布版本。")}</td></tr>`);
+      return `<tr><td><strong>${e(asset.displayName)}</strong><small>${e(asset.namespace)} / ${e(asset.key)}</small></td><td>${badge(origins[asset.origin] || asset.origin)}</td><td>${versions.length ? badge(policies[versions[0].policy.status]) : "待确认"}</td><td>${references.length ? references.map(e).join("、") : '—'}</td><td><button class="link-button" data-skill="${e(asset.skillId)}">查看详情</button></td></tr>`;
+    }).join("") : `<tr><td colspan="5">${empty("暂无 Skill 资产", "上传 ZIP 并确认元数据后保存 Skill。")}</td></tr>`);
   }
   function render() {
     if (!target()) return;
-    target().innerHTML = `${card("Skill 资产", "发布后的版本内容固定，Agent 选择具体版本后再应用。", `<div class="toolbar">${search("skill-query", "搜索 Skill 名称或发布者")}<button class="primary" id="upload-skill">${icon("plus")}上传 Skill</button></div><div id="skill-table">${rows()}</div>`)}${data.drafts.length ? card("待发布草稿", `${data.drafts.length} 项`, table(["Skill", "创建时间", "操作"], data.drafts.map(draft => `<tr><td><strong>${e(draft.declaration.identity.name)}</strong><small>${e(draft.declaration.identity.description)}</small></td><td>${dateTime(draft.createdAt)}</td><td><button class="link-button" data-draft="${e(draft.draftId)}">确认元数据并发布</button></td></tr>`).join(""))) : ''}`;
+    target().innerHTML = `${card("Skill 资产", "保存 Skill 后，在 Agent 中选择需要的能力。重启后加载更新。", `<div class="toolbar">${search("skill-query", "搜索 Skill 名称或发布者")}<button class="primary" id="upload-skill">${icon("plus")}上传 Skill</button></div><div id="skill-table">${rows()}</div>`)}${data.drafts.length ? card("待确认草稿", `${data.drafts.length} 项`, table(["Skill", "创建时间", "操作"], data.drafts.map(draft => `<tr><td><strong>${e(draft.declaration.identity.name)}</strong><small>${e(draft.declaration.identity.description)}</small></td><td>${dateTime(draft.createdAt)}</td><td><button class="link-button" data-draft="${e(draft.draftId)}">确认元数据并发布</button></td></tr>`).join(""))) : ''}`;
     document.getElementById("skill-query").value = query;
     document.getElementById("skill-query").oninput = event => { query = event.target.value; document.getElementById("skill-table").innerHTML = rows(); };
     document.getElementById("upload-skill").onclick = upload;
@@ -42,7 +42,7 @@ export function createSkillsController({ api, perform, notify, confirm, getSnaps
   async function editDraft(id) {
     let draft = await api(`/skill-drafts/${id}`);
     const dialog = document.getElementById("form-dialog");
-    dialog.innerHTML = `<header class="skill-upload-heading"><div><h2>确认 Skill 元数据</h2><p>核对包内声明与运行条件，发布后即可绑定到 Agent。</p></div>${closeButton}</header><form id="skill-metadata"><div class="skill-metadata-body">${skillUploadSteps(1)}<p class="skill-metadata-intro"><strong>${e(draft.declaration.identity.name)}</strong> · 修改只作用于当前草稿。运行条件只填需求，凭据通过连接配置管理。</p>${metadataForm(data.editorSchema, draft.declaration)}<label>发布版本<input id="skill-version" placeholder="例如 1.0.0" required value="1.0.0" maxlength="120"></label><p class="dialog-error" id="skill-edit-error" role="alert"></p></div><footer class="skill-upload-footer"><span>发布后版本内容固定</span><div><button type="button" id="save-skill-draft">保存草稿</button><button class="primary" type="submit">发布版本</button></div></footer></form>`;
+    dialog.innerHTML = `<header class="skill-upload-heading"><div><h2>确认 Skill 元数据</h2><p>核对包内声明与运行条件，保存后即可绑定到 Agent。</p></div>${closeButton}</header><form id="skill-metadata"><div class="skill-metadata-body">${skillUploadSteps(1)}<p class="skill-metadata-intro"><strong>${e(draft.declaration.identity.name)}</strong> · 修改只作用于当前草稿。运行条件只填需求，凭据通过连接配置管理。</p>${metadataForm(data.editorSchema, draft.declaration)}<p class="dialog-error" id="skill-edit-error" role="alert"></p></div><footer class="skill-upload-footer"><span>保存后可供 Agent 选择</span><div><button type="button" id="save-skill-draft">保存草稿</button><button class="primary" type="submit">保存 Skill</button></div></footer></form>`;
     dialog.querySelector("[data-close]").onclick = () => dialog.close(); if (!dialog.open) dialog.showModal();
     async function save() {
       const declaration = structuredClone(draft.declaration);
@@ -54,12 +54,12 @@ export function createSkillsController({ api, perform, notify, confirm, getSnaps
       draft = await api(`/skill-drafts/${id}`, { expectedRevision: draft.revision, declaration }); return draft;
     }
     document.getElementById("save-skill-draft").onclick = event => void perform(async () => { await save(); await load(); notify("Skill 草稿已保存"); }, event.currentTarget, "skill-edit-error");
-    dialog.querySelector("form").onsubmit = event => { event.preventDefault(); void perform(async () => { await save(); await api(`/skill-drafts/${id}/publish`, { expectedRevision: draft.revision, version: document.getElementById("skill-version").value }); dialog.close(); await load(); notify("Skill 版本已发布，可在 Agent 详情中绑定"); }, event.submitter, "skill-edit-error"); };
+    dialog.querySelector("form").onsubmit = event => { event.preventDefault(); void perform(async () => { await save(); await api(`/skill-drafts/${id}/publish`, { expectedRevision: draft.revision }); dialog.close(); await load(); notify("Skill 已保存，可在 Agent 详情中绑定"); }, event.submitter, "skill-edit-error"); };
   }
   function showAsset(id) { details.open(id); }
   return { view: () => '<div id="skill-content"><p class="muted" role="status">正在读取 Skill 资产…</p></div>', load };
 }
-export async function loadAgentSkillBindings(container, agentId, { api, perform, notify, applied }) {
+export async function loadAgentSkillBindings(container, agentId, { api, perform, notify }) {
   const data = await api(`/agents/${encodeURIComponent(agentId)}/skill-draft`); if (!container.isConnected) return;
   let draft = data;
   const byVersion = new Map(data.versions.map(v => [v.versionId, v])), selected = new Map(data.bindings.map(b => [byVersion.get(b.versionId)?.skillId, b.versionId]));
@@ -68,15 +68,15 @@ export async function loadAgentSkillBindings(container, agentId, { api, perform,
   const renderLists = () => {
     const query = container.querySelector('[data-skill-search]')?.value.trim().toLowerCase() || '';
     const matches = asset => `${asset.displayName} ${asset.namespace} ${asset.key}`.toLowerCase().includes(query);
-    const allAvailable = assets.filter(asset => !selected.has(asset.skillId)), available = allAvailable.filter(matches);
+    const allAvailable = assets.filter(asset => !selected.has(asset.skillId) && asset.versions[0].policy.status==="available"), available = allAvailable.filter(matches);
     const allChosen = assets.filter(asset => selected.has(asset.skillId)), chosen = allChosen.filter(matches);
     container.querySelector('[data-skill-available-count]').textContent = query ? `${available.length}/${allAvailable.length}` : String(allAvailable.length);
     container.querySelector('[data-skill-selected-count]').textContent = query ? `${chosen.length}/${allChosen.length}` : String(allChosen.length);
-    container.querySelector('[data-skill-available-list]').innerHTML = available.length ? available.map(skillCard).join('') : `<div class="agent-skill-empty">${query ? '没有匹配的可选 Skill。' : '所有已发布 Skill 都已加入。'}</div>`;
-    container.querySelector('[data-skill-selected-list]').innerHTML = chosen.length ? chosen.map(asset => `<article class="agent-skill-selected"><div class="agent-skill-selected-heading"><div><strong>${e(asset.displayName)}</strong><small>${e(asset.namespace)} / ${e(asset.key)}</small></div><button type="button" class="link-button" data-remove-skill="${e(asset.skillId)}">移除</button></div><label class="agent-skill-version">绑定版本<select data-bind-version="${e(asset.skillId)}" aria-label="${e(asset.displayName)} 的版本">${asset.versions.map(version => `<option value="${e(version.versionId)}" ${selected.get(asset.skillId) === version.versionId ? 'selected' : ''}>${e(version.version)} · ${e(policies[version.policy.status])}</option>`).join('')}</select></label>${data.currentReleaseSchema === "agentloop.agentRelease/v2" ? `<button type="button" class="agent-skill-suspend" data-toggle-suspend="${e(asset.skillId)}">${data.settings.suspendedSkillIds?.includes(asset.skillId) ? '恢复使用' : '暂停使用'}</button>` : ''}</article>`).join('') : '<div class="agent-skill-empty">从左侧添加需要的 Skill。</div>';
-    container.querySelector('[data-skill-selected-summary]').textContent = `${allChosen.length ? `已选择 ${allChosen.length} 项` : '尚未选择 Skill'}；每项绑定一个明确版本。`;
+    container.querySelector('[data-skill-available-list]').innerHTML = available.length ? available.map(skillCard).join('') : `<div class="agent-skill-empty">${query ? '没有匹配的可选 Skill。' : '所有可用 Skill 都已加入。'}</div>`;
+    container.querySelector('[data-skill-selected-list]').innerHTML = chosen.length ? chosen.map(asset => `<article class="agent-skill-selected"><div class="agent-skill-selected-heading"><div><strong>${e(asset.displayName)}</strong><small>${e(asset.namespace)} / ${e(asset.key)}</small></div><button type="button" class="link-button" data-remove-skill="${e(asset.skillId)}">移除</button></div><button type="button" class="agent-skill-suspend" data-toggle-suspend="${e(asset.skillId)}">${data.settings.suspendedSkillIds?.includes(asset.skillId) ? '恢复使用' : '暂停使用'}</button></article>`).join('') : '<div class="agent-skill-empty">从左侧添加需要的 Skill。</div>';
+    container.querySelector('[data-skill-selected-summary]').textContent = `${allChosen.length ? `已选择 ${allChosen.length} 项` : '尚未选择 Skill'}。`;
   };
-  container.innerHTML = `<div class="agent-skill-intro"><div><strong>为此 Agent 选择 Skill</strong><p>从已发布资产中挑选需要的能力，并为每项指定精确版本。</p></div><span class="agent-skill-release">当前版本 <strong>${e(data.currentReleaseId || '尚未发布')}</strong></span></div><form class="form-stack" id="agent-binding-form"><label class="agent-skill-search agent-skill-search-global"><span>同时筛选可选和已选 Skill</span><input type="search" data-skill-search placeholder="按名称或发布者搜索…" autocomplete="off"></label><div class="agent-skill-transfer"><section class="agent-skill-pane"><header><div><h3>可选 Skill</h3><small>已发布的资产</small></div><span data-skill-available-count>0</span></header><div class="agent-skill-list" data-skill-available-list></div></section><div class="agent-skill-transfer-mark" aria-hidden="true">›</div><section class="agent-skill-pane agent-skill-chosen-pane"><header><div><h3>已选 Skill</h3><small data-skill-selected-summary>尚未选择 Skill</small></div><span data-skill-selected-count>0</span></header><div class="agent-skill-list agent-skill-chosen-list" data-skill-selected-list></div></section></div><p class="dialog-error" data-binding-error role="alert"></p><div class="dialog-footer"><button type="submit">保存草稿</button><button type="button" data-check-binding>检查依赖</button><button type="button" class="primary" data-apply-binding ${data.deploymentAvailable ? '' : 'disabled'}>应用到 Agent</button><button type="button" data-reset-binding>恢复当前绑定</button></div>${data.deploymentAvailable ? '' : '<p class="note">部署控制端尚未配置；可以保存草稿，暂不能应用。请由部署管理员配置目标 Agent 的受信 Host 模板。</p>'}<div data-binding-status role="status"></div></form>`;
+  container.innerHTML = `<div class="agent-skill-intro"><div><strong>为此 Agent 选择 Skill</strong><p>保存时自动检查依赖，重启后加载。暂停使用会立即限制后续调用。</p></div></div><form class="form-stack" id="agent-binding-form"><label class="agent-skill-search agent-skill-search-global"><span>同时筛选可选和已选 Skill</span><input type="search" data-skill-search placeholder="按名称或发布者搜索…" autocomplete="off"></label><div class="agent-skill-transfer"><section class="agent-skill-pane"><header><div><h3>可选 Skill</h3><small>可用的能力</small></div><span data-skill-available-count>0</span></header><div class="agent-skill-list" data-skill-available-list></div></section><div class="agent-skill-transfer-mark" aria-hidden="true">›</div><section class="agent-skill-pane agent-skill-chosen-pane"><header><div><h3>已选 Skill</h3><small data-skill-selected-summary>尚未选择 Skill</small></div><span data-skill-selected-count>0</span></header><div class="agent-skill-list agent-skill-chosen-list" data-skill-selected-list></div></section></div><p class="dialog-error" data-binding-error role="alert"></p><div class="dialog-footer"><button type="submit" class="primary">保存选择</button></div><div data-binding-status role="status"></div></form>`;
   renderLists();
   container.querySelector('[data-skill-search]').oninput = renderLists;
   container.querySelector('[data-skill-available-list]').onchange = event => {
@@ -96,20 +96,14 @@ export async function loadAgentSkillBindings(container, agentId, { api, perform,
     await api('/agent-settings', { agentId, expectedRevision: data.settings.revision, suspendedSkillIds: [...ids], ...(data.settings.storageDomainId ? { storageDomainId: data.settings.storageDomainId } : {}) });
     data.settings.revision += 1; data.settings.suspendedSkillIds = [...ids]; renderLists(); notify(ids.has(id) ? '已暂停该 Agent 后续使用此 Skill' : '已恢复使用，实际调用仍核验当前权限');
   }
-  container.querySelector('[data-skill-selected-list]').onchange = event => {
-    const select = event.target.closest('[data-bind-version]'); if (select) selected.set(select.dataset.bindVersion, select.value);
-  };
   async function save() { const bindings = [...selected.values()].map(versionId => ({ versionId })); draft = await api(`/agents/${encodeURIComponent(agentId)}/skill-draft`, { baseReleaseId: draft.baseReleaseId, expectedRevision: draft.revision, bindings }); }
   const run = async (action, button) => { container.querySelector('[data-binding-error]').textContent = ''; return perform(async () => { try { await action(); } catch (error) { container.querySelector('[data-binding-error]').textContent = error.message; throw error; } }, button); };
-  container.querySelector('form').onsubmit = event => { event.preventDefault(); void run(async () => { await save(); notify('绑定草稿已保存，尚未应用'); }, event.submitter); };
-  container.querySelector('[data-check-binding]').onclick = event => void run(async () => { await save(); const result = await api(`/agents/${encodeURIComponent(agentId)}/skill-draft/check`, {}); container.querySelector('[data-binding-status]').innerHTML = result.valid ? '<p>版本与 Skill 依赖检查通过；运行环境将在应用时由目标实例核验。</p>' : result.diagnostics.map(d => `<p class="text-danger">${e(d.path)}：${e(d.message)}</p>`).join(''); }, event.currentTarget);
-  container.querySelector('[data-reset-binding]').onclick = event => void run(async () => { await api(`/agents/${encodeURIComponent(agentId)}/skill-draft/reset`, { expectedRevision: draft.revision }); await loadAgentSkillBindings(container, agentId, { api, perform, notify, applied }); }, event.currentTarget);
-  container.querySelector('[data-apply-binding]').onclick = event => void run(async () => {
-    await save(); let operation = await api(`/agents/${encodeURIComponent(agentId)}/skill-draft/apply`, { expectedRevision: draft.revision, idempotencyKey: crypto.randomUUID() });
-    while (container.isConnected) {
-      container.querySelector('[data-binding-status]').textContent = operation.status === 'preparing' ? '正在准备目标 Runtime 并核验就绪…' : operation.status === 'succeeded' ? `已生效：${operation.releaseId}` : `应用失败：${operation.error || operation.phase}。当前版本未被替换。`;
-      if (operation.status !== 'preparing') break; await new Promise(resolve => setTimeout(resolve, 1000)); operation = await api(`/operations/${operation.operationId}`);
-    }
-    if (operation.status === 'succeeded') { notify('Skill 绑定已应用，目标 Runtime 已就绪'); await applied(); }
-  }, event.currentTarget);
+  container.querySelector('form').onsubmit = event => {
+    event.preventDefault();
+    void run(async () => {
+      await save();
+      container.querySelector('[data-binding-status]').textContent = "已保存，重启后加载。";
+      notify("Skill 选择已保存，重启后加载");
+    }, event.submitter);
+  };
 }

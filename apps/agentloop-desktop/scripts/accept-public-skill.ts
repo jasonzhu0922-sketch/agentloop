@@ -122,18 +122,15 @@ try {
   }
   report.finalDiagnosis = await api(`/api/skills/${pkg.packageId}/requirements/diagnose`, {});
   assert.ok(report.finalDiagnosis.checks.filter((check: any) => check.kind === "python").every((check: any) => ["satisfied", "skipped"].includes(check.status)));
-  await page.locator('[data-settings-tab="runtimes"]').click();
-  let card = page.locator(".runtime-manager-card").filter({ hasText: "默认" });
-  await card.getByRole("button", { name: /操作 / }).click(); await card.getByRole("button", { name: "停止", exact: true }).click();
-  card = page.locator(".runtime-manager-card").filter({ hasText: "默认" });
-  await card.getByRole("button", { name: /操作 / }).click(); await card.getByRole("button", { name: "配置", exact: true }).click();
+  await page.locator('[data-settings-tab="agents"]').click();
+  const general = (await api("/api/agent-profiles")).profiles.find((p: any) => p.agentId === "general-agent" && p.runtimeId === "desktop-default");
+  const card = page.locator(".runtime-manager-card").filter({ hasText: general.displayName });
+  await card.getByRole("button", { name: "编辑", exact: true }).click();
+  await page.getByRole("button", { name: "Skills", exact: true }).click();
   await page.locator(".runtime-skill-option").filter({ hasText: "slack-gif-creator" }).locator('input[type="checkbox"]').check();
-  await page.locator("#model-settings").screenshot({ path: join(output, "04-runtime-selection.png") });
-  await page.locator(".runtime-config-actions").getByRole("button", { name: "保存", exact: true }).click();
-  await page.getByText("Runtime 配置已保存。", { exact: true }).waitFor();
-  card = page.locator(".runtime-manager-card").filter({ hasText: "默认" });
-  await card.getByRole("button", { name: /操作 / }).click(); await card.getByRole("button", { name: "启动", exact: true }).click();
-  await page.getByText("生命周期操作已提交", { exact: false }).waitFor();
+  await page.locator("#model-settings").screenshot({ path: join(output, "04-agent-selection.png") });
+  await page.getByRole("button", { name: "保存助手", exact: true }).click();
+  await page.getByText("已保存。可在对话侧栏选择此助手。", { exact: true }).waitFor();
   await page.locator("#model-settings-close").click();
   const catalog = new DatabaseSync(join(root, "accounts", TEST_OWNER, "runtime.db"), { readOnly: true });
   try { report.catalog = catalog.prepare("SELECT name, package_hash, agent_loop_json FROM discovered_skills WHERE name=?").get(pkg.skillName); } finally { catalog.close(); }

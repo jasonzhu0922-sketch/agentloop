@@ -1,3 +1,4 @@
+import type { LocalAgentProfile } from "../configuration/agent-profile.ts";
 import { mkdir, rm } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -124,7 +125,10 @@ export interface LocalRuntimeManager {
   drainRuntime(runtimeId: string): Promise<LocalRuntimeSummary>;
   restartRuntime(runtimeId: string): Promise<LocalRuntimeSummary>;
   removeRuntime(runtimeId: string): ReturnType<LocalRuntimeSupervisor["remove"]>;
-  agents(runtimeId:string):Promise<(import("@zhujun/agentloop-agent").AgentExecutionBinding & {displayName:string; connectorConnectionIds:readonly string[]})[]>;
+  agentProfiles(owner:string): Promise<LocalAgentProfile[]>;
+  saveAgent(owner:string,input:LocalAgentProfile):Promise<LocalAgentProfile>;
+  agents(runtimeId:string):Promise<(import("@zhujun/agentloop-agent").AgentExecutionBinding & {displayName:string; iconKey?:string; connectorConnectionIds:readonly string[];
+    capabilities?:ReturnType<NonNullable<LocalRuntimeControl["capabilities"]>>})[]>;
   runtime(runtimeId: string, agentId?:string): ManagedLocalRuntime;
   assertIdle(): Promise<void>;
   close(): Promise<void>;
@@ -394,8 +398,12 @@ class RuntimeManager implements LocalRuntimeManager {
       this.requirements!.diagnose(id), this.metadataModels?.orderedModelKeys() ?? Promise.resolve([]),
     ]);
     const selected = await Promise.all(runtimes.map(async runtime => ({ runtime, configuration: await this.#supervisor.configuration(runtime.id) })));
-    return { metadata, scope: "device", selectedBy: selected.filter(item => item.configuration.skills.some(skill => skill.packageId === id))
-      .map(({ runtime }) => ({ id: runtime.id, displayName: runtime.displayName })), modelsConfigured: models.length > 0, requirements };
+    const profiles = (await Promise.all(runtimes.map(r=>this.#configurations.agentProfiles(r.id)))).flat();
+    const selectedBy = selected.filter(item=>item.configuration.skills.some(skill=>skill.packageId===id))
+      .map(({runtime})=>({id:runtime.id, displayName:profiles.find(p=>p.runtimeId===runtime.id && p.agentId==="general-agent")?.displayName ?? runtime.displayName}));
+    for(const profile of profiles) if(profile.agentId!=="general-agent" && profile.skillPackageIds.includes(id))
+      selectedBy.push({id:profile.agentId,displayName:profile.displayName});
+    return { metadata, scope: "device", selectedBy, modelsConfigured: models.length > 0, requirements };
   }); }
   updateSkillMetadata(id: string, value: unknown, expectedRevision?: number) { return this.guard(() => this.#supervisor.withDeviceReconfiguration(() => this.#configurations.updateSkillMetadata(id, value, expectedRevision))); }
   skillRequirements(id: string) { return this.guard(() => this.requirements!.diagnose(id)); }
@@ -456,12 +464,70 @@ class RuntimeManager implements LocalRuntimeManager {
   restartRuntime(id: string) { return this.lifecycle(id, "restart"); }
   removeRuntime(id: string) { return this.guard(async () => { await this.refresh(); return this.#supervisor.remove(id); }); }
 
+  agentProfiles(owner:string) {
+    return this.guard(async () => {
+      const result: LocalAgentProfile[] = [];
+      for (const runtime of this.#supervisor.controls()) {
+        const saved = await this.#configurations.agentProfiles(runtime.id);
+        for (const control of runtime.agents?.values() ?? []) {
+          if (!control.deployment?.configurable || !control.deployment.enabled()) continue;
+          const manifest = control.deployment.module.manifest;
+          const primary = manifest.agentId==="general-agent";
+          const config = primary ? await this.#configurations.configuration(runtime.id) : undefined;
+          result.push(saved.find(p=>p.agentId===manifest.agentId) ?? {
+            runtimeId:runtime.id,agentId:manifest.agentId,
+            displayName: primary && !runtime.isDefault ? runtime.displayName : manifest.displayName,
+            iconKey:config?.iconKey ?? control.deployment.iconKey ?? "xuanwu",
+            description:primary ? "" : manifest.description,knowledge:"",revision:0,
+            skillPackageIds:config?.skills.map(s=>s.packageId) ?? [],
+            mcpServerIds:[...config?.mcpServerIds ?? []],
+            connectorConnectionIds:[...control.connectorConnectionIds],
+          });
+        }
+        for (const profile of saved) if (!runtime.agents?.has(profile.agentId)) result.push(profile);
+      }
+      return result;
+    });
+  }
+
+  saveAgent(owner:string, input:LocalAgentProfile) {
+    return this.guard(async () => {
+      await this.refresh();
+      return this.#supervisor.withDeviceReconfiguration(async () => {
+        const runtime = this.#supervisor.controls().find(c=>c.id===input.runtimeId);
+        if (!runtime) throw new LocalManagementError(409,"runtime_not_running");
+        const previous = (await this.agentProfiles(owner)).find(p=>p.runtimeId===input.runtimeId && p.agentId===input.agentId);
+        if (input.agentId ? !previous : !runtime.isDefault || input.revision!==0)
+          throw new LocalManagementError(403,"agent_profile_not_editable");
+        if (!input.displayName.trim() || input.displayName.length>100 || input.description.length>1000 || input.knowledge.length>16000)
+          throw new LocalManagementError(400,"agent_profile_invalid");
+        const available = new Set((await this.connectorSettings?.list(owner) ?? []).map(c=>c.id));
+        if(input.connectorConnectionIds.some(id=>!available.has(id))) throw new LocalManagementError(403,"connector_scope_not_granted");
+        const profile = {...input,displayName:input.displayName.trim(),agentId:input.agentId || "personal-"+randomUUID()};
+        // A healthy, unchanged profile already has a verified mount. Failed loads may be retried.
+        const mounted = runtime.agents?.get(profile.agentId);
+        const sameIds = (a: string[], b: string[]) => a.length === b.length && a.every(id => b.includes(id)) && b.every(id => a.includes(id));
+        if (previous && previous.revision === profile.revision && mounted?.deployment?.enabled()
+          && previous.displayName === profile.displayName && previous.description === profile.description
+          && previous.iconKey === profile.iconKey && previous.knowledge === profile.knowledge
+          && sameIds(previous.skillPackageIds, profile.skillPackageIds) && sameIds(previous.mcpServerIds, profile.mcpServerIds)
+          && sameIds(previous.connectorConnectionIds, profile.connectorConnectionIds)) {
+          const status = mounted.capabilities?.();
+          if (status && !status.reason && !mounted.skillDiagnostics?.length && !Object.keys(status.unavailable ?? {}).length
+            && status.mcp.every(server => server.state === "loaded")) return previous;
+        }
+        await this.#supervisor.saveAgentProfile(profile,previous);
+        return {...profile,revision:profile.revision+1};
+      });
+    });
+  }
+
   agents(id:string) {
     return this.guard(()=>this.#supervisor.withRuntimeUse(id,async control=>
       [...control.agents?.values() ?? []].filter(c=>c.deployment!.enabled()).map(c=>{
         const capabilities=c.capabilities?.();
         return {...c.binding!,capabilities,connectorConnectionIds:capabilities?.reason ? [] : c.connectorConnectionIds,
-          displayName:c.deployment!.module.manifest.displayName};
+          iconKey:c.profile?.iconKey ?? c.deployment!.iconKey, displayName:c.profile?.displayName ?? (c.binding!.agentId==="general-agent" && !control.isDefault ? control.displayName : c.deployment!.module.manifest.displayName)};
       })));
   }
   runtime(id: string, agentId="general-agent"): ManagedLocalRuntime {

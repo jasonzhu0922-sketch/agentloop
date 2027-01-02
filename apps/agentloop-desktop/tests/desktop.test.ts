@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout } from "node:timers/promises";
 import test from "node:test";
-import { AppError, RuntimeWorkspaceService, type ModelResponse } from "@zhujun/agentloop";
+import { AppError, RuntimeWorkspaceService, removeSkillPackage, type ModelResponse } from "@zhujun/agentloop";
 import type { LocalModelProviderPort } from "@zhujun/agentloop-local-runtime";
 import { loadConnectorModules } from "@zhujun/agentloop-local-runtime/connectors";
 import { startDesktop, type DesktopApplication } from "../src/application.ts";
@@ -64,6 +64,291 @@ test("Desktop Connector API exposes its host-approved built-ins", async t => {
   const { connections } = await jsonCall(call, "/api/connectors");
   assert.deepEqual(connections.map((connection: { id: string }) => connection.id), [connector.id]);
   assert.equal((await call(`/api/runtimes/${DEFAULT_RUNTIME_ID}/connectors`)).status, 404, "Connector accounts are not Runtime settings");
+});
+
+test("personal profiles and trusted design use the same Desktop routes, preserve knowledge and isolate histories",async t=>{
+  const {desktopAgentOptions}=await import("../src/builtin-agents.ts");
+  const root=await mkdtemp(join(tmpdir(),"desktop-profiles-"));
+  const sent:string[]=[];
+  const options={mode:"development" as const,dataDirectory:root,cloudAuth:fixtureAuth(),openBrowser:false,
+    ...await desktopAgentOptions("development"),connectorModules:builtinConnectorModules(),models:modelPort(greetingModel(input=>sent.push(JSON.stringify(input))))};
+  let app=await startDesktop(options);
+  assert.equal(app.existing,false);
+  t.after(async()=>{if(!app.existing) await app.close();if(process.platform!=="win32") (await import("node:child_process")).execFileSync("chmod",["-R","u+w",root]);await rm(root,{recursive:true,force:true});});
+  const call=client(app.origin,await session(app.origin));
+  const path="/api/agent-profiles";
+  const {profiles}=await jsonCall(call,path);
+  assert.deepEqual(profiles.map((p:any)=>p.agentId),["general-agent","design-agent"]);
+  const agents=await jsonCall(call,"/api/agents");
+  const design = agents.agents[1].capabilities;
+  const exclusive = ["canvas-design","design-export","ui-ux-pro-max","vector-illustration"];
+  assert.deepEqual([...design.skills].sort(), [...exclusive,"frontend-design"].sort());
+  assert.equal(design.builtinSkills.length, 5);
+  for (const skill of design.builtinSkills) {
+    assert.deepEqual(Object.keys(skill).sort(), ["description","name","origin"]);
+    assert.ok(skill.description.trim());
+    assert.equal(skill.origin, skill.name === "frontend-design" ? "kernel" : "agent");
+    assert.ok(design.skills.includes(skill.name));
+  }
+  assert.deepEqual((await jsonCall(call,"/api/skills")).skills, []);
+  const create={...profiles[0],agentId:"",displayName:"数据治理专家",description:"口径与元数据",knowledge:"# 领域规则\n合成口径-3729",skillPackageIds:[],connectorConnectionIds:[],mcpServerIds:[]};
+  assert.equal((await call(path,{...create,moduleRoot:"/tmp"})).status,400);
+  assert.equal((await call(path,{...create,agentId:"forged"})).status,403);
+  assert.equal((await call(path,{...create,connectorConnectionIds:["foreign"]})).status,403);
+  const {profile}=await jsonCall(call,path,create);
+  assert.match(profile.agentId,/^personal-/);
+  assert.equal((await jsonCall(call,"/api/runtimes")).runtimes.length,1);
+  const scoped=(agentId:string):ReturnType<typeof client>=>(url,body)=>call(url+"?agentId="+agentId,body);
+  const ask=async(agentId:string)=>{
+    sent.length=0;
+    const current=scoped(agentId);
+    const {run}=await jsonCall(current,"/api/runs",{requestId:crypto.randomUUID(),input:"你好",modelKey:"local:test"});
+    const done=await settled(current,run.id);
+    assert.equal(done.status,"completed");
+    return done;
+  };
+  const first=await ask(profile.agentId);
+  assert.match(sent[0]!,/口径与元数据/);
+  assert.match(sent[0]!,/领域规则/);
+  assert.doesNotMatch(sent[0]!,/合成口径-3729/);
+  assert.ok(sent.some(s=>s.includes("合成口径-3729")));
+  assert.equal((await scoped("design-agent")("/api/runs/"+first.id)).status,404);
+  await ask("design-agent");
+  assert.ok(sent.some(s=>s.includes("视觉设计师")));
+  assert.ok(!sent.some(s=>s.includes("合成口径-3729")));
+  await ask("general-agent");
+  assert.ok(!sent.some(s=>s.includes("合成口径-3729")));
+  const update=await jsonCall(call,path,{...profile,knowledge:"合成口径-9174"});
+  assert.equal((await call(path,profile)).status,409);
+  assert.equal(update.profile.revision,2);
+  await app.close();
+  app=await startDesktop(options);
+  assert.equal(app.existing,false);
+  const again=client(app.origin,await session(app.origin));
+  for (const agent of (await jsonCall(again,"/api/agents")).agents) {
+    if (agent.agentId === "design-agent") assert.deepEqual(agent.capabilities.builtinSkills, design.builtinSkills);
+    else {
+      assert.ok(agent.capabilities.builtinSkills.some((s:any)=>s.name==="frontend-design" && s.origin==="kernel"));
+      assert.ok(!agent.capabilities.builtinSkills.some((s:any)=>exclusive.includes(s.name)));
+      assert.ok(!agent.capabilities.skills.some((name:string)=>exclusive.includes(name)));
+    }
+  }
+  const saved=(await jsonCall(again,path)).profiles.find((item:any)=>item.agentId===profile.agentId);
+  assert.equal(saved.knowledge,"合成口径-9174");
+  assert.equal((await jsonCall(again,"/api/runs/"+first.id+"?agentId="+profile.agentId)).run.status,"completed");
+  const {runtime} = await jsonCall(again,"/api/runtimes",{displayName:"旧数据专家"});
+  assert.deepEqual((await jsonCall(again,"/api/conversations?runtimeId="+runtime.id)).conversations,[]);
+  assert.equal((await jsonCall(again,"/api/conversations?runtimeId="+DEFAULT_RUNTIME_ID)).conversations.length,1);
+  assert.equal((await jsonCall(again,"/api/agents?runtimeId="+runtime.id)).agents[0].displayName,"旧数据专家");
+});
+
+test("design assistant delivers the verified PNG through Desktop MCP and loses access after removal", async t => {
+  const { desktopAgentOptions } = await import("../src/builtin-agents.ts");
+  const { default: sharp } = await import("sharp");
+  const { createHash } = await import("node:crypto");
+  const png = await sharp({create:{width:15,height:9,channels:3,background:"blue"}}).png().toBuffer();
+  const url = "https://image.example.invalid/mcp", original = globalThis.fetch;
+  const calls: string[] = [];
+  let jobId = "";
+  t.mock.method(globalThis, "fetch", async (target: string, init: RequestInit) => {
+    if (String(target) !== url) return original(target, init);
+    const { id, method, params } = JSON.parse(String(init.body));
+    const rpc = (result: unknown) => Response.json({jsonrpc:"2.0",id,result});
+    if (method === "initialize") return rpc({ protocolVersion:"2025-06-18", capabilities:{tools:{}}, serverInfo:{name:"fixture",version:"1"} });
+    if (method === "notifications/initialized") return new Response(null,{status:202});
+    if (method === "tools/list") return rpc({ tools:[
+      { name:"generate_image",inputSchema:{type:"object",required:["prompt"],properties:{prompt:{type:"string"}}} },
+      { name:"get_image",inputSchema:{type:"object",required:["id"],properties:{id:{type:"string"}}} },
+    ] });
+    const key = new Headers(init.headers).get("idempotency-key");
+    calls.push(params.name);
+    if (params.name === "generate_image") {
+      assert.match(key!, /^[a-f0-9-]{36}$/);
+      jobId = key!;
+      return rpc({ structuredContent:{ id:jobId,service:"image",status:"running" }, content:[] });
+    }
+    assert.equal(key, null);
+    assert.deepEqual(params.arguments, {id:jobId});
+    return rpc({ structuredContent:{ id:jobId, service:"image", status:"completed", mime_type:"image/png",
+      size:png.length, sha256:createHash("sha256").update(png).digest("hex") },
+      content:[{type:"image",mimeType:"image/png",data:png.toString("base64")}] });
+  });
+  const goal = "生成一张蓝色 PNG 插画。";
+  let turn = 0;
+  const tool = (name:string, args:unknown):ModelResponse => ({ content:"", finishReason:"tool_calls",
+    toolCalls:[{ id:"call-"+ ++turn, name, arguments:args }] });
+  const base = greetingModel();
+  const models = modelPort({ ...base, async complete(request, signal) {
+    const available = (name:string) => request.tools.some(t=>t.name===name);
+    if (available("submit_first_decision")) return tool("submit_first_decision", conversationDecisionArguments(request, {
+      skillIds:[], capabilityIds:["design.generate_image"], mode:"execute", taskIntent:{fileRequests:[
+        {targetId:"art", purpose:goal, requestQuote:goal, kind:"image", format:"png"}]},
+      evidenceStrategy:"none",userConstraints:[],memoryIntents:[],requiredCapabilityReferences:[],
+    }));
+    if (available("submit_review")) return base.complete(request,signal);
+    const used = (name:string) => request.messages.some(m=>m.role==="tool" && m.name===name);
+    if (!used("design_generate_image")) return tool("design_generate_image",{prompt:"blue rectangle"});
+    const path = JSON.stringify(request.messages).match(/visual-[0-9a-f-]{36}\.png/)?.[0];
+    if (path && !used("register_artifacts")) return tool("register_artifacts",{files:[{path}]});
+    if (available("submit_step_candidate")) return tool("submit_step_candidate",{output:"已交付插画。"});
+    return {content:"已交付插画。",finishReason:"stop",toolCalls:[]};
+  } });
+  const root = await mkdtemp(join(tmpdir(),"desktop-design-mcp-"));
+  const app = await startDesktop({mode:"development",dataDirectory:root,models,cloudAuth:fixtureAuth(),openBrowser:false,
+    ...await desktopAgentOptions("development")});
+  assert.equal(app.existing,false);
+  t.after(async()=>{
+    await app.close();
+    if(process.platform!=="win32") (await import("node:child_process")).execFileSync("chmod",["-R","u+w",root]);
+    await rm(root,{recursive:true,force:true});
+  });
+  const call = client(app.origin,await session(app.origin));
+  const {server} = await jsonCall(call,"/api/mcp",{ server:{displayName:"Image",key:"images",transport:"http",url,
+    auth:{kind:"none"},timeoutMs:420000,toolAllowlist:["generate_image","get_image"],
+    operationCapabilities:[{toolName:"generate_image",capabilities:[{id:"design.generate_image",category:"design",label:"AI 生图"}]}]} });
+  const settings = "/api/agent-profiles";
+  const design = (await jsonCall(call,settings)).profiles.find((p:any)=>p.agentId==="design-agent");
+  assert.deepEqual(design.mcpServerIds,[]);
+  assert.deepEqual((await jsonCall(call,"/api/agents")).agents[0].capabilities.mcp,[]);
+  const {server:unsafe} = await jsonCall(call,"/api/mcp",{server:{displayName:"Invalid binding",key:"unsafe",
+    transport:"http",url:"http://127.0.0.1:1/mcp",auth:{kind:"none"},operationCapabilities:server.operationCapabilities}});
+  const rejected = await call(settings,{...design,mcpServerIds:[unsafe.id]});
+  assert.equal(rejected.status,409);
+  assert.equal((await rejected.json()).error,"agent_mount_failed");
+  assert.deepEqual((await jsonCall(call,settings)).profiles[1],design);
+  const {profile} = await jsonCall(call,settings,{...design,mcpServerIds:[server.id], knowledge:"# 品牌\n蓝色"});
+  const failedEdit = await call(settings,{...profile,mcpServerIds:[unsafe.id]});
+  assert.equal(failedEdit.status,409);
+  assert.deepEqual((await jsonCall(call,settings)).profiles[1],profile);
+  assert.equal((await jsonCall(call,"/api/agents")).agents[1].capabilities.mcp[0].state, "loaded");
+  const scoped:ReturnType<typeof client> = (path,body)=>call(path+"?agentId=design-agent",body);
+  const {run} = await jsonCall(scoped,"/api/runs",{requestId:crypto.randomUUID(),input:goal,modelKey:"local:test"});
+  const done = await settled(scoped,run.id);
+  if (done.status!=="completed") {
+    const {events} = await jsonCall(scoped,"/api/runs/"+run.id+"/events");
+    assert.fail(JSON.stringify(events.filter((e:any)=>/failed|rejected|tool.completed/.test(e.type))
+      .map((e:any)=>[e.type,e.data.toolName,e.data.code,String(e.data.message??e.data.reason??e.data.result).slice(0,200)])));
+  }
+  assert.deepEqual(calls,["generate_image","get_image"]);
+  const path = "/api/runs/"+run.id+"/artifacts";
+  const {artifacts} = await jsonCall(scoped,path);
+  assert.equal(artifacts.length,1);
+  const download = path+"/"+artifacts[0].id+"/download";
+  assert.deepEqual(Buffer.from(await (await scoped(download)).arrayBuffer()),png);
+  assert.equal((await call(download)).status,404);
+  await jsonCall(call,settings,{...profile,mcpServerIds:[]});
+  assert.deepEqual((await jsonCall(call,"/api/agents")).agents[1].capabilities.mcp,[]);
+});
+
+test("portable Skill ZIP runs in Desktop only after binding to the selected profile", async t => {
+  const { contrastFixture } = await import("../../../examples/skills/contrast-fixture.ts");
+  const { pkg, model, input, verify } = await contrastFixture();
+  const { app } = await fixture(t, modelPort(model));
+  const call = client(app.origin, await session(app.origin));
+  const { skills } = await jsonCall(call, "/api/skills/import", { zipBase64: pkg.bytes.toString("base64") });
+  assert.equal(skills.length, 1);
+  assert.equal((await jsonCall(call, "/api/skills/"+skills[0].packageId+"/metadata")).packageHash, pkg.packageHash);
+  const profilePath = "/api/agent-profiles";
+  const general = (await jsonCall(call,profilePath)).profiles[0];
+  const active = async () => (await jsonCall(call,"/api/agents")).agents[0].capabilities.skills.includes(pkg.name);
+  assert.equal(await active(), false);
+  const { profile } = await jsonCall(call, profilePath, { ...general, skillPackageIds: [skills[0].packageId] });
+  assert.equal(await active(), true);
+  const { run } = await jsonCall(call,"/api/runs",{ requestId:crypto.randomUUID(), input, modelKey:"local:test" });
+  const done = await settled(call,run.id);
+  verify(done.status, (await jsonCall(call,"/api/runs/"+run.id+"/events")).events);
+  await jsonCall(call,profilePath,{ ...profile, skillPackageIds: [] });
+  assert.equal(await active(), false);
+});
+
+test("Desktop packaged designer builds, verifies and delivers only the interactive coffee prototype", async t => {
+  const { pathToFileURL } = await import("node:url");
+  const { packageDesktopAgents } = await import(new URL("../scripts/package-agents.mjs", import.meta.url).href);
+  const root = await mkdtemp(join(process.cwd(), ".desktop-design-"));
+  t.after(async () => {
+    if (process.platform !== "win32") (await import("node:child_process")).execFileSync("chmod", ["-R","u+w",root]);
+    await rm(root, { recursive:true, force:true });
+  });
+  await packageDesktopAgents(root);
+  await mkdir(join(root, "dist"));
+  const entry = join(root, "dist/builtin-agents.ts");
+  await writeFile(entry, await readFile(new URL("../src/builtin-agents.ts", import.meta.url)));
+  const { desktopAgentOptions } = await import(pathToFileURL(entry).href);
+  const goal = "做一份咖啡点单 HTML 原型，能加量、确认和返回修改。";
+  const sources = [
+    ["check.json", JSON.stringify({steps:[
+      {expect:"#total",text:"¥18"}, {click:"#plus"}, {expect:"#total",text:"¥36"},
+      {click:"#next",expect:"#amount",text:"¥36"}, {click:"#back",expect:"#total",text:"¥36"},
+      {click:"#plus",expect:"#total",text:"¥54"}, {click:"#next",expect:"#amount",text:"¥54"},
+    ]})],
+    ["body.html", '<main id="cart">咖啡<span id="total">¥18</span><button id="plus">+</button><button id="next">确认</button></main>' +
+      '<section id="order" hidden><span id="amount"></span><button id="back">返回</button></section>'],
+    ["style.css", "button { padding: 12px }"],
+    ["app.js", "let qty=1; plus.onclick=()=>total.textContent='¥'+18*(++qty);" +
+      "next.onclick=()=>{amount.textContent=total.textContent;cart.hidden=true;order.hidden=false};" +
+      "back.onclick=()=>{cart.hidden=false;order.hidden=true}"],
+  ];
+  let turn = 0, built = false, registered = false, rejected = false;
+  const action = (name:string, args:unknown):ModelResponse => ({ content:"", finishReason:"tool_calls",
+    toolCalls:[{ id:"call-"+ ++turn, name, arguments:args }] });
+  const base = greetingModel();
+  const models = modelPort({ ...base, async complete(request, signal) {
+    const available = (name:string) => request.tools.some(t=>t.name===name);
+    if (available("submit_first_decision")) return action("submit_first_decision", conversationDecisionArguments(request, {
+      skillIds:["discovered:ui-ux-pro-max"], capabilityIds:["skill_operation:discovered%3Aui-ux-pro-max:prototype:build"],
+      mode:"execute", taskIntent:{fileRequests:[{targetId:"art", purpose:goal, requestQuote:goal, kind:"html", format:"html"}]},
+      evidenceStrategy:"none", userConstraints:[], memoryIntents:[], requiredCapabilityReferences:[],
+    }));
+    if (available("submit_review")) return base.complete(request,signal);
+    if (turn === 1) return action("computer_write_file", {path:"broken.html",content:'<p id="total">¥18</p><p id="total">¥36</p>'});
+    if (turn === 2) return action("register_artifacts", {files:[{path:"broken.html"}]});
+    if (!rejected) {
+      assert.match(JSON.stringify(request.messages), /重复 id/);
+      rejected = true;
+    }
+    const file = sources.shift();
+    if (file) return action("computer_write_file", {path:"src/"+file[0],content:file[1]});
+    if (!built) {
+      const tool = request.tools.find(t=>t.name.startsWith("skill_") && JSON.stringify(t.inputSchema).includes('"source"'));
+      assert.ok(tool);
+      built = true;
+      return action(tool.name, {source:"src",output:"coffee.html"});
+    }
+    if (!registered) {
+      registered = true;
+      return action("register_artifacts", {files:[{path:"coffee.html"}]});
+    }
+    if (available("submit_step_candidate")) return action("submit_step_candidate",{output:"已交付咖啡原型。"});
+    return {content:"已交付咖啡原型。",finishReason:"stop",toolCalls:[]};
+  } });
+  const app = await startDesktop({mode:"development",dataDirectory:join(root,"data"),models,cloudAuth:fixtureAuth(),
+    openBrowser:false, ...await desktopAgentOptions("packaged")});
+  assert.equal(app.existing,false);
+  try {
+    const call = client(app.origin,await session(app.origin));
+    const scoped:ReturnType<typeof client> = (path,body)=>call(path+"?agentId=design-agent",body);
+    const {run} = await jsonCall(scoped,"/api/runs",{requestId:crypto.randomUUID(),input:goal,modelKey:"local:test"});
+    const done = await settled(scoped,run.id);
+    assert.equal(done.status,"completed", JSON.stringify(done.error));
+    assert.ok(rejected && built && registered);
+    const path = "/api/runs/"+run.id+"/artifacts";
+    const {artifacts} = await jsonCall(scoped,path);
+    const final = artifacts.filter((item:{role:string}) => item.role==="final");
+    assert.deepEqual(final.map((item:{name:string})=>item.name),["coffee.html"]);
+    const download = path+"/"+final[0].id+"/download";
+    const response = await scoped(download);
+    assert.equal(response.status, 200);
+    const bytes = Buffer.from(await response.arrayBuffer());
+    const { createHash } = await import("node:crypto");
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    assert.equal(bytes.length, final[0].bytes);
+    assert.equal(digest, final[0].sha256);
+    assert.equal(digest, final[0].registration.versionId);
+    const html = bytes.toString("utf8");
+    assert.match(html,/咖啡/);
+    assert.match(html,/<\/script><\/body><\/html>\s*$/);
+    assert.equal((await call(download)).status,404);
+  } finally { await app.close(); }
 });
 
 test("Desktop Agent selection survives reopen and rejects stale scopes independently",async t=>{
@@ -140,11 +425,13 @@ test("Desktop MCP catalog applies to every account Runtime and survives restart"
 test("Runtime startup survives an MCP failure and reports its sanitized diagnostic", async t => {
   const { app } = await fixture(t);
   const call = client(app.origin, await session(app.origin));
-  await jsonCall(call, `/api/runtimes/${DEFAULT_RUNTIME_ID}/stop`, {});
-  await jsonCall(call, "/api/mcp", { server: {
+  const { server } = await jsonCall(call, "/api/mcp", { server: {
     displayName: "Unavailable MCP", key: "unavailable-mcp", transport: "http", url: "http://127.0.0.1:1/mcp",
     auth: { kind: "none" },
   } });
+  const { profiles } = await jsonCall(call, "/api/agent-profiles");
+  await jsonCall(call, "/api/agent-profiles", { ...profiles[0], mcpServerIds: [server.id] });
+  await jsonCall(call, `/api/runtimes/${DEFAULT_RUNTIME_ID}/stop`, {});
   const response = await call(`/api/runtimes/${DEFAULT_RUNTIME_ID}/start`, {});
   assert.equal(response.status, 200);
   const body = await response.json();
@@ -227,7 +514,7 @@ async function fixture(t: test.TestContext, models: LocalModelProviderPort | nul
   const directory = join(root, "desktop-data");
   const options = { ...deployments, mode: "development" as const, dataDirectory: directory, cloudAuth: fixtureAuth(), models: models ?? undefined, bundledSkillDirectories: [skills], openBrowser: false };
   let app = await startDesktop(options); assert.equal(app.existing, false);
-  t.after(async () => { if (!app.existing) await app.close(); await rm(root, { recursive: true, force: true }); });
+  t.after(async () => { if (!app.existing) await app.close(); await removeSkillPackage(root); });
   return { root: directory, options, app: app as OwnedApplication, reopen: async () => {
     if (!app.existing) await app.close(); app = await startDesktop(options); assert.equal(app.existing, false); return app as OwnedApplication;
   } };
@@ -304,7 +591,7 @@ test("Desktop serves its own Multi Runtime presentation without importing the cl
   assert.equal(await settings.text(), page);
   assert.match(page, /<main id="model-settings"/);
   assert.doesNotMatch(page, /<dialog id="model-settings"/);
-  for (const label of ["返回对话", "常规", "模型配置", "浏览器控制", "联网搜索", "Skill 管理", "MCP 配置", "Runtime 管理", "Connector 配置"]) assert.ok(page.includes(label), `settings navigation missing ${label}`);
+  for (const label of ["返回对话", "常规", "模型配置", "浏览器控制", "联网搜索", "Skill 管理", "MCP 配置", "Agent 管理", "Connector 配置"]) assert.ok(page.includes(label), `settings navigation missing ${label}`);
   for (const path of ["/app.js", "/settings-page.js", "/browser-settings.js", "/runtime-picker.js", "/composer-preferences.js", "/artifact-workspace.js", "/model-settings.js", "/conversation.js", "/turn-projection.js", "/run-polling.js", "/conversation.css", "/markdown.js", "/markdown.css", "/reference/ui/scroll-follow.js", "/reference/ui/composer-input.js", "/reference/ui/message-selection.js", "/reference/presentation/assistant-message-presentation.js", "/reference/projections/assistant-event-projection.js", "/reference/projections/execution-detail-projection.js", "/styles.css", "/multi-runtime.css", "/assets/xuanwu-mascot-icon.png"]) {
     const response = await fetch(`${app.origin}${path}`); assert.equal(response.status, 200);
     assert.equal(response.headers.get("access-control-allow-origin"), null);
@@ -319,23 +606,17 @@ test("Desktop serves its own Multi Runtime presentation without importing the cl
   assert.match(settingsScript, /Memory 偏好与隐私沉淀/);
   assert.match(settingsScript, /绑定 126 邮箱/);
   assert.match(settingsScript, /客户端授权码/);
-  assert.match(settingsScript, /runtime-manager-card/);
-  assert.match(settingsScript, /runtime-detail-modal/);
-  assert.match(settingsScript, /配置扩展 Skill/);
-  assert.match(settingsScript, /\['configure', '配置'\]/);
-  assert.match(settingsScript, /runtimeCapabilityTabs/);
+  assert.doesNotMatch(page, /Runtime 管理|data-settings-tab="runtimes"/);
+  assert.doesNotMatch(settingsScript, /runtime-detail-modal|runtimeActionMenu|配置扩展 Skill/);
   assert.match(settingsScript, /MCP Servers/);
-  assert.match(settingsScript, /runtime-skill-option/);
-  assert.match(settingsScript, /runtime-config-actions/);
-  assert.match(settingsScript, /选择扩展 Skills/);
-  assert.match(settingsScript, /function runtimeActionMenu/);
   assert.match(page, /data-settings-tab="browser"/);
   assert.match(page, /data-settings-tab="mcp"/);
   assert.match(settingsScript, /renderDeviceMcp/);
-  assert.match(settingsScript, /renderSharedMcp/);
   assert.match(settingsScript, /api\('\/api\/connectors'\)/);
   assert.doesNotMatch(settingsScript, /runtimes\/\$\{target\}\/connectors/);
-  assert.match(script, /agentCatalog\.find\(a=>a\.agentId===agentId\)/);
+  assert.match(page, /data-settings-tab="agents"/);
+  assert.match(settingsScript, /agent-settings\.js/);
+  assert.match(script, /agentCatalog\.find\(a=>a\.hostId===id && a\.agentId===agentId\)/);
   assert.doesNotMatch(script, /api\('\/api\/connectors'\)/);
   assert.doesNotMatch(script, /runtimes\/\$\{encodeURIComponent\(runtimeId\)\}\/connectors/);
   // Only copied presentation bytes are exposed; other App and filesystem paths stay private.
@@ -369,8 +650,15 @@ for (const protocol of ["chat-completions", "responses"] as const) test(`saved D
   assert.deepEqual((await jsonCall(call, "/api/models")).models, ["local:fixture"]);
   assert.deepEqual((await jsonCall(call, "/api/memory-configuration", { enabled: true, settlementModelKey: "local:fixture" })).memory, { enabled: true, settlementModelKey: "local:fixture" });
   assert.deepEqual((await jsonCall(call, "/api/memory-configuration", { enabled: false })).memory, { enabled: false });
+  const { profiles } = await jsonCall(call, "/api/agent-profiles");
+  await jsonCall(call, "/api/agent-profiles", { ...profiles[0], description: "HTTP 助手", knowledge: "# 口径索引\n参考资料-83251" });
   const { run } = await jsonCall(call, "/api/runs", { requestId: "saved-config", input: "你好", modelKey: "local:fixture" });
   assert.equal((await settled(call, run.id)).status, "completed"); assert.equal(provider.calls[0]?.authorization, `Bearer ${credential}`);
+  const requests = provider.calls.map(({body})=>JSON.stringify(body));
+  assert.match(requests[0]!, /口径索引/);
+  assert.doesNotMatch(requests[0]!, /参考资料-83251/);
+  assert.ok(requests.some(body=>body.includes("参考资料-83251")));
+  assert.ok(requests.every(body=>body.split("参考资料-83251").length<=2));
   assert.ok(provider.calls.every(({ body }) => !(JSON.stringify(body.tools) ?? "").includes("submit_outcome_plan")));
   assert.equal(provider.calls.filter(({ body }) => (JSON.stringify(body.tools) ?? "").includes("submit_first_decision")).length, 1);
   assert.ok(provider.calls.every(request => request.path === (protocol === "responses" ? "/v1/responses" : "/v1/chat/completions")));
@@ -967,9 +1255,9 @@ for (const resume of [false, true]) test(resume
 test("verified agent packages coexist on Desktop, retain ownership after restart and reject cross-agent reads",async t=>{
   const {pathToFileURL}=await import("node:url");
   const {execFileSync}=await import("node:child_process");
-  const {packageDesignAgent}=await import("../../agentloop-multi-runtime/scripts/package-design-agent.ts");
-  const {packageReportAgent}=await import("../../agentloop-multi-runtime/scripts/package-report-agent.ts");
-  const {verifyExternalModule}=await import("../../agentloop-multi-runtime/src/platform/module-package.ts");
+  const {packageDesignAgent}=await import("../../../agents/design-agent/package.ts");
+  const {packageReportAgent}=await import("../../../agents/report-agent/package.ts");
+  const {verifyExternalModule}=await import("@zhujun/agentloop-agent");
   const root=await mkdtemp(join(tmpdir(),"desktop-packages-"));
   let app:OwnedApplication|undefined;
   t.after(async()=>{
@@ -980,7 +1268,7 @@ test("verified agent packages coexist on Desktop, retain ownership after restart
   const {symlink}=await import("node:fs/promises");
   const hostModules=new URL("../../../node_modules/",import.meta.url);
   await mkdir(join(root,"node_modules","@zhujun"),{recursive:true});
-  for(const peer of ["sharp","@zhujun/agentloop"])await symlink(new URL(peer,hostModules),join(root,"node_modules",peer),"dir");
+  for(const peer of ["sharp","playwright-core","@zhujun/agentloop"])await symlink(new URL(peer,hostModules),join(root,"node_modules",peer),"dir");
   const packages=await Promise.all([packageDesignAgent(join(root,"design")),packageReportAgent(join(root,"report"))]);
   const deployments=await Promise.all(packages.map(async(pkg,i)=>({
     module:(await import(pathToFileURL(await verifyExternalModule(pkg.inventoryPath,pkg.inventorySha256)).href)).default,

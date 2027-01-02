@@ -38,6 +38,25 @@ export interface AgentModuleContext {
   readonly preparedSkills?: readonly PreparedAgentSkill[];
   readonly moduleConfig?: Readonly<Record<string, unknown>>;
 }
+/** Trusted deployment adapter. Only the loader receives credentials. The host verifies
+ * each Run and supplies durable ownership fields, never a synthetic cloud dispatch. */
+export type AgentMcpAdapter = (input: {
+  module: AgentModule;
+  state: import("@zhujun/agentloop").RuntimePersistence;
+  runtimeId: string;
+  servers: readonly {
+    key: string;
+    stamp: string;
+    secure: boolean;
+    timeoutMs?: number;
+    operationCapabilities?: import("@zhujun/agentloop").McpServerRegistration["operationCapabilities"];
+  }[];
+  authorize(runId:string, actor:string, key:string, stamp:string):Promise<readonly string[]>;
+}) => {
+  headers(key:string, context:import("@zhujun/agentloop").ToolExecutionContext): Record<string,string> | undefined;
+  bind(tools:readonly RuntimeTool[]): {module: AgentModule; tools:readonly RuntimeTool[]};
+} | undefined;
+
 /** Knowledge projection only: no model, Planner, Run identity or persistence access. */
 export interface AgentPlanningKnowledge {
   readonly name: string;
@@ -58,7 +77,7 @@ export interface AgentContributions {
   readonly tools?: readonly RuntimeTool<unknown>[];
   /** One Agent's own state writer/projector; never shared across Agent runtimes. */
   readonly domainContext?: { readonly mode: DomainContextMode; readonly provider?: DomainContextProvider };
-  readonly runOptions?: Partial<Pick<RunOptions, "skillActionContinuation" | "systemPrompt">>;
+  readonly runOptions?: Partial<Pick<RunOptions, "skillActionContinuation" | "systemPrompt" | "checkArtifact">>;
   /** Domain restrictions for non-command tools only. Commands use the kernel sandbox. */
   authorizeTool?: ToolExecutionPlugin["evaluate"];
   startup?(): Promise<void>;
@@ -75,7 +94,9 @@ export const generalAgentModule: AgentModule = {
 /** Validate JS modules as well as TS consumers; never spread arbitrary RunService options. */
 export function assertAgentContributions(value: AgentContributions, expectedAgentId?: string): void {
   const allowed = new Set(["skillOptions", "skillSelection", "planningKnowledge", "tools", "runToolProvider", "modelToolFilter", "domainContext", "runOptions", "authorizeTool", "startup", "close"]);
-  const runAllowed = new Set(["skillActionContinuation", "systemPrompt"]);
+  const runAllowed = new Set(["skillActionContinuation", "systemPrompt", "checkArtifact"]);
+  if (value?.runOptions?.checkArtifact !== undefined && typeof value.runOptions.checkArtifact !== "function")
+    throw new AgentContractError("invalid_artifact_check", 400);
   const skillAllowed = new Set(["skillDirectory", "skillDirectories", "skillPackageRoots", "skillPackageDeclarations"]);
   if (!value || Object.keys(value).some(key => !allowed.has(key)) || Object.keys(value.runOptions ?? {}).some(key => !runAllowed.has(key))
     || Object.keys(value.skillOptions ?? {}).some(key => !skillAllowed.has(key))) {
@@ -154,6 +175,7 @@ export function assembleAgentInstance(module: AgentModule, contribution: AgentCo
   if (!host.runtimeExecutor || host.runtimeExecutor.id !== host.executionRuntimeId || host.runtimeExecutor.backend.kind === "native")
     throw new AgentContractError("verified_executor_required",503);
   const { domainContext, planningKnowledge, runOptions, modelToolFilter, runToolProvider } = contribution;
+  if (host.checkArtifact && runOptions?.checkArtifact) throw new AgentContractError("artifact_check_owner_conflict");
   if (host.modelToolFilter && modelToolFilter) throw new AgentContractError("filter_owner_conflict");
   if (host.runToolProvider && runToolProvider && !options.ownsConnection) throw new AgentContractError("connection_owner_required");
   const provider = host.runToolProvider && runToolProvider
@@ -162,6 +184,7 @@ export function assembleAgentInstance(module: AgentModule, contribution: AgentCo
     : runToolProvider ?? host.runToolProvider;
   const runs = new KernelRuns({ ...host,
     systemPrompt: runOptions?.systemPrompt ?? host.systemPrompt,
+    checkArtifact: runOptions?.checkArtifact ?? host.checkArtifact,
     skillActionContinuation: runOptions?.skillActionContinuation ?? host.skillActionContinuation,
     tools: mergeAgentTools(host.tools, contribution.tools, options.platformTools),
     runToolProvider: provider, modelToolFilter: modelToolFilter ?? host.modelToolFilter,
@@ -176,3 +199,5 @@ export function assembleAgentInstance(module: AgentModule, contribution: AgentCo
 
 export * from "./capability-scope.js";
 export * from "./executor.js";
+export * from "./knowledge.js";
+export { canonicalJson, materializeExternalModule, verifyExternalModule } from "./module-package.js";

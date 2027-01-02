@@ -57,10 +57,10 @@ test("trusted directory CLI persists unpublished business Agents idempotently wi
     assert.equal(await row.getByRole("button", { name: "禁用", exact: true }).count(), 0);
   }
   assert.equal(await page.getByRole("link", { name: "Release 管理", exact: true }).count(), 0);
-  const evidence = fileURLToPath(new URL("../../../docs/verification/multi-agent-platform-20261205/business-directory/", import.meta.url));
+  const evidence = join(root,"screenshots");
   await mkdir(evidence, { recursive: true }); await page.screenshot({ path: join(evidence, "registered-unpublished-agents.png"), fullPage: true });
   await page.locator("#agents tr").filter({hasText:"HR Agent"}).getByRole("button",{name:"详情",exact:true}).click();
-  await page.getByRole("tab", { name: "部署版本", exact: true }).click();
+  await page.getByRole("tab", { name: "运行实例", exact: true }).click();
   await page.getByRole("heading", { name: "尚未部署", exact: true }).waitFor();
   await page.screenshot({ path: join(evidence, "agent-settings.png"), fullPage: true });
   assert.deepEqual(errors, []);

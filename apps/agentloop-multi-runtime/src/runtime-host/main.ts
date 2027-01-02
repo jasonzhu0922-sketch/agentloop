@@ -1,4 +1,4 @@
-import { loadAgentServices } from "../../agents/runtime-services.ts";
+import { loadAgentServices } from "./runtime-services.ts";
 import { RouterIntegrations } from "./service/router-integrations.ts";
 import { HostDispatchStore } from "./persistence/host-dispatch-store.ts";
 import { loadRouterRunSettings, runtimeOptionsFromSettings } from "./service/router-run-settings.ts";
@@ -64,10 +64,9 @@ async function registeredGeneral():Promise<HostEntry>{
   const {builtinRelease}=await import("../platform/builtin-general.ts");
   const local=await builtinRelease();
   if(entry.deployment.runtimeId!==runtimeId || entry.deployment.agentId!==local.agentId ||
-    entry.deployment.releaseId!==local.releaseId) throw Error("builtin_build_mismatch");
-  const { discoverSkillDirectory } = await import("@zhujun/agentloop");
-  const bundled = (await Promise.all(bundledSkillDirectories().map(dir=>discoverSkillDirectory(dir)))).flat();
-  return {deployment:entry.deployment,release:local,moduleConfig:{kernelSkillNames:bundled.map(entry=>entry.inspection.name)}};
+    entry.deployment.releaseId!==entry.release.releaseId || entry.release.module.sha256!==local.module.sha256 ||
+    entry.release.kernel!==local.kernel || entry.release.module.specifier!==local.module.specifier) throw Error("builtin_build_mismatch");
+  return entry;
 }
 const entries=configPath?await readHostEntries(configPath,runtimeId):[await registeredGeneral()];
 const maxConcurrentRuns = positiveInteger(process.env.MAX_CONCURRENT_RUNS, 2);

@@ -1,0 +1,34 @@
+{
+  "schema": "agentloop.skillExecutors/v2",
+  "executors": [{
+    "id": "prototype",
+    "command": "node",
+    "script": "scripts/build.cjs",
+    "description": "离线组装交互原型，保留源稿。",
+    "actions": [{
+      "id": "build",
+      "description": "组装四份源稿为离线 HTML，内置 PrototypeUI 和交互用例配套文件。浏览器检查见 HTML 登记回执。",
+      "inputs": [
+        {
+          "name": "source",
+          "description": "工作区源目录，含 body.html、style.css、app.js、check.json。{{asset:相对源目录的路径.png}} 只读取已存在的 PNG、JPEG、WebP 或 GIF，不生成图片。无位图可用内联 SVG 或 CSS。",
+          "serialization": "text",
+          "required": true,
+          "schema": { "type": "string", "minLength": 1, "maxLength": 512 }
+        },
+        {
+          "name": "output",
+          "description": "工作区内新 HTML 相对路径，父目录已存在，同名 .check.json 也须未占用。",
+          "serialization": "text",
+          "required": true,
+          "schema": { "type": "string", "minLength": 1, "maxLength": 512 }
+        }
+      ],
+      "args": ["{{source}}", "{{output}}"],
+      "effect": "write",
+      "replayPolicy": "never",
+      "result": "返回 HTML 路径、字节数与用例步数，同时生成同名 .check.json。交付时只登记 HTML。",
+      "deliveryOutputs": [{ "id": "html", "pathInputs": ["output"], "kind": "html", "format": "html" }]
+    }]
+  }]
+}

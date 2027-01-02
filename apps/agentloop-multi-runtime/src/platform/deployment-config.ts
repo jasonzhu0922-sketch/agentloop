@@ -1,5 +1,5 @@
 import {builtinRelease} from "./builtin-general.ts";
-import { verifyExternalModule } from "./module-package.ts";
+import { verifyExternalModule } from "@zhujun/agentloop-agent";
 import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -30,7 +30,7 @@ export async function readPlatformConfig(path: string): Promise<AgentPlatformCon
   assertPlatformConfig(config);
   return config;
 }
-export async function registerPlatformConfig(registry: AgentRegistry, config: AgentPlatformConfig, options: { localLatestReportAgent?: boolean } = {}): Promise<void> {
+export async function registerPlatformConfig(registry: AgentRegistry, config: AgentPlatformConfig): Promise<void> {
   assertPlatformConfig(config);
   const currentReleases = config.currentReleases ?? [];
   if (!Array.isArray(currentReleases) || new Set(currentReleases.map(release => release.agentId)).size !== currentReleases.length
@@ -52,11 +52,7 @@ export async function registerPlatformConfig(registry: AgentRegistry, config: Ag
     await registry.registerDeployment({...deployment,endpoint:node.endpoint,serviceTokenEnv:node.serviceTokenEnv});
   }
   for (const current of currentReleases) {
-    const active = await registry.get<{releaseId:string}>("active", current.agentId);
-    // Explicit source refresh can advance its legacy bootstrap deployment, but never a managed binding.
-    const sourceRefresh = options.localLatestReportAgent && current.agentId === "report-agent" && active
-      && (await registry.release(current.agentId, active.releaseId)).schema === "agentloop.agentRelease/v1";
-    if (!active || sourceRefresh) await registry.activate(current.agentId, current.releaseId, "deployment-config", "deploy");
+    await registry.activate(current.agentId, current.releaseId, "deployment-config", "deploy");
   }
   for (const active of config.initialActive) if (!await registry.get("active", active.agentId)) await registry.activate(active.agentId, active.releaseId, "deployment-bootstrap");
 }

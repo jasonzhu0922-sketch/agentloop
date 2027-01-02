@@ -218,8 +218,8 @@ test("same node interleaves two real RunServices, drains and revokes independent
 
 test("packaged Report across R1/R2 and General on R1 keep HIL, lost acknowledgement and revocation isolated",
   {skip:!process.env.REPORT_MODULE_PYTHON},async t=>{
-  const {packageReportAgent}=await import("../scripts/package-report-agent.ts");
-  const {verifyExternalModule}=await import("../src/platform/module-package.ts");
+  const {packageReportAgent}=await import("../../../agents/report-agent/package.ts");
+  const {verifyExternalModule}=await import("@zhujun/agentloop-agent");
   const {generalAgentModule}=await import("@zhujun/agentloop-agent");
   const {controlBinding}=await import("../src/shared/runtime-binding.ts");
   const {HostDispatchStore}=await import("../src/runtime-host/persistence/host-dispatch-store.ts");

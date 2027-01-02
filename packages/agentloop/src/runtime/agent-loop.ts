@@ -3,6 +3,7 @@ import { WORKSPACE_ARTIFACT_DELIVERY_FACTS } from "../planning/artifact-delivery
 import { projectModelTools, toolFactsReceiver, type ModelToolFilter } from "./model-tool-filter.ts";
 import { guardModelRequest, ModelRequestInvalidated } from "./model-request-guard.ts";
 import { automaticRegistration } from "./automatic-registration.ts";
+import { ArtifactCheckError } from "./artifact-registration.ts";
 import { supportsPinnedRegistration } from "../tools/artifact-registration-tool.ts";
 import { fulfillRequiredResultInputs } from "./required-result-inputs.ts";
 import { isBaseOperation } from "../planning/capability-catalog.ts";
@@ -5486,6 +5487,9 @@ function omitUndefinedRecord(value: Record<string, unknown>): Record<string, unk
 }
 
 function publicErrorMessage(error: unknown): string {
+  if (error instanceof ArtifactCheckError) return JSON.stringify({
+    error: `${error.code}: ${error.message}`, failedArtifactCheck: error.version,
+  });
   if (error instanceof AppError && (error.details?.code === "invalid_tool_argument"
     || error.details?.invocationDiagnostic !== undefined || boundedPlanDiagnostics(error.details?.planDiagnostics)?.length
     || actionFailedBeforeExecution(error))) {

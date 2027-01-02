@@ -32,7 +32,7 @@ test("Desktop login and model reads remain available with a malformed bundled Sk
   assert.deepEqual(await models.json(), { models: [] });
 });
 
-test("Runtime settings show quarantined Skill details while retaining the ready state", async () => {
+test("Skill library shows isolated errors and distinguishes selection from availability", async () => {
   const source = await readFile(new URL("../web/capability-settings.js", import.meta.url), "utf8");
   class Element {
     children: Element[] = []; dataset: Record<string, string> = {}; textContent = ""; className = ""; parent?: Element;
@@ -46,14 +46,15 @@ test("Runtime settings show quarantined Skill details while retaining the ready 
   }
   const elements = new Map<string, Element>();
   const element = (id: string) => { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id)!; };
-  const tab = new Element(); tab.dataset.settingsTab = "runtimes";
+  const tab = new Element(); tab.dataset.settingsTab = "skills";
   const runtime = { id: "desktop-default", displayName: "Test Runtime", status: "ready", iconKey: "xuanwu", extensionSkillCount: 1, mcpServerCount: 0,
     skillDiagnostics: [{ skillName: "broken", message: "Invalid declaration <script>text only</script>" }] };
   const api = async (path: string) => {
     if (path === "/api/runtimes") return { runtimes: [runtime] };
     if (path === "/api/skills") return { skills: [{ packageId: "broken-id", skillName: "broken", validationStatus: "invalid" }] };
     if (path === "/api/mcp") return { servers: [] };
-    if (path.endsWith("/configuration")) return { configuration: { skills: [{ packageId: "broken-id" }], mcpServers: [] } };
+    if (path === "/api/agent-profiles") return { profiles: [{runtimeId:runtime.id, agentId:"general-agent", displayName:"测试助手",skillPackageIds:["broken-id"]}] };
+    if (path.startsWith("/api/agents?")) return { agents: [{agentId:"general-agent", capabilities:{skills:[]}}] };
     throw Error(path);
   };
   const install = runInNewContext(source.replace(/^import .*;\n/gm, "").replace("export function", "function") + "\ninstallCapabilitySettings", {
@@ -66,10 +67,7 @@ test("Runtime settings show quarantined Skill details while retaining the ready 
   tab.onclick!(); await settle();
   const flatten = (node: Element): Element[] => [node, ...node.children.flatMap(flatten)];
   const body = element("capability-body");
-  assert.ok(flatten(body).some(node => node.textContent === "就绪"));
-  assert.ok(flatten(body).some(node => node.textContent.includes("Skill 加载异常，已隔离")));
-  flatten(body).find(node => node.textContent === "查看")!.onclick!(); await settle();
-  assert.ok(flatten(body).some(node => node.textContent === "broken：Invalid declaration <script>text only</script>"));
-  assert.ok(flatten(body).some(node => node.textContent === "broken · 加载异常，已隔离"));
-  assert.ok(!flatten(body).some(node => node.textContent === "broken · 已启用"));
+  assert.ok(flatten(body).some(node => node.textContent === "加载异常，已隔离 · broken：Invalid declaration <script>text only</script>"));
+  assert.ok(flatten(body).some(node => node.textContent.includes("测试助手（未加载）")));
+  assert.ok(flatten(body).some(node => node.textContent === "Skill 包校验未通过"));
 });

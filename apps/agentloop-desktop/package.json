@@ -18,10 +18,13 @@
   },
   "dependencies": {
     "@zhujun/agentloop": "*",
+    "@zhujun/agentloop-agent": "0.1.0",
     "@zhujun/agentloop-artifact-preview": "*",
     "@zhujun/agentloop-identity": "*",
     "@zhujun/agentloop-local-runtime": "*",
-    "esbuild": "^0.28.2"
+    "esbuild": "^0.28.2",
+    "playwright-core": "^1.62.1",
+    "sharp": "^0.34.5"
   },
   "devDependencies": {
     "@types/node": "^26.3.0",

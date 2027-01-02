@@ -28,7 +28,6 @@ COPY packages/connector-sdk/package.json ./packages/connector-sdk/package.json
 COPY packages/connector-feishu/package.json ./packages/connector-feishu/package.json
 COPY packages/connector-126-mail/package.json ./packages/connector-126-mail/package.json
 COPY packages/connector-wps/package.json ./packages/connector-wps/package.json
-COPY apps/agentloop-app/package.json ./apps/agentloop-app/package.json
 COPY apps/agentloop-account-service/package.json ./apps/agentloop-account-service/package.json
 COPY apps/agentloop-multi-runtime/package.json ./apps/agentloop-multi-runtime/package.json
 RUN npm config set registry "${NPM_REGISTRY}" \
@@ -44,6 +43,7 @@ FROM dependencies AS application
 WORKDIR /app
 COPY packages ./packages
 COPY apps/agentloop-account-service ./apps/agentloop-account-service
+COPY agents ./agents
 COPY apps/agentloop-multi-runtime ./apps/agentloop-multi-runtime
 RUN npm run build --workspace @zhujun/agentloop \
   && npm run build --workspace @zhujun/agentloop-agent \

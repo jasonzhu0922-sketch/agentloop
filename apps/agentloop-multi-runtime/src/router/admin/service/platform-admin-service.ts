@@ -68,9 +68,11 @@ export async function platformAdminRequest(registry: AgentRegistry, principal: P
     return accounts.client.request(method, path, body, accounts.authorization);
   }
   const actor = `${principal.tenantId}/${principal.userId}`;
-  if (method === "GET" && path === "/v1/platform/admin") return {
+  if (method === "GET" && path === "/v1/platform/admin") {
+    const active=await registry.list<{agentId:string;releaseId:string;enabled:boolean}>("active");
+    return {
     integrations: integrations ? await integrations.adminSnapshot() : undefined,
-    agents: await registry.list("manifest"), releases: await registry.list("release"), deployments: (await registry.list<import("../../../platform/contracts.ts").AgentDeployment>("deployment"))
+    agents: await registry.list("manifest"), releases: await Promise.all(active.map(a=>registry.release(a.agentId,a.releaseId))), deployments: (await registry.list<import("../../../platform/contracts.ts").AgentDeployment>("deployment"))
       .map(({serviceTokenEnv: _secret, ...deployment})=>deployment),
     builtinAgents: await registry.builtinAgent("general-agent").then(agent => agent ? [agent] : []),
     userAgentAccess: await registry.userAgentAccess(),
@@ -78,19 +80,21 @@ export async function platformAdminRequest(registry: AgentRegistry, principal: P
     agentSettings: await Promise.all((await registry.list<import("../../../platform/contracts.ts").AgentManifest>("manifest")).map(agent => registry.agentSettings(agent.agentId))),
     authorizationOptions: await Promise.all((await registry.list<import("../../../platform/contracts.ts").AgentManifest>("manifest")).map(agent => registry.authorizationOptions(agent.agentId))),
     deploymentStates:await registry.list("deployment-state"),
-    active: await registry.list("active"), runtimeStates: await registry.list("runtime-state"),
+    active, runtimeStates: await registry.list("runtime-state"),
     audit: (await registry.list<{ at: number }>("audit")).sort((a, b) => b.at - a.at).slice(0, 100),
     ...(operations ? await operations() : { runtimeNodes: [], observedAt: Date.now() }),
     currentUser: { userId: principal.userId, email: principal.email, displayName: principal.displayName },
     legacyGeneral: registry.legacyGeneral,
-  };
+    };
+  }
   if (!body || typeof body !== "object" || Array.isArray(body)) throw new PlatformError("invalid_admin_request", 400);
   const value = body as Record<string, unknown>;
   const text = (key: string) => { if (typeof value[key] !== "string" || !value[key]) throw new PlatformError(`invalid_${key}`, 400); return value[key] as string; };
   const only = (keys: string[]) => { if (Object.keys(value).some(key => !keys.includes(key))) throw new PlatformError("unexpected_admin_field", 400); };
   if (method === "POST" && path === "/v1/platform/admin/activate") {
-    only(["agentId", "releaseId"]);
-    const agentId = text("agentId"), releaseId = text("releaseId");
+    only(["agentId"]);
+    const agentId = text("agentId"), releaseId = (await registry.get<{releaseId:string}>("active",agentId))?.releaseId;
+    if (!releaseId) throw new PlatformError("agent_not_configured",409);
     const deployments = await registry.list<import("../../../platform/contracts.ts").AgentDeployment>("deployment");
     if (!deployments.some(d => d.agentId === agentId && d.releaseId === releaseId)) throw new PlatformError("release_has_no_deployment");
     if (!canActivate || !await canActivate(agentId, releaseId)) throw new PlatformError("release_has_no_ready_deployment");

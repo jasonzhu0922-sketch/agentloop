@@ -11,6 +11,7 @@ test('packaged backend sends operational summaries to the host log, separate fro
   await mkdir(join(root, 'dist', 'auth'), { recursive: true });
   await copyFile(new URL('../distribution/backend.mjs', import.meta.url), join(root, 'backend.mjs'));
   await writeFile(join(root, 'desktop-config.json'), JSON.stringify({ python: { requiredModules: ['pymysql'] }, accountServiceUrl: 'https://example.com', version: '0.2.3', update: { sequence: 17 } }));
+  await writeFile(join(root, 'dist', 'builtin-agents.js'), 'export async function desktopAgentOptions(){return {agents:()=>[],mcpPresets:[]};}');
   await writeFile(join(root, 'dist', 'application.js'), `export async function startDesktop(options) { if (!options.executorRequirements.pythonModules.includes('pymysql')) throw Error('missing driver'); options.log('event=run.completed'); return { existing: false, origin: 'http://127.0.0.1:1234', close: async () => {} }; }`);
   await writeFile(join(root, 'dist', 'auth', 'cloud-auth.js'), 'export class CloudAccountAuth {}');
   await writeFile(join(root, 'packaged-tools.mjs'), 'export async function packagedToolEnvironment() { return {}; } export async function verifyPackagedPython() {}');

@@ -270,11 +270,10 @@ test("admin user browser creates, searches, edits, grants, disables and re-enabl
   assert.deepEqual((await f.registry.moduleAccess(targetUser.principal.tenantId, targetUser.principal.userId, { agentId: "third", releaseId: "r1", storageDomainId: "third-domain" })).skillNames, ["synthetic-skill"]);
 
   assert.equal(await page.getByRole("link", { name: "Release 管理", exact: true }).count(), 0);
-  await page.getByRole("tab", { name: "部署版本" }).click();
+  await page.getByRole("tab", { name: "运行实例" }).click();
   const current = page.locator("#agent-dialog .agent-current-deployment");
-  await current.getByText("部署包 SHA-256").waitFor();
-  assert.equal(await current.getByText("1".repeat(64), { exact: true }).count(), 1);
-  assert.equal(await current.getByText(/2026.*12.*10/).count(), 1);
+  assert.equal(await current.getByText("部署包 SHA-256").count(),0);
+  assert.equal(await current.getByText("1".repeat(64), { exact: true }).count(),0);
   assert.equal(await current.getByText("host", { exact: true }).count(), 1);
   assert.equal(await current.getByText("host-second", { exact: true }).count(), 1);
   assert.equal(await page.locator("#agent-dialog").getByText("历史部署").count(), 0);
